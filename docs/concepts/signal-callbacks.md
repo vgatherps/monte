@@ -18,8 +18,8 @@ a trading background to understand how it executes:
   parents have finished updating.
 - **Callbacks return dirty flags, not values:** each callback mutates its own
   state on `self` and returns `SignalUpdate { value_dirty, validity_changed }`.
-  The runtime then reads `value()` / `is_valid()` to refresh the node's cached
-  snapshot and decides whether to schedule downstream nodes.
+  If either flag is set, the graph calls `snapshot()` to refresh the cached
+  output and schedules downstream nodes.
 - **Every network message ("packet") is a small batch:** it applies one or more
   updates, runs a pre-read finalization hook (`on_before_end_of_packet`), lets
   external consumers read the settled graph, and finishes with a post-read
@@ -88,7 +88,7 @@ two-stage wave:
      outputs (`&SignalContext`).
    - If the callback returns `value_dirty = true` or `validity_changed = true`:
      - Refresh that node's cached `(value, is_valid)` in `SignalContext` by
-       calling `value()` and `is_valid()`.
+       calling `snapshot()`.
      - Add its direct dependents' indices to the pending bitset/queue.
 2. **Stage 2 — Propagate downstream in topological order.**
    While the pending queue is non-empty, pop the **smallest topological index**
@@ -149,9 +149,9 @@ Callbacks never pass values directly to each other. Instead:
   }
   ```
 
-- `SignalUpdate` does **not** carry the new value—after the callback returns,
-  the graph calls `signal.value()` and `signal.is_valid()` to refresh the
-  snapshot, and only schedules dependents when at least one flag is `true`.
+- `SignalUpdate` does **not** carry the new value. When either flag is `true`,
+  the graph calls `signal.snapshot()` and schedules dependents. By default,
+  `snapshot()` reads `value()` and `is_valid()`.
 
 ## Dirty Flags
 
