@@ -5,7 +5,7 @@ use crate::level_events::{
 };
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, LiveMarketDataUpdate,
-    new_publisher_session_id,
+    mark_incremental_depth, new_publisher_session_id,
 };
 use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_output;
@@ -894,7 +894,9 @@ impl MarketRuntime {
     fn append_fast_l2_event(&mut self, update_id: i64, event: BinanceEvent) -> Result<()> {
         let updates = match &event.payload {
             BinancePayload::L2Update { changes } => {
-                self.book_state.apply_fast_l2_update_live(update_id, changes)
+                let mut updates = self.book_state.apply_fast_l2_update_live(update_id, changes);
+                mark_incremental_depth(&mut updates);
+                updates
             }
             _ => Vec::new(),
         };
@@ -937,8 +939,11 @@ impl MarketRuntime {
                     .apply_snapshot_live(event.source_sequence, bids, asks)
             }
             BinancePayload::L2Update { changes } => {
-                self.book_state
-                    .apply_l2_update_live(event.source_sequence, changes)
+                let mut updates = self
+                    .book_state
+                    .apply_l2_update_live(event.source_sequence, changes);
+                mark_incremental_depth(&mut updates);
+                updates
             }
             BinancePayload::Bbo {
                 bid_price,

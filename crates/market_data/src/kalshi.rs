@@ -611,7 +611,8 @@ fn scale_live_updates(updates: &mut [LiveMarketDataUpdate], contract_size: f64) 
             }
             LiveMarketDataUpdate::Status { .. }
             | LiveMarketDataUpdate::Scalar { .. }
-            | LiveMarketDataUpdate::RowBoundary => {}
+            | LiveMarketDataUpdate::RowBoundary
+            | LiveMarketDataUpdate::IncrementalDepth => {}
         }
     }
 }

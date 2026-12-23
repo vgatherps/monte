@@ -9,6 +9,7 @@ fn updates(kind: LevelEventKind) -> Vec<MarketDataUpdate> {
         timestamp_ns: 1,
         venue_timestamp_ns: None,
         source_sequence: None,
+        book_depth: None,
         kind,
     }
     .into_updates(InstrumentId::from("TEST.MONUSD"))
@@ -244,6 +245,7 @@ fn updates_carry_the_venue_time_of_their_row() {
         timestamp_ns: 10,
         venue_timestamp_ns: Some(7),
         source_sequence: None,
+        book_depth: None,
         kind: LevelEventKind::L2Update {
             changes: vec![LevelChange {
                 side: Side::Buy,
@@ -297,6 +299,7 @@ fn archived_coinbase_and_lighter_trade_metadata_decode_into_venue_variants() {
         timestamp_ns: 10,
         venue_timestamp_ns: None,
         source_sequence: None,
+        book_depth: None,
         kind: cb_kind,
     }
     .into_updates(InstrumentId::from("COINBASE.MONUSD"))
@@ -342,6 +345,7 @@ fn archived_coinbase_and_lighter_trade_metadata_decode_into_venue_variants() {
         timestamp_ns: 20,
         venue_timestamp_ns: None,
         source_sequence: None,
+        book_depth: None,
         kind: lt_kind,
     }
     .into_updates(InstrumentId::from("LIGHTER.MONUSDCP"))
@@ -390,6 +394,7 @@ fn archived_bybit_and_okx_trade_metadata_decode_into_venue_variants() {
         timestamp_ns: 30,
         venue_timestamp_ns: None,
         source_sequence: None,
+        book_depth: None,
         kind: bybit_kind,
     }
     .into_updates(InstrumentId::from("BYBIT.MONUSDTP"))
@@ -428,6 +433,7 @@ fn archived_bybit_and_okx_trade_metadata_decode_into_venue_variants() {
         timestamp_ns: 40,
         venue_timestamp_ns: None,
         source_sequence: None,
+        book_depth: None,
         kind: okx_kind,
     }
     .into_updates(InstrumentId::from("OKX.MONUSDTP"))
@@ -694,4 +700,34 @@ fn atlas_source_sequence_and_legacy_trade_id_fallback_match_between_fast_and_ser
         .unwrap();
     assert!(non_atlas.iter().all(|u| u.header.source_sequence.is_none()));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Bybit's one-level stream is its best bid and offer. OKX merges one in
+/// without saying so.
+#[test]
+fn only_bybit_rows_from_its_depth_streams_are_incremental_depth() {
+    for (instrument, book_depth, expected) in [
+        ("BYBIT.MONUSDTP", Some(1), false),
+        ("BYBIT.MONUSDTP", Some(50), true),
+        ("BYBIT.MONUSDTP", None, true),
+        ("OKX.MONUSDTP", None, false),
+    ] {
+        let updates = LevelEvent {
+            timestamp_ns: 30,
+            venue_timestamp_ns: None,
+            source_sequence: None,
+            book_depth,
+            kind: LevelEventKind::L2Update {
+                changes: vec![LevelChange {
+                    side: monte_core::Side::Buy,
+                    price: 1.0,
+                    size: 2.0,
+                }],
+            },
+        }
+        .into_updates(InstrumentId::from(instrument))
+        .unwrap();
+        let batch = updates[0].as_multi_level_book_update().unwrap();
+        assert_eq!(batch.incremental_depth, expected, "{instrument} {book_depth:?}");
+    }
 }

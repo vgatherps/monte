@@ -144,6 +144,7 @@ pub(super) enum WireUpdate {
 /// - `{"price", "quantity", "side", "trade_id", "type": "Trade"}`.
 /// - `{"asks", "bids", "type": "BookSnapshot"}`, each level `{"price", "quantity"}` with an optional `order_count`.
 /// - `{"type": "RowBoundary"}`.
+/// - `{"type": "IncrementalDepth"}`.
 ///
 /// Only an update in exactly this shape parses here: plain JSON numbers,
 /// `type` and `side` spelled as above in any case, and no other field. Any
@@ -185,6 +186,8 @@ pub(super) enum FlatUpdate {
     /// Gives no `MarketDataUpdate` itself, but ends any pending run of
     /// `BookDelta`s, so two archive rows' deltas stay two level batches.
     RowBoundary,
+    /// Ends the pending run of `BookDelta`s, as one incremental depth batch.
+    IncrementalDepth,
 }
 
 /// One level of a flat `BookSnapshot`.
@@ -622,6 +625,8 @@ impl<'de> TypedFields<'de> {
             })
         } else if kind.eq_ignore_ascii_case("RowBoundary") {
             only(&["type"]).then_some(FlatUpdate::RowBoundary)
+        } else if kind.eq_ignore_ascii_case("IncrementalDepth") {
+            only(&["type"]).then_some(FlatUpdate::IncrementalDepth)
         } else if kind.eq_ignore_ascii_case("BookSnapshot") {
             if !only(&["type", "bids", "asks"]) {
                 return None;
@@ -752,6 +757,7 @@ mod tests {
             r#"{"price":1.0,"quantity":2.0,"side":"sell","trade_id":"9","type":"Trade"}"#,
             r#"{"asks":[{"price":1.0,"quantity":2.0,"order_count":1}],"bids":[],"type":"BookSnapshot"}"#,
             r#"{"type":"RowBoundary"}"#,
+            r#"{"type":"IncrementalDepth"}"#,
             r#"{"type":"rowboundary"}"#,
         ] {
             assert!(is_flat(update), "{update}");

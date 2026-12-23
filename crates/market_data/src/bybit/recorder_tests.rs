@@ -347,9 +347,7 @@ fn live_packets_are_the_packets_replay_builds() {
             let replayed = reader
                 .load_packets(&instrument, before_ns as u64, after_ns as u64)
                 .unwrap();
-            // Replay notes each update's venue time for a simulator on venue
-            // time; the live stream, which only strategies read, does not
-            // carry it.
+            // Live, a book row carries its envelope's venue time: the last row's.
             assert!(
                 replayed
                     .iter()
@@ -360,12 +358,13 @@ fn live_packets_are_the_packets_replay_builds() {
                 .into_iter()
                 .map(|packet| {
                     let mut updates = packet.into_updates();
+                    let envelope_ns = updates.last().unwrap().header.venue_timestamp_ns;
                     for update in &mut updates {
                         if !matches!(
                             update.payload,
                             monte_engine::MarketDataUpdatePayload::PublicTrade(_)
                         ) {
-                            update.header.venue_timestamp_ns = None;
+                            update.header.venue_timestamp_ns = envelope_ns;
                         }
                     }
                     monte_engine::MarketDataPacket::new(updates)

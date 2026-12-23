@@ -333,7 +333,7 @@ mod tests {
                 let mut expected = feed.clone();
                 for timestamp in 1..=20 {
                     let update = random_batch(&mut rng, timestamp);
-                    let removals = feed.apply_multi_level_book_update_uncrossed(&update);
+                    let removals = feed.apply_multi_level_book_update_uncrossed(&update, None);
                     let expected_removals = apply_change_by_change(&mut expected, &update);
                     assert_eq!(removals, expected_removals, "batch {update:?}");
                     assert_eq!(feed, expected, "batch {update:?}");

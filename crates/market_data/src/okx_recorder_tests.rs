@@ -843,17 +843,7 @@ fn live_and_replay_parity_for_merged_books_and_bbo_tbt_swap() {
                     .flat_map(|packet| packet.updates())
                     .all(|update| update.header.venue_timestamp_ns.is_some())
             );
-            let replayed_normalized: Vec<_> = replayed
-                .into_iter()
-                .map(|packet| {
-                    let mut updates = packet.into_updates();
-                    for update in &mut updates {
-                        update.header.venue_timestamp_ns = None;
-                    }
-                    monte_engine::MarketDataPacket::new(updates)
-                })
-                .collect();
-            assert_eq!(live, replayed_normalized);
+            assert_eq!(live, replayed);
             // Verify swap contract multiplier (0.01 BTC/contract) scaled bbo-tbt 15 -> 0.15.
             let bbo_debug = format!("{:?}", live[1]);
             assert!(

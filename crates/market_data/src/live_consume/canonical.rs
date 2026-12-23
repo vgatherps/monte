@@ -20,6 +20,7 @@
 //!   finite JSON number (see [`Reader::signed_number`]) or `null`
 //! - `{"message":M,"type":"Status"}`
 //! - `{"type":"RowBoundary"}`
+//! - `{"type":"IncrementalDepth"}`
 //!
 //! where `S` is `"buy"` or `"sell"`, `T` is a printable ASCII string with no
 //! escapes or a number, `M` is a printable ASCII string with no escapes, `N`
@@ -531,6 +532,9 @@ impl<'a> Reader<'a> {
         }
         if self.eat(b"{\"type\":\"RowBoundary\"}").is_some() {
             return Some(FlatUpdate::RowBoundary);
+        }
+        if self.eat(b"{\"type\":\"IncrementalDepth\"}").is_some() {
+            return Some(FlatUpdate::IncrementalDepth);
         }
         if self.eat(b"{\"key\":").is_some() {
             let key_bytes = self.string()?;

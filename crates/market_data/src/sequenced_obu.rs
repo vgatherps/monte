@@ -1238,6 +1238,7 @@ fn image_updates<E>(
         timestamp_ns: received_ns,
         venue_timestamp_ns: crate::replay::venue_time(venue_ns, received_ns),
         source_sequence: None,
+        book_depth: None,
         kind,
     };
     Ok(crate::live_publish::live_updates_from_market_data_updates(

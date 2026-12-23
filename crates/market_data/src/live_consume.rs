@@ -980,6 +980,11 @@ fn decode_wire_update_list(
     let source = SourceExchange::from_instrument(instrument);
     let seq_gated = source.trades_lead_the_book_by_sequence();
     let onchain = source.is_onchain();
+    // The Feed orders trades against depth by it. HelloTrade sends whole books,
+    // and replay gives it no venue time.
+    let venue_ts_ns = venue_ts_ns.filter(|_| {
+        seq_gated || (source.trades_lead_the_book() && source != SourceExchange::HelloTrade)
+    });
     let mut parsed_updates = Vec::with_capacity(updates.len());
     let mut pending_book_updates = Vec::new();
     for update in updates {
@@ -1017,8 +1022,8 @@ fn decode_wire_update_list(
                 );
                 if seq_gated {
                     u.header.source_sequence = trade_id_core_seq.or(envelope_source_sequence);
-                    u.header.venue_timestamp_ns = venue_ts_ns;
                 }
+                u.header.venue_timestamp_ns = venue_ts_ns;
                 vec![u]
             }
             WireUpdate::Flat(FlatUpdate::BookSnapshot { bids, asks }) => {
@@ -1030,8 +1035,8 @@ fn decode_wire_update_list(
                 ));
                 if seq_gated {
                     u.header.source_sequence = envelope_source_sequence;
-                    u.header.venue_timestamp_ns = venue_ts_ns;
                 }
+                u.header.venue_timestamp_ns = venue_ts_ns;
                 vec![u]
             }
             WireUpdate::Flat(FlatUpdate::Scalar { key, value }) => {
@@ -1041,6 +1046,19 @@ fn decode_wire_update_list(
                     key,
                     value,
                 ))]
+            }
+            WireUpdate::Flat(FlatUpdate::IncrementalDepth) => {
+                let first = parsed_updates.len();
+                flush_pending_book_updates(
+                    &mut parsed_updates,
+                    &mut pending_book_updates,
+                    instrument.clone(),
+                    timestamp_ns,
+                    envelope_source_sequence.filter(|_| seq_gated),
+                    venue_ts_ns,
+                );
+                crate::replay::mark_incremental_depth(&mut parsed_updates[first..]);
+                continue;
             }
             WireUpdate::Flat(FlatUpdate::Status | FlatUpdate::RowBoundary) => Vec::new(),
             WireUpdate::Legacy(value) => {
@@ -1071,7 +1089,8 @@ fn decode_wire_update_list(
             &mut pending_book_updates,
             instrument.clone(),
             timestamp_ns,
-            seq_gated.then_some((envelope_source_sequence, venue_ts_ns)),
+            envelope_source_sequence.filter(|_| seq_gated),
+            venue_ts_ns,
         );
         if onchain {
             // An on-chain recorder publishes whole updates stamped with block
@@ -1087,7 +1106,8 @@ fn decode_wire_update_list(
         &mut pending_book_updates,
         instrument.clone(),
         timestamp_ns,
-        seq_gated.then_some((envelope_source_sequence, venue_ts_ns)),
+        envelope_source_sequence.filter(|_| seq_gated),
+        venue_ts_ns,
     );
     Ok(parsed_updates)
 }
@@ -1108,7 +1128,8 @@ fn flush_pending_book_updates(
     pending_book_updates: &mut Vec<BookUpdate>,
     instrument: InstrumentId,
     timestamp_ns: Timestamp,
-    seq_meta: Option<(Option<u64>, Option<Timestamp>)>,
+    source_sequence: Option<u64>,
+    venue_timestamp_ns: Option<Timestamp>,
 ) {
     if pending_book_updates.is_empty() {
         return;
@@ -1117,10 +1138,8 @@ fn flush_pending_book_updates(
         instrument,
         MultiLevelBookUpdate::new(timestamp_ns, std::mem::take(pending_book_updates)),
     );
-    if let Some((source_sequence, venue_timestamp_ns)) = seq_meta {
-        update.header.source_sequence = source_sequence;
-        update.header.venue_timestamp_ns = venue_timestamp_ns;
-    }
+    update.header.source_sequence = source_sequence;
+    update.header.venue_timestamp_ns = venue_timestamp_ns;
     parsed_updates.push(update);
 }
 

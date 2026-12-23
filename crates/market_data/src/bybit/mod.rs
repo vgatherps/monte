@@ -16,7 +16,7 @@ use crate::level_events::{
     ArchivedTradeSide, Level, LevelPayload, TradeExtra, levels_from_string_pairs,
 };
 use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, new_publisher_session_id,
+    BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, mark_incremental_depth, new_publisher_session_id,
 };
 use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_output;
@@ -1002,12 +1002,15 @@ impl MarketRuntime {
         live_received_timestamp_ns: i64,
     ) -> i64 {
         let venue_ts = crate::replay::venue_time(live_timestamp_ns, live_received_timestamp_ns);
-        let updates = event.payload.live_updates_for(
+        let mut updates = event.payload.live_updates_for(
             ArchivedTradeSide::Aggressor,
             self.live.instrument_id(),
             live_received_timestamp_ns,
             venue_ts,
         );
+        if event.book_depth != Some(1) {
+            mark_incremental_depth(&mut updates);
+        }
         self.live.add(
             live_timestamp_ns,
             live_received_timestamp_ns,

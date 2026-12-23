@@ -208,6 +208,7 @@ impl BinanceReplayEvent {
         let timestamp =
             Timestamp::try_from(self.timestamp_ns).context("market-data timestamp is negative")?;
         let venue_timestamp_ns = self.venue_timestamp_ns;
+        let depth = matches!(self.kind, BinanceReplayEventKind::L2Update { .. });
         let mut updates = match (self.kind, book_state) {
             (BinanceReplayEventKind::Snapshot { bids, asks }, Some(book_state)) => book_state
                 .apply_snapshot_replay(timestamp, instrument, self.source_sequence, &bids, &asks),
@@ -278,6 +279,9 @@ impl BinanceReplayEvent {
             )],
         };
         super::mark_venue_time(&mut updates, venue_timestamp_ns);
+        if depth {
+            super::mark_incremental_depth(&mut updates);
+        }
         Ok(updates)
     }
 }
