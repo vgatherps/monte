@@ -13,7 +13,6 @@ mod book_orders;
 mod curve;
 mod decimal_string;
 mod hex_bytes;
-mod leading_trades;
 mod level_batch;
 pub mod market_data;
 mod scalars;
@@ -28,9 +27,10 @@ pub use scalars::{FeedScalarUpdate, FeedScalars, ScalarUpdate};
 pub use source_exchange::SourceExchange;
 pub use stale_orders::{OrderKeyedBook, remove_orders_crossed_by};
 
-use leading_trades::LoweredLevel;
 use level_batch::ListedOrder;
 use side_levels::SideLevels;
+
+const TRADE_IMPACT_QTY_EPSILON: f64 = 1e-9;
 
 /// How far from the midpoint a level venue's feed keeps levels, in basis
 /// points, unless its strategy says otherwise with `max_book_depth_bps`.
@@ -518,6 +518,16 @@ impl fmt::Debug for FeedSubscriptions {
     }
 }
 
+/// A level a trade lowered before depth showed it.
+#[derive(Clone, Debug, PartialEq)]
+struct TradedLevel {
+    side: Side,
+    price: f64,
+    depth_quantity: f64,
+    /// The latest venue time of a trade there.
+    traded_at: Option<Timestamp>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Feed {
     instrument: InstrumentId,
@@ -555,8 +565,8 @@ pub struct Feed {
     /// this feed. Trades do not advance it, so a trade stream cannot mask a
     /// stalled book.
     last_book_timestamp: Option<Timestamp>,
-    /// Levels `apply_trade_impact` lowered that the book has not shown since.
-    lowered: Vec<LoweredLevel>,
+    /// Levels `apply_trade_impact` lowered that depth has not named since.
+    traded_levels: Vec<TradedLevel>,
 }
 
 impl Feed {
@@ -578,7 +588,7 @@ impl Feed {
             level_updates_to_seed: LEVEL_UPDATES_TO_SEED,
             max_book_depth_bps: None,
             last_book_timestamp: None,
-            lowered: Vec::new(),
+            traded_levels: Vec::new(),
         }
     }
 
@@ -672,7 +682,7 @@ impl Feed {
             level_updates_to_seed: LEVEL_UPDATES_TO_SEED,
             max_book_depth_bps: None,
             last_book_timestamp: None,
-            lowered: Vec::new(),
+            traded_levels: Vec::new(),
         }
     }
 
@@ -711,13 +721,6 @@ impl Feed {
 
     pub fn sell_book(&self) -> &SellBook {
         &self.sell_book
-    }
-
-    fn levels(&self, side: Side) -> &VecDeque<FeedBookLevel> {
-        match side {
-            Side::Buy => self.buy_book.levels(),
-            Side::Sell => self.sell_book.levels(),
-        }
     }
 
     pub fn blockchain_attrs(&self) -> Option<&BlockchainAttrs> {
@@ -965,9 +968,8 @@ impl Feed {
         update: &BookUpdate,
         venue_timestamp_ns: Option<Timestamp>,
     ) -> Option<StaleOrderRemoval> {
-        self.apply_book_update_untrimmed(update);
-        self.settle_leading_trades(venue_timestamp_ns, std::slice::from_ref(update));
-        self.trim_to_depth();
+        self.restore_omitted_levels(venue_timestamp_ns, std::slice::from_ref(update));
+        self.apply_book_update(update);
         if !self.touch_may_cross() {
             return None;
         }
@@ -992,15 +994,15 @@ impl Feed {
     /// has no such later delta, so each delta's own quantity is that answer
     /// and the book need not be searched for it.
     ///
-    /// The batch also settles the levels `apply_trade_impact` lowered before
-    /// it, which takes `venue_timestamp_ns` as that does: see `leading_trades`.
+    /// `venue_timestamp_ns` is the venue's time for the batch: see
+    /// `restore_omitted_levels`.
     pub fn apply_multi_level_book_update_uncrossed(
         &mut self,
         update: &MultiLevelBookUpdate,
         venue_timestamp_ns: Option<Timestamp>,
     ) -> Vec<StaleOrderRemoval> {
+        self.restore_omitted_levels(venue_timestamp_ns, &update.updates);
         let listed = self.apply_level_batch(update);
-        self.settle_leading_trades(venue_timestamp_ns, &update.updates);
         self.trim_to_depth();
         // Every piece of evidence below is a level the book now holds, so a
         // bid's is at or below the best bid and an ask's at or above the best
@@ -1077,7 +1079,7 @@ impl Feed {
     pub fn apply_order_book_update(&mut self, update: &OrderBookUpdate) {
         // Order events carry each trade's book change themselves, so there is
         // nothing for a later one to give back.
-        self.lowered.clear();
+        self.traded_levels.clear();
         self.book_data_received = true;
         let book_update = &update.book_update;
         self.last_book_timestamp = Some(book_update.timestamp);
@@ -1175,6 +1177,123 @@ impl Feed {
         })
     }
 
+    /// Apply a trade the venue printed before the book message showing it.
+    ///
+    /// The trade reduces the level at its price. It also proves every level
+    /// it printed through is gone: a buy at 101 lifted all the offers below
+    /// 101, whatever size the print itself shows. Those levels are removed by
+    /// the rule `remove_stale_orders` applies, and not reported, since on a
+    /// venue whose trades lead its book a trade through the touch is the
+    /// expected gap rather than a missed removal. Returns whether the book
+    /// changed.
+    ///
+    /// `venue_timestamp_ns` is the venue's time for the trade, which decides
+    /// when a level it took from is restored: see `restore_omitted_levels`.
+    pub fn apply_trade_impact(
+        &mut self,
+        update: &TradeUpdate,
+        venue_timestamp_ns: Option<Timestamp>,
+    ) -> bool {
+        if update.size <= 0.0 {
+            return false;
+        }
+        let evidence = CrossingEvidence::Trade {
+            price: update.price,
+        };
+        let cleared = self.remove_stale_orders(update.timestamp, evidence);
+        let cleared_through = cleared.is_some();
+        let resting_side = trade_impacted_resting_side(update.side);
+        let qty_before = match resting_side {
+            Side::Buy => self.buy_book.quantity_at(update.price),
+            Side::Sell => self.sell_book.quantity_at(update.price),
+        };
+        if let Some(cleared) = &cleared {
+            for level in &cleared.bids {
+                self.note_traded_level(Side::Buy, level.price, level.quantity());
+            }
+            for level in &cleared.asks {
+                self.note_traded_level(Side::Sell, level.price, level.quantity());
+            }
+        }
+        if qty_before > 0.0 {
+            self.note_traded_level(resting_side, update.price, qty_before);
+        }
+        // Levels earlier trades emptied count too: this one took from them.
+        for level in &mut self.traded_levels {
+            if evidence.crosses(level.side, level.price)
+                || (level.side == resting_side && level.price == update.price)
+            {
+                level.traded_at = level.traded_at.max(venue_timestamp_ns);
+            }
+        }
+        if qty_before <= 0.0 {
+            return cleared_through;
+        }
+        let qty_after = trade_impacted_quantity_after(qty_before, update.size);
+        match resting_side {
+            Side::Buy => self.buy_book.set_level_quantity(update.price, qty_after),
+            Side::Sell => self.sell_book.set_level_quantity(update.price, qty_after),
+        };
+        true
+    }
+
+    /// Remember what depth last said rests at a level a trade is lowering.
+    fn note_traded_level(&mut self, side: Side, price: f64, quantity: f64) {
+        if !self
+            .traded_levels
+            .iter()
+            .any(|level| level.side == side && level.price == price)
+        {
+            self.traded_levels.push(TradedLevel {
+                side,
+                price,
+                depth_quantity: quantity,
+                traded_at: None,
+            });
+        }
+    }
+
+    /// Before a depth message is applied, put back the traded levels it leaves
+    /// out, as if it named them at their last depth quantity. One stamped no
+    /// later than the last trade there may not show it, so the level waits.
+    fn restore_omitted_levels(
+        &mut self,
+        venue_timestamp_ns: Option<Timestamp>,
+        changes: &[BookUpdate],
+    ) {
+        if self.traded_levels.is_empty() {
+            return;
+        }
+        let mut levels = std::mem::take(&mut self.traded_levels);
+        levels.retain(|level| {
+            if changes
+                .iter()
+                .any(|change| change.side == level.side && change.price == level.price)
+            {
+                return false;
+            }
+            if let (Some(depth), Some(trade)) = (venue_timestamp_ns, level.traded_at)
+                && depth <= trade
+            {
+                return true;
+            }
+            // The other side resting through the level proves it gone.
+            match level.side {
+                Side::Buy if !self.best_ask().is_some_and(|ask| ask.price < level.price) => {
+                    self.buy_book
+                        .set_level_quantity(level.price, level.depth_quantity);
+                }
+                Side::Sell if !self.best_bid().is_some_and(|bid| bid.price > level.price) => {
+                    self.sell_book
+                        .set_level_quantity(level.price, level.depth_quantity);
+                }
+                _ => {}
+            }
+            false
+        });
+        self.traded_levels = levels;
+    }
+
     pub fn to_book_event(&self) -> BookEvent {
         BookEvent::from_shared(
             self.instrument.clone(),
@@ -1224,6 +1343,22 @@ impl Feed {
                 && !self.seen_book_snapshot
                 && self.level_updates == 0
                 && self.seen_finite_scalar)
+    }
+}
+
+fn trade_impacted_resting_side(aggressor_side: Side) -> Side {
+    match aggressor_side {
+        Side::Buy => Side::Sell,
+        Side::Sell => Side::Buy,
+    }
+}
+
+fn trade_impacted_quantity_after(qty_before: f64, trade_size: f64) -> f64 {
+    let qty_after = qty_before - trade_size;
+    if qty_after <= TRADE_IMPACT_QTY_EPSILON {
+        0.0
+    } else {
+        qty_after
     }
 }
 
@@ -2433,6 +2568,85 @@ mod tests {
         );
         assert_eq!(feed.buy_book().quantity_at(98.0), 1.0);
         assert_eq!(feed.sell_book().quantity_at(102.0), 3.0);
+    }
+
+    /// Asks 101x10 and 102x5, a buy of each `(venue time, price, size)`, then
+    /// depth messages of `(venue time, changes)`. Returns the asks.
+    fn asks_after(
+        trades: &[(u64, f64, f64)],
+        depth: &[(Option<u64>, &[(Side, f64, f64)])],
+    ) -> Vec<(f64, f64)> {
+        let mut feed = Feed::from_levels(
+            "BYBIT.MONUSDTP",
+            vec![FeedBookLevel::aggregate(100.0, 10.0)],
+            vec![
+                FeedBookLevel::aggregate(101.0, 10.0),
+                FeedBookLevel::aggregate(102.0, 5.0),
+            ],
+        );
+        for &(at, price, size) in trades {
+            feed.apply_trade_impact(&TradeUpdate::new(at, Side::Buy, price, size), Some(at));
+        }
+        for &(at, changes) in depth {
+            let changes = changes
+                .iter()
+                .map(|&(side, price, qty)| BookUpdate::new(200, side, price, 0.0, qty))
+                .collect::<Vec<_>>();
+            feed.apply_multi_level_book_update_uncrossed(
+                &MultiLevelBookUpdate::new(200, changes),
+                at,
+            );
+        }
+        let asks = feed.sell_book().levels().iter();
+        asks.map(|level| (level.price, level.quantity())).collect()
+    }
+
+    const BID: (Side, f64, f64) = (Side::Buy, 100.0, 6.0);
+
+    #[test]
+    fn depth_that_leaves_out_a_traded_level_restores_it() {
+        let restored = [(101.0, 10.0), (102.0, 5.0)];
+        for at in [Some(101), None] {
+            assert_eq!(asks_after(&[(100, 101.0, 4.0)], &[(at, &[BID])]), restored);
+            // A sweep of both levels.
+            assert_eq!(asks_after(&[(100, 102.0, 5.0)], &[(at, &[BID])]), restored);
+        }
+    }
+
+    #[test]
+    fn depth_stamped_no_later_than_the_last_trade_restores_nothing() {
+        for at in [99, 100] {
+            assert_eq!(
+                asks_after(&[(100, 101.0, 4.0)], &[(Some(at), &[BID])]),
+                [(101.0, 6.0), (102.0, 5.0)]
+            );
+        }
+        // The second trade prints through a level the first one emptied.
+        assert_eq!(
+            asks_after(&[(100, 101.0, 10.0), (120, 102.0, 1.0)], &[(Some(110), &[BID])]),
+            [(102.0, 4.0)]
+        );
+    }
+
+    /// The level then rests at what depth named, not at what it held before.
+    #[test]
+    fn a_traded_level_depth_names_is_not_restored() {
+        assert_eq!(
+            asks_after(
+                &[(100, 101.0, 4.0)],
+                &[(Some(100), &[(Side::Sell, 101.0, 7.0)]), (Some(110), &[BID])]
+            ),
+            [(101.0, 7.0), (102.0, 5.0)]
+        );
+    }
+
+    /// A bid resting at 101.5 proves the ask at 101 gone.
+    #[test]
+    fn a_traded_level_the_other_side_rests_through_is_not_restored() {
+        let bid: &[_] = &[(Side::Buy, 101.5, 1.0)];
+        for depth in [&[(Some(110), bid)][..], &[(Some(100), bid), (Some(110), &[BID])]] {
+            assert_eq!(asks_after(&[(100, 101.0, 10.0)], depth), [(102.0, 5.0)]);
+        }
     }
 
     /// Only a best bid above the best ask is crossed: a locked book (equal

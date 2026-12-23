@@ -127,10 +127,10 @@ pub struct MarketUpdateHeader {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_received_timestamp_ns: Option<Timestamp>,
     /// The venue's own time for the event, where it has one: set by replay
-    /// from an off-chain venue's archive, and live from the envelope or the
-    /// recorder's own update. Used for venue-time simulation, settling leading
-    /// trades, and matching Kraken Futures prints to level changes. `None` on
-    /// chain.
+    /// from an off-chain venue's archive, and live by some recorders and for
+    /// venues whose trades lead the book. Used for venue-time simulation,
+    /// ordering those trades against depth, and matching Kraken Futures prints
+    /// to level changes. `None` on chain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub venue_timestamp_ns: Option<Timestamp>,
     /// Original Pendle curve time when live delivery or replay restamps

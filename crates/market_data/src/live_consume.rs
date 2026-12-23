@@ -980,8 +980,11 @@ fn decode_wire_update_list(
     let source = SourceExchange::from_instrument(instrument);
     let seq_gated = source.trades_lead_the_book_by_sequence();
     let onchain = source.is_onchain();
-    // Replay gives on-chain updates no venue time.
-    let venue_ts_ns = venue_ts_ns.filter(|_| !onchain);
+    // The Feed orders trades against depth by it. HelloTrade sends whole books,
+    // and replay gives it no venue time.
+    let venue_ts_ns = venue_ts_ns.filter(|_| {
+        seq_gated || (source.trades_lead_the_book() && source != SourceExchange::HelloTrade)
+    });
     let mut parsed_updates = Vec::with_capacity(updates.len());
     let mut pending_book_updates = Vec::new();
     for update in updates {

@@ -669,13 +669,14 @@ fn atlas_source_sequence_trade_id_and_venue_time_match_across_canonical_and_serd
     assert!(parse_venue_envelope_in_two_passes(&dup).is_err());
 }
 
-/// As in replay, off-chain updates carry the venue's time and on-chain ones
-/// do not.
+/// Only venues whose trades the Feed orders against depth by venue time.
 #[test]
-fn live_updates_carry_venue_time_off_chain_only() {
-    for (exchange, instrument, expected) in
-        [("cdc", "BTCUSD", Some(1000)), ("univ3", "WETHUSDC", None)]
-    {
+fn live_updates_carry_venue_time_where_the_feed_uses_it() {
+    for (exchange, instrument, expected) in [
+        ("cdc", "BTCUSD", Some(1000)),
+        ("coinbase", "BTCUSD", None),
+        ("hellotrade", "BTCUSDCP", None),
+    ] {
         for update in [
             r#"{"price":101.0,"qty_after":0.5,"side":"sell","type":"BookDelta"}"#,
             r#"{"price":101.0,"quantity":0.2,"side":"buy","type":"Trade"}"#,
