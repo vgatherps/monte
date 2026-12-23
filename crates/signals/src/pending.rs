@@ -10,6 +10,8 @@
 pub(crate) struct PendingSignals {
     words: Vec<u64>,
     len: usize,
+    // No word below this one contains a pending index.
+    cursor: usize,
 }
 
 impl PendingSignals {
@@ -25,6 +27,7 @@ impl PendingSignals {
         if word >= self.words.len() {
             self.words.resize(word + 1, 0);
         }
+        self.cursor = if self.len == 0 { word } else { self.cursor.min(word) };
         let bits = &mut self.words[word];
         self.len += (mask & !*bits).count_ones() as usize;
         *bits |= mask;
@@ -45,29 +48,26 @@ impl PendingSignals {
 
     /// Move every index in `other` into this set, leaving `other` empty.
     pub(crate) fn append(&mut self, other: &mut Self) {
-        if other.words.len() > self.words.len() {
-            self.words.resize(other.words.len(), 0);
+        if !other.is_empty() {
+            for word in other.cursor..other.words.len() {
+                let mask = std::mem::take(&mut other.words[word]);
+                if mask != 0 {
+                    self.insert_mask(word, mask);
+                }
+            }
+            other.len = 0;
         }
-        for (bits, other_bits) in self.words.iter_mut().zip(&mut other.words) {
-            *bits |= std::mem::take(other_bits);
-        }
-        self.len = self
-            .words
-            .iter()
-            .map(|bits| bits.count_ones() as usize)
-            .sum();
-        other.len = 0;
+        other.cursor = 0;
     }
 
-    pub(crate) fn first(&self) -> Option<usize> {
+    pub(crate) fn first(&mut self) -> Option<usize> {
         if self.len == 0 {
             return None;
         }
-        self.words
-            .iter()
-            .enumerate()
-            .find(|(_, bits)| **bits != 0)
-            .map(|(word, bits)| word * 64 + bits.trailing_zeros() as usize)
+        while self.words[self.cursor] == 0 {
+            self.cursor += 1;
+        }
+        Some(self.cursor * 64 + self.words[self.cursor].trailing_zeros() as usize)
     }
 }
 
@@ -137,6 +137,42 @@ mod tests {
         assert_eq!(popped, vec![2, 5, 70, 300]);
     }
 
+    #[test]
+    fn cutoff_leaves_high_indices_pending_across_lower_inserts_and_append() {
+        let mut values = PendingSignals::default();
+        let mut validities = PendingSignals::default();
+        values.insert(1);
+        values.insert(5000);
+        validities.insert(6000);
+        assert_eq!(
+            crate::SignalGraph::pop_next_dependency_up_to(&mut values, &mut validities, 64),
+            Some((1, true, false))
+        );
+        assert_eq!(
+            crate::SignalGraph::pop_next_dependency_up_to(&mut values, &mut validities, 64),
+            None
+        );
+        values.insert(300);
+        validities.insert(300);
+        validities.insert(150);
+        values.append(&mut validities);
+        validities.insert(65);
+        for expected in [
+            (65, false, true),
+            (150, true, false),
+            (300, true, false),
+            (5000, true, false),
+            (6000, true, false),
+        ] {
+            assert_eq!(
+                crate::SignalGraph::pop_next_dependency_up_to(&mut values, &mut validities, usize::MAX),
+                Some(expected)
+            );
+        }
+        assert!(values.is_empty());
+        assert!(validities.is_empty());
+    }
+
     mod prop_tests {
         use super::PendingSignals;
         use proptest::prelude::*;
@@ -152,9 +188,9 @@ mod tests {
 
         fn op_strategy() -> impl Strategy<Value = Op> {
             prop_oneof![
-                4 => (0usize..320).prop_map(Op::Insert),
-                3 => (0usize..320).prop_map(Op::Remove),
-                2 => prop::collection::vec(0usize..320, 0..16).prop_map(Op::Append),
+                4 => (0usize..8192).prop_map(Op::Insert),
+                3 => (0usize..8192).prop_map(Op::Remove),
+                2 => prop::collection::vec(0usize..8192, 0..16).prop_map(Op::Append),
                 3 => Just(Op::PopFirst),
             ]
         }
