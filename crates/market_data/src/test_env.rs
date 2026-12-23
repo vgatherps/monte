@@ -701,7 +701,7 @@ pub(crate) fn assert_live_replay_equivalence(
                     )
                 )
             {
-                header.venue_timestamp_ns = None;
+                header.venue_timestamp_ns = last.venue_timestamp_ns;
             }
             assert_eq!(actual.header, header, "packet {i} update {j}");
             assert_eq!(actual.payload, expected.payload, "packet {i} update {j}");

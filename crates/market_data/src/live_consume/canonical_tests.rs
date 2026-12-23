@@ -669,3 +669,25 @@ fn atlas_source_sequence_trade_id_and_venue_time_match_across_canonical_and_serd
     assert!(parse_venue_envelope_in_two_passes(&dup).is_err());
 }
 
+/// As in replay, off-chain updates carry the venue's time and on-chain ones
+/// do not.
+#[test]
+fn live_updates_carry_venue_time_off_chain_only() {
+    for (exchange, instrument, expected) in
+        [("cdc", "BTCUSD", Some(1000)), ("univ3", "WETHUSDC", None)]
+    {
+        for update in [
+            r#"{"price":101.0,"qty_after":0.5,"side":"sell","type":"BookDelta"}"#,
+            r#"{"price":101.0,"quantity":0.2,"side":"buy","type":"Trade"}"#,
+        ] {
+            let payload = format!(
+                r#"{{"event_ts_ns":1000,"exchange":"{exchange}","instrument":"{instrument}","received_ts_ns":1080,"schema_version":1,"source":{{"source_sequence":7}},"updates":[{update}]}}"#
+            );
+            let parsed = parse_venue_envelope(payload.as_bytes()).unwrap().unwrap();
+            let header = &parsed.packet.as_ref().unwrap().updates()[0].header;
+            assert_eq!(header.venue_timestamp_ns, expected, "{exchange} {update}");
+            assert_eq!(header.source_sequence, None);
+        }
+    }
+}
+

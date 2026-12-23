@@ -531,7 +531,7 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
 
         let reader =
             crate::replay::HistoricalMarketDataReader::new(Some(root.join("market_data"))).unwrap();
-        let mut replayed: Vec<_> = reader
+        let replayed: Vec<_> = reader
             .load_packets(
                 &market.instrument(),
                 (start_ns - 1_000_000_000) as u64,
@@ -541,16 +541,6 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
             .into_iter()
             .flat_map(|packet| packet.into_updates())
             .collect();
-        // Replay notes each update's venue time for a simulator on venue time;
-        // the live stream, which only strategies read, does not carry it.
-        for update in &mut replayed {
-            if !matches!(
-                update.payload,
-                monte_engine::MarketDataUpdatePayload::PublicTrade(_)
-            ) {
-                update.header.venue_timestamp_ns = None;
-            }
-        }
         assert_eq!(live.concat(), replayed);
     });
 }

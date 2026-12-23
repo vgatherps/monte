@@ -932,12 +932,17 @@ impl MarketDataEngine {
             MarketDataUpdatePayload::Level(LevelUpdate::BookUpdate(book_update)) => {
                 self.feeds
                     .note_book_update_header_at(instrument, Some(&update.header));
-                self.apply_book_update(instrument, book_update, out);
+                self.apply_book_update(instrument, book_update, Some(&update.header), out);
             }
             MarketDataUpdatePayload::Level(LevelUpdate::MultiLevelBookUpdate(book_update)) => {
                 self.feeds
                     .note_book_update_header_at(instrument, Some(&update.header));
-                self.apply_multi_level_book_update(instrument, book_update, out);
+                self.apply_multi_level_book_update(
+                    instrument,
+                    book_update,
+                    Some(&update.header),
+                    out,
+                );
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::Kuru(update))) => {
                 self.apply_order_book_update(instrument, update.order_book_update, evidence, out);
@@ -1068,10 +1073,12 @@ impl MarketDataEngine {
         let (book_cleaned, removals) = {
             let clean_book =
                 book_trade && self.feeds.should_apply_trade_impact_at(instrument, header);
+            let venue_timestamp_ns = header.and_then(|h| h.venue_timestamp_ns);
             let feed = self.feeds.at_mut(instrument);
             #[cfg(feature = "profiling")]
             let mutate_start = profiling_enabled.then(Instant::now);
-            let mut book_cleaned = clean_book && feed.apply_trade_impact(&update);
+            let mut book_cleaned =
+                clean_book && feed.apply_trade_impact(&update, venue_timestamp_ns);
             let removals = remove_stale_orders(
                 feed,
                 update.timestamp,
@@ -1262,13 +1269,16 @@ impl MarketDataEngine {
         update: MultiLevelBookUpdate,
     ) -> MarketDataEngineCycle {
         let instrument = self.feed_index(&instrument.into());
-        self.one_cycle(|engine, out| engine.apply_multi_level_book_update(instrument, update, out))
+        self.one_cycle(|engine, out| {
+            engine.apply_multi_level_book_update(instrument, update, None, out)
+        })
     }
 
     fn apply_multi_level_book_update(
         &mut self,
         instrument: FeedIndex,
         update: MultiLevelBookUpdate,
+        header: Option<&crate::market_data::MarketUpdateHeader>,
         out: &mut CycleSink<'_>,
     ) {
         #[cfg(feature = "profiling")]
@@ -1280,6 +1290,7 @@ impl MarketDataEngine {
         #[cfg(feature = "profiling")]
         let mut feed_mutate_elapsed: Option<Duration> = None;
         let uncrosses = !self.feeds.order_by_order_at(instrument);
+        let venue_timestamp_ns = header.and_then(|h| h.venue_timestamp_ns);
         let removals = {
             let feed = self.feeds.at_mut(instrument);
             #[cfg(feature = "profiling")]
@@ -1287,7 +1298,7 @@ impl MarketDataEngine {
             // Uncrossed before the clone, so the cycle shows the book the
             // update leaves rather than a crossed one nothing will correct.
             let removals = match uncrosses {
-                true => feed.apply_multi_level_book_update_uncrossed(&update),
+                true => feed.apply_multi_level_book_update_uncrossed(&update, venue_timestamp_ns),
                 false => {
                     feed.apply_multi_level_book_update(&update);
                     Vec::new()
@@ -1354,13 +1365,14 @@ impl MarketDataEngine {
         update: BookUpdate,
     ) -> MarketDataEngineCycle {
         let instrument = self.feed_index(&instrument.into());
-        self.one_cycle(|engine, out| engine.apply_book_update(instrument, update, out))
+        self.one_cycle(|engine, out| engine.apply_book_update(instrument, update, None, out))
     }
 
     fn apply_book_update(
         &mut self,
         instrument: FeedIndex,
         update: BookUpdate,
+        header: Option<&crate::market_data::MarketUpdateHeader>,
         out: &mut CycleSink<'_>,
     ) {
         #[cfg(feature = "profiling")]
@@ -1372,6 +1384,7 @@ impl MarketDataEngine {
         #[cfg(feature = "profiling")]
         let mut feed_mutate_elapsed: Option<Duration> = None;
         let uncrosses = !self.feeds.order_by_order_at(instrument);
+        let venue_timestamp_ns = header.and_then(|h| h.venue_timestamp_ns);
         let removals = {
             let feed = self.feeds.at_mut(instrument);
             #[cfg(feature = "profiling")]
@@ -1379,7 +1392,7 @@ impl MarketDataEngine {
             // Uncrossed before the clone, so the cycle shows the book the
             // update leaves rather than a crossed one nothing will correct.
             let removals = match uncrosses {
-                true => feed.apply_book_update_uncrossed(&update),
+                true => feed.apply_book_update_uncrossed(&update, venue_timestamp_ns),
                 false => {
                     feed.apply_book_update(&update);
                     None
@@ -2434,12 +2447,12 @@ mod packet_signal_notifications_tests {
         .expect("engine")
     }
 
-    fn book(timestamp: u64) -> MarketDataPacket {
+    fn book(timestamp: u64, quantity: f64) -> MarketDataPacket {
         let changes = (0..5)
             .flat_map(|i| {
                 [
-                    BookUpdate::new(timestamp, Side::Buy, 100.0 - i as f64, 0.0, 2.0),
-                    BookUpdate::new(timestamp, Side::Sell, 101.0 + i as f64, 0.0, 2.0),
+                    BookUpdate::new(timestamp, Side::Buy, 100.0 - i as f64, 0.0, quantity),
+                    BookUpdate::new(timestamp, Side::Sell, 101.0 + i as f64, 0.0, quantity),
                 ]
             })
             .collect::<Vec<_>>();
@@ -2476,7 +2489,7 @@ mod packet_signal_notifications_tests {
     fn notifications_match_the_flattened_cycles() {
         let mut by_cycles = engine();
         let mut direct = engine();
-        for packet in [book(1_000), trades(2_000), book(3_000), trades(4_000)] {
+        for packet in [book(1_000, 2.0), trades(2_000), book(3_000, 3.0), trades(4_000)] {
             let expected = flatten_signal_notifications(by_cycles.on_packet(packet.clone()));
             let notifications = direct.on_packet_signal_notifications(packet);
             assert!(!notifications.is_empty());

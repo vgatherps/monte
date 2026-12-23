@@ -13,6 +13,7 @@ mod book_orders;
 mod curve;
 mod decimal_string;
 mod hex_bytes;
+mod leading_trades;
 mod level_batch;
 pub mod market_data;
 mod scalars;
@@ -27,10 +28,9 @@ pub use scalars::{FeedScalarUpdate, FeedScalars, ScalarUpdate};
 pub use source_exchange::SourceExchange;
 pub use stale_orders::{OrderKeyedBook, remove_orders_crossed_by};
 
+use leading_trades::LoweredLevel;
 use level_batch::ListedOrder;
 use side_levels::SideLevels;
-
-const TRADE_IMPACT_QTY_EPSILON: f64 = 1e-9;
 
 /// How far from the midpoint a level venue's feed keeps levels, in basis
 /// points, unless its strategy says otherwise with `max_book_depth_bps`.
@@ -555,6 +555,8 @@ pub struct Feed {
     /// this feed. Trades do not advance it, so a trade stream cannot mask a
     /// stalled book.
     last_book_timestamp: Option<Timestamp>,
+    /// Levels `apply_trade_impact` lowered that the book has not shown since.
+    lowered: Vec<LoweredLevel>,
 }
 
 impl Feed {
@@ -576,6 +578,7 @@ impl Feed {
             level_updates_to_seed: LEVEL_UPDATES_TO_SEED,
             max_book_depth_bps: None,
             last_book_timestamp: None,
+            lowered: Vec::new(),
         }
     }
 
@@ -669,6 +672,7 @@ impl Feed {
             level_updates_to_seed: LEVEL_UPDATES_TO_SEED,
             max_book_depth_bps: None,
             last_book_timestamp: None,
+            lowered: Vec::new(),
         }
     }
 
@@ -707,6 +711,13 @@ impl Feed {
 
     pub fn sell_book(&self) -> &SellBook {
         &self.sell_book
+    }
+
+    fn levels(&self, side: Side) -> &VecDeque<FeedBookLevel> {
+        match side {
+            Side::Buy => self.buy_book.levels(),
+            Side::Sell => self.sell_book.levels(),
+        }
     }
 
     pub fn blockchain_attrs(&self) -> Option<&BlockchainAttrs> {
@@ -947,11 +958,16 @@ impl Feed {
     /// removal this feed missed: the venue would have matched it. A delta that
     /// empties its own level leaves nothing resting and proves nothing.
     /// Returns what was dropped, for an operator to see.
+    ///
+    /// `venue_timestamp_ns` is as for `apply_multi_level_book_update_uncrossed`.
     pub fn apply_book_update_uncrossed(
         &mut self,
         update: &BookUpdate,
+        venue_timestamp_ns: Option<Timestamp>,
     ) -> Option<StaleOrderRemoval> {
-        self.apply_book_update(update);
+        self.apply_book_update_untrimmed(update);
+        self.settle_leading_trades(venue_timestamp_ns, std::slice::from_ref(update));
+        self.trim_to_depth();
         if !self.touch_may_cross() {
             return None;
         }
@@ -975,11 +991,16 @@ impl Feed {
     /// a level an earlier one filled. A side whose deltas name distinct prices
     /// has no such later delta, so each delta's own quantity is that answer
     /// and the book need not be searched for it.
+    ///
+    /// The batch also settles the levels `apply_trade_impact` lowered before
+    /// it, which takes `venue_timestamp_ns` as that does: see `leading_trades`.
     pub fn apply_multi_level_book_update_uncrossed(
         &mut self,
         update: &MultiLevelBookUpdate,
+        venue_timestamp_ns: Option<Timestamp>,
     ) -> Vec<StaleOrderRemoval> {
         let listed = self.apply_level_batch(update);
+        self.settle_leading_trades(venue_timestamp_ns, &update.updates);
         self.trim_to_depth();
         // Every piece of evidence below is a level the book now holds, so a
         // bid's is at or below the best bid and an ask's at or above the best
@@ -1054,6 +1075,9 @@ impl Feed {
     }
 
     pub fn apply_order_book_update(&mut self, update: &OrderBookUpdate) {
+        // Order events carry each trade's book change themselves, so there is
+        // nothing for a later one to give back.
+        self.lowered.clear();
         self.book_data_received = true;
         let book_update = &update.book_update;
         self.last_book_timestamp = Some(book_update.timestamp);
@@ -1151,42 +1175,6 @@ impl Feed {
         })
     }
 
-    /// Apply a trade the venue printed before the book message showing it.
-    ///
-    /// The trade reduces the level at its price. It also proves every level
-    /// it printed through is gone: a buy at 101 lifted all the offers below
-    /// 101, whatever size the print itself shows. Those levels are removed by
-    /// the rule `remove_stale_orders` applies, and not reported, since on a
-    /// venue whose trades lead its book a trade through the touch is the
-    /// expected gap rather than a missed removal. Returns whether the book
-    /// changed.
-    pub fn apply_trade_impact(&mut self, update: &TradeUpdate) -> bool {
-        if update.size <= 0.0 {
-            return false;
-        }
-        let cleared_through = self
-            .remove_stale_orders(
-                update.timestamp,
-                CrossingEvidence::Trade {
-                    price: update.price,
-                },
-            )
-            .is_some();
-        let qty_before = match trade_impacted_resting_side(update.side) {
-            Side::Buy => self.buy_book.quantity_at(update.price),
-            Side::Sell => self.sell_book.quantity_at(update.price),
-        };
-        if qty_before <= 0.0 {
-            return cleared_through;
-        }
-        let qty_after = trade_impacted_quantity_after(qty_before, update.size);
-        match trade_impacted_resting_side(update.side) {
-            Side::Buy => self.buy_book.set_level_quantity(update.price, qty_after),
-            Side::Sell => self.sell_book.set_level_quantity(update.price, qty_after),
-        };
-        true
-    }
-
     pub fn to_book_event(&self) -> BookEvent {
         BookEvent::from_shared(
             self.instrument.clone(),
@@ -1236,22 +1224,6 @@ impl Feed {
                 && !self.seen_book_snapshot
                 && self.level_updates == 0
                 && self.seen_finite_scalar)
-    }
-}
-
-fn trade_impacted_resting_side(aggressor_side: Side) -> Side {
-    match aggressor_side {
-        Side::Buy => Side::Sell,
-        Side::Sell => Side::Buy,
-    }
-}
-
-fn trade_impacted_quantity_after(qty_before: f64, trade_size: f64) -> f64 {
-    let qty_after = qty_before - trade_size;
-    if qty_after <= TRADE_IMPACT_QTY_EPSILON {
-        0.0
-    } else {
-        qty_after
     }
 }
 
@@ -2199,7 +2171,7 @@ mod tests {
 
         // A trade impacting the book must not mask a stalled book feed.
         let trade = TradeUpdate::new(999, Side::Sell, 100.0, 1.0);
-        assert!(feed.apply_trade_impact(&trade));
+        assert!(feed.apply_trade_impact(&trade, None));
         assert_eq!(feed.to_book_event().timestamp, Some(250));
     }
 
@@ -2273,7 +2245,7 @@ mod tests {
             vec![counted(101.0, 2.0, 1), counted(102.0, 4.0, 2)],
         );
 
-        feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 101.0, 1.0));
+        feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 101.0, 1.0), None);
 
         assert_eq!(feed.sell_book().levels()[0].order_count, None);
         assert_eq!(feed.sell_book().levels()[1].order_count, Some(2));
@@ -2370,7 +2342,7 @@ mod tests {
             vec![FeedBookLevel::aggregate(101.0, 3.0)],
         );
 
-        assert!(feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 101.0, 1.25)));
+        assert!(feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 101.0, 1.25), None));
 
         assert_eq!(feed.sell_book().quantity_at(101.0), 1.75);
         assert_eq!(feed.buy_book().quantity_at(100.0), 2.0);
@@ -2384,7 +2356,7 @@ mod tests {
             vec![FeedBookLevel::aggregate(101.0, 3.0)],
         );
 
-        assert!(feed.apply_trade_impact(&TradeUpdate::new(2, Side::Sell, 100.0, 5.0)));
+        assert!(feed.apply_trade_impact(&TradeUpdate::new(2, Side::Sell, 100.0, 5.0), None));
 
         assert_eq!(feed.buy_book().quantity_at(100.0), 0.0);
         assert!(feed.buy_book().levels().is_empty());
@@ -2399,7 +2371,7 @@ mod tests {
         );
 
         for size in [8970.0, 1500.3, 1500.3, 7828.6, 3810.0] {
-            assert!(feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 101.0, size)));
+            assert!(feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 101.0, size), None));
         }
 
         assert_eq!(feed.sell_book().quantity_at(101.0), 0.0);
@@ -2414,7 +2386,7 @@ mod tests {
             vec![FeedBookLevel::aggregate(102.0, 3.0)],
         );
 
-        assert!(!feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 101.0, 1.0)));
+        assert!(!feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 101.0, 1.0), None));
 
         assert_eq!(feed.buy_book().quantity_at(100.0), 2.0);
         assert_eq!(feed.sell_book().quantity_at(102.0), 3.0);
@@ -2434,7 +2406,7 @@ mod tests {
             ],
         );
 
-        assert!(feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 101.0, 1.0)));
+        assert!(feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 101.0, 1.0), None));
 
         assert_eq!(feed.sell_book().quantity_at(100.0), 0.0);
         assert_eq!(feed.sell_book().quantity_at(101.0), 2.0);
@@ -2454,7 +2426,7 @@ mod tests {
             vec![FeedBookLevel::aggregate(102.0, 3.0)],
         );
 
-        assert!(feed.apply_trade_impact(&TradeUpdate::new(2, Side::Sell, 99.0, 1.0)));
+        assert!(feed.apply_trade_impact(&TradeUpdate::new(2, Side::Sell, 99.0, 1.0), None));
 
         assert!(
             feed.buy_book().quantity_at(101.0) == 0.0 && feed.buy_book().quantity_at(100.0) == 0.0
@@ -2618,25 +2590,25 @@ mod tests {
 
         // Uncrossed update takes the fast path and leaves the opposite side intact.
         let uncrossed = BookUpdate::new(1, Side::Buy, 0.0210, 0.0, 5.0);
-        assert_eq!(feed.apply_book_update_uncrossed(&uncrossed), None);
+        assert_eq!(feed.apply_book_update_uncrossed(&uncrossed, None), None);
         assert!(!feed.touch_may_cross());
         assert_eq!(feed.sell_book.best().unwrap().price, 0.0211);
 
         // Locked book (bid == ask) is not crossed and also takes the fast path.
         let locked = BookUpdate::new(2, Side::Buy, 0.0211, 0.0, 4.0);
-        assert_eq!(feed.apply_book_update_uncrossed(&locked), None);
+        assert_eq!(feed.apply_book_update_uncrossed(&locked, None), None);
         assert!(!feed.touch_may_cross());
         assert_eq!(feed.sell_book.best().unwrap().price, 0.0211);
 
         // Emptying a level leaves no resting evidence and removes nothing.
         let emptied = BookUpdate::new(3, Side::Buy, 0.0211, 4.0, 0.0);
-        assert_eq!(feed.apply_book_update_uncrossed(&emptied), None);
+        assert_eq!(feed.apply_book_update_uncrossed(&emptied, None), None);
         assert!(!feed.touch_may_cross());
         assert_eq!(feed.sell_book.best().unwrap().price, 0.0211);
 
         // Crossing bid removes stale asks strictly below the new bid.
         let crossing = BookUpdate::new(4, Side::Buy, 0.0214, 0.0, 3.0);
-        let removal = feed.apply_book_update_uncrossed(&crossing).unwrap();
+        let removal = feed.apply_book_update_uncrossed(&crossing, None).unwrap();
         assert!(removal.bids.is_empty());
         assert_eq!(
             removal.asks.iter().map(|l| l.price).collect::<Vec<_>>(),

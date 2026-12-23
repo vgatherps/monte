@@ -1614,7 +1614,7 @@ mod tests {
         // Case 2: Leading-trade venue (Engine applies `apply_trade_impact` before `on_trade_update`,
         // then emits synthetic book callback, then later the venue sends the matching level update).
         let trade = TradeUpdate::new(3, Side::Sell, 99.9, 5.0);
-        assert!(feed.apply_trade_impact(&trade));
+        assert!(feed.apply_trade_impact(&trade, None));
         graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
         graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 3));
         assert_signal_number_close(&graph, "PassiveOFIImpulse:passive", 0.0);
@@ -1962,7 +1962,7 @@ mod tests {
 
         // 1. Leading-trade partial fill: Buy 0.4 @ 101.0 leaves 0.6 at 101.0.
         let partial = TradeUpdate::new(2, Side::Buy, 101.0, 0.4);
-        assert!(feed.apply_trade_impact(&partial));
+        assert!(feed.apply_trade_impact(&partial, None));
         graph.on_trade_update(&FeedTradeUpdate::new(&feed, partial));
         graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 2));
         assert_signal_number_close(&graph, "PassiveOFIImpulse:cancel", 0.0);
@@ -1972,7 +1972,7 @@ mod tests {
 
         // 2. Leading-trade full wipe: Buy 0.6 @ 101.0 wipes best ask to 102.0.
         let wipe = TradeUpdate::new(3, Side::Buy, 101.0, 0.6);
-        assert!(feed.apply_trade_impact(&wipe));
+        assert!(feed.apply_trade_impact(&wipe, None));
         graph.on_trade_update(&FeedTradeUpdate::new(&feed, wipe));
         graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 3));
         assert_signal_number_close(&graph, "PassiveOFIImpulse:cancel", 0.0);
@@ -2073,7 +2073,7 @@ mod tests {
         );
         send_snapshot(&mut band_graph, &band_feed, 1);
         let crossing = TradeUpdate::new(2, Side::Sell, 99.0, 2.0);
-        assert!(band_feed.apply_trade_impact(&crossing));
+        assert!(band_feed.apply_trade_impact(&crossing, None));
         band_graph.on_trade_update(&FeedTradeUpdate::new(&band_feed, crossing));
         band_graph.on_book_update(&FeedBookUpdate::synthetic(&band_feed, 2));
         assert_signal_number_close(&band_graph, "PassiveOFIImpulse:cancel", -5.0);
