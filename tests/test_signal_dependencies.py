@@ -1,5 +1,7 @@
 import unittest
+from unittest.mock import patch
 
+from monte._hashing import canonical_json_digest
 from monte.signals import (
     Accumulator,
     Aggregate,
@@ -24,6 +26,39 @@ from monte.signals import (
 
 
 class SignalDependencyTests(unittest.TestCase):
+    def test_long_chain_does_not_recurse(self) -> None:
+        price = Midpoint("KURU2.MONUSDC")
+        chain = sum([price] * 2000)
+        self.assertEqual(chain.required_instruments, {"KURU2.MONUSDC"})
+        self.assertEqual(len(chain.closure()), 2002)
+
+    def test_shared_inputs_keep_ids_and_order_and_are_hashed_once(self) -> None:
+        price = Midpoint("KURU2.MONUSDC")
+        left = Expression("s0*s1", [price, Constant(2)])
+        right = Expression("s0+s1", [price, Constant(2)])
+        root = Expression("s0-s1+s2", [left, right, price])
+        with patch(
+            "monte.signals.signal.canonical_json_digest", wraps=canonical_json_digest
+        ) as digest:
+            closure = [signal.id for signal in root.closure()]
+        self.assertEqual(
+            closure,
+            [
+                "Midpoint:35b86228c032ee0b",
+                "Constant:49c987621f206f09",
+                "Expression:982630e255a6cc41",
+                "Expression:9e820a269592cb18",
+                root.id,
+            ],
+        )
+        self.assertEqual(digest.call_count, 6)
+
+    def test_cycle_raises(self) -> None:
+        expression = Expression("s0", [Constant(1)])
+        expression.signals[0] = PreviousPacket(expression)
+        with self.assertRaisesRegex(ValueError, "Expression -> PreviousPacket -> Expression"):
+            expression.id
+
     def test_exclude_own_orders_is_a_different_signal_only_when_set(self) -> None:
         name = "BINANCE.BTCUSDTP"
         for plain, excluding in (

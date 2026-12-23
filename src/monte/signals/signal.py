@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, ClassVar, Iterator, Mapping, Sequence
 
 from monte.market_data.venue_names import canonicalize_payload
 from monte._hashing import canonical_json_digest
@@ -28,6 +28,7 @@ class Signal:
 
     name: str
     params: Mapping[str, Any] = field(default_factory=dict)
+    __signal_id: ClassVar[str]
 
     def __post_init__(self) -> None:
         # A renamed venue's old name (`KURU.MONUSDC`) is stored as its current
@@ -116,8 +117,11 @@ class Signal:
 
     @property
     def id(self) -> str:
-        digest = canonical_json_digest(_json_value(self.params, signal_refs=True), 16)
-        return f"{self.name}:{digest}"
+        if "_Signal__signal_id" not in self.__dict__:
+            for signal in _postorder(self, _uncached_id_inputs):
+                digest = canonical_json_digest(_json_value(signal.params), 16)
+                object.__setattr__(signal, "_Signal__signal_id", f"{signal.name}:{digest}")
+        return self.__signal_id
 
     def to_json(self) -> JsonObject:
         return {
@@ -128,12 +132,25 @@ class Signal:
 
     def dependencies(self) -> list["Signal"]:
         deps: dict[str, Signal] = {}
-        _collect_signal_dependencies(self.params, deps)
+        visited: set[int] = set()
+        for child in _signals_in(self.params):
+            key = id(child)
+            if key not in visited:
+                visited.add(key)
+                deps.setdefault(child.id, child)
         return list(deps.values())
 
     def closure(self) -> list["Signal"]:
+        # Distinct objects with the same ID can override dependencies differently.
+        visited: dict[int, Signal] = {}
         signals: dict[str, Signal] = {}
-        _collect_signal_closure(self, signals)
+
+        def inputs(signal: Signal) -> Iterator[Signal]:
+            return (dep for dep in signal.dependencies() if id(dep) not in visited)
+
+        for signal in _postorder(self, inputs):
+            visited[id(signal)] = signal
+            signals.setdefault(signal.id, signal)
         return list(signals.values())
 
     def readable_str(self, expand: bool = False) -> str:
@@ -175,9 +192,41 @@ class Signal:
     def _compact_readable_str(self) -> str:
         return self._readable_str()
 
+    def _instrument_sources(self) -> Mapping[str, Any] | Sequence[Signal]:
+        return self.params
+
+    def _compute_instruments(self, memo: dict[int, set[str]]) -> set[str]:
+        sources = self._instrument_sources()
+        if not isinstance(sources, Mapping):
+            return set.union(*[memo[id(child)] for child in sources])
+        instruments: set[str] = set()
+        _collect_instruments(sources, instruments, memo)
+        return instruments
+
     @property
     def required_instruments(self) -> set[str]:
-        return _find_instruments(self.params)
+        memo: dict[int, set[str]] = {}
+
+        def overridden(signal: Signal) -> bool:
+            # A subclass calling super() asks for the base result at the root.
+            return (
+                signal is not self
+                and type(signal).required_instruments is not Signal.required_instruments
+            )
+
+        def inputs(signal: Signal) -> Iterator[Signal]:
+            if not overridden(signal):
+                for child in _signals_in(signal._instrument_sources()):
+                    if id(child) not in memo:
+                        yield child
+
+        for signal in _postorder(self, inputs):
+            memo[id(signal)] = (
+                signal.required_instruments
+                if overridden(signal)
+                else signal._compute_instruments(memo)
+            )
+        return memo[id(self)]
 
     def instruments(self) -> set[str]:
         return self.required_instruments
@@ -202,20 +251,60 @@ def _signal_list(signals: Sequence[Signal]) -> list[Signal]:
     return result
 
 
-def _find_instruments(value: Any) -> set[str]:
-    instruments: set[str] = set()
+def _postorder(
+    root: Signal, inputs: Callable[[Signal], Iterator[Signal]]
+) -> Iterator[Signal]:
+    end = object()
+    stack = [(root, inputs(root))]
+    path = {id(root): 0}
+    while stack:
+        signal, children = stack[-1]
+        child = next(children, end)
+        if child is end:
+            stack.pop()
+            del path[id(signal)]
+            yield signal
+            continue
+        key = id(child)
+        if key in path:
+            cycle = [node.name for node, _ in stack[path[key]:]]
+            cycle.append(child.name)
+            raise ValueError(f"signal dependency cycle: {' -> '.join(cycle)}")
+        path[key] = len(stack)
+        stack.append((child, inputs(child)))
+
+
+def _signals_in(value: Any) -> Iterator[Signal]:
     if isinstance(value, Signal):
-        return value.required_instruments
-    if isinstance(value, Mapping):
+        yield value
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            yield from _signals_in(item)
+    elif isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        for item in value:
+            yield from _signals_in(item)
+
+
+def _uncached_id_inputs(signal: Signal) -> Iterator[Signal]:
+    for child in _signals_in(signal.params):
+        if type(child).id is Signal.id and "_Signal__signal_id" not in child.__dict__:
+            yield child
+
+
+def _collect_instruments(
+    value: Any, instruments: set[str], memo: dict[int, set[str]]
+) -> None:
+    if isinstance(value, Signal):
+        instruments.update(memo[id(value)])
+    elif isinstance(value, Mapping):
         instrument = value.get("instrument")
         if isinstance(instrument, str):
             instruments.add(instrument)
         for item in value.values():
-            instruments.update(_find_instruments(item))
+            _collect_instruments(item, instruments, memo)
     elif isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
         for item in value:
-            instruments.update(_find_instruments(item))
-    return instruments
+            _collect_instruments(item, instruments, memo)
 
 
 def _readable_value(value: Any) -> str:
@@ -294,25 +383,6 @@ def _readable_dependency_label(label: str) -> str:
     if label.endswith("_signal"):
         return label[: -len("_signal")]
     return label
-
-
-def _collect_signal_dependencies(value: Any, deps: dict[str, Signal]) -> None:
-    if isinstance(value, Signal):
-        deps.setdefault(value.id, value)
-        return
-    if isinstance(value, Mapping):
-        for item in value.values():
-            _collect_signal_dependencies(item, deps)
-        return
-    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
-        for item in value:
-            _collect_signal_dependencies(item, deps)
-
-
-def _collect_signal_closure(signal: Signal, signals: dict[str, Signal]) -> None:
-    for dep in signal.dependencies():
-        _collect_signal_closure(dep, signals)
-    signals.setdefault(signal.id, signal)
 
 
 __all__ = [
