@@ -53,6 +53,9 @@ class SignalDependencyTests(unittest.TestCase):
         )
         self.assertEqual(digest.call_count, 6)
 
+    def test_expression_without_inputs_needs_no_instruments(self) -> None:
+        self.assertEqual(Expression("1 + 2", []).required_instruments, set())
+
     def test_cycle_raises(self) -> None:
         expression = Expression("s0", [Constant(1)])
         expression.signals[0] = PreviousPacket(expression)
