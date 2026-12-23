@@ -14,125 +14,58 @@
 //! - Behaves as an impulse: after downstream packet consumers have observed a
 //!   trade value, the after-packet callback resets the value to `0.0`.
 
+use crate::prelude::*;
+use crate::{BuildError, required_string_param};
 use monte_config::SignalConfig;
-use monte_core::{InstrumentId, Side, SignalId};
-use monte_feed::FeedTradeUpdate;
+use monte_core::Side;
 
-use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
-    required_string_param,
-};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TradeAttrImpulseKind {
+#[derive(Clone, Copy)]
+pub(crate) enum TradeAttrImpulseKind {
     Side,
     Price,
     Quantity,
     SignedQuantity,
 }
 
-#[derive(Clone, Debug)]
-struct TradeAttrImpulseSignal {
-    id: SignalId,
-    trade_update_subscriptions: Vec<InstrumentId>,
-    attr: TradeAttrImpulseKind,
-    value: SignalValue,
-    is_valid: bool,
-    dependencies: Vec<SignalId>,
+impl SignalParam for TradeAttrImpulseKind {
+    fn read(config: &SignalConfig, key: &str) -> Result<Self, BuildError> {
+        match required_string_param(config, key)?.as_str() {
+            "side" => Ok(Self::Side),
+            "price" => Ok(Self::Price),
+            "quantity" => Ok(Self::Quantity),
+            "signed_quantity" => Ok(Self::SignedQuantity),
+            other => Err(ParamError::new(
+                key,
+                format!("must be side, price, quantity, or signed_quantity, got {other}"),
+            ).at(config)),
+        }
+    }
 }
 
-impl Signal for TradeAttrImpulseSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
+#[derive(Default)]
+pub(crate) struct TradeAttrImpulseSignal;
 
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn trade_update_subscriptions(&self) -> &[InstrumentId] {
-        &self.trade_update_subscriptions
-    }
-
-    fn after_packet_subscribed(&self) -> bool {
-        true
-    }
-
-    fn after_packet_only_when_updated(&self) -> bool {
-        true
-    }
-
-    fn on_trade_update(&mut self, _ctx: &SignalContext, event: &FeedTradeUpdate) -> SignalUpdate {
+#[signal(
+    name = "TradeAttrImpulse",
+    params(attr: TradeAttrImpulseKind, instrument: InstrumentId),
+    initial = 0.0
+)]
+impl TradeAttrImpulseSignal {
+    #[on(trade(instrument))]
+    fn trade(event: &FeedTradeUpdate<'_>, attr: TradeAttrImpulseKind) -> Emit<f64> {
         let side = side_sign(event.update.side);
-        let next = match self.attr {
+        Emit(match attr {
             TradeAttrImpulseKind::Side => side,
             TradeAttrImpulseKind::Price => event.update.price,
             TradeAttrImpulseKind::Quantity => event.update.size,
             TradeAttrImpulseKind::SignedQuantity => side * event.update.size,
-        };
-        self.fire_number(next)
+        })
     }
 
-    fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        self.set_number_and_validity(Some(0.0))
+    #[on(after_packet(updated))]
+    fn reset() -> Out<f64> {
+        Set(0.0)
     }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
-impl MutableSignalState for TradeAttrImpulseSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-impl TradeAttrImpulseSignal {
-    fn fire_number(&mut self, next: f64) -> SignalUpdate {
-        let old_validity = self.is_valid;
-        self.value = SignalValue::Number(next);
-        self.is_valid = true;
-        SignalUpdate {
-            value_dirty: true,
-            validity_changed: !old_validity,
-        }
-    }
-}
-
-pub(crate) fn build_trade_attr_impulse_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let attr = match required_string_param(config, "attr")?.as_str() {
-        "side" => TradeAttrImpulseKind::Side,
-        "price" => TradeAttrImpulseKind::Price,
-        "quantity" => TradeAttrImpulseKind::Quantity,
-        "signed_quantity" => TradeAttrImpulseKind::SignedQuantity,
-        other => {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "attr".to_owned(),
-                message: format!("must be side, price, quantity, or signed_quantity, got {other}"),
-            });
-        }
-    };
-
-    Ok(Box::new(TradeAttrImpulseSignal {
-        id: required_id(config)?,
-        trade_update_subscriptions: vec![required_string_param(config, "instrument")?.into()],
-        attr,
-        value: SignalValue::default(),
-        is_valid: true,
-        dependencies: Vec::new(),
-    }))
 }
 
 fn side_sign(side: Side) -> f64 {
@@ -145,6 +78,7 @@ fn side_sign(side: Side) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use monte_core::SignalId;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{assert_notification, signal_config},

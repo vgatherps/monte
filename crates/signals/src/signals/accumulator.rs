@@ -18,161 +18,67 @@
 //!   the sum. Before the first addition it recovers when dependencies seed.
 //!   After that it requires a reset. Overflow requires a reset in either mode.
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
-use serde_json::Value;
+use crate::prelude::*;
 
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    optional_bool_param, required_id, required_signal_id_param,
-};
-
-#[derive(Clone, Debug)]
-struct AccumulatorSignal {
-    id: SignalId,
-    input_signal: Dependency,
-    snap_signal: Dependency,
-    reset_signal: Option<Dependency>,
-    dependencies: Vec<SignalId>,
-    value: SignalValue,
-    is_valid: bool,
-    invalid_as_zero: bool,
+#[derive(Default)]
+pub(crate) struct AccumulatorSignal {
     has_accumulated: bool,
     corrupted: bool,
 }
 
-impl Signal for AccumulatorSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn before_end_of_packet_subscribed(&self) -> bool {
-        true
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.input_signal.resolve(ctx);
-        self.snap_signal.resolve(ctx);
-        if let Some(reset_signal) = &mut self.reset_signal {
-            reset_signal.resolve(ctx);
-        }
-    }
-
-    fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let reset = match &self.reset_signal {
-            Some(signal) => match self.number(ctx, signal) {
-                Some(value) => value != 0.0,
-                None => return self.invalidate(),
-            },
-            None => false,
-        };
-        if reset {
-            self.has_accumulated = false;
-            self.corrupted = false;
-            return self.set_number_and_validity(Some(0.0));
-        }
-        if self.corrupted {
-            return SignalUpdate::none();
-        }
-
-        let Some(snap) = self.number(ctx, &self.snap_signal) else {
-            return self.invalidate();
-        };
-        let mut next = self.value.as_f64().unwrap_or(0.0);
-        if snap != 0.0 {
-            let Some(input) = self.number(ctx, &self.input_signal) else {
-                return self.invalidate();
-            };
-            next += input;
-            if !next.is_finite() {
-                self.corrupted = true;
-                return self.set_number_and_validity(None);
-            }
-            self.has_accumulated = true;
-        }
-        self.set_number_and_validity(Some(next))
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
 impl AccumulatorSignal {
-    fn number(&self, ctx: &SignalContext, dependency: &Dependency) -> Option<f64> {
-        ctx.valid_finite_number(dependency)
-            .or(self.invalid_as_zero.then_some(0.0))
-    }
-
-    fn invalidate(&mut self) -> SignalUpdate {
+    fn invalidate(&mut self) -> Out<f64> {
         if self.has_accumulated {
             self.corrupted = true;
         }
-        self.set_number_and_validity(None)
+        Invalid
     }
 }
 
-impl MutableSignalState for AccumulatorSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_accumulator_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let input_signal = required_signal_id_param(config, "input_signal")?;
-    let snap_signal = required_signal_id_param(config, "snap_signal")?;
-    let reset_signal = optional_signal_id_param(config, "reset_signal")?;
-    let mut dependencies = vec![input_signal.clone(), snap_signal.clone()];
-    if let Some(reset_signal) = &reset_signal {
-        dependencies.push(reset_signal.clone());
-    }
-
-    Ok(Box::new(AccumulatorSignal {
-        id: required_id(config)?,
-        input_signal: Dependency::new(input_signal),
-        snap_signal: Dependency::new(snap_signal),
-        reset_signal: reset_signal.map(Dependency::new),
-        dependencies,
-        value: SignalValue::default(),
-        is_valid: true,
-        invalid_as_zero: optional_bool_param(config, "invalid_as_zero", true)?,
-        has_accumulated: false,
-        corrupted: false,
-    }))
-}
-
-fn optional_signal_id_param(
-    config: &SignalConfig,
-    field: &str,
-) -> Result<Option<SignalId>, BuildError> {
-    match config.params.get(field) {
-        Some(Value::String(value)) => Ok(Some(SignalId::from(value.as_str()))),
-        Some(Value::Null) | None => Ok(None),
-        Some(_) => Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-            message: "must be a signal id string or null".to_owned(),
-        }),
+#[signal(name = "Accumulator", params(invalid_as_zero: bool = true), initial = 0.0)]
+impl AccumulatorSignal {
+    #[on(before_end_of_packet)]
+    fn add(
+        &mut self,
+        input_signal: Number,
+        snap_signal: Number,
+        reset_signal: Option<Number>,
+        invalid_as_zero: bool,
+        last: Last<f64>,
+    ) -> Out<f64> {
+        let read = |x: Number| x.finite().or(invalid_as_zero.then_some(0.0));
+        if let Some(reset) = reset_signal {
+            let Some(reset) = read(reset) else { return self.invalidate() };
+            if reset != 0.0 {
+                self.has_accumulated = false;
+                self.corrupted = false;
+                return Set(0.0);
+            }
+        }
+        if self.corrupted {
+            return Keep;
+        }
+        let Some(snap) = read(snap_signal) else { return self.invalidate() };
+        let mut next = last.0;
+        if snap != 0.0 {
+            let Some(input) = read(input_signal) else { return self.invalidate() };
+            next += input;
+            if !next.is_finite() {
+                self.corrupted = true;
+                return Invalid;
+            }
+            self.has_accumulated = true;
+        }
+        Set(next)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Signal, required_id};
+    use monte_config::SignalConfig;
+    use monte_core::SignalId;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},

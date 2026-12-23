@@ -12,7 +12,7 @@ pinning its behavior with a signal sampling test.
 
 | Step | Where |
 | --- | --- |
-| 1. Implement the `Signal` trait | `crates/signals/src/` |
+| 1. Use `#[signal]` or implement `Signal` | `crates/signals/src/` |
 | 2. Register in `SignalRegistry` & `ValidationRegistry` | `crates/signals/src/lib.rs` & `crates/config/src/validation.rs` |
 | 3. Add the Python wrapper (deterministic ID) | `src/monte/signals/` |
 | 4. Document parameters & behavior | `docs/signals/<name>.md`, [Signal Library](../signals/README.md), and `apps/docs/.vitepress/config.mts` |
@@ -24,14 +24,14 @@ Key rules:
   library Signals is usually simpler when existing building blocks express the
   idea; write a stateless or stateful Rust Signal whenever custom logic, state,
   or callback timing is cleaner.
-- **Implement `id()`, `dependencies()`, `resolve_dependencies()`, `value()`,
+- **When implementing `Signal` directly, provide `id()`, `dependencies()`, `resolve_dependencies()`, `value()`,
   and `is_valid()`.** The default `snapshot()` reads `value()` and
   `is_valid()`. Override only the subscriptions and callbacks you need.
 - **Read only Signals listed in `dependencies()`, and resolve every
   `Dependency`.** An unresolved one panics the first time a callback reads it.
   A dependency is not a feed subscription, and a feed subscription is not a
   dependency.
-- **Return precise dirty flags;** wrong ones are the most common bug. An
+- **When implementing `Signal` directly, return precise dirty flags.** An
   impulse may be dirty when its number repeats, and resets in
   `on_after_packet`.
 - **Measure elapsed time from timestamps, never by counting callbacks,** or signal sampling and
@@ -102,7 +102,46 @@ refer to the same component graph.
 
 ## Rust Shape
 
-A Signal implements the `Signal` trait in
+Use `#[signal]` for a single output driven by input changes, book updates,
+trades or packet boundaries. Handler arguments name the config keys. Register
+the type with `registry.register_signal::<Double>();`.
+
+```rust
+use monte_signals::prelude::*;
+
+#[derive(Default)]
+struct Double;
+
+#[signal(name = "Double")]
+impl Double {
+    #[on(change, cleanup)]
+    fn calculate(input: Number) -> Out<f64> {
+        input.finite().map(|x| 2.0 * x).filter(|x| x.is_finite()).into()
+    }
+}
+```
+
+`change` runs once when any declared dependency changes value or validity.
+Use `cleanup` to recompute on input changes during packet cleanup, or
+`ignore_cleanup` to skip them, as [EMA](../../crates/signals/src/signals/ema.rs)
+does. `before_end_of_packet` reads the settled inputs once per packet. To
+combine that handler with `change`, implement `Signal` directly.
+
+`Set(x)` publishes a valid value, `Invalid` keeps the last value but marks
+it invalid, and `Keep` leaves both unchanged. `Some(x)` and `None` convert
+to `Set(x)` and `Invalid`. Use `Emit(x)` for an impulse, so repeated equal
+values still notify consumers. Reset it in `after_packet(updated)` or
+`after_packet` (every packet). See [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs)
+for `trade(instrument)` and static parameters. `book(instrument)` takes a
+`&FeedBookUpdate<'_>`.
+
+Implement `Signal` directly for other callbacks, including candles, raw
+market data, scalar updates, time clocks, changes to the current time and
+own orders. Use a factory for outputs that share state.
+
+### Implementing Signal directly
+
+The `Signal` trait is in
 [`crates/signals/src/lib.rs`](../../crates/signals/src/lib.rs). At minimum:
 
 - `id()`: the deterministic Signal ID from config.
@@ -125,10 +164,7 @@ current value and validity. The constructor has the signature
 it reads the ID with `required_id(config)?` and validates every required
 field. To use the `set_number_and_validity` helper shown below, implement
 `MutableSignalState` (`value_mut()` and `valid_mut()`) for your struct, as
-`ema.rs` does.
-
-For a compact stateful example, see
-[`crates/signals/src/signals/ema.rs`](../../crates/signals/src/signals/ema.rs).
+[`weighted_ema.rs`](../../crates/signals/src/signals/weighted_ema.rs) does.
 
 ## Sharing Computation Across Outputs
 
@@ -171,7 +207,17 @@ fixed when the graph is built, such as `BollingerBand.output`. Validate static
 choices at construction and define what happens when a dynamic input becomes
 invalid or falls outside its allowed range.
 
-Collect Signal-ID parameters into the `dependencies()` list, and store each
+With `#[signal]`, use `Number` for a numeric dependency, `Option<Number>`
+for a missing or nullable one, `Numbers<'_>` for a list, or `Value<'_>`
+for a borrowed payload. `Last<f64>` reads this Signal's own retained number
+and requires all its handlers to return `Out<f64>` or `Emit<f64>`.
+Declare static parameters in `params(...)`. Defaults apply only to missing
+keys. Use `#[init]` to validate them and inspect a list's `Arity`, as
+[Expression](../../crates/signals/src/signals/expression.rs) does. Without
+`#[init]`, the state must implement `Default`. Set `initial = 0.0` to start
+valid at zero; without `initial` the Signal starts invalid.
+
+When implementing `Signal` directly, collect Signal-ID parameters into the `dependencies()` list, and store each
 one the Signal reads as a `Dependency`:
 
 ```rust

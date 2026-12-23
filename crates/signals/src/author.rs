@@ -43,6 +43,22 @@ impl<'a> Value<'a> {
     }
 }
 
+pub struct Emit<T>(pub T);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum After {
+    Never,
+    Always,
+    Updated,
+}
+
+#[derive(Default)]
+pub struct Subscriptions<'a> {
+    pub book: Option<&'a InstrumentId>,
+    pub trade: Option<&'a InstrumentId>,
+    pub before: bool,
+}
+
 pub struct Last<T>(pub T);
 pub struct Arity(pub usize);
 
@@ -176,6 +192,11 @@ impl<'a, P> Reads<'a, P> {
         } else {
             x
         })
+    }
+
+    #[inline(always)]
+    pub fn emit<T: Into<SignalValue>>(&self, Emit(value): Emit<T>) -> Action {
+        Action::Emit(value.into())
     }
 
     #[inline(always)]

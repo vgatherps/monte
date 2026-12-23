@@ -206,10 +206,11 @@ Inside `SignalGraph`, each feed callback has two phases:
 1. **Feed callback phase**: subscribed signals receive the feed callback in
    topological order. Before each callback the runtime builds a fresh
    read-only `SignalContext` from current signal values and validities.
-2. **Signal dependency phase**: the runtime walks every signal in topological
-   order exactly once. If a dependency value is dirty, the signal receives
-   `on_signal_update`; if a dependency validity changed, it then receives
-   `on_signal_valid_update`.
+2. **Signal dependency phase**: the runtime visits affected Signals in
+   topological order. A Signal implementing `Signal` receives `on_signal_update`
+   for a dirty dependency value, then `on_signal_valid_update` for a change
+   in dependency validity. A `#[signal]` change handler runs once for either
+   or both changes.
 
 Dirty tracking:
 
@@ -364,7 +365,8 @@ After EOP consumers have read packet-final values, the caller invokes
    `after_packet_subscribed() == true`.
 3. Record value and validity changes.
 4. Recompute dependents of changed cleanup signals with
-   `on_after_packet_signal_changed`.
+   `on_after_packet_signal_changed`. For `#[signal]`, a `change` handler
+   runs again on these changes with `cleanup` and skips them with `ignore_cleanup`.
 
 - Impulse signals reset here: `TradeAttrImpulse` and
   `TradePacketAccumulatorImpulse` return to `0.0` after consumers have seen the

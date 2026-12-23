@@ -195,6 +195,9 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let mut init = None;
     let mut declared = std::collections::BTreeSet::new();
     let mut handlers = Vec::new();
+    let mut feed_fields = Vec::new();
+    let mut after = quote!(Never);
+    let mut emit = None;
     let mut numeric = true;
     for item in &mut block.items {
         let ImplItem::Fn(method) = item else {
@@ -221,8 +224,34 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                     if !declared.insert(kind.clone()) {
                         return Err(meta.error("duplicate handler kind"));
                     }
-                    if kind != "change" {
-                        return Err(meta.error("supported handler: change; implement Signal for other events"));
+                    if declared.contains("change") && declared.contains("before_end_of_packet") {
+                        return Err(meta.error("implement Signal to combine change and before_end_of_packet"));
+                    }
+                    match kind.as_str() {
+                        "change" | "before_end_of_packet" => {}
+                        "after_packet" if meta.input.peek(syn::token::Paren) => {
+                            let arg;
+                            parenthesized!(arg in meta.input);
+                            if arg.parse::<Ident>()? != "updated" || !arg.is_empty() {
+                                return Err(meta.error("expected after_packet(updated)"));
+                            }
+                            after = quote!(Updated);
+                        }
+                        "after_packet" => after = quote!(Always),
+                        "book" | "trade" => {
+                            let arg;
+                            parenthesized!(arg in meta.input);
+                            let key: Ident = arg.parse()?;
+                            let Some((_, var, ty, slot)) = params.iter_mut().find(|(k, ..)| **k == key) else {
+                                return Err(Error::new_spanned(key, "undeclared instrument parameter"));
+                            };
+                            if !arg.is_empty() || type_name(ty)? != "InstrumentId" {
+                                return Err(Error::new_spanned(key, "expected one InstrumentId parameter"));
+                            }
+                            let slot = slot.get_or_insert_with(|| bindings.store(quote!(#ty), quote!(#var)));
+                            feed_fields.push(quote!(#token: ::core::option::Option::Some(&#slot),));
+                        }
+                        _ => return Err(meta.error("supported handlers: change, before_end_of_packet, after_packet, after_packet(updated), book(instrument), trade(instrument); implement Signal for other events")),
                     }
                     routes.push(token.clone());
                     Ok(())
@@ -252,6 +281,17 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                     } else {
                         slot.clone()
                     }
+                } else if let Type::Reference(reference) = ty {
+                    let event = type_name(&reference.elem)?;
+                    if !routes.iter().all(|route| {
+                        matches!(
+                            (route.to_string().as_str(), event.as_str()),
+                            ("book", "FeedBookUpdate") | ("trade", "FeedTradeUpdate")
+                        )
+                    }) {
+                        return Err(Error::new_spanned(ty, "expected the event of this handler"));
+                    }
+                    quote!(__event)
                 } else {
                     bindings.dependency(name, ty)?
                 };
@@ -259,16 +299,22 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             }
             let receiver = method.sig.receiver().map(|_| quote!(self,));
             let syn::ReturnType::Type(_, result) = &method.sig.output else {
-                return Err(Error::new_spanned(id, "expected Out<T>"));
+                return Err(Error::new_spanned(id, "expected Out<T> or Emit<T>"));
             };
             let Type::Path(path) = &**result else {
-                return Err(Error::new_spanned(result, "expected Out<T>"));
+                return Err(Error::new_spanned(result, "expected Out<T> or Emit<T>"));
             };
             let output_type = path.path.segments.last().unwrap();
             let syn::PathArguments::AngleBracketed(args_ty) = &output_type.arguments else {
-                return Err(Error::new_spanned(result, "expected Out<T>"));
+                return Err(Error::new_spanned(result, "expected Out<T> or Emit<T>"));
             };
             numeric &= matches!(args_ty.args.first(), Some(syn::GenericArgument::Type(Type::Path(p))) if p.path.is_ident("f64"));
+            let output = if output_type.ident == "Emit" {
+                emit = Some(result.clone());
+                quote!(emit)
+            } else {
+                quote!(output)
+            };
             if cleanup == Some(true) {
                 routes.push(format_ident!("cleanup"));
             }
@@ -279,11 +325,16 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 } else {
                     format_ident!("on_{}", route)
                 };
+                let event = match key.as_str() {
+                    "book" => quote!(, __event: &::monte_signals::prelude::FeedBookUpdate<'_>),
+                    "trade" => quote!(, __event: &::monte_signals::prelude::FeedTradeUpdate<'_>),
+                    _ => quote!(),
+                };
                 handlers.push(quote! {
                     #[inline(always)]
-                    fn #entry(&mut self, __cx: &::monte_signals::author::Reads<'_, Self::Params>) -> ::monte_signals::Action {
+                    fn #entry(&mut self, __cx: &::monte_signals::author::Reads<'_, Self::Params> #event) -> ::monte_signals::Action {
                         let __params = __cx.params;
-                        __cx.output(Self::#id(#receiver #(#args),*))
+                        __cx.#output(Self::#id(#receiver #(#args),*))
                     }
                 });
             }
@@ -337,9 +388,18 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         setup,
         ..
     } = bindings;
+    if let Some(result) = emit
+        && !declared.contains("after_packet")
+    {
+        return Err(Error::new_spanned(
+            result,
+            "Emit requires an after_packet handler",
+        ));
+    }
     if handlers.is_empty() {
         return Err(Error::new_spanned(ty, "expected at least one handler"));
     }
+    let before = declared.contains("before_end_of_packet");
     Ok(quote! {
         #block
         impl ::monte_signals::Calculation for #ty {
@@ -351,6 +411,14 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 #(#setup)*
                 let __calc = #make;
                 ::core::result::Result::Ok((__calc, (#(#values,)*), __ids))
+            }
+            const AFTER: ::monte_signals::author::After = ::monte_signals::author::After::#after;
+            fn subscriptions(__params: &Self::Params) -> ::monte_signals::author::Subscriptions<'_> {
+                ::monte_signals::author::Subscriptions {
+                    #(#feed_fields)*
+                    before: #before,
+                    ..::core::default::Default::default()
+                }
             }
             #(#handlers)*
         }

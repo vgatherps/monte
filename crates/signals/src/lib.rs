@@ -62,8 +62,18 @@ pub mod author;
 ///     fn read(input: f64) -> Out<f64> { Set(input) }
 /// }
 /// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[signal(name = "Bad", params(instrument: InstrumentId))]
+/// impl Bad {
+///     #[on(trade(instrument))]
+///     fn fire() -> Emit<f64> { Emit(1.0) }
+/// }
+/// ```
 pub mod prelude {
-    pub use crate::author::{Arity, Last, Number, Numbers, Out, Out::*, ParamError, SignalParam, Value};
+    pub use crate::author::{Arity, Emit, Last, Number, Numbers, Out, Out::*, ParamError, SignalParam, Value};
+    pub use monte_feed::{FeedBookUpdate, FeedTradeUpdate};
     pub use crate::{SignalRegistry, SignalValue};
     pub use monte_core::InstrumentId;
     pub use monte_signals_macros::signal;
@@ -93,14 +103,14 @@ pub use profile::{
 };
 use signals::{
     AggressorTradeFactory, BollingerBandFactory, PassiveOfiFactory, TradePacketFactory,
-    build_accumulator_signal, build_aggregate_signal, build_blockchain_attr_signal,
+    AccumulatorSignal, TradeAttrImpulseSignal, build_aggregate_signal, build_blockchain_attr_signal,
     build_book_field_signal, build_candle_field_signal, build_cond_signal, build_constant_signal,
     EmaSignal, ExpressionSignal, HoldSignal, build_external_scalar_signal,
     build_implied_apy_signal, build_invalid_signal, build_linear_combination_signal,
     build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
     build_now_signal, build_previous_packet_signal, build_price_for_notional_signal,
     build_price_for_resting_quantity_signal, build_price_for_size_signal, build_time_clock_signal,
-    build_time_lag_signal, build_time_to_expiry_signal, build_trade_attr_impulse_signal,
+    build_time_lag_signal, build_time_to_expiry_signal,
     build_trade_impact_impulse_signal, build_tree_ensemble_signal,
     build_volume_clocked_ema_signal, build_weighted_ema_signal,
 };
@@ -362,8 +372,26 @@ pub trait Calculation: Sized + 'static {
     const NAME: &'static str;
     const INITIAL: Option<f64>;
     fn build(config: &SignalConfig) -> Result<author::Built<Self>, BuildError>;
-    fn on_inputs(&mut self, cx: &author::Reads<'_, Self::Params>) -> Action;
+    const AFTER: author::After;
+    fn subscriptions(params: &Self::Params) -> author::Subscriptions<'_>;
+
+    // Even packet-only readers are scheduled to preserve propagation IDs.
+    fn on_inputs(&mut self, _: &author::Reads<'_, Self::Params>) -> Action {
+        Action::Keep
+    }
     fn on_cleanup(&mut self, _: &author::Reads<'_, Self::Params>) -> Action {
+        Action::Keep
+    }
+    fn on_before_end_of_packet(&mut self, _: &author::Reads<'_, Self::Params>) -> Action {
+        Action::Keep
+    }
+    fn on_after_packet(&mut self, _: &author::Reads<'_, Self::Params>) -> Action {
+        Action::Keep
+    }
+    fn on_book(&mut self, _: &author::Reads<'_, Self::Params>, _: &FeedBookUpdate<'_>) -> Action {
+        Action::Keep
+    }
+    fn on_trade(&mut self, _: &author::Reads<'_, Self::Params>, _: &FeedTradeUpdate<'_>) -> Action {
         Action::Keep
     }
 }
@@ -410,7 +438,7 @@ impl SignalRegistry {
         registry.register_factory::<BollingerBandFactory>("BollingerBand");
         registry.register("VolumeClockedEMA", build_volume_clocked_ema_signal);
         registry.register_signal::<ExpressionSignal>();
-        registry.register("Accumulator", build_accumulator_signal);
+        registry.register_signal::<AccumulatorSignal>();
         registry.register("Aggregate", build_aggregate_signal);
         registry.register_signal::<HoldSignal>();
         registry.register("PreviousPacket", build_previous_packet_signal);
@@ -419,7 +447,7 @@ impl SignalRegistry {
         registry.register_factory::<PassiveOfiFactory>("PassiveOFIImpulse");
         registry.register("BlockchainAttr", build_blockchain_attr_signal);
         registry.register("ExternalScalar", build_external_scalar_signal);
-        registry.register("TradeAttrImpulse", build_trade_attr_impulse_signal);
+        registry.register_signal::<TradeAttrImpulseSignal>();
         registry.register_factory::<TradePacketFactory>("TradePacketAccumulatorImpulse");
         registry.register_factory::<AggressorTradeFactory>("AggressorTradeImpulse");
         registry.register("MarketDataCounter", build_market_data_counter_signal);
@@ -604,14 +632,14 @@ impl SignalGraph {
         let dependents_by_index =
             Self::build_dependents_by_index(&dependencies, &signal_indices, &order, &signals);
         let (always_after_packet_subscribers, after_packet_on_update) =
-            Self::build_after_packet_subscribers(&signals, &order);
+            Self::build_after_packet_subscribers(&signals, &calculations, &order);
         let before_end_of_packet_subscribers =
-            Self::build_before_end_of_packet_subscribers(&signals, &order);
+            Self::build_before_end_of_packet_subscribers(&signals, &calculations, &order);
         let time_clock_subscribers = Self::build_time_clock_subscribers(&signals, &order);
         let now_subscribers = Self::build_now_subscribers(&signals, &order);
         let own_resting_order_subscribers =
             Self::build_own_resting_order_subscribers(&signals, &order);
-        let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &signals, &order);
+        let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &signals, &calculations, &order);
         let (market_data_update_mask, market_data_update_subscribers) =
             Self::build_market_data_update_subscribers(&signals, &order);
         let mut context = Self::build_context(&signals, &calculations, &order, &signal_indices);
@@ -1171,12 +1199,17 @@ impl SignalGraph {
 
     fn build_after_packet_subscribers(
         signals: &BTreeMap<SignalId, Box<dyn Signal>>,
+        calculations: &BTreeMap<SignalId, Box<dyn Bind>>,
         order: &[SignalId],
     ) -> (Vec<usize>, Vec<bool>) {
         let mut always = Vec::new();
         let mut on_update = vec![false; order.len()];
         for (index, id) in order.iter().enumerate() {
-            if let Some(signal) = signals.get(id)
+            if let Some(calc) = calculations.get(id) {
+                if calc.after() == author::After::Always {
+                    always.push(index);
+                }
+            } else if let Some(signal) = signals.get(id)
                 && signal.after_packet_subscribed()
             {
                 if signal.after_packet_only_when_updated() {
@@ -1191,16 +1224,18 @@ impl SignalGraph {
 
     fn build_before_end_of_packet_subscribers(
         signals: &BTreeMap<SignalId, Box<dyn Signal>>,
+        calculations: &BTreeMap<SignalId, Box<dyn Bind>>,
         order: &[SignalId],
     ) -> Vec<usize> {
         order
             .iter()
             .enumerate()
             .filter_map(|(index, id)| {
-                signals
-                    .get(id)
-                    .is_some_and(|signal| signal.before_end_of_packet_subscribed())
-                    .then_some(index)
+                let before = match signals.get(id) {
+                    Some(signal) => signal.before_end_of_packet_subscribed(),
+                    None => calculations[id].subscriptions().before,
+                };
+                before.then_some(index)
             })
             .collect()
     }
@@ -1255,24 +1290,39 @@ impl SignalGraph {
     fn build_feed_subscriptions(
         graph_id: u64,
         signals: &BTreeMap<SignalId, Box<dyn Signal>>,
+        calculations: &BTreeMap<SignalId, Box<dyn Bind>>,
         order: &[SignalId],
     ) -> BTreeMap<InstrumentId, FeedSubscriptions> {
         let mut subscriptions = BTreeMap::new();
         for (index, id) in order.iter().enumerate() {
-            let Some(signal) = signals.get(id) else { continue };
-            for instrument in signal.book_update_subscriptions() {
+            let (books, trades, scalars) = match signals.get(id) {
+                Some(signal) => (
+                    signal.book_update_subscriptions(),
+                    signal.trade_update_subscriptions(),
+                    signal.scalar_update_subscriptions(),
+                ),
+                None => {
+                    let subs = calculations[id].subscriptions();
+                    (
+                        subs.book.map_or(&[][..], std::slice::from_ref),
+                        subs.trade.map_or(&[][..], std::slice::from_ref),
+                        &[][..],
+                    )
+                }
+            };
+            for instrument in books {
                 subscriptions
                     .entry(instrument.clone())
                     .or_insert_with(FeedSubscriptions::new)
                     .subscribe_book_updates_with_index(graph_id, id.clone(), index);
             }
-            for instrument in signal.trade_update_subscriptions() {
+            for instrument in trades {
                 subscriptions
                     .entry(instrument.clone())
                     .or_insert_with(FeedSubscriptions::new)
                     .subscribe_trade_updates_with_index(graph_id, id.clone(), index);
             }
-            for instrument in signal.scalar_update_subscriptions() {
+            for instrument in scalars {
                 subscriptions
                     .entry(instrument.clone())
                     .or_insert_with(FeedSubscriptions::new)

@@ -35,7 +35,7 @@ mod tree_ensemble;
 mod volume_clocked_ema;
 mod weighted_ema;
 
-pub(crate) use accumulator::build_accumulator_signal;
+pub(crate) use accumulator::AccumulatorSignal;
 pub(crate) use aggregate::build_aggregate_signal;
 pub(crate) use aggressor_trade_impulse::AggressorTradeFactory;
 pub(crate) use blockchain_attr::build_blockchain_attr_signal;
@@ -64,7 +64,7 @@ pub(crate) use time_clock::build_time_clock_signal;
 pub use time_clock::time_clock_interval_ns;
 pub(crate) use time_lag::build_time_lag_signal;
 pub(crate) use time_to_expiry::build_time_to_expiry_signal;
-pub(crate) use trade_attr_impulse::build_trade_attr_impulse_signal;
+pub(crate) use trade_attr_impulse::TradeAttrImpulseSignal;
 pub(crate) use trade_impact_impulse::build_trade_impact_impulse_signal;
 pub(crate) use trade_packet_accumulator_impulse::TradePacketFactory;
 pub(crate) use tree_ensemble::build_tree_ensemble_signal;

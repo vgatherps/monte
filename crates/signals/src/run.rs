@@ -211,6 +211,8 @@ struct Fused<C: Calculation, W> {
 
 pub(super) trait Bind {
     fn initial(&self) -> Option<f64>;
+    fn after(&self) -> author::After;
+    fn subscriptions(&self) -> author::Subscriptions<'_>;
     fn bind(self: Box<Self>, index: usize, inputs: Box<[Dependency]>, wake: Mixed)
     -> Box<dyn Node>;
 }
@@ -218,6 +220,12 @@ pub(super) trait Bind {
 impl<C: Calculation> Bind for (C, C::Params) {
     fn initial(&self) -> Option<f64> {
         C::INITIAL
+    }
+    fn after(&self) -> author::After {
+        C::AFTER
+    }
+    fn subscriptions(&self) -> author::Subscriptions<'_> {
+        C::subscriptions(&self.1)
     }
     fn bind(
         self: Box<Self>,
@@ -284,6 +292,11 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
         let action = match run.phase {
             Phase::Inputs => self.calc.on_inputs(&cx),
             Phase::AfterChange => self.calc.on_cleanup(&cx),
+            Phase::Before => self.calc.on_before_end_of_packet(&cx),
+            Phase::After => self.calc.on_after_packet(&cx),
+            Phase::Book(event) => self.calc.on_book(&cx, event),
+            Phase::MultiBook(event) => self.calc.on_book(&cx, &event.as_book_update()),
+            Phase::Trade(event) => self.calc.on_trade(&cx, event),
             Phase::Startup => {
                 if C::INITIAL.is_none() {
                     return 0;
@@ -293,9 +306,13 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
             }
             _ => return 0,
         };
-        let after = matches!(run.phase, Phase::AfterChange);
+        let after = matches!(run.phase, Phase::AfterChange | Phase::After);
         #[cfg(feature = "profiling")]
-        let phase = (!after).then_some(ContextRefreshPhase::DependencyValue);
+        let phase = match run.phase {
+            Phase::Inputs => Some(ContextRefreshPhase::DependencyValue),
+            Phase::Book(_) | Phase::MultiBook(_) | Phase::Trade(_) => Some(ContextRefreshPhase::Feed),
+            _ => None,
+        };
         #[cfg(feature = "profiling")]
         run.record_callback(self.index, phase, start);
         #[cfg(feature = "profiling")]
@@ -305,10 +322,13 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
             .apply(self.index, action, &mut self.negative_zero);
         if !update.has_changes() {
             #[cfg(feature = "profiling")]
-            if run.profile.enabled() {
+            if run.profile.enabled() && matches!(run.phase, Phase::Inputs | Phase::AfterChange) {
                 run.profile.context_refresh_skipped += 1;
             }
             return 0;
+        }
+        if !after && C::AFTER == author::After::Updated {
+            run.dirty.insert(self.index);
         }
         #[cfg(feature = "profiling")]
         run.record_refresh(phase, start);
