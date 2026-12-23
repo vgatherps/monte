@@ -659,6 +659,38 @@ fn notification_summary(notifications: &[SignalNotification]) -> Vec<(String, bo
         .collect()
 }
 
+#[cfg(feature = "profiling")]
+#[test]
+fn silent_dependency_callbacks_count_once_each_across_words() {
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register("After", build_after_packet_probe_signal);
+    registry.register("Phase", build_phase_probe_signal);
+    let mut configs = vec![signal_config(
+        "mid",
+        "Midpoint",
+        vec![("instrument", Value::from("EX.A"))],
+    )];
+    for i in 0..130 {
+        configs.push(signal_config(
+            &format!("after{i}"),
+            "After",
+            vec![("signals", serde_json::json!(["mid", "mid"]))],
+        ));
+    }
+    configs.push(signal_config(
+        "leaf",
+        "Phase",
+        vec![("signals", serde_json::json!(["after0"]))],
+    ));
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    graph.set_profiling_enabled(true);
+    let notes = apply_book(&mut graph, "EX.A", 99.0, 101.0);
+    assert_eq!(notification_summary(&notes), vec![("mid".to_owned(), true, true)]);
+    assert_eq!(graph.profile().context_refresh_skipped, 260);
+    assert_eq!(graph.on_after_packet().len(), 130);
+    assert_eq!(graph.profile().context_refresh_skipped, 261);
+}
+
 #[test]
 fn every_built_in_signal_type_passes_config_validation() {
     // Configs are validated against `ValidationRegistry::default()` before the
