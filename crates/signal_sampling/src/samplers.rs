@@ -71,6 +71,13 @@ impl SamplerNode {
         }
     }
 
+    pub(crate) fn notification_signal(&self) -> Option<&SignalId> {
+        match &self.state {
+            SamplerState::Impulse(sampler) => Some(&sampler.input_signal),
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_end(&self) -> bool {
         matches!(self.state, SamplerState::End)
     }

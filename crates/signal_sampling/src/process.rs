@@ -656,6 +656,13 @@ impl SignalSamplingProcess {
         self.profile.set_enabled(enabled);
     }
 
+    pub(crate) fn notification_signals(&self) -> impl Iterator<Item = &SignalId> {
+        self.samplers
+            .iter()
+            .filter_map(SamplerNode::notification_signal)
+            .chain(self.lookaheads.iter().filter_map(LookaheadNode::notification_signal))
+    }
+
     pub(crate) fn resolve_signal_indices(&mut self, engine: &MarketDataEngine) -> Result<()> {
         let signal_indices = self
             .signal_ids
