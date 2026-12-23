@@ -198,7 +198,7 @@ class Signal:
     def _compute_instruments(self, memo: dict[int, set[str]]) -> set[str]:
         sources = self._instrument_sources()
         if not isinstance(sources, Mapping):
-            return set.union(*[memo[id(child)] for child in sources])
+            return set().union(*(memo[id(child)] for child in sources))
         instruments: set[str] = set()
         _collect_instruments(sources, instruments, memo)
         return instruments
