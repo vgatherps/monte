@@ -428,7 +428,8 @@ pub struct SignalGraph {
     context: SignalContext,
     order: Vec<SignalId>,
     signal_indices: SignalIndices,
-    dependents_by_index: Vec<Vec<usize>>,
+    /// Each signal's dependents as `(word, mask)` pairs for `PendingSignals`.
+    dependents_by_index: Vec<Vec<(usize, u64)>>,
     /// Signals that run `on_after_packet` on every packet (e.g. `PreviousPacket`).
     always_after_packet_subscribers: Vec<usize>,
     /// Indexed by signal index: true when a signal is `after_packet_subscribed()`
@@ -506,7 +507,7 @@ impl SignalGraph {
         let order = topological_order(&dependencies)?;
         let signal_indices = Self::build_signal_indices(&order);
         let dependents_by_index =
-            Self::build_dependents_by_index(&dependencies, &signal_indices, order.len());
+            Self::build_dependents_by_index(&dependencies, &signal_indices, &order);
         let (always_after_packet_subscribers, after_packet_on_update) =
             Self::build_after_packet_subscribers(&signals, &order);
         let before_end_of_packet_subscribers =
@@ -1619,21 +1620,18 @@ impl SignalGraph {
     fn build_dependents_by_index(
         dependencies: &BTreeMap<SignalId, Vec<SignalId>>,
         signal_indices: &SignalIndices,
-        signal_count: usize,
-    ) -> Vec<Vec<usize>> {
-        let mut dependents_by_index = vec![Vec::new(); signal_count];
-        for (id, dependencies) in dependencies {
-            let dependent_index = *signal_indices.get(id).expect("topological id exists");
-            for dependency in dependencies {
-                let dependency_index = *signal_indices
-                    .get(dependency)
-                    .expect("dependency id exists");
-                dependents_by_index[dependency_index].push(dependent_index);
+        order: &[SignalId],
+    ) -> Vec<Vec<(usize, u64)>> {
+        let mut dependents_by_index = vec![Vec::<(usize, u64)>::new(); order.len()];
+        for (dependent_index, id) in order.iter().enumerate() {
+            let (word, bit) = (dependent_index / 64, 1u64 << (dependent_index % 64));
+            for dependency in &dependencies[id] {
+                let masks = &mut dependents_by_index[signal_indices[dependency]];
+                match masks.last_mut() {
+                    Some((last, mask)) if *last == word => *mask |= bit,
+                    _ => masks.push((word, bit)),
+                }
             }
-        }
-        for dependents in &mut dependents_by_index {
-            dependents.sort_unstable();
-            dependents.dedup();
         }
         dependents_by_index
     }
@@ -1753,8 +1751,8 @@ impl SignalGraph {
     }
 
     fn schedule_dependents_for_index(&self, index: usize, pending: &mut PendingSignals) {
-        for dependent in &self.dependents_by_index[index] {
-            pending.insert(*dependent);
+        for &(word, mask) in &self.dependents_by_index[index] {
+            pending.insert_mask(word, mask);
         }
     }
 

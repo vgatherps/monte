@@ -10,6 +10,8 @@
 pub(crate) struct PendingSignals {
     words: Vec<u64>,
     len: usize,
+    // No word below this one contains a pending index.
+    cursor: usize,
 }
 
 impl PendingSignals {
@@ -18,14 +20,17 @@ impl PendingSignals {
     }
 
     pub(crate) fn insert(&mut self, index: usize) {
-        let (word, bit) = (index / 64, 1u64 << (index % 64));
+        self.insert_mask(index / 64, 1u64 << (index % 64));
+    }
+
+    pub(crate) fn insert_mask(&mut self, word: usize, mask: u64) {
         if word >= self.words.len() {
             self.words.resize(word + 1, 0);
         }
-        if self.words[word] & bit == 0 {
-            self.words[word] |= bit;
-            self.len += 1;
-        }
+        self.cursor = if self.len == 0 { word } else { self.cursor.min(word) };
+        let bits = &mut self.words[word];
+        self.len += (mask & !*bits).count_ones() as usize;
+        *bits |= mask;
     }
 
     /// Whether `index` was in the set.
@@ -43,29 +48,26 @@ impl PendingSignals {
 
     /// Move every index in `other` into this set, leaving `other` empty.
     pub(crate) fn append(&mut self, other: &mut Self) {
-        if other.words.len() > self.words.len() {
-            self.words.resize(other.words.len(), 0);
+        if !other.is_empty() {
+            for word in other.cursor..other.words.len() {
+                let mask = std::mem::take(&mut other.words[word]);
+                if mask != 0 {
+                    self.insert_mask(word, mask);
+                }
+            }
+            other.len = 0;
         }
-        for (bits, other_bits) in self.words.iter_mut().zip(&mut other.words) {
-            *bits |= std::mem::take(other_bits);
-        }
-        self.len = self
-            .words
-            .iter()
-            .map(|bits| bits.count_ones() as usize)
-            .sum();
-        other.len = 0;
+        other.cursor = 0;
     }
 
-    pub(crate) fn first(&self) -> Option<usize> {
+    pub(crate) fn first(&mut self) -> Option<usize> {
         if self.len == 0 {
             return None;
         }
-        self.words
-            .iter()
-            .enumerate()
-            .find(|(_, bits)| **bits != 0)
-            .map(|(word, bits)| word * 64 + bits.trailing_zeros() as usize)
+        while self.words[self.cursor] == 0 {
+            self.cursor += 1;
+        }
+        Some(self.cursor * 64 + self.words[self.cursor].trailing_zeros() as usize)
     }
 }
 
@@ -103,6 +105,19 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_masks_schedule_each_index_once() {
+        let mut pending = PendingSignals::default();
+        pending.insert_mask(2, 0b101);
+        pending.insert_mask(2, 0b110);
+        pending.insert(129);
+        for index in 128..=130 {
+            assert_eq!(pending.first(), Some(index));
+            assert!(pending.remove(index));
+        }
+        assert!(pending.is_empty());
+    }
+
+    #[test]
     fn append_moves_every_index_and_empties_the_other() {
         let mut values = PendingSignals::default();
         let mut validities = PendingSignals::default();
@@ -137,9 +152,9 @@ mod tests {
 
         fn op_strategy() -> impl Strategy<Value = Op> {
             prop_oneof![
-                4 => (0usize..320).prop_map(Op::Insert),
-                3 => (0usize..320).prop_map(Op::Remove),
-                2 => prop::collection::vec(0usize..320, 0..16).prop_map(Op::Append),
+                4 => (0usize..8192).prop_map(Op::Insert),
+                3 => (0usize..8192).prop_map(Op::Remove),
+                2 => prop::collection::vec(0usize..8192, 0..16).prop_map(Op::Append),
                 3 => Just(Op::PopFirst),
             ]
         }
