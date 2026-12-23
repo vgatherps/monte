@@ -2377,4 +2377,6 @@ pub(crate) mod test_support {
 }
 
 #[cfg(test)]
+mod propagation_tests;
+#[cfg(test)]
 mod tests;
