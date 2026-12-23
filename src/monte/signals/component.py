@@ -7,7 +7,6 @@ from typing import Any, Mapping, Sequence
 
 from .signal import (
     Signal,
-    _find_instruments,
     _readable_value,
     _require_optional_signal,
     _require_signal,
@@ -123,10 +122,6 @@ class Accumulator(Signal):
             label += ", invalid_as_zero=False"
         return f"{label})"
 
-    @property
-    def required_instruments(self) -> set[str]:
-        return _find_instruments(self.params)
-
 
 AGGREGATE_MODES = ("sum", "delta", "min", "max", "mean", "first", "last", "count")
 
@@ -190,10 +185,6 @@ class Aggregate(Signal):
             label += f", start_ns={self.start_ns}"
         return f"{label})"
 
-    @property
-    def required_instruments(self) -> set[str]:
-        return _find_instruments(self.params)
-
 
 @dataclass(frozen=True)
 class Hold(Signal):
@@ -230,10 +221,6 @@ class Hold(Signal):
             ")"
         )
 
-    @property
-    def required_instruments(self) -> set[str]:
-        return _find_instruments(self.params)
-
 
 @dataclass(frozen=True)
 class PreviousPacket(Signal):
@@ -252,10 +239,6 @@ class PreviousPacket(Signal):
 
     def _readable_str(self) -> str:
         return f"PreviousPacket(input={_readable_ref(self.input_signal)})"
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return _find_instruments(self.params)
 
 
 @dataclass(frozen=True)
@@ -375,13 +358,8 @@ class Cond(Signal):
             ")"
         )
 
-    @property
-    def required_instruments(self) -> set[str]:
-        return (
-            self.condition.required_instruments
-            | self.signal_if_true.required_instruments
-            | self.signal_if_false.required_instruments
-        )
+    def _instrument_sources(self) -> Sequence[Signal]:
+        return (self.condition, self.signal_if_true, self.signal_if_false)
 
 
 @dataclass(frozen=True)
@@ -442,9 +420,8 @@ class Expression(Signal):
             )
         return self._readable_str()
 
-    @property
-    def required_instruments(self) -> set[str]:
-        return set.union(*[signal.required_instruments for signal in self.signals])
+    def _instrument_sources(self) -> Sequence[Signal]:
+        return self.signals
 
 
 @dataclass(frozen=True)
@@ -486,9 +463,8 @@ class EMA(Signal):
             ")"
         )
 
-    @property
-    def required_instruments(self) -> set[str]:
-        return set.union(*[signal.required_instruments for signal in [self.input, self.clock, self.length]])
+    def _instrument_sources(self) -> Sequence[Signal]:
+        return (self.input, self.clock, self.length)
 
 
 @dataclass(frozen=True)
@@ -552,14 +528,8 @@ class WeightedEMA(Signal):
             ")"
         )
 
-    @property
-    def required_instruments(self) -> set[str]:
-        return set.union(
-            *[
-                signal.required_instruments
-                for signal in [self.input, self.weight, self.clock, self.length]
-            ]
-        )
+    def _instrument_sources(self) -> Sequence[Signal]:
+        return (self.input, self.weight, self.clock, self.length)
 
 
 _BOLLINGER_BAND_OUTPUTS = ("middle", "upper", "lower", "percent_b")
@@ -633,14 +603,8 @@ class BollingerBand(Signal):
             ")"
         )
 
-    @property
-    def required_instruments(self) -> set[str]:
-        return set.union(
-            *[
-                signal.required_instruments
-                for signal in [self.input, self.clock, self.length, self.num_std]
-            ]
-        )
+    def _instrument_sources(self) -> Sequence[Signal]:
+        return (self.input, self.clock, self.length, self.num_std)
 
 
 @dataclass(frozen=True)
@@ -700,14 +664,8 @@ class VolumeClockedEMA(Signal):
             ")"
         )
 
-    @property
-    def required_instruments(self) -> set[str]:
-        return set.union(
-            *[
-                signal.required_instruments
-                for signal in [self.input, self.weight, self.half_life]
-            ]
-        )
+    def _instrument_sources(self) -> Sequence[Signal]:
+        return (self.input, self.weight, self.half_life)
 
 
 @dataclass(frozen=True)
@@ -766,9 +724,8 @@ class LinearCombination(Signal):
         lines.append(")")
         return "\n".join(lines)
 
-    @property
-    def required_instruments(self) -> set[str]:
-        return set.union(*[signal.required_instruments for signal in self.signals])
+    def _instrument_sources(self) -> Sequence[Signal]:
+        return self.signals
 
 
 _VALID_TREE_ENSEMBLE_LINKS = frozenset({"identity", "logistic", "exp"})
@@ -997,14 +954,8 @@ class TreeEnsemble(Signal):
             ")"
         )
 
-    @property
-    def required_instruments(self) -> set[str]:
-        insts: set[str] = set()
-        for signal in self.signals:
-            insts.update(signal.required_instruments)
-        if self.clock is not None:
-            insts.update(self.clock.required_instruments)
-        return insts
+    def _instrument_sources(self) -> Mapping[str, Any]:
+        return {"signals": self.signals, "clock": self.clock}
 
 
 @dataclass(frozen=True)
@@ -1041,9 +992,8 @@ class TimeLag(Signal):
     def _readable_str(self) -> str:
         return f"TimeLag({_readable_ref(self.input)}, {self.lag_seconds}s)"
 
-    @property
-    def required_instruments(self) -> set[str]:
-        return set(self.input.required_instruments)
+    def _instrument_sources(self) -> Sequence[Signal]:
+        return (self.input,)
 
 
 __all__ = [
