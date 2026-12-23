@@ -1,11 +1,38 @@
 //! The signals a propagation still has to run, by index in topological order.
 
-/// A set of signal indices that yields its smallest first, as the
-/// `BTreeSet<usize>` it replaces did. A graph holds one per kind of pending
-/// change and reuses it for every event, so propagating an update allocates
-/// nothing once the set has grown to the graph's size: most replayed updates
-/// run a propagation, and two new sets each was a large share of replay's
-/// allocations.
+use crate::SignalUpdate;
+
+/// Old-style signals receive separate callbacks for value and validity changes.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Reasons {
+    value: u64,
+    validity: u64,
+}
+
+impl Reasons {
+    #[inline]
+    pub(super) fn add(&mut self, mask: u64, update: SignalUpdate) {
+        if update.value_dirty {
+            self.value |= mask;
+        }
+        if update.validity_changed {
+            self.validity |= mask;
+        }
+    }
+
+    #[inline]
+    pub(super) fn take(&mut self, index: usize) -> SignalUpdate {
+        let bit = 1u64 << (index % 64);
+        let update = SignalUpdate {
+            value_dirty: self.value & bit != 0,
+            validity_changed: self.validity & bit != 0,
+        };
+        self.value &= !bit;
+        self.validity &= !bit;
+        update
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PendingSignals {
     words: Vec<u64>,
@@ -23,6 +50,7 @@ impl PendingSignals {
         self.insert_mask(index / 64, 1u64 << (index % 64));
     }
 
+    #[inline(always)]
     pub(crate) fn insert_mask(&mut self, word: usize, mask: u64) {
         if word >= self.words.len() {
             self.words.resize(word + 1, 0);
@@ -46,18 +74,14 @@ impl PendingSignals {
         }
     }
 
-    /// Move every index in `other` into this set, leaving `other` empty.
-    pub(crate) fn append(&mut self, other: &mut Self) {
-        if !other.is_empty() {
-            for word in other.cursor..other.words.len() {
-                let mask = std::mem::take(&mut other.words[word]);
-                if mask != 0 {
-                    self.insert_mask(word, mask);
-                }
-            }
-            other.len = 0;
+    /// The caller returns any bits above the cutoff after it drains the word.
+    pub(super) fn take_word(&mut self, through: usize) -> Option<(usize, u64)> {
+        if self.first()? > through {
+            return None;
         }
-        other.cursor = 0;
+        let bits = std::mem::take(&mut self.words[self.cursor]);
+        self.len -= bits.count_ones() as usize;
+        Some((self.cursor, bits))
     }
 
     pub(crate) fn first(&mut self) -> Option<usize> {
@@ -117,26 +141,6 @@ mod tests {
         assert!(pending.is_empty());
     }
 
-    #[test]
-    fn append_moves_every_index_and_empties_the_other() {
-        let mut values = PendingSignals::default();
-        let mut validities = PendingSignals::default();
-        values.insert(2);
-        values.insert(70);
-        validities.insert(2);
-        validities.insert(5);
-        validities.insert(300);
-        values.append(&mut validities);
-        assert!(validities.is_empty());
-        assert_eq!(validities.first(), None);
-        let mut popped = Vec::new();
-        while let Some(index) = values.first() {
-            values.remove(index);
-            popped.push(index);
-        }
-        assert_eq!(popped, vec![2, 5, 70, 300]);
-    }
-
     mod prop_tests {
         use super::PendingSignals;
         use proptest::prelude::*;
@@ -146,7 +150,6 @@ mod tests {
         enum Op {
             Insert(usize),
             Remove(usize),
-            Append(Vec<usize>),
             PopFirst,
         }
 
@@ -154,7 +157,6 @@ mod tests {
             prop_oneof![
                 4 => (0usize..8192).prop_map(Op::Insert),
                 3 => (0usize..8192).prop_map(Op::Remove),
-                2 => prop::collection::vec(0usize..8192, 0..16).prop_map(Op::Append),
                 3 => Just(Op::PopFirst),
             ]
         }
@@ -176,16 +178,6 @@ mod tests {
                         }
                         Op::Remove(i) => {
                             prop_assert_eq!(pending.remove(i), model.remove(&i));
-                        }
-                        Op::Append(indices) => {
-                            let mut other = PendingSignals::default();
-                            for i in indices {
-                                other.insert(i);
-                                model.insert(i);
-                            }
-                            pending.append(&mut other);
-                            prop_assert!(other.is_empty());
-                            prop_assert_eq!(other.first(), None);
                         }
                         Op::PopFirst => {
                             let got = pending.first();

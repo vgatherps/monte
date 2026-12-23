@@ -34,7 +34,10 @@ mod context;
 mod own_orders;
 mod pending;
 mod profile;
+mod run;
 mod signals;
+
+use run::{Legacy, Node, Phase};
 
 use context::SignalIndices;
 pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, SignalValue};
@@ -433,17 +436,12 @@ pub struct NotificationFilter {
 pub struct SignalGraph {
     notification_filter: Option<NotificationFilter>,
     id: u64,
-    signals: Vec<Box<dyn Signal>>,
+    signals: Vec<Box<dyn Node>>,
     context: SignalContext,
     order: Vec<SignalId>,
     signal_indices: SignalIndices,
-    /// Each signal's dependents as `(word, mask)` pairs for `PendingSignals`.
-    dependents_by_index: Vec<Vec<(usize, u64)>>,
     /// Signals that run `on_after_packet` on every packet (e.g. `PreviousPacket`).
     always_after_packet_subscribers: Vec<usize>,
-    /// Indexed by signal index: true when a signal is `after_packet_subscribed()`
-    /// and opted into `after_packet_only_when_updated()`.
-    after_packet_on_update: Vec<bool>,
     /// Update-only subscribers that published a change or requested cleanup.
     dirty_after_packet: PendingSignals,
     before_end_of_packet_subscribers: Vec<usize>,
@@ -463,10 +461,8 @@ pub struct SignalGraph {
     /// populated via [`Self::register_feed_index`] so `MarketDataEngine` avoids
     /// hashing `InstrumentId` a second time on every update.
     market_data_update_subscribers_by_feed: Vec<MarketDataInstrumentSubscribers>,
-    /// The sets every propagation schedules into, kept between events so it
-    /// does not allocate them again; see `take_pending`.
-    value_pending: PendingSignals,
-    validity_pending: PendingSignals,
+    pending: PendingSignals,
+    reasons: Vec<pending::Reasons>,
     #[cfg(feature = "profiling")]
     profile: SignalGraphProfile,
 }
@@ -545,6 +541,24 @@ impl SignalGraph {
             .enumerate()
             .filter_map(|(index, signal)| signal.candle_instrument().map(|_| index))
             .collect();
+        let reasons = vec![pending::Reasons::default(); order.len().div_ceil(64)];
+        let signals = signals
+            .into_iter()
+            .zip(dependents_by_index)
+            .enumerate()
+            .map(|(index, (signal, masks))| {
+                let mut masks = masks.into_iter().peekable();
+                let local = masks.next_if(|(word, _)| *word == index / 64)
+                    .map_or(0, |(_, mask)| mask);
+                Box::new(Legacy {
+                    signal,
+                    index,
+                    after_update: after_packet_on_update[index],
+                    local,
+                    remote: masks.collect(),
+                }) as Box<dyn Node>
+            })
+            .collect();
         let mut runtime = Self {
             id: graph_id,
             notification_filter: None,
@@ -552,9 +566,7 @@ impl SignalGraph {
             context,
             order,
             signal_indices,
-            dependents_by_index,
             always_after_packet_subscribers,
-            after_packet_on_update,
             dirty_after_packet: PendingSignals::default(),
             before_end_of_packet_subscribers,
             time_clock_subscribers,
@@ -565,12 +577,12 @@ impl SignalGraph {
             market_data_update_mask,
             market_data_update_subscribers,
             market_data_update_subscribers_by_feed: Vec::new(),
-            value_pending: PendingSignals::default(),
-            validity_pending: PendingSignals::default(),
+            pending: PendingSignals::default(),
+            reasons,
             #[cfg(feature = "profiling")]
             profile: SignalGraphProfile::default(),
         };
-        runtime.initialize_dependency_signals();
+        runtime.dispatch(Phase::Startup, &mut Vec::new());
         Ok(runtime)
     }
 
@@ -670,13 +682,13 @@ impl SignalGraph {
         visited[root_index] = true;
         while let Some(index) = stack.pop() {
             let signal_id = &self.order[index];
-            instruments.extend(self.signals[index].market_data_update_subscriptions().iter().cloned());
+            instruments.extend(self.signals[index].signal().market_data_update_subscriptions().iter().cloned());
             for (instrument, subs) in &self.feed_subscriptions {
                 if subs.contains_subscriber(signal_id) {
                     instruments.insert(instrument.clone());
                 }
             }
-            for dependency in self.signals[index].dependencies() {
+            for dependency in self.signals[index].signal().dependencies() {
                 if let Some(&dep_index) = self.signal_indices.get(dependency)
                     && !visited[dep_index]
                 {
@@ -707,22 +719,7 @@ impl SignalGraph {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
         self.context.prepare_book_update(event.feed);
-        let subs = event.feed.subscriptions();
-        if let Some(indices) = subs.book_update_subscriber_indices_for_graph(self.id) {
-            self.process_event_for_indices_into(
-                indices,
-                SignalEventKind::Book,
-                notifications,
-                |signal, ctx| signal.on_book_update(ctx, event),
-            );
-        } else {
-            self.process_event_for_into(
-                subs.book_update_subscribers(),
-                SignalEventKind::Book,
-                notifications,
-                |signal, ctx| signal.on_book_update(ctx, event),
-            );
-        }
+        self.dispatch(Phase::Book(event), notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_book_update(start.elapsed());
@@ -746,22 +743,7 @@ impl SignalGraph {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
         self.context.prepare_book_update(event.feed);
-        let subs = event.feed.subscriptions();
-        if let Some(indices) = subs.book_update_subscriber_indices_for_graph(self.id) {
-            self.process_event_for_indices_into(
-                indices,
-                SignalEventKind::Book,
-                notifications,
-                |signal, ctx| signal.on_multi_level_book_update(ctx, event),
-            );
-        } else {
-            self.process_event_for_into(
-                subs.book_update_subscribers(),
-                SignalEventKind::Book,
-                notifications,
-                |signal, ctx| signal.on_multi_level_book_update(ctx, event),
-            );
-        }
+        self.dispatch(Phase::MultiBook(event), notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_book_update(start.elapsed());
@@ -781,22 +763,7 @@ impl SignalGraph {
     ) {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        let subs = event.feed.subscriptions();
-        if let Some(indices) = subs.trade_update_subscriber_indices_for_graph(self.id) {
-            self.process_event_for_indices_into(
-                indices,
-                SignalEventKind::Trade,
-                notifications,
-                |signal, ctx| signal.on_trade_update(ctx, event),
-            );
-        } else {
-            self.process_event_for_into(
-                subs.trade_update_subscribers(),
-                SignalEventKind::Trade,
-                notifications,
-                |signal, ctx| signal.on_trade_update(ctx, event),
-            );
-        }
+        self.dispatch(Phase::Trade(event), notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_trade_update(start.elapsed());
@@ -856,14 +823,8 @@ impl SignalGraph {
     pub fn on_scalar_update(&mut self, event: &FeedScalarUpdate) -> Vec<SignalNotification> {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        let subscribers = event.feed.subscriptions().scalar_update_subscribers();
         let mut notifications = Vec::new();
-        self.process_event_for_into(
-            subscribers,
-            SignalEventKind::Scalar,
-            &mut notifications,
-            |signal, ctx| signal.on_scalar_update(ctx, event),
-        );
+        self.dispatch(Phase::Scalar(event), &mut notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_scalar_update(start.elapsed());
@@ -892,12 +853,7 @@ impl SignalGraph {
         };
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        self.process_event_for_indices_into(
-            &subscribers,
-            SignalEventKind::MarketDataUpdate,
-            notifications,
-            |signal, ctx| signal.on_market_data_update(ctx, event),
-        );
+        self.dispatch(Phase::MarketData { event, subscribers: &subscribers }, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_market_data_update(start.elapsed());
@@ -926,12 +882,7 @@ impl SignalGraph {
         };
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        self.process_event_for_indices_into(
-            &subscribers,
-            SignalEventKind::MarketDataUpdate,
-            notifications,
-            |signal, ctx| signal.on_market_data_update(ctx, event),
-        );
+        self.dispatch(Phase::MarketData { event, subscribers: &subscribers }, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_market_data_update(start.elapsed());
@@ -954,82 +905,8 @@ impl SignalGraph {
     fn finish_packet(&mut self, reset_clocks: bool, notifications: &mut Vec<SignalNotification>) {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        let (mut value_pending, mut validity_pending) = self.take_pending();
-        let mut dirty_after_packet = std::mem::take(&mut self.dirty_after_packet);
-
-        let mut always_pos = 0usize;
-        let always_len = self.always_after_packet_subscribers.len();
-        loop {
-            let next_always = (always_pos < always_len)
-                .then(|| self.always_after_packet_subscribers[always_pos]);
-            let next_dirty = dirty_after_packet.first();
-            let index = match (next_always, next_dirty) {
-                (Some(a), Some(d)) if a < d => {
-                    always_pos += 1;
-                    a
-                }
-                (Some(a), Some(d)) if a == d => {
-                    always_pos += 1;
-                    dirty_after_packet.remove(d);
-                    a
-                }
-                (_, Some(d)) => {
-                    dirty_after_packet.remove(d);
-                    d
-                }
-                (Some(a), None) => {
-                    always_pos += 1;
-                    a
-                }
-                (None, None) => break,
-            };
-            #[cfg(feature = "profiling")]
-            let callback_start = self.profile.enabled().then(Instant::now);
-            let update = {
-                let signal = self.signals[index].as_mut();
-                signal.on_after_packet(&self.context)
-            };
-            #[cfg(feature = "profiling")]
-            if let Some(callback_start) = callback_start {
-                self.profile
-                    .record_after_packet_callback(&self.order[index], callback_start.elapsed());
-            }
-            if update.value_dirty || update.validity_changed {
-                self.refresh_context_snapshot_for_update(index, update, None, None);
-                self.record_update(notifications, index, update);
-                self.schedule_dependents_for_update(
-                    index,
-                    update,
-                    &mut value_pending,
-                    &mut validity_pending,
-                );
-            }
-        }
-        self.dirty_after_packet = dirty_after_packet;
-
-        if reset_clocks {
-            for subscriber in 0..self.time_clock_subscribers.len() {
-                let index = self.time_clock_subscribers[subscriber];
-                let update = self.signals[index].on_time_clock_cleanup(&self.context);
-                self.refresh_context_snapshot_for_update(index, update, None, None);
-                self.record_update(notifications, index, update);
-                self.schedule_dependents_for_update(
-                    index,
-                    update,
-                    &mut value_pending,
-                    &mut validity_pending,
-                );
-            }
-        }
-
-        if !value_pending.is_empty() || !validity_pending.is_empty() {
-            self.process_after_packet_signal_changes(
-                &mut value_pending,
-                &mut validity_pending,
-                notifications,
-            );
-        }
-        self.restore_pending(value_pending, validity_pending);
+        let phase = if reset_clocks { Phase::CandleCleanup } else { Phase::After };
+        self.dispatch(phase, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_after_packet(start.elapsed());
@@ -1046,49 +923,7 @@ impl SignalGraph {
         if self.before_end_of_packet_subscribers.is_empty() {
             return;
         }
-        let (mut value_pending, mut validity_pending) = self.take_pending();
-        let mut propagation_started = false;
-
-        for subscriber_index in 0..self.before_end_of_packet_subscribers.len() {
-            let index = self.before_end_of_packet_subscribers[subscriber_index];
-            // Flush pending dependency updates up through this subscriber's
-            // topological index so it sees settled inputs from earlier EOP
-            // callbacks and their non-EOP dependents, without eagerly running
-            // downstream nodes whose other EOP parents have not fired yet.
-            self.process_signal_dependency_changes_up_to(
-                index,
-                &mut propagation_started,
-                &mut value_pending,
-                &mut validity_pending,
-                notifications,
-                None,
-            );
-            let update = {
-                let signal = self.signals[index].as_mut();
-                signal.on_before_end_of_packet(&self.context)
-            };
-            if update.value_dirty || update.validity_changed {
-                self.mark_after_packet_dirty(index);
-                self.refresh_context_snapshot_for_update(index, update, None, None);
-                self.record_update(notifications, index, update);
-                self.schedule_dependents_for_update(
-                    index,
-                    update,
-                    &mut value_pending,
-                    &mut validity_pending,
-                );
-            }
-        }
-
-        self.process_signal_dependency_changes_up_to(
-            usize::MAX,
-            &mut propagation_started,
-            &mut value_pending,
-            &mut validity_pending,
-            notifications,
-            None,
-        );
-        self.restore_pending(value_pending, validity_pending);
+        self.dispatch(Phase::Before, notifications);
     }
 
     pub fn now_ns(&self) -> u64 {
@@ -1116,11 +951,7 @@ impl SignalGraph {
         if self.now_subscribers.is_empty() {
             return;
         }
-        self.process_subscriber_callbacks_into(
-            |graph| &graph.now_subscribers,
-            notifications,
-            |signal, ctx| signal.on_now_changed(ctx),
-        );
+        self.dispatch(Phase::Now, notifications);
     }
 
     /// The instruments some signal reads our own resting orders on. A live
@@ -1129,7 +960,7 @@ impl SignalGraph {
         let mut instruments = self
             .own_resting_order_subscribers
             .iter()
-            .flat_map(|index| self.signals[*index].own_resting_order_subscriptions())
+            .flat_map(|index| self.signals[*index].signal().own_resting_order_subscriptions())
             .cloned()
             .collect::<Vec<_>>();
         instruments.sort();
@@ -1154,7 +985,7 @@ impl SignalGraph {
     ) -> bool {
         debug_assert!(
             self.own_resting_order_subscribers.iter().all(|index| {
-                let signal = &self.signals[*index];
+                let signal = self.signals[*index].signal();
                 !signal.own_resting_order_subscriptions().contains(instrument)
                     || signal.book_update_subscriptions().contains(instrument)
             }),
@@ -1175,19 +1006,9 @@ impl SignalGraph {
         if !self.context.set_own_resting_orders(instrument, orders) {
             return Vec::new();
         }
-        self.process_subscriber_callbacks(
-            |graph| &graph.own_resting_order_subscribers,
-            |signal, ctx| {
-                if signal
-                    .own_resting_order_subscriptions()
-                    .contains(instrument)
-                {
-                    signal.on_own_resting_orders_update(ctx, instrument)
-                } else {
-                    SignalUpdate::none()
-                }
-            },
-        )
+        let mut notifications = Vec::new();
+        self.dispatch(Phase::OwnOrders(instrument), &mut notifications);
+        notifications
     }
 
     /// A time-clock tick at `now_ns` on which the clocks with
@@ -1196,426 +1017,14 @@ impl SignalGraph {
     pub fn on_time_clock(&mut self, now_ns: u64, intervals_ns: &[u64]) -> Vec<SignalNotification> {
         let mut notifications = Vec::new();
         self.set_now_ns_into(now_ns, &mut notifications);
-        self.process_subscriber_callbacks_into(
-            |graph| &graph.time_clock_subscribers,
-            &mut notifications,
-            |signal, ctx| match signal.time_clock_interval_ns() {
-                Some(interval_ns) if intervals_ns.contains(&interval_ns) => {
-                    signal.on_time_clock(ctx)
-                }
-                _ => SignalUpdate::none(),
-            },
-        );
+        self.dispatch(Phase::Clock(intervals_ns), &mut notifications);
         notifications
     }
 
     pub fn on_time_clock_cleanup(&mut self) -> Vec<SignalNotification> {
-        self.process_subscriber_callbacks(
-            |graph| &graph.time_clock_subscribers,
-            |signal, ctx| signal.on_time_clock_cleanup(ctx),
-        )
-    }
-
-    fn process_subscriber_callbacks(
-        &mut self,
-        subscribers: fn(&Self) -> &Vec<usize>,
-        callback: impl FnMut(&mut dyn Signal, &SignalContext) -> SignalUpdate,
-    ) -> Vec<SignalNotification> {
         let mut notifications = Vec::new();
-        self.process_subscriber_callbacks_into(subscribers, &mut notifications, callback);
+        self.dispatch(Phase::ClockCleanup, &mut notifications);
         notifications
-    }
-
-    fn process_subscriber_callbacks_into(
-        &mut self,
-        subscribers: fn(&Self) -> &Vec<usize>,
-        notifications: &mut Vec<SignalNotification>,
-        mut callback: impl FnMut(&mut dyn Signal, &SignalContext) -> SignalUpdate,
-    ) {
-        let (mut value_pending, mut validity_pending) = self.take_pending();
-
-        for subscriber_index in 0..subscribers(self).len() {
-            let index = subscribers(self)[subscriber_index];
-            let update = {
-                let signal = self.signals[index].as_mut();
-                callback(signal, &self.context)
-            };
-            if update.value_dirty || update.validity_changed {
-                self.mark_after_packet_dirty(index);
-                self.refresh_context_snapshot_for_update(index, update, None, None);
-                self.record_update(notifications, index, update);
-                self.schedule_dependents_for_update(
-                    index,
-                    update,
-                    &mut value_pending,
-                    &mut validity_pending,
-                );
-            }
-        }
-
-        self.process_signal_dependency_changes(
-            &mut value_pending,
-            &mut validity_pending,
-            notifications,
-            None,
-        );
-        self.restore_pending(value_pending, validity_pending);
-    }
-
-    #[inline]
-    fn mark_after_packet_dirty(&mut self, index: usize) {
-        if self.after_packet_on_update[index] {
-            self.dirty_after_packet.insert(index);
-        }
-    }
-
-    fn process_event_for_indices_into(
-        &mut self,
-        subscribers: &[usize],
-        event_kind: SignalEventKind,
-        notifications: &mut Vec<SignalNotification>,
-        mut callback: impl FnMut(&mut dyn Signal, &SignalContext) -> SignalUpdate,
-    ) {
-        if subscribers.is_empty() {
-            return;
-        }
-        self.context.advance_feed_event_id();
-        let (mut value_pending, mut validity_pending) = self.take_pending();
-
-        for &index in subscribers {
-            #[cfg(feature = "profiling")]
-            let callback_start = self.profile.enabled().then(Instant::now);
-            let update = {
-                let signal = self.signals[index].as_mut();
-                callback(signal, &self.context)
-            };
-            #[cfg(feature = "profiling")]
-            if let Some(callback_start) = callback_start {
-                let elapsed = callback_start.elapsed();
-                self.profile.record_feed_callback(&self.order[index], elapsed);
-                self.profile
-                    .event_profile_mut(event_kind)
-                    .feed_callback
-                    .record(elapsed);
-            }
-            if update.value_dirty || update.validity_changed {
-                self.mark_after_packet_dirty(index);
-                self.refresh_context_snapshot_for_update(
-                    index,
-                    update,
-                    Some(event_kind),
-                    Some(ContextRefreshPhase::Feed),
-                );
-                #[cfg(feature = "profiling")]
-                let phase_start = self.profile.enabled().then(Instant::now);
-                self.record_update(notifications, index, update);
-                self.schedule_dependents_for_update(
-                    index,
-                    update,
-                    &mut value_pending,
-                    &mut validity_pending,
-                );
-                #[cfg(feature = "profiling")]
-                if let Some(phase_start) = phase_start {
-                    self.profile
-                        .event_profile_mut(event_kind)
-                        .feed_record_update
-                        .record(phase_start.elapsed());
-                }
-            } else if self.after_packet_on_update[index]
-                && self.signals[index].needs_after_packet_cleanup()
-            {
-                self.dirty_after_packet.insert(index);
-            }
-        }
-
-        if !value_pending.is_empty() || !validity_pending.is_empty() {
-            #[cfg(feature = "profiling")]
-            let phase_start = self.profile.enabled().then(Instant::now);
-            self.process_signal_dependency_changes(
-                &mut value_pending,
-                &mut validity_pending,
-                notifications,
-                Some(event_kind),
-            );
-            #[cfg(feature = "profiling")]
-            if let Some(phase_start) = phase_start {
-                self.profile
-                    .event_profile_mut(event_kind)
-                    .dependency_total
-                    .record(phase_start.elapsed());
-            }
-        }
-        self.restore_pending(value_pending, validity_pending);
-    }
-
-    fn process_event_for_into(
-        &mut self,
-        subscribers: &[SignalId],
-        event_kind: SignalEventKind,
-        notifications: &mut Vec<SignalNotification>,
-        mut callback: impl FnMut(&mut dyn Signal, &SignalContext) -> SignalUpdate,
-    ) {
-        if subscribers.is_empty() {
-            return;
-        }
-        self.context.advance_feed_event_id();
-        let (mut value_pending, mut validity_pending) = self.take_pending();
-
-        // Feed callback phase.
-        for id in subscribers {
-            let Some(index) = self.signal_indices.get(id).copied() else {
-                continue;
-            };
-            #[cfg(feature = "profiling")]
-            let callback_start = self.profile.enabled().then(Instant::now);
-            let update = {
-                let signal = self.signals[index].as_mut();
-                callback(signal, &self.context)
-            };
-            #[cfg(feature = "profiling")]
-            if let Some(callback_start) = callback_start {
-                let elapsed = callback_start.elapsed();
-                self.profile.record_feed_callback(&id, elapsed);
-                self.profile
-                    .event_profile_mut(event_kind)
-                    .feed_callback
-                    .record(elapsed);
-            }
-            if update.value_dirty || update.validity_changed {
-                self.mark_after_packet_dirty(index);
-                self.refresh_context_snapshot_for_update(
-                    index,
-                    update,
-                    Some(event_kind),
-                    Some(ContextRefreshPhase::Feed),
-                );
-                #[cfg(feature = "profiling")]
-                let phase_start = self.profile.enabled().then(Instant::now);
-                self.record_update(notifications, index, update);
-                self.schedule_dependents_for_update(
-                    index,
-                    update,
-                    &mut value_pending,
-                    &mut validity_pending,
-                );
-                #[cfg(feature = "profiling")]
-                if let Some(phase_start) = phase_start {
-                    self.profile
-                        .event_profile_mut(event_kind)
-                        .feed_record_update
-                        .record(phase_start.elapsed());
-                }
-            } else if self.after_packet_on_update[index]
-                && self.signals[index].needs_after_packet_cleanup()
-            {
-                self.dirty_after_packet.insert(index);
-            }
-        }
-
-        if !value_pending.is_empty() || !validity_pending.is_empty() {
-            #[cfg(feature = "profiling")]
-            let phase_start = self.profile.enabled().then(Instant::now);
-            self.process_signal_dependency_changes(
-                &mut value_pending,
-                &mut validity_pending,
-                notifications,
-                Some(event_kind),
-            );
-            #[cfg(feature = "profiling")]
-            if let Some(phase_start) = phase_start {
-                self.profile
-                    .event_profile_mut(event_kind)
-                    .dependency_total
-                    .record(phase_start.elapsed());
-            }
-        }
-        self.restore_pending(value_pending, validity_pending);
-    }
-
-    fn initialize_dependency_signals(&mut self) {
-        let (mut value_pending, mut validity_pending) = self.take_pending();
-        for (index, signal) in self.signals.iter().enumerate() {
-            if signal.is_valid() {
-                self.schedule_dependents_for_index(index, &mut value_pending);
-                self.schedule_dependents_for_index(index, &mut validity_pending);
-            }
-        }
-        let mut notifications = Vec::new();
-
-        self.process_signal_dependency_changes(
-            &mut value_pending,
-            &mut validity_pending,
-            &mut notifications,
-            None,
-        );
-        self.restore_pending(value_pending, validity_pending);
-    }
-
-    fn process_signal_dependency_changes(
-        &mut self,
-        value_pending: &mut PendingSignals,
-        validity_pending: &mut PendingSignals,
-        notifications: &mut Vec<SignalNotification>,
-        event_kind: Option<SignalEventKind>,
-    ) {
-        let mut propagation_started = false;
-        self.process_signal_dependency_changes_up_to(
-            usize::MAX,
-            &mut propagation_started,
-            value_pending,
-            validity_pending,
-            notifications,
-            event_kind,
-        );
-    }
-
-    fn process_signal_dependency_changes_up_to(
-        &mut self,
-        max_index: usize,
-        propagation_started: &mut bool,
-        value_pending: &mut PendingSignals,
-        validity_pending: &mut PendingSignals,
-        notifications: &mut Vec<SignalNotification>,
-        _event_kind: Option<SignalEventKind>,
-    ) {
-        // Signal dependency phase. For each node, value callbacks run before
-        // validity callbacks, and any mutation marks that node dirty immediately
-        // for downstream nodes later in this same topological propagation.
-        #[allow(clippy::while_let_loop)]
-        loop {
-            #[cfg(feature = "profiling")]
-            let phase_start = self.profile.enabled().then(Instant::now);
-            let Some((index, dependency_value_dirty, dependency_validity_changed)) =
-                Self::pop_next_dependency_up_to(value_pending, validity_pending, max_index)
-            else {
-                break;
-            };
-            #[cfg(feature = "profiling")]
-            if let (Some(event_kind), Some(phase_start)) = (_event_kind, phase_start) {
-                self.profile
-                    .event_profile_mut(event_kind)
-                    .dependency_dirty_check
-                    .record(phase_start.elapsed());
-            }
-            if !*propagation_started {
-                self.context.advance_propagation_id();
-                *propagation_started = true;
-            }
-
-            if dependency_value_dirty {
-                #[cfg(feature = "profiling")]
-                let callback_start = self.profile.enabled().then(Instant::now);
-                let update = {
-                    let signal = self.signals[index].as_mut();
-                    signal.on_signal_update(&self.context)
-                };
-                #[cfg(feature = "profiling")]
-                if let Some(callback_start) = callback_start {
-                    let elapsed = callback_start.elapsed();
-                    self.profile
-                        .record_signal_update(&self.order[index], elapsed);
-                    if let Some(event_kind) = _event_kind {
-                        self.profile
-                            .event_profile_mut(event_kind)
-                            .dependency_value_callback
-                            .record(elapsed);
-                    }
-                }
-                if update.value_dirty || update.validity_changed {
-                    self.mark_after_packet_dirty(index);
-                }
-                self.refresh_context_snapshot_for_update(
-                    index,
-                    update,
-                    _event_kind,
-                    Some(ContextRefreshPhase::DependencyValue),
-                );
-                #[cfg(feature = "profiling")]
-                let phase_start = self.profile.enabled().then(Instant::now);
-                self.record_update(notifications, index, update);
-                self.schedule_dependents_for_update(index, update, value_pending, validity_pending);
-                #[cfg(feature = "profiling")]
-                if let (Some(event_kind), Some(phase_start)) = (_event_kind, phase_start) {
-                    self.profile
-                        .event_profile_mut(event_kind)
-                        .dependency_value_record_update
-                        .record(phase_start.elapsed());
-                }
-            }
-
-            if dependency_validity_changed {
-                #[cfg(feature = "profiling")]
-                let callback_start = self.profile.enabled().then(Instant::now);
-                let update = {
-                    let signal = self.signals[index].as_mut();
-                    signal.on_signal_valid_update(&self.context)
-                };
-                #[cfg(feature = "profiling")]
-                if let Some(callback_start) = callback_start {
-                    let elapsed = callback_start.elapsed();
-                    self.profile
-                        .record_signal_valid_update(&self.order[index], elapsed);
-                    if let Some(event_kind) = _event_kind {
-                        self.profile
-                            .event_profile_mut(event_kind)
-                            .dependency_valid_callback
-                            .record(elapsed);
-                    }
-                }
-                if update.value_dirty || update.validity_changed {
-                    self.mark_after_packet_dirty(index);
-                }
-                self.refresh_context_snapshot_for_update(
-                    index,
-                    update,
-                    _event_kind,
-                    Some(ContextRefreshPhase::DependencyValid),
-                );
-                #[cfg(feature = "profiling")]
-                let phase_start = self.profile.enabled().then(Instant::now);
-                self.record_update(notifications, index, update);
-                self.schedule_dependents_for_update(index, update, value_pending, validity_pending);
-                #[cfg(feature = "profiling")]
-                if let (Some(event_kind), Some(phase_start)) = (_event_kind, phase_start) {
-                    self.profile
-                        .event_profile_mut(event_kind)
-                        .dependency_valid_record_update
-                        .record(phase_start.elapsed());
-                }
-            }
-        }
-    }
-
-    fn process_after_packet_signal_changes(
-        &mut self,
-        value_pending: &mut PendingSignals,
-        validity_pending: &mut PendingSignals,
-        notifications: &mut Vec<SignalNotification>,
-    ) {
-        // One set for both kinds of change, run in place in the value set so
-        // it keeps its capacity for the next propagation.
-        value_pending.append(validity_pending);
-        let pending = value_pending;
-
-        while let Some(index) = Self::pop_next_pending(pending) {
-            let signal = self.signals[index].as_mut();
-            #[cfg(feature = "profiling")]
-            let callback_start = self.profile.enabled().then(Instant::now);
-            let update = signal.on_after_packet_signal_changed(&self.context);
-            #[cfg(feature = "profiling")]
-            if let Some(callback_start) = callback_start {
-                self.profile.record_after_packet_signal_change(
-                    &self.order[index],
-                    callback_start.elapsed(),
-                );
-            }
-            self.refresh_context_snapshot_for_update(index, update, None, None);
-            self.record_update(notifications, index, update);
-            if update.value_dirty || update.validity_changed {
-                self.schedule_dependents_for_index(index, pending);
-            }
-        }
     }
 
     fn build_signal_indices(order: &[SignalId]) -> SignalIndices {
@@ -1631,18 +1040,24 @@ impl SignalGraph {
         signal_indices: &SignalIndices,
         order: &[SignalId],
     ) -> Vec<Vec<(usize, u64)>> {
-        let mut dependents_by_index = vec![Vec::<(usize, u64)>::new(); order.len()];
-        for (dependent_index, id) in order.iter().enumerate() {
-            let (word, bit) = (dependent_index / 64, 1u64 << (dependent_index % 64));
+        let mut by_source = vec![Vec::<(usize, u64)>::new(); order.len()];
+        // Visiting dependents in order keeps each word together. Repeated edges
+        // set the same bit, so they schedule just one callback.
+        for (index, id) in order.iter().enumerate() {
+            let word = index / 64;
+            let bit = 1u64 << (index % 64);
             for dependency in &dependencies[id] {
-                let masks = &mut dependents_by_index[signal_indices[dependency]];
-                match masks.last_mut() {
-                    Some((last, mask)) if *last == word => *mask |= bit,
-                    _ => masks.push((word, bit)),
+                let masks = &mut by_source[signal_indices[dependency]];
+                if let Some((last, mask)) = masks.last_mut()
+                    && *last == word
+                {
+                    *mask |= bit;
+                } else {
+                    masks.push((word, bit));
                 }
             }
         }
-        dependents_by_index
+        by_source
     }
 
     fn build_after_packet_subscribers(
@@ -1728,68 +1143,6 @@ impl SignalGraph {
             .collect()
     }
 
-    /// The graph's pending sets, empty, for one propagation to schedule into.
-    /// The propagation runs until both are empty again and then hands them
-    /// back with `restore_pending`.
-    fn take_pending(&mut self) -> (PendingSignals, PendingSignals) {
-        (
-            std::mem::take(&mut self.value_pending),
-            std::mem::take(&mut self.validity_pending),
-        )
-    }
-
-    fn restore_pending(&mut self, value_pending: PendingSignals, validity_pending: PendingSignals) {
-        debug_assert!(value_pending.is_empty() && validity_pending.is_empty());
-        self.value_pending = value_pending;
-        self.validity_pending = validity_pending;
-    }
-
-    fn schedule_dependents_for_update(
-        &self,
-        index: usize,
-        update: SignalUpdate,
-        value_pending: &mut PendingSignals,
-        validity_pending: &mut PendingSignals,
-    ) {
-        if update.value_dirty {
-            self.schedule_dependents_for_index(index, value_pending);
-        }
-        if update.validity_changed {
-            self.schedule_dependents_for_index(index, validity_pending);
-        }
-    }
-
-    fn schedule_dependents_for_index(&self, index: usize, pending: &mut PendingSignals) {
-        for &(word, mask) in &self.dependents_by_index[index] {
-            pending.insert_mask(word, mask);
-        }
-    }
-
-    fn pop_next_dependency_up_to(
-        value_pending: &mut PendingSignals,
-        validity_pending: &mut PendingSignals,
-        max_index: usize,
-    ) -> Option<(usize, bool, bool)> {
-        let next = match (value_pending.first(), validity_pending.first()) {
-            (Some(value), Some(validity)) => Some(value.min(validity)),
-            (Some(value), None) => Some(value),
-            (None, Some(validity)) => Some(validity),
-            (None, None) => None,
-        }?;
-        if next > max_index {
-            return None;
-        }
-        let value_dirty = value_pending.remove(next);
-        let validity_changed = validity_pending.remove(next);
-        Some((next, value_dirty, validity_changed))
-    }
-
-    fn pop_next_pending(pending: &mut PendingSignals) -> Option<usize> {
-        let next = pending.first()?;
-        pending.remove(next);
-        Some(next)
-    }
-
     fn build_feed_subscriptions(
         graph_id: u64,
         signals: &BTreeMap<SignalId, Box<dyn Signal>>,
@@ -1859,25 +1212,6 @@ impl SignalGraph {
         (global_mask, map)
     }
 
-    fn record_update(
-        &self,
-        notifications: &mut Vec<SignalNotification>,
-        index: usize,
-        update: SignalUpdate,
-    ) {
-        if (update.value_dirty || update.validity_changed)
-            && self
-                .notification_filter
-                .as_ref()
-                .is_none_or(|filter| filter.selected[index])
-        {
-            notifications.push(SignalNotification {
-                id: self.order[index].clone(),
-                update,
-            });
-        }
-    }
-
     fn build_context(
         signals: &BTreeMap<SignalId, Box<dyn Signal>>,
         order: &[SignalId],
@@ -1900,56 +1234,6 @@ impl SignalGraph {
             .collect()
     }
 
-    fn refresh_context_snapshot(&mut self, index: usize) {
-        let snapshot = self.signals[index].snapshot();
-        self.context.update_snapshot(index, snapshot);
-    }
-
-    fn refresh_context_snapshot_for_update(
-        &mut self,
-        index: usize,
-        update: SignalUpdate,
-        event_kind: Option<SignalEventKind>,
-        phase: Option<ContextRefreshPhase>,
-    ) {
-        #[cfg(not(feature = "profiling"))]
-        let _ = (event_kind, phase);
-        if !update.has_changes() {
-            #[cfg(feature = "profiling")]
-            {
-                if self.profile.enabled() {
-                    self.profile.context_refresh_skipped += 1;
-                }
-            }
-            return;
-        }
-        #[cfg(feature = "profiling")]
-        let start = self.profile.enabled().then(Instant::now);
-        self.refresh_context_snapshot(index);
-        #[cfg(feature = "profiling")]
-        if let Some(start) = start {
-            let elapsed = start.elapsed();
-            self.profile.context_refresh.record(elapsed);
-            if let (Some(event_kind), Some(phase)) = (event_kind, phase) {
-                let event_profile = self.profile.event_profile_mut(event_kind);
-                match phase {
-                    ContextRefreshPhase::Feed => {
-                        event_profile.feed_context_refresh.record(elapsed);
-                    }
-                    ContextRefreshPhase::DependencyValue => {
-                        event_profile
-                            .dependency_value_context_refresh
-                            .record(elapsed);
-                    }
-                    ContextRefreshPhase::DependencyValid => {
-                        event_profile
-                            .dependency_valid_context_refresh
-                            .record(elapsed);
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

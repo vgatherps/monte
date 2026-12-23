@@ -1,4 +1,4 @@
-use super::{BuildError, SignalGraph, SignalNotification, SignalUpdate};
+use super::{BuildError, Phase, SignalGraph, SignalNotification};
 use monte_core::{Candle, InstrumentId};
 
 impl SignalGraph {
@@ -30,7 +30,8 @@ impl SignalGraph {
         instrument: &InstrumentId,
         interval_ns: u64,
     ) -> Result<(), BuildError> {
-        for signal in &self.signals {
+        for node in &self.signals {
+            let signal = node.signal();
             if !signal.book_update_subscriptions().is_empty()
                 || !signal.trade_update_subscriptions().is_empty()
                 || !signal.market_data_update_subscriptions().is_empty()
@@ -59,15 +60,8 @@ impl SignalGraph {
         instrument: &InstrumentId,
         candle: &Candle,
     ) -> Vec<SignalNotification> {
-        self.process_subscriber_callbacks(
-            |graph| &graph.candle_subscribers,
-            |signal, ctx| {
-                if signal.candle_instrument() == Some(instrument) {
-                    signal.on_candle(ctx, candle)
-                } else {
-                    SignalUpdate::none()
-                }
-            },
-        )
+        let mut notifications = Vec::new();
+        self.dispatch(Phase::Candle(instrument, candle), &mut notifications);
+        notifications
     }
 }
