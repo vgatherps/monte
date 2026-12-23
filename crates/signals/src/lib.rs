@@ -285,6 +285,15 @@ pub trait Signal {
 
     fn value(&self) -> SignalValue;
     fn is_valid(&self) -> bool;
+
+    /// Returns the output the graph caches. An override must return the same
+    /// value and validity as `(self.value(), self.is_valid())`.
+    fn snapshot(&self) -> SignalSnapshot {
+        SignalSnapshot {
+            value: self.value(),
+            is_valid: self.is_valid(),
+        }
+    }
 }
 
 pub type SignalConstructor = fn(&SignalConfig) -> Result<Box<dyn Signal>, BuildError>;
@@ -1892,13 +1901,7 @@ impl SignalGraph {
     ) -> SignalContext {
         let snapshots = order
             .iter()
-            .map(|id| {
-                let signal = signals.get(id).expect("topological id exists");
-                SignalSnapshot {
-                    value: signal.value(),
-                    is_valid: signal.is_valid(),
-                }
-            })
+            .map(|id| signals.get(id).expect("topological id exists").snapshot())
             .collect();
         SignalContext::new(signal_indices.clone(), snapshots)
     }
@@ -1914,13 +1917,7 @@ impl SignalGraph {
     }
 
     fn refresh_context_snapshot(&mut self, index: usize) {
-        let snapshot = {
-            let signal = &self.signals[index];
-            SignalSnapshot {
-                value: signal.value(),
-                is_valid: signal.is_valid(),
-            }
-        };
+        let snapshot = self.signals[index].snapshot();
         self.context.update_snapshot(index, snapshot);
     }
 
@@ -2037,18 +2034,16 @@ pub trait MutableSignalState {
     }
 
     fn set_value_and_validity(&mut self, next: Option<SignalValue>) -> SignalUpdate {
-        let old_value = self.value_mut().clone();
-        let old_validity = *self.valid_mut();
-        let (new_value, new_validity) = match next {
-            Some(value) => (value, true),
-            None => (old_value.clone(), false),
-        };
-
-        *self.value_mut() = new_value.clone();
-        *self.valid_mut() = new_validity;
-
+        let new_validity = next.is_some();
+        let stored = self.value_mut();
+        // On invalidation a retained NaN still compares unequal to itself.
+        let value_dirty = *stored != *next.as_ref().unwrap_or(stored);
+        if let Some(value) = next {
+            *stored = value;
+        }
+        let old_validity = std::mem::replace(self.valid_mut(), new_validity);
         SignalUpdate {
-            value_dirty: old_value != new_value,
+            value_dirty,
             validity_changed: old_validity != new_validity,
         }
     }

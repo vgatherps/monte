@@ -5,6 +5,129 @@ use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
 use std::collections::BTreeSet;
 
 #[test]
+fn equal_signed_zero_updates_storage_but_not_the_published_snapshot() {
+    let configs = [
+        signal_config("mid", "Midpoint", vec![("instrument", Value::from("EX.A"))]),
+        signal_config(
+            "zero",
+            "Expression",
+            vec![
+                ("signals", serde_json::json!(["mid"])),
+                ("expression", Value::from("0 * (s0 - 100)")),
+            ],
+        ),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let zero = SignalId::from("zero");
+    let index = graph.signal_index(&zero).unwrap();
+    apply_book(&mut graph, "EX.A", 100.0, 102.0);
+    let notes = apply_book(&mut graph, "EX.A", 98.0, 100.0);
+    assert!(notes.iter().all(|note| note.id != zero));
+    let stored = graph.signals[index].value().as_f64().unwrap();
+    let published = graph.signal_snapshot(&zero).unwrap();
+    assert!(published.is_valid);
+    assert_eq!(stored.to_bits(), (-0.0_f64).to_bits());
+    assert_eq!(published.value.as_f64().unwrap().to_bits(), 0.0_f64.to_bits());
+}
+
+struct PublishingProbe {
+    id: SignalId,
+    value: SignalValue,
+    valid: bool,
+}
+
+impl MutableSignalState for PublishingProbe {
+    fn value_mut(&mut self) -> &mut SignalValue {
+        &mut self.value
+    }
+
+    fn valid_mut(&mut self) -> &mut bool {
+        &mut self.valid
+    }
+}
+
+impl Signal for PublishingProbe {
+    fn id(&self) -> &SignalId {
+        &self.id
+    }
+
+    fn dependencies(&self) -> &[SignalId] {
+        &[]
+    }
+
+    fn now_subscribed(&self) -> bool {
+        true
+    }
+
+    fn on_now_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
+        let next = match ctx.now_ns() {
+            1 | 2 | 5 => Some(SignalValue::Text("open".to_owned())),
+            6 | 7 | 10 => Some(SignalValue::Integer(i128::MAX)),
+            _ => None,
+        };
+        self.set_value_and_validity(next)
+    }
+
+    fn value(&self) -> SignalValue {
+        self.value.clone()
+    }
+
+    fn is_valid(&self) -> bool {
+        self.valid
+    }
+}
+
+#[test]
+fn text_and_integer_snapshots_retain_the_last_value_until_recovery() {
+    let mut registry = SignalRegistry::new();
+    registry.register("Probe", |config| {
+        Ok(Box::new(PublishingProbe {
+            id: required_id(config)?,
+            value: SignalValue::default(),
+            valid: false,
+        }))
+    });
+    let mut graph = SignalGraph::from_configs(&[signal_config("p", "Probe", vec![])], &registry)
+        .unwrap();
+    let id = SignalId::from("p");
+    for (start, value) in [
+        (1, SignalValue::Text("open".to_owned())),
+        (6, SignalValue::Integer(i128::MAX)),
+    ] {
+        for (offset, valid, dirty, changed) in [
+            (0, true, true, start == 1),
+            (1, true, false, false),
+            (2, false, false, true),
+            (3, false, false, false),
+            (4, true, false, true),
+        ] {
+            let notes = graph.set_now_ns(start + offset);
+            if dirty || changed {
+                assert_eq!(notification_summary(&notes), vec![("p".to_owned(), dirty, changed)]);
+            } else {
+                assert!(notes.is_empty());
+            }
+            let snapshot = graph.signal_snapshot(&id).unwrap();
+            assert_eq!(snapshot.value, value);
+            assert_eq!(snapshot.is_valid, valid);
+        }
+    }
+}
+
+#[test]
+fn invalidating_a_retained_nan_still_reports_a_dirty_value() {
+    let mut signal = PublishingProbe {
+        id: SignalId::from("p"),
+        value: SignalValue::Number(f64::NAN),
+        valid: false,
+    };
+    let update = signal.set_value_and_validity(None);
+    assert!(update.value_dirty);
+    assert!(!update.validity_changed);
+    assert!(signal.value.as_f64().unwrap().is_nan());
+}
+
+#[test]
 fn builds_runtime_in_topological_order() {
     let runtime = sample_runtime();
 
