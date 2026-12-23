@@ -156,6 +156,10 @@ impl SignalRunner {
             .expected_by_instrument
         };
 
+        let graph = &mut market_data.signal_graph;
+        let filter = graph.notification_filter(outputs.iter().map(|output| &output.signal_id));
+        graph.swap_notification_filter(&mut Some(filter));
+
         let dirty_scratch = vec![false; outputs.len()];
         Ok(Self {
             core: SignalRunnerCore {
