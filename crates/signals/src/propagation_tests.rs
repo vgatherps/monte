@@ -12,6 +12,7 @@ enum Callback {
     Scalar,
     Before,
     After,
+    AfterCandle,
     Clock,
     Cleanup,
     ValueChange,
@@ -239,7 +240,7 @@ fn id(i: usize) -> String {
 }
 
 impl Reference {
-    fn call(&mut self, i: usize, callback: Callback) {
+    fn record(&mut self, i: usize, callback: Callback) -> SignalUpdate {
         self.calls.push(Call {
             index: i,
             callback,
@@ -256,23 +257,33 @@ impl Reference {
                 .collect(),
         });
         let update = self.scripts[i].respond();
-        let flags = self.scripts[i].flags;
-        let cleanup = matches!(callback, Book | Scalar) && flags & REQUEST_CLEANUP != 0;
-        let after = matches!(callback, After | AfterChange);
-        if !after && flags & ON_UPDATE != 0 && (cleanup || update.has_changes()) {
-            self.dirty.insert(i);
-        }
         if update.has_changes() {
             self.notes.push(SignalNotification {
                 id: id(i).as_str().into(),
                 update,
             });
-            if after || update.value_dirty {
-                self.values.extend(&self.children[i]);
-            }
-            if !after && update.validity_changed {
-                self.validities.extend(&self.children[i]);
-            }
+        }
+        update
+    }
+
+    fn call(&mut self, i: usize, callback: Callback) {
+        let update = self.record(i, callback);
+        let flags = self.scripts[i].flags;
+        let cleanup = matches!(callback, Book | Scalar) && flags & REQUEST_CLEANUP != 0;
+        if flags & ON_UPDATE != 0 && (cleanup || update.has_changes()) {
+            self.dirty.insert(i);
+        }
+        if update.value_dirty {
+            self.values.extend(&self.children[i]);
+        }
+        if update.validity_changed {
+            self.validities.extend(&self.children[i]);
+        }
+    }
+
+    fn call_after_packet(&mut self, i: usize, callback: Callback) {
+        if self.record(i, callback).has_changes() {
+            self.values.extend(&self.children[i]);
         }
     }
 
@@ -309,16 +320,23 @@ impl Reference {
             Scalar => SCALAR,
             Clock | Cleanup => CLOCK,
             Before => return self.propagate(true),
-            After => {
+            After | AfterCandle => {
                 for i in 0..self.scripts.len() {
                     if self.scripts[i].flags & (ALWAYS | ON_UPDATE) == ALWAYS
                         || self.dirty.remove(&i)
                     {
-                        self.call(i, After);
+                        self.call_after_packet(i, After);
+                    }
+                }
+                if callback == AfterCandle {
+                    for i in 0..self.scripts.len() {
+                        if self.scripts[i].flags & CLOCK != 0 {
+                            self.call_after_packet(i, Cleanup);
+                        }
                     }
                 }
                 while let Some(i) = self.values.pop_first() {
-                    self.call(i, AfterChange);
+                    self.call_after_packet(i, AfterChange);
                 }
                 return;
             }
@@ -358,6 +376,72 @@ impl Reference {
     }
 }
 
+fn build_graph(
+    nodes: impl IntoIterator<Item = (u16, u64, Vec<usize>)>,
+) -> (SignalGraph, Reference) {
+    CALLS.with_borrow_mut(Vec::clear);
+    let mut model = Reference::default();
+    let mut configs = Vec::new();
+    for (i, (flags, responses, parents)) in nodes.into_iter().enumerate() {
+        configs.push(signal_config(
+            &id(i),
+            "Probe",
+            vec![
+                ("parents", json!(parents.iter().copied().map(id).collect::<Vec<_>>())),
+                ("flags", json!(flags)),
+                ("responses", json!(responses)),
+            ],
+        ));
+        model.children.push(Vec::new());
+        for &p in &parents {
+            model.children[p].push(i);
+        }
+        model.parents.push(parents);
+        model.scripts.push(Script::new(flags, responses));
+    }
+    let mut registry = SignalRegistry::new();
+    registry.register("Probe", Probe::build);
+    let graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    for (i, script) in model.scripts.iter().enumerate() {
+        if script.valid {
+            model.values.extend(&model.children[i]);
+            model.validities.extend(&model.children[i]);
+        }
+    }
+    model.propagate(false);
+    model.notes.clear(); // Construction does not return notifications.
+    model.check(&graph, vec![]);
+    (graph, model)
+}
+
+#[test]
+fn candle_cleanup_merges_packet_and_clock_changes_after_a_silent_clock() {
+    // The packet changes a value. The second clock changes only validity
+    // during cleanup. Their shared dependent must see both in one callback.
+    let (mut graph, mut model) = build_graph([
+        (ALWAYS, 1, vec![]),
+        (CLOCK, 0, vec![]),
+        (CLOCK | ON_UPDATE, 0b10_00, vec![]),
+        (0, 1, vec![0, 1, 2]),
+    ]);
+    model.run(Now, 10);
+    model.run(Clock, 10);
+    let notes = graph.on_time_clock(10, &[10]);
+    model.check(&graph, notes);
+
+    #[cfg(feature = "profiling")]
+    graph.set_profiling_enabled(true);
+    model.run(AfterCandle, 10);
+    let notes = graph.on_after_candle();
+    model.check(&graph, notes);
+    #[cfg(feature = "profiling")]
+    assert_eq!(graph.profile().context_refresh_skipped, 1);
+
+    model.run(After, 10);
+    let notes = graph.on_after_packet();
+    model.check(&graph, notes);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
@@ -366,41 +450,23 @@ proptest! {
         nodes in prop::collection::vec((0u16..512, any::<u64>(), prop::collection::vec(any::<u8>(), 0..5)), 1..193),
         wide in any::<bool>(),
     ) {
-        CALLS.with_borrow_mut(Vec::clear);
-        let mut model = Reference::default();
-        let mut configs = Vec::new();
-        for (i, (flags, responses, edges)) in nodes.into_iter().enumerate() {
+        let nodes = nodes.into_iter().enumerate().map(|(i, (flags, responses, edges))| {
             let mut parents = Vec::new();
             if i > 0 {
                 if wide { parents.push(0); }
                 parents.extend(edges.into_iter().map(|p| usize::from(p) % i));
             }
-            configs.push(signal_config(&id(i), "Probe", vec![
-                ("parents", json!(parents.iter().copied().map(id).collect::<Vec<_>>())),
-                ("flags", json!(flags)), ("responses", json!(responses)),
-            ]));
-            model.children.push(Vec::new());
-            for &p in &parents { model.children[p].push(i); }
-            model.parents.push(parents);
-            model.scripts.push(Script::new(flags, responses));
-        }
-        let mut registry = SignalRegistry::new();
-        registry.register("Probe", Probe::build);
-        let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
-        for (i, script) in model.scripts.iter().enumerate() {
-            if script.valid {
-                model.values.extend(&model.children[i]);
-                model.validities.extend(&model.children[i]);
-            }
-        }
-        model.propagate(false);
-        model.notes.clear(); // Construction does not return notifications.
-        model.check(&graph, vec![]);
+            (flags, responses, parents)
+        });
+        let (mut graph, mut model) = build_graph(nodes);
 
         let mut feed = Feed::new("EX.A");
         graph.apply_feed_subscriptions(&mut feed);
         for now in [10, 20] {
-            for callback in [Now, Book, Scalar, Now, Before, After, Clock, Cleanup, After] {
+            for callback in [
+                Now, Book, Scalar, Now, Before, After, Clock, Cleanup, After,
+                Clock, Before, AfterCandle,
+            ] {
                 let notes = match callback {
                     Now => graph.set_now_ns(now),
                     Book => apply_book(&mut graph, "EX.A", 1.0, 2.0),
@@ -414,6 +480,7 @@ proptest! {
                     }
                     Before => graph.on_before_end_of_packet(),
                     After => graph.on_after_packet(),
+                    AfterCandle => graph.on_after_candle(),
                     Clock => graph.on_time_clock(now, &[10]),
                     Cleanup => graph.on_time_clock_cleanup(),
                     _ => unreachable!(),
