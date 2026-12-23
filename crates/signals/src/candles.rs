@@ -31,7 +31,7 @@ impl SignalGraph {
         interval_ns: u64,
     ) -> Result<(), BuildError> {
         for node in &self.signals {
-            let signal = node.signal();
+            let Some(signal) = node.signal() else { continue };
             if !signal.book_update_subscriptions().is_empty()
                 || !signal.trade_update_subscriptions().is_empty()
                 || !signal.market_data_update_subscriptions().is_empty()

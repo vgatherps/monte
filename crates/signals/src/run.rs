@@ -40,7 +40,8 @@ impl Phase<'_> {
 pub(super) trait Node {
     /// Return only the wakes in this node's word. Later words go into `run`.
     fn call(&mut self, run: &mut Run<'_>) -> u64;
-    fn signal(&self) -> &dyn Signal;
+    fn signal(&self) -> Option<&dyn Signal>;
+    fn visit_inputs(&self, visit: &mut dyn FnMut(&SignalId));
 }
 
 pub(super) struct Run<'a> {
@@ -60,7 +61,7 @@ pub(super) struct Run<'a> {
 }
 
 impl Run<'_> {
-    #[inline]
+    #[inline(always)]
     fn notify(&mut self, index: usize, update: SignalUpdate) {
         if self.filter.is_none_or(|filter| filter.selected[index]) {
             self.notes.push(SignalNotification {
@@ -117,29 +118,218 @@ impl Run<'_> {
     }
 }
 
+pub(super) struct Edge {
+    pub(super) word: usize,
+    pub(super) all: u64,
+    pub(super) split: u64,
+}
+
+// Build the cheapest wake for each producer. Only Mixed needs to record
+// separate value and validity changes for Signal callbacks.
+pub(super) struct Mixed {
+    local: Edge,
+    remote: Box<[Edge]>,
+}
+
+impl Mixed {
+    pub(super) fn new(index: usize, edges: Vec<Edge>) -> Self {
+        let word = index / 64;
+        let mut edges = edges.into_iter().peekable();
+        let local = edges.next_if(|edge| edge.word == word).unwrap_or(Edge {
+            word,
+            all: 0,
+            split: 0,
+        });
+        Self {
+            local,
+            remote: edges.collect(),
+        }
+    }
+}
+
+trait Wake {
+    fn wake(&self, run: &mut Run<'_>, update: SignalUpdate, after: bool) -> u64;
+}
+
+impl Wake for Mixed {
+    #[inline(always)]
+    fn wake(&self, run: &mut Run<'_>, update: SignalUpdate, after: bool) -> u64 {
+        if !after && self.local.split != 0 {
+            run.reasons[self.local.word].add(self.local.split, update);
+        }
+        for edge in &self.remote {
+            run.pending.insert_mask(edge.word, edge.all);
+            if !after && edge.split != 0 {
+                run.reasons[edge.word].add(edge.split, update);
+            }
+        }
+        self.local.all
+    }
+}
+
+struct Local(u64);
+struct One {
+    local: u64,
+    word: usize,
+    mask: u64,
+}
+struct Many {
+    local: u64,
+    remote: Box<[(usize, u64)]>,
+}
+
+impl Wake for Local {
+    fn wake(&self, _: &mut Run<'_>, _: SignalUpdate, _: bool) -> u64 {
+        self.0
+    }
+}
+
+impl Wake for One {
+    fn wake(&self, run: &mut Run<'_>, _: SignalUpdate, _: bool) -> u64 {
+        run.pending.insert_mask(self.word, self.mask);
+        self.local
+    }
+}
+
+impl Wake for Many {
+    fn wake(&self, run: &mut Run<'_>, _: SignalUpdate, _: bool) -> u64 {
+        for &(word, mask) in &self.remote {
+            run.pending.insert_mask(word, mask);
+        }
+        self.local
+    }
+}
+
+struct Fused<C: Calculation, W> {
+    calc: C,
+    params: C::Params,
+    inputs: Box<[Dependency]>,
+    index: usize,
+    negative_zero: bool,
+    wake: W,
+}
+
+pub(super) trait Bind {
+    fn initial(&self) -> Option<f64>;
+    fn bind(self: Box<Self>, index: usize, inputs: Box<[Dependency]>, wake: Mixed)
+    -> Box<dyn Node>;
+}
+
+impl<C: Calculation> Bind for (C, C::Params) {
+    fn initial(&self) -> Option<f64> {
+        C::INITIAL
+    }
+    fn bind(
+        self: Box<Self>,
+        index: usize,
+        inputs: Box<[Dependency]>,
+        wake: Mixed,
+    ) -> Box<dyn Node> {
+        let local = wake.local.all;
+        if wake.local.split != 0 || wake.remote.iter().any(|edge| edge.split != 0) {
+            return fused(*self, index, inputs, wake);
+        }
+        match &*wake.remote {
+            [] => fused(*self, index, inputs, Local(local)),
+            [edge] => fused(*self, index, inputs, One {
+                local,
+                word: edge.word,
+                mask: edge.all,
+            }),
+            edges => {
+                let remote = edges.iter().map(|edge| (edge.word, edge.all)).collect();
+                fused(*self, index, inputs, Many { local, remote })
+            }
+        }
+    }
+}
+
+fn fused<C: Calculation, W: Wake + 'static>(
+    (calc, params): (C, C::Params),
+    index: usize,
+    inputs: Box<[Dependency]>,
+    wake: W,
+) -> Box<dyn Node> {
+    Box::new(Fused {
+        calc,
+        params,
+        inputs,
+        index,
+        negative_zero: C::INITIAL.is_some_and(f64::is_sign_negative),
+        wake,
+    })
+}
+
+impl<C: Calculation, W: Wake> Node for Fused<C, W> {
+    fn signal(&self) -> Option<&dyn Signal> {
+        None
+    }
+
+    fn visit_inputs(&self, visit: &mut dyn FnMut(&SignalId)) {
+        for input in &self.inputs {
+            visit(&input.id);
+        }
+    }
+
+    fn call(&mut self, run: &mut Run<'_>) -> u64 {
+        #[cfg(feature = "profiling")]
+        let start = profile_start(run.profile.enabled());
+        let cx = author::Reads {
+            params: &self.params,
+            ctx: run.context,
+            inputs: &self.inputs,
+            index: self.index,
+            negative_zero: self.negative_zero,
+        };
+        let action = match run.phase {
+            Phase::Inputs => self.calc.on_inputs(&cx),
+            Phase::AfterChange => self.calc.on_cleanup(&cx),
+            Phase::Startup => {
+                if C::INITIAL.is_none() {
+                    return 0;
+                }
+                let both = SignalUpdate { value_dirty: true, validity_changed: true };
+                return self.wake.wake(run, both, false);
+            }
+            _ => return 0,
+        };
+        let after = matches!(run.phase, Phase::AfterChange);
+        #[cfg(feature = "profiling")]
+        let phase = (!after).then_some(ContextRefreshPhase::DependencyValue);
+        #[cfg(feature = "profiling")]
+        run.record_callback(self.index, phase, start);
+        #[cfg(feature = "profiling")]
+        let start = profile_start(run.profile.enabled());
+        let update = run
+            .context
+            .apply(self.index, action, &mut self.negative_zero);
+        if !update.has_changes() {
+            #[cfg(feature = "profiling")]
+            if run.profile.enabled() {
+                run.profile.context_refresh_skipped += 1;
+            }
+            return 0;
+        }
+        #[cfg(feature = "profiling")]
+        run.record_refresh(phase, start);
+        #[cfg(feature = "profiling")]
+        let start = profile_start(run.profile.enabled());
+        run.notify(self.index, update);
+        let local = self.wake.wake(run, update, after);
+        #[cfg(feature = "profiling")]
+        run.record_publication(phase, start);
+        local
+    }
+}
+
 pub(super) struct Legacy {
     pub(super) signal: Box<dyn Signal>,
     pub(super) index: usize,
     pub(super) after_update: bool,
-    pub(super) local: u64,
-    pub(super) remote: Box<[(usize, u64)]>,
+    pub(super) wake: Mixed,
 }
 
 impl Legacy {
-    #[inline(always)]
-    fn wake(&self, run: &mut Run<'_>, update: SignalUpdate, after: bool) -> u64 {
-        if !after && self.local != 0 {
-            run.reasons[self.index / 64].add(self.local, update);
-        }
-        for &(word, mask) in &self.remote {
-            run.pending.insert_mask(word, mask);
-            if !after {
-                run.reasons[word].add(mask, update);
-            }
-        }
-        self.local
-    }
-
     #[inline(always)]
     fn publish(
         &self,
@@ -178,7 +368,7 @@ impl Legacy {
         #[cfg(feature = "profiling")]
         let start = profile_start(run.profile.enabled());
         run.notify(self.index, update);
-        let local = self.wake(run, update, after);
+        let local = self.wake.wake(run, update, after);
         #[cfg(feature = "profiling")]
         run.record_publication(phase, start);
         local
@@ -186,8 +376,12 @@ impl Legacy {
 }
 
 impl Node for Legacy {
-    fn signal(&self) -> &dyn Signal {
-        self.signal.as_ref()
+    fn signal(&self) -> Option<&dyn Signal> {
+        Some(self.signal.as_ref())
+    }
+
+    fn visit_inputs(&self, visit: &mut dyn FnMut(&SignalId)) {
+        self.signal.dependencies().iter().for_each(visit);
     }
 
     fn call(&mut self, run: &mut Run<'_>) -> u64 {
@@ -251,7 +445,7 @@ impl Legacy {
                     value_dirty: true,
                     validity_changed: true,
                 };
-                return self.wake(run, both, false);
+                return self.wake.wake(run, both, false);
             }
             Book(event) => signal.on_book_update(ctx, event),
             MultiBook(event) => signal.on_multi_level_book_update(ctx, event),

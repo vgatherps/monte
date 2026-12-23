@@ -20,6 +20,12 @@ pub enum SignalValue {
 }
 
 impl SignalValue {
+    pub(crate) fn restore_zero_sign(&mut self, negative: bool) {
+        if let Self::Number(x) = self && *x == 0.0 {
+            *x = if negative { -0.0 } else { 0.0 };
+        }
+    }
+
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Self::Number(value) => Some(*value),
@@ -73,7 +79,7 @@ pub struct SignalSnapshot {
 /// long prefixes (`Expression:...`) make each map comparison a long `memcmp`.
 #[derive(Clone, Debug)]
 pub struct Dependency {
-    id: SignalId,
+    pub(crate) id: SignalId,
     index: usize,
 }
 
@@ -219,6 +225,53 @@ impl SignalContext {
         );
         self.numeric[index] = Self::numeric_value(&snapshot);
         self.snapshots[index] = snapshot;
+    }
+
+    #[inline(always)]
+    pub(crate) fn apply(
+        &mut self,
+        index: usize,
+        action: crate::Action,
+        negative_zero: &mut bool,
+    ) -> SignalUpdate {
+        use crate::Action::*;
+        let emit = matches!(action, Emit(_));
+        let slot = &mut self.snapshots[index];
+        let update = match action {
+            Keep => return SignalUpdate::none(),
+            Invalid => {
+                let update = SignalUpdate {
+                    value_dirty: matches!(slot.value, SignalValue::Number(x) if x.is_nan()),
+                    validity_changed: slot.is_valid,
+                };
+                if update.has_changes() {
+                    slot.is_valid = false;
+                    slot.value.restore_zero_sign(*negative_zero);
+                    self.numeric[index] = f64::NAN;
+                }
+                return update;
+            }
+            Set(value) | Emit(value) => {
+                // Equal zeros can have different signs. Retain the last write,
+                // but don't change what readers see until the next publication.
+                if let SignalValue::Number(x) = value && x == 0.0 {
+                    *negative_zero = x.is_sign_negative();
+                }
+                let update = SignalUpdate {
+                    value_dirty: emit || value != slot.value,
+                    validity_changed: !slot.is_valid,
+                };
+                if !update.has_changes() {
+                    return update;
+                }
+                slot.value = value;
+                slot.is_valid = true;
+                update
+            }
+        };
+        debug_assert!(!matches!(slot.value, SignalValue::Number(x) if !x.is_finite()));
+        self.numeric[index] = Self::numeric_value(slot);
+        update
     }
 
     fn numeric_value(snapshot: &SignalSnapshot) -> f64 {

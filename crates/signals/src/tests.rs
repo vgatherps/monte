@@ -5,6 +5,130 @@ use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
 use std::collections::BTreeSet;
 
 #[test]
+fn mixed_graph_matches_split_callbacks_across_filtered_packet_cutoffs() {
+    use serde_json::json;
+
+    struct Probe {
+        id: SignalId,
+        inputs: Vec<SignalId>,
+        responses: u64,
+        value: f64,
+        valid: bool,
+    }
+
+    impl Probe {
+        fn respond(&mut self) -> SignalUpdate {
+            let update = SignalUpdate {
+                value_dirty: self.responses & 1 != 0,
+                validity_changed: self.responses & 2 != 0,
+            };
+            self.responses >>= 2;
+            if update.value_dirty {
+                self.value += 1.0;
+            }
+            self.valid ^= update.validity_changed;
+            update
+        }
+    }
+
+    impl Signal for Probe {
+        fn id(&self) -> &SignalId { &self.id }
+        fn dependencies(&self) -> &[SignalId] { &self.inputs }
+        fn value(&self) -> SignalValue { SignalValue::Number(self.value) }
+        fn is_valid(&self) -> bool { self.valid }
+        fn before_end_of_packet_subscribed(&self) -> bool { true }
+        fn after_packet_subscribed(&self) -> bool { true }
+        fn on_before_end_of_packet(&mut self, _: &SignalContext) -> SignalUpdate {
+            self.respond()
+        }
+        fn on_after_packet(&mut self, _: &SignalContext) -> SignalUpdate {
+            self.respond()
+        }
+        fn on_signal_update(&mut self, _: &SignalContext) -> SignalUpdate {
+            self.respond()
+        }
+        fn on_signal_valid_update(&mut self, _: &SignalContext) -> SignalUpdate {
+            self.respond()
+        }
+        fn on_after_packet_signal_changed(&mut self, _: &SignalContext) -> SignalUpdate {
+            self.respond()
+        }
+    }
+
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register("Probe", |config| {
+        Ok(Box::new(Probe {
+            id: required_id(config)?,
+            inputs: required_signal_id_array_param(config, "signals")?,
+            responses: 0x7654_321f,
+            value: 0.0,
+            valid: false,
+        }))
+    });
+    let id = |i| format!("probe:{i:03}");
+    let run = |mixed: bool| {
+        let configs = (0..=130).map(|i| {
+            let inputs = match i {
+                0 => vec![],
+                1 => vec![id(0)],
+                65 => vec![id(1), id(64)],
+                130 => vec![id(1), id(129)],
+                2..=64 => vec![id(1)],
+                _ => vec![id(65)],
+            };
+            let mut params = vec![("signals", json!(inputs))];
+            let kind = if matches!(i, 0 | 65 | 130) {
+                "Probe"
+            } else if mixed {
+                params.push(("expression", json!("s0")));
+                "Expression"
+            } else {
+                params.push(("weights", json!([1.])));
+                "LinearCombination"
+            };
+            signal_config(&id(i), kind, params)
+        }).collect::<Vec<_>>();
+        let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+        let ids = [1, 63, 65, 66, 130].map(|i| SignalId::from(id(i).as_str()));
+        let mut filter = Some(graph.notification_filter(ids.iter()));
+        graph.swap_notification_filter(&mut filter);
+        let mut trace = Vec::new();
+        for _ in 0..4 {
+            trace.push(graph.on_before_end_of_packet());
+            trace.push(graph.on_after_packet());
+        }
+        let snapshots = ids.map(|id| graph.signal_snapshot(&id).unwrap().clone());
+        (trace, snapshots)
+    };
+    assert_eq!(run(true), run(false));
+}
+
+#[test]
+fn invalidation_publishes_the_retained_zero_sign() {
+    use serde_json::json;
+
+    let configs = [
+        signal_config("mid", "Midpoint", vec![("instrument", json!("EX.A"))]),
+        signal_config("zero", "Expression", vec![
+            ("signals", json!(["mid"])),
+            ("expression", json!("(2 - s0) * 0")),
+        ]),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let zero = SignalId::from("zero");
+    apply_book(&mut graph, "EX.A", 0.5, 1.5);
+    let changes = apply_book(&mut graph, "EX.A", 2.5, 3.5);
+    assert!(changes.iter().all(|note| note.id != zero));
+    let published = graph.signal_snapshot(&zero).unwrap();
+    assert!(published.is_valid);
+    assert_eq!(published.value.as_f64().unwrap().to_bits(), 0.0f64.to_bits());
+    apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]);
+    let invalid = graph.signal_snapshot(&zero).unwrap();
+    assert!(!invalid.is_valid);
+    assert_eq!(invalid.value.as_f64().unwrap().to_bits(), (-0.0f64).to_bits());
+}
+
+#[test]
 fn builds_runtime_in_topological_order() {
     let runtime = sample_runtime();
 
