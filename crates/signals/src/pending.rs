@@ -18,14 +18,16 @@ impl PendingSignals {
     }
 
     pub(crate) fn insert(&mut self, index: usize) {
-        let (word, bit) = (index / 64, 1u64 << (index % 64));
+        self.insert_mask(index / 64, 1u64 << (index % 64));
+    }
+
+    pub(crate) fn insert_mask(&mut self, word: usize, mask: u64) {
         if word >= self.words.len() {
             self.words.resize(word + 1, 0);
         }
-        if self.words[word] & bit == 0 {
-            self.words[word] |= bit;
-            self.len += 1;
-        }
+        let bits = &mut self.words[word];
+        self.len += (mask & !*bits).count_ones() as usize;
+        *bits |= mask;
     }
 
     /// Whether `index` was in the set.
@@ -100,6 +102,19 @@ mod tests {
         let at = expected_order.iter().position(|i| *i == 63).unwrap() + 1;
         expected_order.insert(at, 1);
         assert_eq!(popped, expected_order);
+    }
+
+    #[test]
+    fn overlapping_masks_schedule_each_index_once() {
+        let mut pending = PendingSignals::default();
+        pending.insert_mask(2, 0b101);
+        pending.insert_mask(2, 0b110);
+        pending.insert(129);
+        for index in 128..=130 {
+            assert_eq!(pending.first(), Some(index));
+            assert!(pending.remove(index));
+        }
+        assert!(pending.is_empty());
     }
 
     #[test]
