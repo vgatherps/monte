@@ -240,6 +240,9 @@ fn write_update(out: &mut Vec<u8>, update: &LiveMarketDataUpdate) -> serde_json:
             out.extend_from_slice(br#","type":"Status"}"#);
         }
         LiveMarketDataUpdate::RowBoundary => out.extend_from_slice(br#"{"type":"RowBoundary"}"#),
+        LiveMarketDataUpdate::IncrementalDepth => {
+            out.extend_from_slice(br#"{"type":"IncrementalDepth"}"#)
+        }
     }
     Ok(())
 }
@@ -430,6 +433,7 @@ mod tests {
                     "message": message,
                 }),
                 LiveMarketDataUpdate::RowBoundary => json!({ "type": "RowBoundary" }),
+                LiveMarketDataUpdate::IncrementalDepth => json!({ "type": "IncrementalDepth" }),
             };
             WireUpdate::Json(value)
         }

@@ -247,6 +247,9 @@ pub enum LiveMarketDataUpdate {
     /// in one envelope stay two level batches, as replay builds them (see
     /// `LiveBatcher`). Gives no update.
     RowBoundary,
+    /// Ends the run of book deltas before it, like `RowBoundary`, and says an
+    /// incremental depth stream sent them.
+    IncrementalDepth,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -390,6 +393,9 @@ pub fn flat_live_updates_for_timestamp(
                     out.push(LiveMarketDataUpdate::RowBoundary);
                 }
                 out.extend(multi.updates.into_iter().map(flat_book_delta));
+                if multi.incremental_depth {
+                    out.push(LiveMarketDataUpdate::IncrementalDepth);
+                }
             }
             MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(trade))
                 if timestamp_matches
@@ -1528,7 +1534,7 @@ mod batch;
 mod nats;
 mod wire;
 
-pub(crate) use batch::LiveBatcher;
+pub(crate) use batch::{LiveBatcher, mark_incremental_depth};
 
 #[cfg(test)]
 mod encode_bench;

@@ -280,8 +280,9 @@ trade callback:
 4. **Reconcile on the next venue update:** signal sampling counts the
    adjustment as a book update (and a BBO change if it moved the touch). When
    the venue's next real book message arrives, it overwrites the level as the
-   source of truth. If a message stamped after the trade leaves the level out,
-   it goes back to its last book quantity.
+   source of truth. If an incremental depth message stamped after the trade
+   leaves the level out, it goes back to its last book quantity. A best bid and
+   offer update never restores a level.
 
 **Where it applies (`SourceExchange::trades_lead_the_book`):**
 

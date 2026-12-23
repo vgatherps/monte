@@ -221,7 +221,9 @@ consumers are in [Live Deployment Design](live-deployment-design.md).
   as replay does, instead of one per frame on a partly applied state.
   A consumer folds a run of book deltas into one level batch, and replay
   builds one per row, so the batcher puts a `RowBoundary` update between
-  two rows' deltas; it gives no update but ends the run.
+  two rows' deltas; it gives no update but ends the run. Bybit and Binance
+  end a run from their depth streams with `IncrementalDepth` instead, which
+  tells it apart from a best bid and offer update.
   Looking for the rest of the read makes no syscall, and the events' archive
   rows are held (`BackgroundAvroWriter::hold_with`) and queued only after
   the envelope is published, so waking the writer thread never delays it.

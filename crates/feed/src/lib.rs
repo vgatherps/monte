@@ -961,14 +961,11 @@ impl Feed {
     /// removal this feed missed: the venue would have matched it. A delta that
     /// empties its own level leaves nothing resting and proves nothing.
     /// Returns what was dropped, for an operator to see.
-    ///
-    /// `venue_timestamp_ns` is as for `apply_multi_level_book_update_uncrossed`.
     pub fn apply_book_update_uncrossed(
         &mut self,
         update: &BookUpdate,
-        venue_timestamp_ns: Option<Timestamp>,
     ) -> Option<StaleOrderRemoval> {
-        self.restore_omitted_levels(venue_timestamp_ns, std::slice::from_ref(update));
+        self.forget_named_levels(std::slice::from_ref(update));
         self.apply_book_update(update);
         if !self.touch_may_cross() {
             return None;
@@ -1001,7 +998,10 @@ impl Feed {
         update: &MultiLevelBookUpdate,
         venue_timestamp_ns: Option<Timestamp>,
     ) -> Vec<StaleOrderRemoval> {
-        self.restore_omitted_levels(venue_timestamp_ns, &update.updates);
+        self.forget_named_levels(&update.updates);
+        if update.incremental_depth {
+            self.restore_omitted_levels(venue_timestamp_ns);
+        }
         let listed = self.apply_level_batch(update);
         self.trim_to_depth();
         // Every piece of evidence below is a level the book now holds, so a
@@ -1253,25 +1253,26 @@ impl Feed {
         }
     }
 
-    /// Before a depth message is applied, put back the traded levels it leaves
-    /// out, as if it named them at their last depth quantity. One stamped no
-    /// later than the last trade there may not show it, so the level waits.
-    fn restore_omitted_levels(
-        &mut self,
-        venue_timestamp_ns: Option<Timestamp>,
-        changes: &[BookUpdate],
-    ) {
+    /// The book takes a traded level as `changes` name it, so nothing is left
+    /// to restore there.
+    fn forget_named_levels(&mut self, changes: &[BookUpdate]) {
+        self.traded_levels.retain(|level| {
+            !changes
+                .iter()
+                .any(|change| change.side == level.side && change.price == level.price)
+        });
+    }
+
+    /// Before an incremental depth message is applied, put back the traded
+    /// levels it leaves out, as if it named them at their last depth quantity.
+    /// One stamped no later than the last trade there may not show it, so the
+    /// level waits.
+    fn restore_omitted_levels(&mut self, venue_timestamp_ns: Option<Timestamp>) {
         if self.traded_levels.is_empty() {
             return;
         }
         let mut levels = std::mem::take(&mut self.traded_levels);
         levels.retain(|level| {
-            if changes
-                .iter()
-                .any(|change| change.side == level.side && change.price == level.price)
-            {
-                return false;
-            }
             if let (Some(depth), Some(trade)) = (venue_timestamp_ns, level.traded_at)
                 && depth <= trade
             {
@@ -1601,6 +1602,11 @@ pub struct MultiLevelBookUpdate {
     /// Absent on other venues, unclassified changes and older envelopes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pendle_redraw: Option<PendleRedraw>,
+    /// Whether an incremental depth stream sent this, so a price it leaves out
+    /// has not changed. False for a best bid and offer update, and where the
+    /// source does not say.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incremental_depth: bool,
 }
 
 impl MultiLevelBookUpdate {
@@ -1613,6 +1619,7 @@ impl MultiLevelBookUpdate {
             timestamp,
             updates,
             pendle_redraw: None,
+            incremental_depth: false,
         }
     }
 }
@@ -2575,6 +2582,7 @@ mod tests {
     fn asks_after(
         trades: &[(u64, f64, f64)],
         depth: &[(Option<u64>, &[(Side, f64, f64)])],
+        incremental_depth: bool,
     ) -> Vec<(f64, f64)> {
         let mut feed = Feed::from_levels(
             "BYBIT.MONUSDTP",
@@ -2592,10 +2600,9 @@ mod tests {
                 .iter()
                 .map(|&(side, price, qty)| BookUpdate::new(200, side, price, 0.0, qty))
                 .collect::<Vec<_>>();
-            feed.apply_multi_level_book_update_uncrossed(
-                &MultiLevelBookUpdate::new(200, changes),
-                at,
-            );
+            let mut update = MultiLevelBookUpdate::new(200, changes);
+            update.incremental_depth = incremental_depth;
+            feed.apply_multi_level_book_update_uncrossed(&update, at);
         }
         let asks = feed.sell_book().levels().iter();
         asks.map(|level| (level.price, level.quantity())).collect()
@@ -2607,23 +2614,36 @@ mod tests {
     fn depth_that_leaves_out_a_traded_level_restores_it() {
         let restored = [(101.0, 10.0), (102.0, 5.0)];
         for at in [Some(101), None] {
-            assert_eq!(asks_after(&[(100, 101.0, 4.0)], &[(at, &[BID])]), restored);
-            // A sweep of both levels.
-            assert_eq!(asks_after(&[(100, 102.0, 5.0)], &[(at, &[BID])]), restored);
+            for trade in [(100, 101.0, 4.0), (100, 102.0, 5.0)] {
+                assert_eq!(asks_after(&[trade], &[(at, &[BID])], true), restored);
+            }
         }
+    }
+
+    /// A best bid and offer update says nothing about the levels it omits.
+    #[test]
+    fn only_incremental_depth_restores_a_traded_level() {
+        assert_eq!(
+            asks_after(&[(100, 101.0, 4.0)], &[(Some(110), &[BID])], false),
+            [(101.0, 6.0), (102.0, 5.0)]
+        );
     }
 
     #[test]
     fn depth_stamped_no_later_than_the_last_trade_restores_nothing() {
         for at in [99, 100] {
             assert_eq!(
-                asks_after(&[(100, 101.0, 4.0)], &[(Some(at), &[BID])]),
+                asks_after(&[(100, 101.0, 4.0)], &[(Some(at), &[BID])], true),
                 [(101.0, 6.0), (102.0, 5.0)]
             );
         }
         // The second trade prints through a level the first one emptied.
         assert_eq!(
-            asks_after(&[(100, 101.0, 10.0), (120, 102.0, 1.0)], &[(Some(110), &[BID])]),
+            asks_after(
+                &[(100, 101.0, 10.0), (120, 102.0, 1.0)],
+                &[(Some(110), &[BID])],
+                true
+            ),
             [(102.0, 4.0)]
         );
     }
@@ -2634,7 +2654,8 @@ mod tests {
         assert_eq!(
             asks_after(
                 &[(100, 101.0, 4.0)],
-                &[(Some(100), &[(Side::Sell, 101.0, 7.0)]), (Some(110), &[BID])]
+                &[(Some(100), &[(Side::Sell, 101.0, 7.0)]), (Some(110), &[BID])],
+                true
             ),
             [(101.0, 7.0), (102.0, 5.0)]
         );
@@ -2645,7 +2666,7 @@ mod tests {
     fn a_traded_level_the_other_side_rests_through_is_not_restored() {
         let bid: &[_] = &[(Side::Buy, 101.5, 1.0)];
         for depth in [&[(Some(110), bid)][..], &[(Some(100), bid), (Some(110), &[BID])]] {
-            assert_eq!(asks_after(&[(100, 101.0, 10.0)], depth), [(102.0, 5.0)]);
+            assert_eq!(asks_after(&[(100, 101.0, 10.0)], depth, true), [(102.0, 5.0)]);
         }
     }
 
@@ -2804,25 +2825,25 @@ mod tests {
 
         // Uncrossed update takes the fast path and leaves the opposite side intact.
         let uncrossed = BookUpdate::new(1, Side::Buy, 0.0210, 0.0, 5.0);
-        assert_eq!(feed.apply_book_update_uncrossed(&uncrossed, None), None);
+        assert_eq!(feed.apply_book_update_uncrossed(&uncrossed), None);
         assert!(!feed.touch_may_cross());
         assert_eq!(feed.sell_book.best().unwrap().price, 0.0211);
 
         // Locked book (bid == ask) is not crossed and also takes the fast path.
         let locked = BookUpdate::new(2, Side::Buy, 0.0211, 0.0, 4.0);
-        assert_eq!(feed.apply_book_update_uncrossed(&locked, None), None);
+        assert_eq!(feed.apply_book_update_uncrossed(&locked), None);
         assert!(!feed.touch_may_cross());
         assert_eq!(feed.sell_book.best().unwrap().price, 0.0211);
 
         // Emptying a level leaves no resting evidence and removes nothing.
         let emptied = BookUpdate::new(3, Side::Buy, 0.0211, 4.0, 0.0);
-        assert_eq!(feed.apply_book_update_uncrossed(&emptied, None), None);
+        assert_eq!(feed.apply_book_update_uncrossed(&emptied), None);
         assert!(!feed.touch_may_cross());
         assert_eq!(feed.sell_book.best().unwrap().price, 0.0211);
 
         // Crossing bid removes stale asks strictly below the new bid.
         let crossing = BookUpdate::new(4, Side::Buy, 0.0214, 0.0, 3.0);
-        let removal = feed.apply_book_update_uncrossed(&crossing, None).unwrap();
+        let removal = feed.apply_book_update_uncrossed(&crossing).unwrap();
         assert!(removal.bids.is_empty());
         assert_eq!(
             removal.asks.iter().map(|l| l.price).collect::<Vec<_>>(),

@@ -495,6 +495,7 @@ impl MarketRuntime {
                 event.received_timestamp_ns,
             ),
             source_sequence: event.source_sequence.and_then(|s| u64::try_from(s).ok()),
+            book_depth: None,
             kind: match &event.payload {
                 LevelPayload::Snapshot { bids, asks } => LevelEventKind::Snapshot {
                     snapshot_kind: 0,

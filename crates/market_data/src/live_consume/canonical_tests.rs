@@ -86,6 +86,7 @@ fn only_the_recorders_exact_shapes_are_read_by_hand() {
         r#"{"key":"alpha_bps","type":"Scalar"}"#,
         r#"{"key":"","type":"Scalar","value":0.0}"#,
         r#"{"type":"RowBoundary"}"#,
+        r#"{"type":"IncrementalDepth"}"#,
     ];
     let to_serde = [
         // Spellings serde reads the same.
@@ -692,3 +693,24 @@ fn live_updates_carry_venue_time_where_the_feed_uses_it() {
     }
 }
 
+
+#[test]
+fn an_incremental_depth_marker_marks_only_the_deltas_before_it() {
+    const DELTA: &str = r#"{"price":101.0,"qty_after":0.5,"side":"sell","type":"BookDelta"}"#;
+    let payload = format!(
+        r#"{{"event_ts_ns":1000,"exchange":"bybit","instrument":"BTCUSDTP","received_ts_ns":1080,"schema_version":1,"source":{{}},"updates":[{DELTA},{DELTA},{{"type":"IncrementalDepth"}},{DELTA}]}}"#
+    );
+    for parsed in [
+        parse_venue_envelope(payload.as_bytes()),
+        parse_venue_envelope_in_two_passes(payload.as_bytes()),
+    ] {
+        let packet = parsed.unwrap().unwrap().packet.unwrap();
+        let batches: Vec<_> = packet
+            .updates()
+            .iter()
+            .map(|update| update.as_multi_level_book_update().unwrap())
+            .map(|batch| (batch.updates.len(), batch.incremental_depth))
+            .collect();
+        assert_eq!(batches, [(2, true), (1, false)]);
+    }
+}

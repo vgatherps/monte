@@ -812,6 +812,7 @@ impl MarketRuntime {
                     live_received_timestamp_ns,
                 ),
                 source_sequence: source_sequence.and_then(|seq| u64::try_from(seq).ok()),
+                book_depth: None,
                 kind,
             };
             crate::live_publish::live_updates_from_market_data_updates(

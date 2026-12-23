@@ -1381,6 +1381,18 @@ pub(crate) fn mark_venue_time(updates: &mut [MarketDataUpdate], venue_timestamp_
     }
 }
 
+/// Mark `updates`' level batches as sent by an incremental depth stream.
+pub(crate) fn mark_incremental_depth(updates: &mut [MarketDataUpdate]) {
+    for update in updates {
+        if let monte_engine::MarketDataUpdatePayload::Level(
+            monte_engine::LevelUpdate::MultiLevelBookUpdate(batch),
+        ) = &mut update.payload
+        {
+            batch.incremental_depth = true;
+        }
+    }
+}
+
 pub(crate) fn parse_uuid_u128(raw: &str) -> Option<u128> {
     let mut value = 0u128;
     let mut digits = 0usize;

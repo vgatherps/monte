@@ -246,6 +246,9 @@ pub(crate) struct LevelEvent {
     /// Venue-supplied monotonic sequence (e.g. ATLAS `updateId` on books and
     /// `core:<seq>:<idx>` on trades), propagated onto `MarketUpdateHeader`.
     pub(crate) source_sequence: Option<u64>,
+    /// The depth of the Bybit stream that sent the row: 1 is the best bid and
+    /// offer. `None` on other venues and before Bybit's depths were merged.
+    pub(crate) book_depth: Option<i64>,
     pub(crate) kind: LevelEventKind,
 }
 
@@ -321,8 +324,13 @@ impl LevelEvent {
             Timestamp::try_from(self.timestamp_ns).context("market-data timestamp is negative")?;
         let venue_timestamp_ns = self.venue_timestamp_ns;
         let source_sequence = self.source_sequence;
+        let incremental_depth = self.book_depth != Some(1)
+            && SourceExchange::from_instrument(&instrument) == SourceExchange::Bybit;
         let mut updates = self.updates(timestamp, instrument)?;
         super::mark_venue_time(&mut updates, venue_timestamp_ns);
+        if incremental_depth {
+            super::mark_incremental_depth(&mut updates);
+        }
         if let Some(source_sequence) = source_sequence
             && updates.first().is_some_and(|u| {
                 let source = &u.header.source_exchange;
@@ -455,6 +463,8 @@ pub(super) struct ArchivedRecord {
     pub(super) timestamp_ns: i64,
     #[serde(default)]
     pub(super) source_sequence: Option<i64>,
+    #[serde(default)]
+    pub(super) book_depth: Option<i64>,
     pub(super) payload: ArchivedPayload,
 }
 
@@ -680,6 +690,7 @@ fn read_events(
             timestamp_ns,
             venue_timestamp_ns: super::venue_time(record.timestamp_ns, timestamp_ns),
             source_sequence,
+            book_depth: record.book_depth,
             kind,
         });
     }

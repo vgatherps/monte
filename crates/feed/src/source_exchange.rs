@@ -365,6 +365,13 @@ impl SourceExchange {
         }
     }
 
+    /// Whether every level update from this venue is incremental depth, with no
+    /// best bid and offer stream merged in. Others mark the ones that are: see
+    /// `MultiLevelBookUpdate::incremental_depth`.
+    pub fn sends_only_incremental_depth(&self) -> bool {
+        matches!(self, Self::Cdc | Self::EdgeX | Self::Kraken)
+    }
+
     /// Whether a public trade may be applied to the local book only when its
     /// source sequence (and venue timestamp, when present) proves the book has
     /// not yet reflected it.

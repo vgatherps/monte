@@ -1047,6 +1047,19 @@ fn decode_wire_update_list(
                     value,
                 ))]
             }
+            WireUpdate::Flat(FlatUpdate::IncrementalDepth) => {
+                let first = parsed_updates.len();
+                flush_pending_book_updates(
+                    &mut parsed_updates,
+                    &mut pending_book_updates,
+                    instrument.clone(),
+                    timestamp_ns,
+                    envelope_source_sequence.filter(|_| seq_gated),
+                    venue_ts_ns,
+                );
+                crate::replay::mark_incremental_depth(&mut parsed_updates[first..]);
+                continue;
+            }
             WireUpdate::Flat(FlatUpdate::Status | FlatUpdate::RowBoundary) => Vec::new(),
             WireUpdate::Legacy(value) => {
                 if update_type(&value)? == "bookdelta" {

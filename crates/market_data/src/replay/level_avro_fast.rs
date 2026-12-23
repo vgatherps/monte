@@ -364,6 +364,7 @@ fn is_int_or_long(node: &Node) -> bool {
 
 enum LevelRootFieldOp {
     SnapshotKind,
+    BookDepth(NullableKind),
     ReceivedTimestampNs,
     TimestampNs,
     SourceSequence(NullableKind),
@@ -427,6 +428,11 @@ impl LevelArchivePlan {
                 "snapshotKind" if is_int_or_long(&plan[*field_node]) => {
                     root_fields.push(LevelRootFieldOp::SnapshotKind);
                 }
+                "bookDepth" => root_fields.push(LevelRootFieldOp::BookDepth(compile_nullable(
+                    plan,
+                    *field_node,
+                    is_int_or_long,
+                )?)),
                 "sourceSequence" => root_fields.push(LevelRootFieldOp::SourceSequence(
                     compile_nullable(plan, *field_node, is_int_or_long)?,
                 )),
@@ -466,12 +472,16 @@ impl LevelArchivePlan {
         let mut received_timestamp_ns = 0i64;
         let mut timestamp_ns = 0i64;
         let mut snapshot_kind = 0;
+        let mut book_depth = None;
         let mut source_sequence = None;
         let mut payload = None;
         for op in &self.root_fields {
             match op {
                 LevelRootFieldOp::ReceivedTimestampNs => received_timestamp_ns = read_long(input)?,
                 LevelRootFieldOp::SnapshotKind => snapshot_kind = read_long(input)?,
+                LevelRootFieldOp::BookDepth(kind) => {
+                    book_depth = read_nullable(*kind, input, read_long)?;
+                }
                 LevelRootFieldOp::TimestampNs => timestamp_ns = read_long(input)?,
                 LevelRootFieldOp::SourceSequence(kind) => {
                     source_sequence = read_nullable(*kind, input, read_long)?;
@@ -482,6 +492,7 @@ impl LevelArchivePlan {
         }
         Ok(ArchivedRecord {
             snapshot_kind,
+            book_depth,
             received_timestamp_ns,
             timestamp_ns,
             source_sequence,

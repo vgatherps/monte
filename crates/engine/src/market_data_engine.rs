@@ -932,9 +932,11 @@ impl MarketDataEngine {
             MarketDataUpdatePayload::Level(LevelUpdate::BookUpdate(book_update)) => {
                 self.feeds
                     .note_book_update_header_at(instrument, Some(&update.header));
-                self.apply_book_update(instrument, book_update, Some(&update.header), out);
+                self.apply_book_update(instrument, book_update, out);
             }
-            MarketDataUpdatePayload::Level(LevelUpdate::MultiLevelBookUpdate(book_update)) => {
+            MarketDataUpdatePayload::Level(LevelUpdate::MultiLevelBookUpdate(mut book_update)) => {
+                book_update.incremental_depth |=
+                    update.header.source_exchange.sends_only_incremental_depth();
                 self.feeds
                     .note_book_update_header_at(instrument, Some(&update.header));
                 self.apply_multi_level_book_update(
@@ -1365,14 +1367,13 @@ impl MarketDataEngine {
         update: BookUpdate,
     ) -> MarketDataEngineCycle {
         let instrument = self.feed_index(&instrument.into());
-        self.one_cycle(|engine, out| engine.apply_book_update(instrument, update, None, out))
+        self.one_cycle(|engine, out| engine.apply_book_update(instrument, update, out))
     }
 
     fn apply_book_update(
         &mut self,
         instrument: FeedIndex,
         update: BookUpdate,
-        header: Option<&crate::market_data::MarketUpdateHeader>,
         out: &mut CycleSink<'_>,
     ) {
         #[cfg(feature = "profiling")]
@@ -1384,7 +1385,6 @@ impl MarketDataEngine {
         #[cfg(feature = "profiling")]
         let mut feed_mutate_elapsed: Option<Duration> = None;
         let uncrosses = !self.feeds.order_by_order_at(instrument);
-        let venue_timestamp_ns = header.and_then(|h| h.venue_timestamp_ns);
         let removals = {
             let feed = self.feeds.at_mut(instrument);
             #[cfg(feature = "profiling")]
@@ -1392,7 +1392,7 @@ impl MarketDataEngine {
             // Uncrossed before the clone, so the cycle shows the book the
             // update leaves rather than a crossed one nothing will correct.
             let removals = match uncrosses {
-                true => feed.apply_book_update_uncrossed(&update, venue_timestamp_ns),
+                true => feed.apply_book_update_uncrossed(&update),
                 false => {
                     feed.apply_book_update(&update);
                     None

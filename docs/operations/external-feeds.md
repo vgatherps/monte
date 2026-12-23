@@ -516,7 +516,7 @@ tokens, whitespace, and non-final `>` wildcards are also rejected).
   envelope's unsigned 64-bit sequence as decimal text. Older segments omit it.
   `updatesJson` stores the canonical `schema_version: 1`
   `LiveMarketDataUpdate` JSON array (`BookSnapshot`, `BookDelta`, `Trade`,
-  `Scalar`, `RowBoundary`, `Status`, or a lossless `MarketDataUpdate` fallback)
+  `Scalar`, `RowBoundary`, `IncrementalDepth`, `Status`, or a lossless `MarketDataUpdate` fallback)
   in unscaled venue units, so internal domain refactors do not break historical
   replay and each file header carries `market_definition` JSON so replay and
   catalog discovery need no external market config.

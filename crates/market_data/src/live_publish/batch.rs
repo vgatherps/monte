@@ -179,6 +179,13 @@ impl LiveBatcher {
     }
 }
 
+/// Mark `updates`' book deltas as sent by an incremental depth stream.
+pub(crate) fn mark_incremental_depth(updates: &mut Vec<LiveMarketDataUpdate>) {
+    if is_book_delta(updates.last()) {
+        updates.push(LiveMarketDataUpdate::IncrementalDepth);
+    }
+}
+
 fn is_book_delta(update: Option<&LiveMarketDataUpdate>) -> bool {
     matches!(update, Some(LiveMarketDataUpdate::BookDelta { .. }))
 }
