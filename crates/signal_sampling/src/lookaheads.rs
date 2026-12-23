@@ -164,6 +164,13 @@ impl LookaheadNode {
         })
     }
 
+    pub(crate) fn notification_signal(&self) -> Option<&SignalId> {
+        match &self.condition {
+            LookaheadCondition::Signal { clock_signal, .. } => Some(clock_signal),
+            _ => None,
+        }
+    }
+
     pub(crate) fn instantiate(
         &self,
         row_index: usize,

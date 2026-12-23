@@ -2805,6 +2805,35 @@ fn flush_waits_for_full_sink_queue_to_drain() {
 }
 
 #[test]
+fn runner_keeps_only_output_notifications_and_evaluates_without_them() {
+    let base = 1_700_000_000_000_000_000;
+    let _clock = SimulatedClock::install(base);
+    let config = parse_config(json!({
+        "group": "filtered",
+        "signals": [
+            {"id":"Midpoint:m","type":"Midpoint","instrument":"BINANCE.BTCUSDT"},
+            {"id":"Expression:e","type":"Expression","expression":"2*s0","signals":["Midpoint:m"]}
+        ],
+        "outputs":[{"name":"sum","signal_id":"Expression:e"}],
+        "sink":{"type":"stdout"}
+    }));
+    let mut runner = SignalRunner::new(&config, &SignalRegistry::with_builtins()).unwrap();
+    let snapshot = || snapshot_envelope("BINANCE.BTCUSDT", base, 0, 100.0, 102.0);
+    let engine = runner.market_data_mut();
+    let notes = engine.on_packet_signal_notifications(snapshot().packet.unwrap());
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].id, SignalId::from("Expression:e"));
+    engine.on_before_end_of_packet();
+    engine.on_after_packet();
+
+    // The snapshot repeats the same BBO. The first publication still has to run.
+    let mut sink = RecordingSink::default();
+    runner.on_envelope(snapshot(), base, &mut sink);
+    assert_eq!(sink.envelopes.len(), 1);
+    assert_eq!(sink.envelopes[0].value, Some(SignalOutputValue::Number(202.0)));
+}
+
+#[test]
 fn raw_market_data_subscriptions_are_inferred_and_gate_dependents() {
     let config = parse_config(json!({
         "group": "raw",

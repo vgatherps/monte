@@ -208,6 +208,72 @@ fn custom_signal_runs_through_signal_sampling_with_custom_registry() {
 }
 
 #[test]
+fn csv_notifications_keep_impulse_inputs_and_lookahead_clocks_in_order() {
+    use monte_core::{Side, SignalId};
+    use monte_engine::{MarketDataPacket, MarketDataUpdate};
+    use monte_feed::TradeUpdate;
+
+    let mut spec = json!({
+        "signals": [
+            {"id": "Now:n", "type": "Now"},
+            {"id": "TimeClock:t", "type": "TimeClock", "interval_seconds": 1},
+            {"id": "TradeAttrImpulse:p", "type": "TradeAttrImpulse",
+             "instrument": "KURU1.MONUSDC", "attr": "price"},
+            {"id": "TradeAttrImpulse:q", "type": "TradeAttrImpulse",
+             "instrument": "KURU1.MONUSDC", "attr": "quantity"},
+            {"id": "Accumulator:a", "type": "Accumulator",
+             "input_signal": "TradeAttrImpulse:q", "snap_signal": "TradeAttrImpulse:q"}
+        ],
+        "output_signals": ["TradeAttrImpulse:q", "Accumulator:a"],
+        "samplers": [
+            {"id": "ImpulseSampler:p", "type": "ImpulseSampler", "input_signal": "TradeAttrImpulse:p"},
+            {"id": "ImpulseSampler:t", "type": "ImpulseSampler", "input_signal": "TimeClock:t"},
+            {"id": "ImpulseSampler:n", "type": "ImpulseSampler", "input_signal": "Now:n"}
+        ],
+        "lookaheads": [{
+            "id": "SignalLookahead:a", "type": "SignalLookahead",
+            "observation_signal": "TradeAttrImpulse:q", "clock_signal": "Accumulator:a",
+            "threshold_signal": "TradeAttrImpulse:q"
+        }],
+        "feeds": [{"instrument": "KURU1.MONUSDC"}],
+        "init_ts": 0, "start_ts": 500, "end_ts": 2000000000
+    });
+    for with_readers in [true, false] {
+        if !with_readers {
+            spec["samplers"] = json!([{"id": "TradeSampler:t", "type": "TradeSampler",
+                                      "instrument": "KURU1.MONUSDC"}]);
+            spec["lookaheads"] = json!([]);
+        }
+        let cfg = SignalSamplingConfig::from_json(&spec.to_string()).unwrap();
+        let mut run = HistoricalSignalSamplingRun::new(cfg, Some(fixture_root())).unwrap();
+        let engine = &mut run.market_data;
+        let check = |notes: Vec<monte_signals::SignalNotification>, expected: &[&str]| {
+            let expected = if with_readers { expected } else { &[] };
+            assert_eq!(
+                notes.into_iter().map(|n| n.id).collect::<Vec<_>>(),
+                expected.iter().copied().map(SignalId::from).collect::<Vec<_>>()
+            );
+        };
+        let trade = || MarketDataUpdate::trade_update(
+            "KURU1.MONUSDC", TradeUpdate::new(100, Side::Buy, 2.0, 7.0),
+        );
+        let packet = MarketDataPacket::new(vec![trade(), trade()]);
+        check(engine.signal_graph.set_now_ns(100), &["Now:n"]);
+        check(
+            engine.on_packet_signal_notifications(packet),
+            &["TradeAttrImpulse:p", "TradeAttrImpulse:p"],
+        );
+        check(engine.on_before_end_of_packet(), &["Accumulator:a"]);
+        let total = engine.signal_snapshot(&SignalId::from("Accumulator:a")).unwrap();
+        assert!(total.is_valid);
+        assert_eq!(total.value.as_f64(), Some(7.0));
+        check(engine.on_after_packet(), &["TradeAttrImpulse:p"]);
+        check(engine.on_time_clock(1_000_000_000, &[1_000_000_000]), &["Now:n", "TimeClock:t"]);
+        check(engine.on_time_clock_cleanup(), &["TimeClock:t"]);
+    }
+}
+
+#[test]
 fn signal_sampling_applies_feed_settings_policy_overrides() {
     use monte_core::{InstrumentId, Side};
     use monte_engine::BookSnapshot;
