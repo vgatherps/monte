@@ -1,49 +1,136 @@
-use crate::{Action, BuildError, Calculation, Dependency, SignalContext, SignalValue};
+use crate::{BuildError, Dependency, SignalContext, SignalUpdate, SignalValue};
 pub use monte_config::SignalConfig;
-use monte_core::{InstrumentId, SignalId};
-use std::ops::Range;
+use monte_core::InstrumentId;
+pub use monte_core::SignalId;
+use std::marker::PhantomData;
 
-#[derive(Clone, Copy)]
-pub struct Number(f64);
+pub trait Ports: Sized {
+    type Fields;
+    const INPUTS: &'static [&'static str];
+    const INITIAL: Option<f64>;
+    fn bind_outputs(&mut self, slots: &[usize]);
+    fn publish(&mut self, publish: &mut Publish<'_>) -> SignalUpdate;
 
-impl Number {
-    pub fn finite(self) -> Option<f64> {
-        self.0.is_finite().then_some(self.0)
+    fn assemble(
+        config: &SignalConfig,
+        ids: &mut Vec<SignalId>,
+        fields: Self::Fields,
+    ) -> Result<Self, BuildError>;
+    fn resolve(&mut self, ctx: &SignalContext);
+    fn visit_inputs(&self, visit: &mut dyn FnMut(&SignalId));
+}
+
+pub trait InputPort: Sized {
+    fn read(config: &SignalConfig, key: &str, ids: &mut Vec<SignalId>) -> Result<Self, BuildError>;
+    fn resolve(&mut self, ctx: &SignalContext);
+    fn visit(&self, visit: &mut dyn FnMut(&SignalId));
+}
+
+pub struct Input<T>(Dependency, PhantomData<T>);
+
+impl<T> InputPort for Input<T> {
+    fn read(config: &SignalConfig, key: &str, ids: &mut Vec<SignalId>) -> Result<Self, BuildError> {
+        let id = crate::required_signal_id_param(config, key)?;
+        ids.push(id.clone());
+        Ok(Self(Dependency::new(id), PhantomData))
     }
 
-    pub fn active(self) -> bool {
-        self.0.is_finite() && self.0 != 0.0
+    fn resolve(&mut self, ctx: &SignalContext) {
+        self.0.resolve(ctx);
+    }
+
+    fn visit(&self, visit: &mut dyn FnMut(&SignalId)) {
+        visit(&self.0.id);
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct Numbers<'a> {
-    ctx: &'a SignalContext,
-    inputs: &'a [Dependency],
-}
-
-impl Numbers<'_> {
-    pub fn get(self, index: usize) -> Option<Number> {
-        Some(Number(self.ctx.numeric_or_nan(self.inputs.get(index)?)))
+impl Input<f64> {
+    #[inline]
+    pub fn get(&self, io: Io<'_>) -> Option<f64> {
+        io.ctx.valid_finite_number(&self.0)
     }
 
-    pub fn iter(self) -> impl ExactSizeIterator<Item = Number> {
-        self.inputs
-            .iter()
-            .map(move |d| Number(self.ctx.numeric_or_nan(d)))
+    #[inline]
+    pub fn active(&self, io: Io<'_>) -> bool {
+        self.get(io).is_some_and(|value| value != 0.0)
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct Value<'a>(Option<&'a SignalValue>);
-
-impl<'a> Value<'a> {
-    pub fn valid(self) -> Option<&'a SignalValue> {
-        self.0
+impl Input<SignalValue> {
+    pub fn get<'a>(&self, io: Io<'a>) -> Option<&'a SignalValue> {
+        let slot = io.ctx.dependency_snapshot(&self.0);
+        slot.is_valid.then_some(&slot.value)
     }
 }
 
-pub struct Emit<T>(pub T);
+impl<T> InputPort for Option<Input<T>> {
+    fn read(config: &SignalConfig, key: &str, ids: &mut Vec<SignalId>) -> Result<Self, BuildError> {
+        match config.params.get(key) {
+            Some(serde_json::Value::String(_)) => Input::read(config, key, ids).map(Some),
+            Some(serde_json::Value::Null) | None => Ok(None),
+            Some(_) => Err(BuildError::InvalidField {
+                signal: config.id.clone(),
+                field: key.into(),
+                message: "must be a signal id string or null".into(),
+            }),
+        }
+    }
+
+    fn resolve(&mut self, ctx: &SignalContext) {
+        if let Some(input) = self {
+            input.resolve(ctx);
+        }
+    }
+
+    fn visit(&self, visit: &mut dyn FnMut(&SignalId)) {
+        if let Some(input) = self {
+            input.visit(visit);
+        }
+    }
+}
+
+pub struct Inputs<T>(Box<[Dependency]>, PhantomData<T>);
+
+impl<T> InputPort for Inputs<T> {
+    fn read(config: &SignalConfig, key: &str, ids: &mut Vec<SignalId>) -> Result<Self, BuildError> {
+        let inputs = crate::required_signal_id_array_param(config, key)?;
+        ids.extend_from_slice(&inputs);
+        Ok(Self(inputs.into_iter().map(Dependency::new).collect(), PhantomData))
+    }
+
+    fn resolve(&mut self, ctx: &SignalContext) {
+        for input in &mut self.0 {
+            input.resolve(ctx);
+        }
+    }
+
+    fn visit(&self, visit: &mut dyn FnMut(&SignalId)) {
+        for input in &self.0 {
+            visit(&input.id);
+        }
+    }
+}
+
+impl<T> Inputs<T> {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Inputs<f64> {
+    #[inline]
+    pub fn get(&self, io: Io<'_>, index: usize) -> Option<f64> {
+        io.ctx.valid_finite_number(self.0.get(index)?)
+    }
+
+    pub fn iter(&self, io: Io<'_>) -> impl ExactSizeIterator<Item = Option<f64>> {
+        self.0.iter().map(move |d| io.ctx.valid_finite_number(d))
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum After {
@@ -59,153 +146,83 @@ pub struct Subscriptions<'a> {
     pub before: bool,
 }
 
-pub struct Last<T>(pub T);
-pub struct Arity(pub usize);
+pub type Built<C> = (C, Vec<SignalId>);
 
-pub enum Out<T> {
-    Set(T),
-    Invalid,
-    Keep,
-}
-
-impl<T> From<Option<T>> for Out<T> {
-    fn from(value: Option<T>) -> Self {
-        value.map_or(Self::Invalid, Self::Set)
-    }
-}
-
-pub struct ParamError {
-    field: String,
-    message: String,
-}
-
-impl ParamError {
-    pub fn new(field: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            field: field.into(),
-            message: message.into(),
-        }
-    }
-
-    pub fn at(self, config: &SignalConfig) -> BuildError {
-        BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: self.field,
-            message: self.message,
-        }
-    }
-}
-
-pub trait SignalParam: Sized {
-    fn read(config: &SignalConfig, key: &str) -> Result<Self, BuildError>;
-}
-
-impl SignalParam for String {
-    fn read(config: &SignalConfig, key: &str) -> Result<Self, BuildError> {
-        crate::required_string_param(config, key)
-    }
-}
-
-impl SignalParam for InstrumentId {
-    fn read(config: &SignalConfig, key: &str) -> Result<Self, BuildError> {
-        crate::required_string_param(config, key).map(Into::into)
-    }
-}
-
-impl SignalParam for bool {
-    fn read(config: &SignalConfig, key: &str) -> Result<Self, BuildError> {
-        if !config.params.contains_key(key) {
-            return Err(BuildError::MissingField {
-                signal: config.id.clone(),
-                field: key.into(),
-            });
-        }
-        crate::optional_bool_param(config, key, false)
-    }
-}
-
-impl SignalParam for f64 {
-    fn read(config: &SignalConfig, key: &str) -> Result<Self, BuildError> {
-        crate::required_f64_param(config, key)
-    }
-}
-
-impl SignalParam for usize {
-    fn read(config: &SignalConfig, key: &str) -> Result<Self, BuildError> {
-        crate::required_usize_param(config, key)
-    }
-}
-
-pub fn optional_input(
-    config: &SignalConfig,
-    key: &str,
-    ids: &mut Vec<SignalId>,
-) -> Result<Option<usize>, BuildError> {
-    match config.params.get(key) {
-        Some(serde_json::Value::String(value)) => {
-            let index = ids.len();
-            ids.push(SignalId::from(value.as_str()));
-            Ok(Some(index))
-        }
-        Some(serde_json::Value::Null) | None => Ok(None),
-        Some(_) => Err(ParamError::new(key, "must be a signal id string or null").at(config)),
-    }
-}
-
-pub type Built<C> = (C, <C as Calculation>::Params, Vec<SignalId>);
-
-pub struct Reads<'a, P> {
-    pub params: &'a P,
+#[derive(Clone, Copy)]
+pub struct Io<'a> {
     pub(crate) ctx: &'a SignalContext,
-    pub(crate) inputs: &'a [Dependency],
-    pub(crate) index: usize,
-    pub(crate) negative_zero: bool,
 }
 
-impl<'a, P> Reads<'a, P> {
-    pub fn number(&self, index: usize) -> Number {
-        Number(self.ctx.numeric_or_nan(&self.inputs[index]))
-    }
+pub(crate) enum Write<T> {
+    Keep,
+    Set(T),
+    Emit(T),
+    Invalid,
+}
 
-    pub fn numbers(&self, range: Range<usize>) -> Numbers<'a> {
-        Numbers {
-            ctx: self.ctx,
-            inputs: &self.inputs[range],
+pub struct Output<T> {
+    slot: usize,
+    write: Write<T>,
+    negative_zero: bool,
+}
+
+impl<T> Output<T> {
+    #[doc(hidden)]
+    pub fn new(initial: Option<f64>) -> Self {
+        Self {
+            slot: usize::MAX,
+            write: Write::Keep,
+            negative_zero: initial.is_some_and(f64::is_sign_negative),
         }
     }
 
-    pub fn value(&self, index: usize) -> Value<'a> {
-        let slot = self.ctx.dependency_snapshot(&self.inputs[index]);
-        Value(slot.is_valid.then_some(&slot.value))
+    #[doc(hidden)]
+    pub fn bind(&mut self, slot: usize) {
+        self.slot = slot;
     }
 
-    pub fn last(&self) -> Last<f64> {
-        let x = self
-            .ctx
-            .snapshot_by_index(self.index)
-            .unwrap()
-            .value
-            .as_f64()
-            .unwrap();
-        Last(if x == 0.0 {
+    #[inline]
+    pub fn set(&mut self, value: T) {
+        self.write = Write::Set(value);
+    }
+
+    #[inline]
+    pub fn emit(&mut self, value: T) {
+        self.write = Write::Emit(value);
+    }
+
+    #[inline]
+    pub fn invalidate(&mut self) {
+        self.write = Write::Invalid;
+    }
+
+    #[inline]
+    pub fn set_or_invalidate(&mut self, value: Option<T>) {
+        self.write = value.map_or(Write::Invalid, Write::Set);
+    }
+}
+
+impl Output<f64> {
+    pub fn last(&self, io: Io<'_>) -> f64 {
+        let x = io.ctx.snapshot_by_index(self.slot).unwrap().value.as_f64().unwrap();
+        if x == 0.0 {
             if self.negative_zero { -0.0 } else { 0.0 }
         } else {
             x
-        })
-    }
-
-    #[inline(always)]
-    pub fn emit<T: Into<SignalValue>>(&self, Emit(value): Emit<T>) -> Action {
-        Action::Emit(value.into())
-    }
-
-    #[inline(always)]
-    pub fn output<T: Into<SignalValue>>(&self, out: Out<T>) -> Action {
-        match out {
-            Out::Set(value) => Action::Set(value.into()),
-            Out::Invalid => Action::Invalid,
-            Out::Keep => Action::Keep,
         }
+    }
+}
+
+pub struct Publish<'a> {
+    pub(crate) ctx: &'a mut SignalContext,
+    pub(crate) index: usize,
+}
+
+impl Publish<'_> {
+    #[inline(always)]
+    pub fn lead<T: Into<SignalValue>>(&mut self, out: &mut Output<T>) -> SignalUpdate {
+        let write = std::mem::replace(&mut out.write, Write::Keep);
+        self.ctx.apply(self.index, write, &mut out.negative_zero)
     }
 }
 
@@ -215,8 +232,3 @@ impl From<f64> for SignalValue {
     }
 }
 
-impl From<&SignalValue> for SignalValue {
-    fn from(value: &SignalValue) -> Self {
-        value.clone()
-    }
-}

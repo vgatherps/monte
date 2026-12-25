@@ -202,10 +202,7 @@ impl Wake for Many {
 
 struct Fused<C: Calculation, W> {
     calc: C,
-    params: C::Params,
-    inputs: Box<[Dependency]>,
     index: usize,
-    negative_zero: bool,
     wake: W,
 }
 
@@ -213,11 +210,10 @@ pub(super) trait Bind {
     fn initial(&self) -> Option<f64>;
     fn after(&self) -> author::After;
     fn subscriptions(&self) -> author::Subscriptions<'_>;
-    fn bind(self: Box<Self>, index: usize, inputs: Box<[Dependency]>, wake: Mixed)
-    -> Box<dyn Node>;
+    fn bind(self: Box<Self>, index: usize, ctx: &SignalContext, wake: Mixed) -> Box<dyn Node>;
 }
 
-impl<C: Calculation> Bind for (C, C::Params) {
+impl<C: Calculation> Bind for C {
     fn initial(&self) -> Option<f64> {
         C::INITIAL
     }
@@ -225,45 +221,43 @@ impl<C: Calculation> Bind for (C, C::Params) {
         C::AFTER
     }
     fn subscriptions(&self) -> author::Subscriptions<'_> {
-        C::subscriptions(&self.1)
+        Calculation::subscriptions(self)
     }
     fn bind(
-        self: Box<Self>,
+        mut self: Box<Self>,
         index: usize,
-        inputs: Box<[Dependency]>,
+        ctx: &SignalContext,
         wake: Mixed,
     ) -> Box<dyn Node> {
+        self.resolve(ctx);
+        self.bind_outputs(&[index]);
         let local = wake.local.all;
         if wake.local.split != 0 || wake.remote.iter().any(|edge| edge.split != 0) {
-            return fused(*self, index, inputs, wake);
+            return fused(*self, index, wake);
         }
         match &*wake.remote {
-            [] => fused(*self, index, inputs, Local(local)),
-            [edge] => fused(*self, index, inputs, One {
+            [] => fused(*self, index, Local(local)),
+            [edge] => fused(*self, index, One {
                 local,
                 word: edge.word,
                 mask: edge.all,
             }),
             edges => {
                 let remote = edges.iter().map(|edge| (edge.word, edge.all)).collect();
-                fused(*self, index, inputs, Many { local, remote })
+                fused(*self, index, Many { local, remote })
             }
         }
     }
 }
 
 fn fused<C: Calculation, W: Wake + 'static>(
-    (calc, params): (C, C::Params),
+    calc: C,
     index: usize,
-    inputs: Box<[Dependency]>,
     wake: W,
 ) -> Box<dyn Node> {
     Box::new(Fused {
         calc,
-        params,
-        inputs,
         index,
-        negative_zero: C::INITIAL.is_some_and(f64::is_sign_negative),
         wake,
     })
 }
@@ -274,31 +268,23 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
     }
 
     fn visit_inputs(&self, visit: &mut dyn FnMut(&SignalId)) {
-        for input in &self.inputs {
-            visit(&input.id);
-        }
+        self.calc.visit_inputs(visit);
     }
 
     fn call(&mut self, run: &mut Run<'_>) -> u64 {
         #[cfg(feature = "profiling")]
         let start = profile_start(run.profile.enabled());
-        let cx = author::Reads {
-            params: &self.params,
-            ctx: run.context,
-            inputs: &self.inputs,
-            index: self.index,
-            negative_zero: self.negative_zero,
-        };
-        let action = match run.phase {
-            Phase::Inputs => self.calc.on_inputs(&cx),
-            Phase::AfterChange => self.calc.on_cleanup(&cx),
-            Phase::Before => self.calc.on_before_end_of_packet(&cx),
-            Phase::After => self.calc.on_after_packet(&cx),
-            Phase::Book(event) => self.calc.on_book(&cx, event),
-            Phase::MultiBook(event) => self.calc.on_book(&cx, &event.as_book_update()),
-            Phase::Trade(event) => self.calc.on_trade(&cx, event),
+        let io = author::Io { ctx: run.context };
+        match run.phase {
+            Phase::Inputs => self.calc.on_inputs(io),
+            Phase::AfterChange => self.calc.on_cleanup(io),
+            Phase::Before => self.calc.on_before_end_of_packet(io),
+            Phase::After => self.calc.on_after_packet(io),
+            Phase::Book(event) => self.calc.on_book(io, event),
+            Phase::MultiBook(event) => self.calc.on_book(io, &event.as_book_update()),
+            Phase::Trade(event) => self.calc.on_trade(io, event),
             Phase::Startup => {
-                if C::INITIAL.is_none() {
+                if !run.context.snapshot_by_index(self.index).unwrap().is_valid {
                     return 0;
                 }
                 let both = SignalUpdate { value_dirty: true, validity_changed: true };
@@ -317,9 +303,10 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
         run.record_callback(self.index, phase, start);
         #[cfg(feature = "profiling")]
         let start = profile_start(run.profile.enabled());
-        let update = run
-            .context
-            .apply(self.index, action, &mut self.negative_zero);
+        let update = self.calc.publish(&mut author::Publish {
+            ctx: run.context,
+            index: self.index,
+        });
         if !update.has_changes() {
             #[cfg(feature = "profiling")]
             if run.profile.enabled() && matches!(run.phase, Phase::Inputs | Phase::AfterChange) {

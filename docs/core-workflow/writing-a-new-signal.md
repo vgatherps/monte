@@ -102,21 +102,27 @@ refer to the same component graph.
 
 ## Rust Shape
 
-Use `#[signal]` for a single output driven by input changes, book updates,
-trades or packet boundaries. Handler arguments name the config keys. Register
-the type with `registry.register_signal::<Double>();`.
+Use `#[derive(Signal)]` on a struct and `#[signal]` on its impl for a Signal
+driven by input changes, book updates, trades or packet boundaries. Input
+fields name config keys. Register the type with `registry.register_signal::<Double>();`.
 
 ```rust
 use monte_signals::prelude::*;
 
-#[derive(Default)]
-struct Double;
+#[derive(Signal)]
+struct Double {
+    #[input]
+    input: Input<f64>,
+    #[output]
+    doubled: Output<f64>,
+}
 
 #[signal(name = "Double")]
 impl Double {
     #[on(change, cleanup)]
-    fn calculate(input: Number) -> Out<f64> {
-        input.finite().map(|x| 2.0 * x).filter(|x| x.is_finite()).into()
+    fn calculate(&mut self, io: Io<'_>) {
+        let value = self.input.get(io).map(|x| 2.0 * x).filter(|x| x.is_finite());
+        self.doubled.set_or_invalidate(value);
     }
 }
 ```
@@ -127,13 +133,15 @@ Use `cleanup` to recompute on input changes during packet cleanup, or
 does. `before_end_of_packet` reads the settled inputs once per packet. To
 combine that handler with `change`, implement `Signal` directly.
 
-`Set(x)` publishes a valid value, `Invalid` keeps the last value but marks
-it invalid, and `Keep` leaves both unchanged. `Some(x)` and `None` convert
-to `Set(x)` and `Invalid`. Use `Emit(x)` for an impulse, so repeated equal
-values still notify consumers. Reset it in `after_packet(updated)` or
-`after_packet` (every packet). See [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs)
-for `trade(instrument)` and static parameters. `book(instrument)` takes a
-`&FeedBookUpdate<'_>`.
+`set(x)` publishes a valid value if the value or validity changed.
+`invalidate()` keeps the last value but marks it invalid. `set_or_invalidate`
+accepts an `Option`: `Some(x)` sets the value, `None` invalidates it. If you
+write more than once, the last write wins. If you skip a write, the output
+stays as it was. Use `emit(x)` for an impulse so repeated equal values still
+notify consumers. Reset it in `after_packet(updated)` or `after_packet`
+(every packet). See [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs)
+for `trade(instrument)`. `book(instrument)` takes a `&FeedBookUpdate<'_>`
+after `io`. Both subscribe to the `InstrumentId` stored in `self.instrument`.
 
 Implement `Signal` directly for other callbacks, including candles, raw
 market data, scalar updates, time clocks, changes to the current time and
@@ -207,15 +215,22 @@ fixed when the graph is built, such as `BollingerBand.output`. Validate static
 choices at construction and define what happens when a dynamic input becomes
 invalid or falls outside its allowed range.
 
-With `#[signal]`, use `Number` for a numeric dependency, `Option<Number>`
-for a missing or nullable one, `Numbers<'_>` for a list, or `Value<'_>`
-for a borrowed payload. `Last<f64>` reads this Signal's own retained number
-and requires all its handlers to return `Out<f64>` or `Emit<f64>`.
-Declare static parameters in `params(...)`. Defaults apply only to missing
-keys. Use `#[init]` to validate them and inspect a list's `Arity`, as
-[Expression](../../crates/signals/src/signals/expression.rs) does. Without
-`#[init]`, the state must implement `Default`. Set `initial = 0.0` to start
-valid at zero; without `initial` the Signal starts invalid.
+With `#[signal]`, mark each dependency `#[input]`. Use `Input<f64>` for a
+number, `Option<Input<f64>>` for a missing or nullable input, `Inputs<f64>`
+for a list, or `Input<SignalValue>` for a borrowed payload. `get(io)` returns
+`None` for an invalid input, and numeric reads also reject non-finite values.
+Use `get(io, index)` or `iter(io)` for a list. `Output<f64>::last(io)` reads
+the retained number, even when invalid. `#[output(initial = 0.0)]` starts
+valid at zero; `#[output]` starts invalid.
+
+Unmarked fields hold private state. They start with their `Default` values
+unless you supply `#[init]`. For a Signal named `MySignal`, the initializer
+has the signature `fn init(config: &SignalConfig) -> Result<MySignalFields, BuildError>`.
+`MySignalFields` contains just the unmarked fields. Read static parameters
+with helpers such as `required_string_param` and `optional_bool_param` from
+`monte_signals::prelude`. Unknown keys are ignored. The initializer runs once
+before the graph reads the inputs. See [Expression](../../crates/signals/src/signals/expression.rs)
+for validation that also needs the number of inputs.
 
 When implementing `Signal` directly, collect Signal-ID parameters into the `dependencies()` list, and store each
 one the Signal reads as a `Dependency`:

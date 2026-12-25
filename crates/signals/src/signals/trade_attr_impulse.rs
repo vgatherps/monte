@@ -15,8 +15,6 @@
 //!   trade value, the after-packet callback resets the value to `0.0`.
 
 use crate::prelude::*;
-use crate::{BuildError, required_string_param};
-use monte_config::SignalConfig;
 use monte_core::Side;
 
 #[derive(Clone, Copy)]
@@ -27,44 +25,51 @@ pub(crate) enum TradeAttrImpulseKind {
     SignedQuantity,
 }
 
-impl SignalParam for TradeAttrImpulseKind {
-    fn read(config: &SignalConfig, key: &str) -> Result<Self, BuildError> {
-        match required_string_param(config, key)?.as_str() {
-            "side" => Ok(Self::Side),
-            "price" => Ok(Self::Price),
-            "quantity" => Ok(Self::Quantity),
-            "signed_quantity" => Ok(Self::SignedQuantity),
-            other => Err(ParamError::new(
-                key,
-                format!("must be side, price, quantity, or signed_quantity, got {other}"),
-            ).at(config)),
-        }
-    }
+#[derive(Signal)]
+pub(crate) struct TradeAttrImpulseSignal {
+    #[output(initial = 0.0)]
+    value: Output<f64>,
+    instrument: InstrumentId,
+    attr: TradeAttrImpulseKind,
 }
 
-#[derive(Default)]
-pub(crate) struct TradeAttrImpulseSignal;
-
-#[signal(
-    name = "TradeAttrImpulse",
-    params(attr: TradeAttrImpulseKind, instrument: InstrumentId),
-    initial = 0.0
-)]
+#[signal(name = "TradeAttrImpulse")]
 impl TradeAttrImpulseSignal {
+    #[init]
+    fn init(config: &SignalConfig) -> Result<TradeAttrImpulseSignalFields, BuildError> {
+        let attr = match required_string_param(config, "attr")?.as_str() {
+            "side" => TradeAttrImpulseKind::Side,
+            "price" => TradeAttrImpulseKind::Price,
+            "quantity" => TradeAttrImpulseKind::Quantity,
+            "signed_quantity" => TradeAttrImpulseKind::SignedQuantity,
+            other => {
+                return Err(BuildError::InvalidField {
+                    signal: config.id.clone(),
+                    field: "attr".into(),
+                    message: format!("must be side, price, quantity, or signed_quantity, got {other}"),
+                });
+            }
+        };
+        Ok(TradeAttrImpulseSignalFields {
+            instrument: required_string_param(config, "instrument")?.into(),
+            attr,
+        })
+    }
+
     #[on(trade(instrument))]
-    fn trade(event: &FeedTradeUpdate<'_>, attr: TradeAttrImpulseKind) -> Emit<f64> {
+    fn trade(&mut self, _: Io<'_>, event: &FeedTradeUpdate<'_>) {
         let side = side_sign(event.update.side);
-        Emit(match attr {
+        self.value.emit(match self.attr {
             TradeAttrImpulseKind::Side => side,
             TradeAttrImpulseKind::Price => event.update.price,
             TradeAttrImpulseKind::Quantity => event.update.size,
             TradeAttrImpulseKind::SignedQuantity => side * event.update.size,
-        })
+        });
     }
 
     #[on(after_packet(updated))]
-    fn reset() -> Out<f64> {
-        Set(0.0)
+    fn reset(&mut self, _: Io<'_>) {
+        self.value.set(0.0);
     }
 }
 

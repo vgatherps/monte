@@ -16,17 +16,23 @@
 
 use crate::prelude::*;
 
-#[derive(Default)]
-pub(crate) struct HoldSignal;
+#[derive(Signal)]
+pub(crate) struct HoldSignal {
+    #[input]
+    input_signal: Input<SignalValue>,
+    #[input]
+    update_signal: Input<f64>,
+    #[output]
+    held: Output<SignalValue>,
+}
 
 #[signal(name = "Hold")]
 impl HoldSignal {
     #[on(change, cleanup)]
-    fn hold(input_signal: Value<'_>, update_signal: Number) -> Out<&SignalValue> {
-        if !update_signal.active() {
-            return Keep;
+    fn hold(&mut self, io: Io<'_>) {
+        if self.update_signal.active(io) {
+            self.held.set_or_invalidate(self.input_signal.get(io).cloned());
         }
-        input_signal.valid().into()
     }
 }
 

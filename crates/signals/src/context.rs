@@ -228,13 +228,13 @@ impl SignalContext {
     }
 
     #[inline(always)]
-    pub(crate) fn apply(
+    pub(crate) fn apply<T: Into<SignalValue>>(
         &mut self,
         index: usize,
-        action: crate::Action,
+        action: crate::author::Write<T>,
         negative_zero: &mut bool,
     ) -> SignalUpdate {
-        use crate::Action::*;
+        use crate::author::Write::*;
         let emit = matches!(action, Emit(_));
         let slot = &mut self.snapshots[index];
         let update = match action {
@@ -252,6 +252,7 @@ impl SignalContext {
                 return update;
             }
             Set(value) | Emit(value) => {
+                let value = value.into();
                 // Equal zeros can have different signs. Retain the last write,
                 // but don't change what readers see until the next publication.
                 if let SignalValue::Number(x) = value && x == 0.0 {

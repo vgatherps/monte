@@ -20,56 +20,67 @@
 
 use crate::prelude::*;
 
-#[derive(Default)]
+#[derive(Signal)]
 pub(crate) struct AccumulatorSignal {
+    #[input]
+    input_signal: Input<f64>,
+    #[input]
+    snap_signal: Input<f64>,
+    #[input]
+    reset_signal: Option<Input<f64>>,
+    #[output(initial = 0.0)]
+    sum: Output<f64>,
+    invalid_as_zero: bool,
     has_accumulated: bool,
     corrupted: bool,
 }
 
 impl AccumulatorSignal {
-    fn invalidate(&mut self) -> Out<f64> {
+    fn invalidate(&mut self) {
         if self.has_accumulated {
             self.corrupted = true;
         }
-        Invalid
+        self.sum.invalidate();
     }
 }
 
-#[signal(name = "Accumulator", params(invalid_as_zero: bool = true), initial = 0.0)]
+#[signal(name = "Accumulator")]
 impl AccumulatorSignal {
+    #[init]
+    fn init(config: &SignalConfig) -> Result<AccumulatorSignalFields, BuildError> {
+        Ok(AccumulatorSignalFields {
+            invalid_as_zero: optional_bool_param(config, "invalid_as_zero", true)?,
+            has_accumulated: false,
+            corrupted: false,
+        })
+    }
+
     #[on(before_end_of_packet)]
-    fn add(
-        &mut self,
-        input_signal: Number,
-        snap_signal: Number,
-        reset_signal: Option<Number>,
-        invalid_as_zero: bool,
-        last: Last<f64>,
-    ) -> Out<f64> {
-        let read = |x: Number| x.finite().or(invalid_as_zero.then_some(0.0));
-        if let Some(reset) = reset_signal {
+    fn add(&mut self, io: Io<'_>) {
+        let read = |input: &Input<f64>| input.get(io).or(self.invalid_as_zero.then_some(0.0));
+        if let Some(reset) = &self.reset_signal {
             let Some(reset) = read(reset) else { return self.invalidate() };
             if reset != 0.0 {
                 self.has_accumulated = false;
                 self.corrupted = false;
-                return Set(0.0);
+                return self.sum.set(0.0);
             }
         }
         if self.corrupted {
-            return Keep;
+            return;
         }
-        let Some(snap) = read(snap_signal) else { return self.invalidate() };
-        let mut next = last.0;
+        let Some(snap) = read(&self.snap_signal) else { return self.invalidate() };
+        let mut next = self.sum.last(io);
         if snap != 0.0 {
-            let Some(input) = read(input_signal) else { return self.invalidate() };
+            let Some(input) = read(&self.input_signal) else { return self.invalidate() };
             next += input;
             if !next.is_finite() {
                 self.corrupted = true;
-                return Invalid;
+                return self.sum.invalidate();
             }
             self.has_accumulated = true;
         }
-        Set(next)
+        self.sum.set(next);
     }
 }
 

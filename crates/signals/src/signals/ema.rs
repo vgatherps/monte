@@ -57,20 +57,28 @@ impl EmaState {
     }
 }
 
-#[derive(Default)]
+#[derive(Signal)]
 pub(crate) struct EmaSignal {
+    #[input]
+    input: Input<f64>,
+    #[input]
+    clock: Input<f64>,
+    #[input]
+    length: Input<f64>,
+    #[output]
+    mean: Output<f64>,
     state: Option<EmaState>,
 }
 
 #[signal(name = "EMA")]
 impl EmaSignal {
     #[on(change, ignore_cleanup)]
-    fn sample(&mut self, input: Number, clock: Number, length: Number) -> Out<f64> {
-        if !clock.active() {
-            return Keep;
+    fn sample(&mut self, io: Io<'_>) {
+        if !self.clock.active(io) {
+            return;
         }
 
-        self.state = match (input.finite(), length.finite()) {
+        self.state = match (self.input.get(io), self.length.get(io)) {
             (Some(input), Some(length)) => Some(match self.state {
                 Some(previous) => previous.step(input, ema_alpha(length)).0,
                 None => EmaState::new(input),
@@ -78,7 +86,7 @@ impl EmaSignal {
             _ => None,
         }
         .filter(|state| state.mean().is_finite());
-        self.state.map(EmaState::mean).into()
+        self.mean.set_or_invalidate(self.state.map(EmaState::mean));
     }
 }
 

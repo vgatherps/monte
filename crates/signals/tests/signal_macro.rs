@@ -1,52 +1,67 @@
-use monte_config::SignalConfig;
 use monte_core::{Side, SignalId};
 use monte_feed::{Feed, FeedBookLevel, TradeUpdate};
 use monte_signals::{SignalGraph, prelude::*};
 use serde_json::json;
 
-#[derive(Default)]
-struct Pulse;
+#[derive(Signal)]
+struct Pulse {
+    #[output(initial = 0.0)]
+    value: Output<f64>,
+    instrument: InstrumentId,
+}
 
-#[signal(name = "Pulse", params(instrument: InstrumentId), initial = 0.0)]
+#[signal(name = "Pulse")]
 impl Pulse {
+    #[init]
+    fn init(config: &SignalConfig) -> Result<PulseFields, BuildError> {
+        Ok(PulseFields {
+            instrument: required_string_param(config, "instrument")?.into(),
+        })
+    }
+
     #[on(book(instrument))]
-    fn spread(event: &FeedBookUpdate<'_>) -> Out<f64> {
+    fn spread(&mut self, _: Io<'_>, event: &FeedBookUpdate<'_>) {
         match (event.feed.best_bid(), event.feed.best_ask()) {
             (Some(bid), Some(ask)) if bid.price > 0.0 && ask.price >= bid.price => {
-                Set((ask.price - bid.price) / (0.5 * (bid.price + ask.price)) * 10_000.0)
+                self.value.set((ask.price - bid.price) / (0.5 * (bid.price + ask.price)) * 10_000.0);
             }
-            _ => Invalid,
+            _ => self.value.invalidate(),
         }
     }
 
     #[on(trade(instrument))]
-    fn fire(event: &FeedTradeUpdate<'_>) -> Emit<f64> {
-        Emit(event.update.size)
+    fn fire(&mut self, _: Io<'_>, event: &FeedTradeUpdate<'_>) {
+        self.value.emit(event.update.size);
     }
 
     #[on(after_packet(updated))]
-    fn reset() -> Out<f64> {
-        Set(0.0)
+    fn reset(&mut self, _: Io<'_>) {
+        self.value.set(0.0);
     }
 }
 
-#[derive(Default)]
-struct Total;
+#[derive(Signal)]
+struct Total {
+    #[input]
+    extra: Option<Input<f64>>,
+    #[input]
+    terms: Inputs<f64>,
+    #[output]
+    sum: Output<f64>,
+}
 
 #[signal(name = "Total")]
 impl Total {
     #[on(change, cleanup)]
-    fn total(extra: Option<Number>, terms: Numbers<'_>) -> Out<f64> {
-        let extra = extra.and_then(Number::finite).unwrap_or(0.0);
-        terms
-            .iter()
-            .try_fold(extra, |sum, n| Some(sum + n.finite()?))
-            .into()
+    fn total(&mut self, io: Io<'_>) {
+        let extra = self.extra.as_ref().and_then(|x| x.get(io)).unwrap_or(0.0);
+        let total = self.terms.iter(io).try_fold(extra, |sum, n| Some(sum + n?));
+        self.sum.set_or_invalidate(total);
     }
 
     #[on(after_packet)]
-    fn finish() -> Out<f64> {
-        Set(-1.0)
+    fn finish(&mut self, _: Io<'_>) {
+        self.sum.set(-1.0);
     }
 }
 
