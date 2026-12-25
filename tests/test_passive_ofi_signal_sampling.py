@@ -12,17 +12,21 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from monte.signal_sampling import (
+    BookSampler,
     EOPSignalSampler,
     SignalSampling,
     SignalSamplingSpec,
     TradeSampler,
 )
 from monte.signals import (
+    BookDiff,
     BookField,
     Expression,
+    PassiveOFI,
     PassiveOFIImpulse,
     TradeAttrImpulse,
     deserialize_signal,
+    deserialize_signal_closure,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
 
@@ -112,6 +116,61 @@ def trade_cancel_components_spec(output_path: Path) -> SignalSamplingSpec:
 
 
 class PassiveOFISignalSamplingTests(unittest.TestCase):
+    def test_split_matches_passive_ofi_impulse(self) -> None:
+        components = (
+            "net", "add", "cancel", "queue_add", "queue_cancel", "reprice_add", "reprice_cancel"
+        )
+        with self.assertRaises(TypeError):
+            PassiveOFI(PassiveOFIImpulse(INSTRUMENT))
+        for instrument, start, end, params in [
+            (INSTRUMENT, "2026-10-28T12:59:00 GMT", "2026-10-28T13:00:00 GMT", {}),
+            ("KURU2.MONUSDC", "2026-10-19T14:47:00 GMT", "2026-10-19T14:57:00 GMT",
+             {"levels": 3, "unit": "normalized"}),
+        ]:
+            diff = BookDiff(instrument, **params)
+            pairs = []
+            for power in (1, 0.5):
+                ofi = PassiveOFI(diff, power)
+                for component in components:
+                    old = PassiveOFIImpulse(instrument, component=component, power=power, **params)
+                    pairs.append((old, getattr(ofi, component)))
+            self.assertNotIn("power", PassiveOFI(diff).params)
+            fields = [
+                BookField(instrument, "bid", "price", 0),
+                BookField(instrument, "bid", "quantity", 0),
+                BookField(instrument, "ask", "quantity", 0),
+                BookField(instrument, "ask", "price", 0),
+                TradeAttrImpulse(instrument, "signed_quantity"),
+                TradeAttrImpulse(instrument, "price"),
+                *(field for pair in pairs for field in pair),
+            ]
+            with self.subTest(instrument=instrument), TemporaryDirectory() as tmp:
+                output = Path(tmp) / "samples.csv"
+                spec = SignalSamplingSpec(
+                    signals=fields,
+                    output_signals=fields,
+                    samplers=[BookSampler(instrument), TradeSampler(instrument)],
+                    start_ts=start, end_ts=end, output_path=output, output_format="csv",
+                )
+                payload = spec.to_dict()
+                rebuilt = deserialize_signal_closure(payload["signals"])
+                self.assertEqual(
+                    [rebuilt[s["id"]].to_json() for s in payload["signals"]], payload["signals"]
+                )
+                for _, new in pairs:
+                    self.assertEqual(rebuilt[new.id].diff.id, diff.id)
+                    self.assertEqual(rebuilt[new.id].required_instruments, {instrument})
+                SignalSampling.run(
+                    spec,
+                    binary_path=os.environ.get("MONTE_SIGNAL_SAMPLING_BINARY"),
+                    env={"MARKET_DATA_ROOT": FIXTURES / "market_data"},
+                )
+                with output.open() as handle:
+                    rows = list(csv.DictReader(handle))
+                self.assertGreaterEqual(len(rows), 200)
+                for old, new in pairs:
+                    self.assertEqual([r[old.id] for r in rows], [r[new.id] for r in rows], str(new))
+
     def test_kuru2_trade_attribution(self) -> None:
         instrument = "KURU2.MONUSDC"
         fields = [

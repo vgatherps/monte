@@ -1,4 +1,4 @@
-//! `PassiveOFIImpulse` signal.
+//! `PassiveOFIImpulse` and its two-Signal equivalent, `BookDiff` and `PassiveOFI`.
 //!
 //! Packet-level impulse measuring passive (non-trade) order flow imbalance near
 //! the touch, designed to compose with `EMA`, `Accumulator`, `Aggregate`, and
@@ -39,6 +39,7 @@ use monte_config::SignalConfig;
 use monte_core::{InstrumentId, Side, SignalId};
 use monte_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate, TradeUpdate};
 
+use crate::prelude::{CustomValue, Input, Io, Output, Signal, signal};
 use crate::{
     BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
     optional_bool_param, optional_f64_param, required_id, required_string_param,
@@ -148,7 +149,7 @@ fn apply_power(x: f64, power: f64) -> f64 {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct OfiDelta {
     queue_add: f64,
     queue_cancel: f64,
@@ -200,6 +201,9 @@ enum OfiEvent<'a> {
 }
 
 fn book_event(event: &FeedBookUpdate, passive_only: bool) -> OfiEvent<'static> {
+    if event.is_snapshot {
+        return OfiEvent::Snapshot;
+    }
     if event.is_synthetic && passive_only {
         return OfiEvent::Sync;
     }
@@ -209,7 +213,7 @@ fn book_event(event: &FeedBookUpdate, passive_only: bool) -> OfiEvent<'static> {
     OfiEvent::Book(paired)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Transition {
     Invalid,
     Seed,
@@ -225,11 +229,14 @@ enum Transition {
     Skip,
 }
 
+#[derive(PartialEq)]
 struct BookDiff {
     transition: Transition,
     unit: OfiUnit,
     removals: Vec<Removal>,
 }
+
+impl CustomValue for BookDiff {}
 
 /// Shared across components and powers. Only the first callback for a feed
 /// event advances the book. The rest read the same delta and removals.
@@ -1217,6 +1224,111 @@ impl crate::SignalFactory for PassiveOfiFactory {
     }
 }
 
+#[derive(Signal)]
+pub(crate) struct BookDiffSignal {
+    instrument: InstrumentId,
+    book: OfiBook,
+    #[output]
+    diff: Output<BookDiff>,
+}
+
+#[signal(name = "BookDiff")]
+impl BookDiffSignal {
+    #[init]
+    fn init(config: &SignalConfig) -> Result<BookDiffSignalFields, BuildError> {
+        let params = BookParams::parse(config)?;
+        let unit = OfiUnit::parse(config)?;
+        let passive_only = optional_bool_param(config, "passive_only", true)?;
+        Ok(BookDiffSignalFields {
+            book: params.book(unit, passive_only),
+            instrument: params.instrument,
+        })
+    }
+
+    #[on(book(instrument))]
+    fn book(&mut self, _: Io<'_>, event: &FeedBookUpdate<'_>) {
+        self.step(event.feed, book_event(event, self.book.match_trades));
+    }
+
+    #[on(trade(instrument))]
+    fn trade(&mut self, _: Io<'_>, event: &FeedTradeUpdate<'_>) {
+        if self.book.match_trades {
+            self.step(event.feed, OfiEvent::Trade(&event.update));
+        }
+    }
+
+    fn step(&mut self, feed: &Feed, event: OfiEvent<'_>) {
+        match self.book.advance(feed, event) {
+            Transition::Invalid => self.diff.invalidate(),
+            Transition::Skip => {}
+            transition => self.diff.emit(BookDiff {
+                transition,
+                unit: self.book.diff.unit,
+                removals: std::mem::take(&mut self.book.diff.removals),
+            }),
+        }
+    }
+}
+
+#[derive(Signal)]
+pub(crate) struct PassiveOfi {
+    #[input]
+    diff: Input<BookDiff>,
+    sums: [Accumulator; 7],
+    #[output]
+    net: Output<f64>,
+    #[output]
+    add: Output<f64>,
+    #[output]
+    cancel: Output<f64>,
+    #[output]
+    queue_add: Output<f64>,
+    #[output]
+    queue_cancel: Output<f64>,
+    #[output]
+    reprice_add: Output<f64>,
+    #[output]
+    reprice_cancel: Output<f64>,
+}
+
+#[signal(name = "PassiveOFI")]
+impl PassiveOfi {
+    #[init]
+    fn init(config: &SignalConfig) -> Result<PassiveOfiFields, BuildError> {
+        use OfiComponent::*;
+        let power = parse_power(config)?;
+        let components = [Net, Add, Cancel, QueueAdd, QueueCancel, RepriceAdd, RepriceCancel];
+        Ok(PassiveOfiFields { sums: components.map(|c| Accumulator::new(c, power)) })
+    }
+
+    fn outputs(&mut self) -> impl Iterator<Item = (&mut Accumulator, &mut Output<f64>)> {
+        self.sums.iter_mut().zip([
+            &mut self.net, &mut self.add, &mut self.cancel,
+            &mut self.queue_add, &mut self.queue_cancel,
+            &mut self.reprice_add, &mut self.reprice_cancel,
+        ]).filter(|(_, out)| out.is_used())
+    }
+
+    #[on(change, ignore_cleanup)]
+    fn change(&mut self, io: Io<'_>) {
+        let Some(diff) = self.diff.get(io) else { return self.reset(io) };
+        for (sum, out) in self.outputs() {
+            if let Some(value) = sum.apply(diff) {
+                out.set(value);
+            }
+        }
+    }
+
+    #[on(after_packet)]
+    fn reset(&mut self, io: Io<'_>) {
+        let seeded = self.diff.get(io).is_some();
+        for (sum, out) in self.outputs() {
+            sum.reset();
+            out.set_or_invalidate(seeded.then_some(0.0));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1329,6 +1441,16 @@ mod tests {
                 ],
             )
         });
+        let mut split = vec![signal_config(
+            "diff", "BookDiff", vec![("instrument", json!("EX.A")), ("band_bps", json!(300))],
+        )];
+        split.extend(configs.iter().map(|c| {
+            signal_config(c.id.as_ref().unwrap().as_str(), "PassiveOFI", vec![
+                ("diff", json!("diff")),
+                ("output", c.params["component"].clone()),
+                ("power", c.params["power"].clone()),
+            ])
+        }));
         let registry = SignalRegistry::with_builtins();
         let trace = |configs: &[SignalConfig], id: &SignalId| {
             let mut graph = SignalGraph::from_configs(configs, &registry).unwrap();
@@ -1357,6 +1479,13 @@ mod tests {
                 };
                 record(&graph, updates);
             }
+            // Reseed mid-packet. The new bid isn't an add and the wipe can't match this print.
+            let fresh = seeded_feed(&graph, &[(100., 12.)], &[(101., 3.), (102., 10.)]);
+            let updates =
+                graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&fresh, 2));
+            record(&graph, updates);
+            let updates = graph.on_trade_update(&FeedTradeUpdate::new(&fresh, trade));
+            record(&graph, updates);
             let updates = graph.on_after_packet();
             record(&graph, updates);
             let empty = seeded_feed(&graph, &[], &[]);
@@ -1369,11 +1498,11 @@ mod tests {
         };
         for config in &configs {
             let id = config.id.as_ref().unwrap();
-            assert_eq!(
-                trace(&configs, id),
-                trace(std::slice::from_ref(config), id),
-                "{id:?}"
-            );
+            let expected = trace(&configs, id);
+            assert_eq!(expected, trace(std::slice::from_ref(config), id), "{id:?}");
+            for ((old, _), (new, _)) in expected.iter().zip(trace(&split, id)) {
+                assert_eq!(old, &new, "{id:?}");
+            }
         }
     }
 
@@ -1559,6 +1688,32 @@ mod tests {
         assert_signal_number_close(&graph, "PassiveOFIImpulse:bbo_add", 0.0);
         assert_signal_number_close(&graph, "PassiveOFIImpulse:bbo_cancel", 9.0);
         graph.on_after_packet();
+    }
+
+    #[test]
+    fn non_passive_book_diff_counts_the_synthetic_trade_reduction() {
+        let params = vec![
+            ("instrument", json!("EX.A")),
+            ("band_bps", json!(0)),
+            ("unit", json!("base")),
+            ("passive_only", json!(false)),
+        ];
+        let diff = signal_config("diff", "BookDiff", params.clone());
+        let mut old = signal_config("old", "PassiveOFIImpulse", params);
+        old.params.insert("component".into(), json!("queue_cancel"));
+        let split = signal_config("split", "PassiveOFI", vec![
+            ("diff", json!("diff")), ("output", json!("queue_cancel")),
+        ]);
+        let mut graph =
+            SignalGraph::from_configs(&[diff, old, split], &SignalRegistry::with_builtins()).unwrap();
+        let mut feed = seeded_feed(&graph, &[(100., 5.)], &[(101., 5.)]);
+        send_snapshot(&mut graph, &feed, 1);
+        let trade = TradeUpdate::new(2, Side::Buy, 101., 2.);
+        assert!(feed.apply_trade_impact(&trade));
+        graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
+        graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 2));
+        assert_signal_number_close(&graph, "old", 2.);
+        assert_signal_number_close(&graph, "split", 2.);
     }
 
     #[test]

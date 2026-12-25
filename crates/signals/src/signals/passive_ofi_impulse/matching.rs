@@ -27,7 +27,7 @@ impl Level {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Removal {
     pub level: Level,
     pub before: f64,
