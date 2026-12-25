@@ -194,16 +194,29 @@ struct BboState {
 
 enum OfiEvent<'a> {
     Sync,
-    Book,
+    Snapshot,
+    Book(Option<Level>),
     Trade(&'a TradeUpdate),
+}
+
+fn book_event(event: &FeedBookUpdate, passive_only: bool) -> OfiEvent<'static> {
+    if event.is_synthetic && passive_only {
+        return OfiEvent::Sync;
+    }
+    let paired = event.update.as_ref()
+        .filter(|_| event.is_trade_order)
+        .map(|u| Level::new(u.side, u.price));
+    OfiEvent::Book(paired)
 }
 
 #[derive(Clone, Copy)]
 enum Transition {
     Invalid,
     Seed,
-    Book(OfiDelta),
+    Snapshot,
+    Book(OfiDelta, Option<Level>),
     Trade {
+        trade: TradeUpdate,
         delta: OfiDelta,
         weight: f64,
         in_scope: bool,
@@ -212,17 +225,22 @@ enum Transition {
     Skip,
 }
 
+struct BookDiff {
+    transition: Transition,
+    unit: OfiUnit,
+    removals: Vec<Removal>,
+}
+
 /// Shared across components and powers. Only the first callback for a feed
 /// event advances the book. The rest read the same delta and removals.
 struct OfiBook {
     match_trades: bool,
-    removals: Vec<Removal>,
-    last: Option<(u64, Transition)>,
+    diff: BookDiff,
+    last: Option<u64>,
     band_bps: f64,
     retain_bps: f64,
     decay_bps: Option<f64>,
     levels: Option<usize>,
-    unit: OfiUnit,
     seeded: bool,
     prev_mid: f64,
     prev_bbo: Option<BboState>,
@@ -241,16 +259,18 @@ struct PassiveOfiImpulseSignal {
     book_update_subscriptions: Vec<InstrumentId>,
     trade_update_subscriptions: Vec<InstrumentId>,
     book: Rc<RefCell<OfiBook>>,
-    unit: OfiUnit,
-    component: OfiComponent,
-    power: f64,
     passive_only: bool,
-    // A later trade can revise a contribution using this output's power.
-    // Matching and the published packet total must remain local to the output.
-    packet: Packet,
-    packet_ofi: f64,
+    sum: Accumulator,
     value: SignalValue,
     is_valid: bool,
+}
+
+// A later trade can revise a contribution using this output's power.
+struct Accumulator {
+    component: OfiComponent,
+    power: f64,
+    packet: Packet,
+    packet_ofi: f64,
 }
 
 impl Signal for PassiveOfiImpulseSignal {
@@ -275,15 +295,7 @@ impl Signal for PassiveOfiImpulseSignal {
     }
 
     fn on_book_update(&mut self, ctx: &SignalContext, event: &FeedBookUpdate) -> SignalUpdate {
-        if event.is_synthetic && self.passive_only {
-            return self.apply_book_transition(ctx, event.feed, None, OfiEvent::Sync);
-        }
-        let paired = event
-            .update
-            .as_ref()
-            .filter(|_| event.is_trade_order)
-            .map(|u| Level::new(u.side, u.price));
-        self.apply_book_transition(ctx, event.feed, paired, OfiEvent::Book)
+        self.step(ctx, event.feed, book_event(event, self.passive_only))
     }
 
     fn on_multi_level_book_update(
@@ -291,38 +303,92 @@ impl Signal for PassiveOfiImpulseSignal {
         ctx: &SignalContext,
         event: &FeedMultiLevelBookUpdate,
     ) -> SignalUpdate {
-        if event.is_snapshot {
-            self.packet.clear();
-            return self.apply_book_transition(ctx, event.feed, None, OfiEvent::Sync);
-        }
-        self.apply_book_transition(ctx, event.feed, None, OfiEvent::Book)
+        let update = if event.is_snapshot { OfiEvent::Snapshot } else { OfiEvent::Book(None) };
+        self.step(ctx, event.feed, update)
     }
 
     fn on_trade_update(&mut self, ctx: &SignalContext, event: &FeedTradeUpdate) -> SignalUpdate {
         if !self.passive_only {
             return SignalUpdate::none();
         }
+        self.step(ctx, event.feed, OfiEvent::Trade(&event.update))
+    }
 
-        let trade = &event.update;
-        let transition = self.book.borrow_mut().transition(
-            ctx.feed_event_id,
-            event.feed,
-            OfiEvent::Trade(trade),
-        );
-        let (delta, weight, in_scope, resting) = match transition {
-            Transition::Invalid => return self.invalidate(),
-            Transition::Seed => return self.set_number_and_validity(Some(self.packet_ofi)),
-            Transition::Skip => return SignalUpdate::none(),
-            Transition::Trade {
-                delta,
-                weight,
-                in_scope,
-                resting,
-            } => (delta, weight, in_scope, resting),
-            Transition::Book(_) => unreachable!(),
+    fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
+        let seeded = self.book.borrow().seeded;
+        self.sum.reset();
+        self.set_number_and_validity(seeded.then_some(0.0))
+    }
+
+    fn value(&self) -> SignalValue {
+        self.value.clone()
+    }
+
+    fn is_valid(&self) -> bool {
+        self.is_valid
+    }
+}
+
+impl PassiveOfiImpulseSignal {
+    fn step(&mut self, ctx: &SignalContext, feed: &Feed, event: OfiEvent<'_>) -> SignalUpdate {
+        let mut book = self.book.borrow_mut();
+        if book.last != Some(ctx.feed_event_id) {
+            book.diff.transition = book.advance(feed, event);
+            book.last = Some(ctx.feed_event_id);
+        }
+        let next = if book.seeded {
+            let Some(value) = self.sum.apply(&book.diff) else {
+                return SignalUpdate::none();
+            };
+            Some(value)
+        } else {
+            self.sum.reset();
+            None
+        };
+        drop(book);
+        self.set_number_and_validity(next)
+    }
+}
+
+impl Accumulator {
+    fn new(component: OfiComponent, power: f64) -> Self {
+        Self { component, power, packet: Packet::default(), packet_ofi: 0.0 }
+    }
+
+    fn reset(&mut self) {
+        self.packet_ofi = 0.0;
+        self.packet.clear();
+    }
+
+    fn apply(&mut self, diff: &BookDiff) -> Option<f64> {
+        let (trade, delta, weight, in_scope, resting) = match diff.transition {
+            Transition::Invalid => unreachable!(),
+            Transition::Snapshot => {
+                self.packet.clear();
+                return Some(self.packet_ofi);
+            }
+            Transition::Seed => return Some(self.packet_ofi),
+            Transition::Skip => return None,
+            Transition::Book(delta, paired) => {
+                let denom = diff.denominator(delta);
+                let inc = if !self.component.is_add_only() && !diff.removals.is_empty() {
+                    self.packet.book(&diff.removals, self.component, delta, denom, self.power, paired)
+                } else if denom > 0.0 {
+                    apply_power(delta.raw(self.component) / denom, self.power)
+                } else {
+                    0.0
+                };
+                if inc.is_finite() {
+                    self.packet_ofi += inc;
+                }
+                return Some(self.packet_ofi);
+            }
+            Transition::Trade { trade, delta, weight, in_scope, resting } => {
+                (trade, delta, weight, in_scope, resting)
+            }
         };
         if self.component.is_add_only() {
-            return SignalUpdate::none();
+            return None;
         }
         let level = Level::execution(trade.side, trade.price);
         let mut qty = trade.size;
@@ -331,15 +397,15 @@ impl Signal for PassiveOfiImpulseSignal {
             // Leading feeds can sweep stale levels en route to the print.
             // Only the executed price participates in the synthetic match.
             let mut passive = 0.;
-            for &removal in &self.book.borrow().removals {
+            for &removal in &diff.removals {
                 let mut residual = removal.qty;
                 if removal.level == level {
                     matching::consume_quantity(&mut residual, &mut qty, removal.before);
                 }
                 passive += removal.selected(self.component) * (residual / removal.qty);
             }
-            if passive != 0. && self.denominator(delta) > 0. {
-                change += apply_power(passive / self.denominator(delta), self.power);
+            if passive != 0. && diff.denominator(delta) > 0. {
+                change += apply_power(passive / diff.denominator(delta), self.power);
             }
         }
         // A prior reduction can move the price out of the current band.
@@ -347,7 +413,7 @@ impl Signal for PassiveOfiImpulseSignal {
         change += self.packet.match_book(level, &mut qty, self.power);
         if in_scope && qty > 0. {
             let signed =
-                -side_sign(trade.side) * qty * self.unit.price_weight(trade.price) * weight;
+                -side_sign(trade.side) * qty * diff.unit.price_weight(trade.price) * weight;
             let provisional = Removal {
                 before: qty,
                 level,
@@ -355,7 +421,7 @@ impl Signal for PassiveOfiImpulseSignal {
                 signed,
                 wipe: resting > 0. && qty + resting * 1e-9 >= resting,
             };
-            let denom = if matches!(self.unit, OfiUnit::Normalized) {
+            let denom = if matches!(diff.unit, OfiUnit::Normalized) {
                 delta.norm_denom().max(qty * trade.price * weight)
             } else {
                 1.
@@ -371,75 +437,14 @@ impl Signal for PassiveOfiImpulseSignal {
             }
         }
         if change == 0. || !change.is_finite() {
-            return SignalUpdate::none();
+            return None;
         }
         self.packet_ofi += change;
-        self.set_number_and_validity(Some(self.packet_ofi))
-    }
-
-    fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        self.packet_ofi = 0.0;
-        self.packet.clear();
-        if self.book.borrow().seeded {
-            self.set_number_and_validity(Some(0.0))
-        } else {
-            self.set_number_and_validity(None)
-        }
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
+        Some(self.packet_ofi)
     }
 }
 
-impl PassiveOfiImpulseSignal {
-    fn invalidate(&mut self) -> SignalUpdate {
-        self.packet_ofi = 0.;
-        self.packet.clear();
-        self.set_number_and_validity(None)
-    }
-
-    fn apply_book_transition(
-        &mut self,
-        ctx: &SignalContext,
-        feed: &Feed,
-        paired: Option<Level>,
-        event: OfiEvent<'_>,
-    ) -> SignalUpdate {
-        let transition = self
-            .book
-            .borrow_mut()
-            .transition(ctx.feed_event_id, feed, event);
-        let delta = match transition {
-            Transition::Invalid => return self.invalidate(),
-            Transition::Seed => return self.set_number_and_validity(Some(self.packet_ofi)),
-            Transition::Book(delta) => delta,
-            _ => unreachable!(),
-        };
-        let book = self.book.borrow();
-        let inc = if !self.component.is_add_only() && !book.removals.is_empty() {
-            self.packet.book(
-                &book.removals,
-                self.component,
-                delta,
-                self.denominator(delta),
-                self.power,
-                paired,
-            )
-        } else {
-            apply_power(self.select_delta(delta), self.power)
-        };
-        drop(book);
-        if inc.is_finite() {
-            self.packet_ofi += inc;
-        }
-        self.set_number_and_validity(Some(self.packet_ofi))
-    }
-
+impl BookDiff {
     fn denominator(&self, delta: OfiDelta) -> f64 {
         if matches!(self.unit, OfiUnit::Normalized) {
             delta.norm_denom()
@@ -447,29 +452,9 @@ impl PassiveOfiImpulseSignal {
             1.
         }
     }
-
-    fn select_delta(&self, delta: OfiDelta) -> f64 {
-        let denom = self.denominator(delta);
-        if denom > 0.0 {
-            delta.raw(self.component) / denom
-        } else {
-            0.0
-        }
-    }
 }
 
 impl OfiBook {
-    fn transition(&mut self, id: u64, feed: &Feed, event: OfiEvent<'_>) -> Transition {
-        if let Some((last, result)) = self.last
-            && last == id
-        {
-            return result;
-        }
-        let result = self.advance(feed, event);
-        self.last = Some((id, result));
-        result
-    }
-
     fn advance(&mut self, feed: &Feed, event: OfiEvent<'_>) -> Transition {
         let Some((mid, bbo)) = valid_book_bbo(feed) else {
             self.seeded = false;
@@ -482,17 +467,17 @@ impl OfiBook {
             self.cached_ask_dw.clear();
             return Transition::Invalid;
         };
-        let result = if matches!(event, OfiEvent::Sync) || !self.seeded {
-            Transition::Seed
-        } else if let OfiEvent::Trade(trade) = event {
-            if !self.match_trades
+        let result = match event {
+            OfiEvent::Snapshot => Transition::Snapshot,
+            OfiEvent::Sync => Transition::Seed,
+            _ if !self.seeded => Transition::Seed,
+            OfiEvent::Book(paired) => Transition::Book(self.compute_delta(feed, bbo), paired),
+            OfiEvent::Trade(trade) if !self.match_trades
                 || !trade.price.is_finite()
                 || !trade.size.is_finite()
                 || trade.price <= 0.
-                || trade.size <= 0.
-            {
-                Transition::Skip
-            } else {
+                || trade.size <= 0. => Transition::Skip,
+            OfiEvent::Trade(trade) => {
                 let delta = self.compute_delta(feed, bbo);
                 let in_scope = self.trade_in_scope(trade.side, trade.price);
                 // Capture the pre-trade quantity before reseeding. Each output
@@ -506,14 +491,13 @@ impl OfiBook {
                     (0., 0.)
                 };
                 Transition::Trade {
+                    trade: *trade,
                     delta,
                     weight,
                     in_scope,
                     resting,
                 }
             }
-        } else {
-            Transition::Book(self.compute_delta(feed, bbo))
         };
         self.seed_from_feed(feed, mid, bbo);
         result
@@ -627,7 +611,7 @@ impl OfiBook {
     }
 
     fn compute_delta(&mut self, feed: &Feed, new_bbo: BboState) -> OfiDelta {
-        self.removals.clear();
+        self.diff.removals.clear();
         if let Some(n) = self.levels {
             self.compute_top_n_delta(feed, n)
         } else if self.band_bps == 0.0 {
@@ -641,7 +625,7 @@ impl OfiBook {
         let Some(prev) = self.prev_bbo else {
             return OfiDelta::default();
         };
-        let mut record = removal_recorder(&mut self.removals, self.match_trades);
+        let mut record = removal_recorder(&mut self.diff.removals, self.match_trades);
         let mut d = OfiDelta {
             prev_depth_notional: prev.bid_price * prev.bid_qty + prev.ask_price * prev.ask_qty,
             new_depth_notional: new_bbo.bid_price * new_bbo.bid_qty
@@ -654,14 +638,14 @@ impl OfiBook {
         // P_new^b < P_prev^b => -q_prev^b (reprice_cancel)
         // P_new^b == P_prev^b => q_new^b - q_prev^b (queue_add / queue_cancel)
         if new_bbo.bid_price > prev.bid_price {
-            d.reprice_add += new_bbo.bid_qty * self.unit.price_weight(new_bbo.bid_price);
+            d.reprice_add += new_bbo.bid_qty * self.diff.unit.price_weight(new_bbo.bid_price);
         } else if new_bbo.bid_price < prev.bid_price {
-            let mag = prev.bid_qty * self.unit.price_weight(prev.bid_price);
+            let mag = prev.bid_qty * self.diff.unit.price_weight(prev.bid_price);
             d.reprice_cancel -= mag;
             record(Side::Buy, prev.bid_price, prev.bid_qty, 0., -mag);
         } else {
             let dq = new_bbo.bid_qty - prev.bid_qty;
-            let w = self.unit.price_weight(new_bbo.bid_price);
+            let w = self.diff.unit.price_weight(new_bbo.bid_price);
             if dq > 0.0 {
                 d.queue_add += dq * w;
             } else if dq < 0.0 {
@@ -681,14 +665,14 @@ impl OfiBook {
         // P_new^a > P_prev^a => +q_prev^a (reprice_cancel)
         // P_new^a == P_prev^a => -(q_new^a - q_prev^a) (queue_add / queue_cancel)
         if new_bbo.ask_price < prev.ask_price {
-            d.reprice_add -= new_bbo.ask_qty * self.unit.price_weight(new_bbo.ask_price);
+            d.reprice_add -= new_bbo.ask_qty * self.diff.unit.price_weight(new_bbo.ask_price);
         } else if new_bbo.ask_price > prev.ask_price {
-            let mag = prev.ask_qty * self.unit.price_weight(prev.ask_price);
+            let mag = prev.ask_qty * self.diff.unit.price_weight(prev.ask_price);
             d.reprice_cancel += mag;
             record(Side::Sell, prev.ask_price, prev.ask_qty, 0., mag);
         } else {
             let dq = new_bbo.ask_qty - prev.ask_qty;
-            let w = self.unit.price_weight(new_bbo.ask_price);
+            let w = self.diff.unit.price_weight(new_bbo.ask_price);
             if dq > 0.0 {
                 d.queue_add -= dq * w;
             } else if dq < 0.0 {
@@ -707,7 +691,7 @@ impl OfiBook {
     }
 
     fn compute_top_n_delta(&mut self, feed: &Feed, n: usize) -> OfiDelta {
-        let mut record = removal_recorder(&mut self.removals, self.match_trades);
+        let mut record = removal_recorder(&mut self.diff.removals, self.match_trades);
         let mut d = OfiDelta::default();
 
         // Anchor the top-N price cutoffs on the pre-update book so a small move
@@ -752,7 +736,7 @@ impl OfiBook {
             rank += 1;
             d.prev_depth_notional += price * pq * rw;
             d.new_depth_notional += price * nq * rw;
-            let weighted = (nq - pq) * self.unit.price_weight(price) * rw;
+            let weighted = (nq - pq) * self.diff.unit.price_weight(price) * rw;
             if pq == 0.0 && nq > 0.0 {
                 d.reprice_add += weighted;
             } else if pq > 0.0 && nq == 0.0 {
@@ -803,7 +787,7 @@ impl OfiBook {
             rank += 1;
             d.prev_depth_notional += price * pq * rw;
             d.new_depth_notional += price * nq * rw;
-            let weighted = (nq - pq) * self.unit.price_weight(price) * rw;
+            let weighted = (nq - pq) * self.diff.unit.price_weight(price) * rw;
             if pq == 0.0 && nq > 0.0 {
                 d.reprice_add -= weighted;
             } else if pq > 0.0 && nq == 0.0 {
@@ -824,7 +808,7 @@ impl OfiBook {
         let prev_mid = self.prev_mid;
         let low = prev_mid * (1.0 - self.band_bps / 10_000.0);
         let high = prev_mid * (1.0 + self.band_bps / 10_000.0);
-        let needs_depth = matches!(self.unit, OfiUnit::Normalized);
+        let needs_depth = matches!(self.diff.unit, OfiUnit::Normalized);
         let decay_bps = self.decay_bps.filter(|_| prev_mid > 0.0);
         let use_cache = needs_depth && decay_bps.is_some();
         if use_cache && self.cached_dw_mid != prev_mid {
@@ -832,7 +816,7 @@ impl OfiBook {
             self.cached_ask_dw.clear();
             self.cached_dw_mid = prev_mid;
         }
-        let mut record = removal_recorder(&mut self.removals, self.match_trades);
+        let mut record = removal_recorder(&mut self.diff.removals, self.match_trades);
         let mut d = OfiDelta::default();
 
         // Bid side: sorted descending by price.
@@ -900,7 +884,7 @@ impl OfiBook {
             if pq == nq {
                 continue;
             }
-            let weighted = (nq - pq) * self.unit.price_weight(price) * dw;
+            let weighted = (nq - pq) * self.diff.unit.price_weight(price) * dw;
             if pq == 0.0 && nq > 0.0 {
                 d.reprice_add += weighted;
             } else if pq > 0.0 && nq == 0.0 {
@@ -980,7 +964,7 @@ impl OfiBook {
             if pq == nq {
                 continue;
             }
-            let weighted = (nq - pq) * self.unit.price_weight(price) * dw;
+            let weighted = (nq - pq) * self.diff.unit.price_weight(price) * dw;
             if pq == 0.0 && nq > 0.0 {
                 d.reprice_add -= weighted;
             } else if pq > 0.0 && nq == 0.0 {
@@ -1115,8 +1099,15 @@ pub(crate) struct PassiveOfiFactory {
     books: BTreeMap<OfiKey, Rc<RefCell<OfiBook>>>,
 }
 
-impl crate::SignalFactory for PassiveOfiFactory {
-    fn build(&mut self, config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
+struct BookParams {
+    instrument: InstrumentId,
+    band_bps: f64,
+    decay_bps: Option<f64>,
+    levels: Option<usize>,
+}
+
+impl BookParams {
+    fn parse(config: &SignalConfig) -> Result<Self, BuildError> {
         let instrument: InstrumentId = required_string_param(config, "instrument")?.into();
         let band_bps = optional_f64_param(config, "band_bps")?.unwrap_or(DEFAULT_BAND_BPS);
         if !band_bps.is_finite() || band_bps < 0.0 {
@@ -1149,74 +1140,77 @@ impl crate::SignalFactory for PassiveOfiFactory {
                 Some(v as usize)
             }
         };
-        let power = optional_f64_param(config, "power")?.unwrap_or(1.0);
-        if !power.is_finite() || power < 0.0 {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "power".to_owned(),
-                message: "must be finite and non-negative".to_owned(),
-            });
+        // Top-N ignores the band and only a positive band uses decay.
+        let band_bps = if levels.is_some() || band_bps == 0.0 { 0.0 } else { band_bps };
+        Ok(Self { instrument, band_bps, decay_bps: decay_bps.filter(|_| band_bps > 0.0), levels })
+    }
+
+    fn book(&self, unit: OfiUnit, match_trades: bool) -> OfiBook {
+        OfiBook {
+            last: None,
+            match_trades,
+            diff: BookDiff { transition: Transition::Invalid, unit, removals: Vec::new() },
+            band_bps: self.band_bps,
+            retain_bps: (self.band_bps * 2.0).max(self.band_bps + EXTRA_RETAIN_BPS),
+            decay_bps: self.decay_bps,
+            levels: self.levels,
+            seeded: false,
+            prev_mid: 0.0,
+            prev_bbo: None,
+            prev_bids: Vec::new(),
+            prev_asks: Vec::new(),
+            cached_dw_mid: 0.0,
+            cached_bid_dw: Vec::new(),
+            cached_ask_dw: Vec::new(),
+            dw_scratch: Vec::new(),
         }
+    }
+}
+
+fn parse_power(config: &SignalConfig) -> Result<f64, BuildError> {
+    let power = optional_f64_param(config, "power")?.unwrap_or(1.0);
+    if !power.is_finite() || power < 0.0 {
+        return Err(BuildError::InvalidField {
+            signal: config.id.clone(),
+            field: "power".to_owned(),
+            message: "must be finite and non-negative".to_owned(),
+        });
+    }
+    Ok(power)
+}
+
+impl crate::SignalFactory for PassiveOfiFactory {
+    fn build(&mut self, config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
+        let params = BookParams::parse(config)?;
+        let power = parse_power(config)?;
         let unit = OfiUnit::parse(config)?;
         let component = OfiComponent::parse(config)?;
         let passive_only = optional_bool_param(config, "passive_only", true)?;
-        // Canonicalize parameters ignored by top-N and BBO mode. Component
-        // and power are applied to the shared delta by each output.
-        let band_bps = if levels.is_some() || band_bps == 0.0 {
-            0.0
-        } else {
-            band_bps
-        };
-        let decay_bps = decay_bps.filter(|_| band_bps > 0.0);
-        let retain_bps = (band_bps * 2.0).max(band_bps + EXTRA_RETAIN_BPS);
-
         let trade_update_subscriptions = if passive_only {
-            vec![instrument.clone()]
+            vec![params.instrument.clone()]
         } else {
             Vec::new()
         };
 
         let key = OfiKey {
-            instrument: instrument.clone(),
-            band_bits: band_bps.to_bits(),
-            decay_bits: decay_bps.map(f64::to_bits),
-            levels,
+            instrument: params.instrument.clone(),
+            band_bits: params.band_bps.to_bits(),
+            decay_bits: params.decay_bps.map(f64::to_bits),
+            levels: params.levels,
             unit,
             passive_only,
         };
         let book = self.books.entry(key).or_insert_with(|| {
-            Rc::new(RefCell::new(OfiBook {
-                last: None,
-                match_trades: false,
-                removals: Vec::new(),
-                band_bps,
-                retain_bps,
-                decay_bps,
-                levels,
-                unit,
-                seeded: false,
-                prev_mid: 0.0,
-                prev_bbo: None,
-                prev_bids: Vec::new(),
-                prev_asks: Vec::new(),
-                cached_dw_mid: 0.0,
-                cached_bid_dw: Vec::new(),
-                cached_ask_dw: Vec::new(),
-                dw_scratch: Vec::new(),
-            }))
+            Rc::new(RefCell::new(params.book(unit, false)))
         });
         book.borrow_mut().match_trades |= passive_only && !component.is_add_only();
         Ok(Box::new(PassiveOfiImpulseSignal {
             id: required_id(config)?,
-            book_update_subscriptions: vec![instrument],
+            book_update_subscriptions: vec![params.instrument],
             trade_update_subscriptions,
             book: Rc::clone(book),
-            unit,
-            component,
-            power,
+            sum: Accumulator::new(component, power),
             passive_only,
-            packet: Packet::default(),
-            packet_ofi: 0.0,
             value: SignalValue::default(),
             is_valid: false,
         }))
