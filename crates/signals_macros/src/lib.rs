@@ -59,9 +59,10 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
                 None => quote!(::core::option::Option::None),
             };
             let key = id.unraw().to_string();
-            specs.push(quote!(::monte_signals::author::OutputSpec { name: #key, initial: #initial }));
+            let ty = field.ty;
+            specs.push(quote!(<#ty>::spec(#key, #initial)));
             outputs.push(id);
-            output_types.push(field.ty);
+            output_types.push(ty);
         } else if input {
             inputs.push(id);
             input_types.push(field.ty);
@@ -122,8 +123,10 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
                 #(::monte_signals::author::InputPort::resolve(&mut self.#inputs, ctx);)*
             }
 
-            fn visit_inputs(&self, visit: &mut dyn FnMut(&::monte_signals::author::SignalId)) {
-                #(::monte_signals::author::InputPort::visit(&self.#inputs, visit);)*
+            fn visit_inputs(&self, visit: &mut ::monte_signals::author::InputVisitor<'_>) {
+                #(::monte_signals::author::InputPort::visit(&self.#inputs, &mut |id| {
+                    visit(#keys, id, <#input_types as ::monte_signals::author::InputPort>::TYPE)
+                });)*
             }
         }
     })

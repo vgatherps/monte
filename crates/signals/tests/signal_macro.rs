@@ -160,3 +160,132 @@ fn packet_changes_cross_both_signal_interfaces() {
     graph.on_after_packet();
     assert_eq!(value(&graph, "sum"), -1.0);
 }
+
+#[derive(PartialEq)]
+struct Touch(f64, f64);
+impl CustomValue for Touch {}
+
+#[derive(PartialEq)]
+struct Print(f64);
+impl CustomValue for Print {}
+
+#[derive(Signal)]
+struct Quotes {
+    instrument: InstrumentId,
+    #[output]
+    mid: Output<f64>,
+    #[output]
+    touch: Output<Touch>,
+    #[output]
+    price: Output<Print>,
+}
+
+#[signal(name = "Quotes")]
+impl Quotes {
+    #[init]
+    fn init(_: &SignalConfig) -> Result<QuotesFields, BuildError> {
+        Ok(QuotesFields { instrument: "EX.A".into() })
+    }
+
+    #[on(book(instrument))]
+    fn book(&mut self, _: Io<'_>, e: &FeedBookUpdate<'_>) {
+        let touch = e.feed.best_bid().zip(e.feed.best_ask()).map(|(b, a)| Touch(b.price, a.price));
+        self.mid.set_or_invalidate(touch.as_ref().map(|t| (t.0 + t.1) / 2.0));
+        self.touch.set_or_invalidate(touch);
+    }
+
+    #[on(trade(instrument))]
+    fn trade(&mut self, _: Io<'_>, e: &FeedTradeUpdate<'_>) {
+        self.price.set(Print(e.update.price));
+        self.touch.emit(Touch(e.feed.best_bid().unwrap().price, e.feed.best_ask().unwrap().price));
+    }
+}
+
+#[derive(Signal)]
+struct Spread {
+    #[input]
+    touch: Input<Touch>,
+    #[output]
+    spread: Output<f64>,
+}
+
+#[signal(name = "Spread")]
+impl Spread {
+    #[on(change, cleanup)]
+    fn read(&mut self, io: Io<'_>) {
+        match self.touch.get(io) {
+            Some(Touch(bid, ask)) => self.spread.emit(ask - bid),
+            None => self.spread.invalidate(),
+        }
+    }
+}
+
+#[test]
+fn custom_values_flow_between_signals() {
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Quotes>();
+    registry.register_signal::<Spread>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"mid", "type":"Quotes", "output":"mid"},
+        {"id":"touch", "type":"Quotes", "output":"touch"},
+        {"id":"spread", "type":"Spread", "touch":"touch"}
+    ])).unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let mut feed = Feed::from_levels(
+        "EX.A",
+        vec![FeedBookLevel::aggregate(99.0, 1.0)],
+        vec![FeedBookLevel::aggregate(101.0, 1.0)],
+    );
+    graph.apply_feed_subscriptions(&mut feed);
+    let touch = SignalId::from("touch");
+    assert!(!graph.is_valid(&touch));
+    graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
+    assert_eq!(graph.signal_value(&"mid".into()), Some(SignalValue::Number(100.0)));
+    assert_eq!(graph.signal_value(&"spread".into()), Some(SignalValue::Number(2.0)));
+    let snapshot = graph.signal_snapshot(&touch).unwrap();
+    assert!(snapshot.is_valid);
+    assert_eq!(snapshot.value, SignalValue::Text(std::any::type_name::<Touch>().into()));
+    assert!(graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 2)).is_empty());
+    let trade = TradeUpdate::new(3, Side::Buy, 101.0, 1.0);
+    let notes = graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
+    assert_eq!(notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["touch", "spread"]);
+    let mut empty = Feed::new("EX.A");
+    graph.apply_feed_subscriptions(&mut empty);
+    graph.on_book_update(&FeedBookUpdate::synthetic(&empty, 4));
+    assert!(!graph.is_valid(&touch));
+    assert!(!graph.is_valid(&"spread".into()));
+    graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 5));
+    assert!(graph.is_valid(&"spread".into()));
+}
+
+#[test]
+fn value_types_are_checked_when_the_graph_is_built() {
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Quotes>();
+    registry.register_signal::<Spread>();
+    registry.register_signal::<Total>();
+    let build = |source, reader| {
+        let configs: Vec<SignalConfig> = serde_json::from_value(json!([source, reader])).unwrap();
+        SignalGraph::from_configs(&configs, &registry)
+    };
+    let quote = |output: &str| json!({"type":"Quotes", "id":"src", "output":output});
+    let spread = json!({"type":"Spread", "id":"dst", "touch":"src"});
+    let total = json!({"type":"Total", "id":"dst", "terms":["src"]});
+    let old = json!({"type":"LinearCombination", "id":"dst", "signals":["src"], "weights":[1]});
+    let touch = std::any::type_name::<Touch>();
+    let price = std::any::type_name::<Print>();
+    let number = "a number or text";
+    for (output, reader, key, expected, actual) in [
+        ("touch", total.clone(), "terms", number, touch),
+        ("mid", spread.clone(), "touch", touch, number),
+        ("price", spread, "touch", touch, price),
+        ("touch", old, "src", number, touch),
+    ] {
+        let err = build(quote(output), reader).unwrap_err();
+        assert_eq!(err.to_string(), format!(
+            "signal dst invalid field {key}: needs {expected}, but src outputs {actual}"
+        ));
+    }
+    let text = json!({"type":"AggressorTradeImpulse", "id":"src", "instrument":"EX.A", "attr":"aggressor_key"});
+    build(text, total).unwrap();
+}

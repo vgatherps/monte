@@ -46,7 +46,7 @@ pub(super) trait Node {
 
 pub(super) struct Run<'a> {
     phase: Phase<'a>,
-    context: &'a mut SignalContext,
+    values: &'a mut author::Values,
     pending: &'a mut PendingSignals,
     staged: &'a mut [SignalUpdate],
     reasons: &'a mut [Reasons],
@@ -63,7 +63,7 @@ pub(super) struct Run<'a> {
 
 impl Run<'_> {
     fn startup(&mut self, index: usize, wake: &impl Wake) -> u64 {
-        if !self.context.snapshot_by_index(index).unwrap().is_valid {
+        if !self.values.ctx.snapshot_by_index(index).unwrap().is_valid {
             return 0;
         }
         let both = SignalUpdate { value_dirty: true, validity_changed: true };
@@ -102,7 +102,7 @@ impl Run<'_> {
                 u64::MAX
             };
             if !after && !self.started {
-                self.context.advance_propagation_id();
+                self.values.ctx.advance_propagation_id();
                 self.started = true;
             }
             while pending & allowed != 0 {
@@ -217,6 +217,7 @@ struct Fused<C: Calculation, W> {
 
 pub(super) trait Bind {
     fn outputs(&self) -> &'static [author::OutputSpec];
+    fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>);
     fn output_key(&self) -> Option<&'static str>;
     fn bind_outputs(&mut self, slots: &[usize]);
     fn after(&self) -> author::After;
@@ -227,6 +228,9 @@ pub(super) trait Bind {
 impl<C: Calculation> Bind for C {
     fn outputs(&self) -> &'static [author::OutputSpec] {
         C::OUTPUTS
+    }
+    fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>) {
+        author::Ports::visit_inputs(self, visit);
     }
     fn output_key(&self) -> Option<&'static str> {
         C::OUTPUT_KEY
@@ -287,13 +291,13 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
     }
 
     fn visit_inputs(&self, visit: &mut dyn FnMut(&SignalId)) {
-        self.calc.visit_inputs(visit);
+        self.calc.visit_inputs(&mut |_, id, _| visit(id));
     }
 
     fn call(&mut self, run: &mut Run<'_>) -> u64 {
         #[cfg(feature = "profiling")]
         let start = profile_start(run.profile.enabled());
-        let io = author::Io { ctx: run.context };
+        let io = author::Io { values: run.values };
         match run.phase {
             Phase::Inputs => self.calc.on_inputs(io),
             Phase::AfterChange => self.calc.on_cleanup(io),
@@ -317,8 +321,8 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
         #[cfg(feature = "profiling")]
         let start = profile_start(run.profile.enabled());
         let update = self.calc.publish(&mut author::Publish {
-            ctx: run.context,
             staged: run.staged,
+            values: run.values,
             index: self.index,
         });
         if !update.has_changes() {
@@ -414,7 +418,7 @@ impl Legacy {
         }
         #[cfg(feature = "profiling")]
         let start = profile_start(run.profile.enabled());
-        run.context
+        run.values.ctx
             .update_snapshot(self.index, self.signal.snapshot());
         #[cfg(feature = "profiling")]
         run.record_refresh(phase, start);
@@ -445,7 +449,7 @@ impl Node for Legacy {
             if reasons.value_dirty {
                 #[cfg(feature = "profiling")]
                 let start = profile_start(run.profile.enabled());
-                let update = self.signal.on_signal_update(run.context);
+                let update = self.signal.on_signal_update(&run.values.ctx);
                 #[cfg(feature = "profiling")]
                 run.record_callback(
                     self.index,
@@ -462,7 +466,7 @@ impl Node for Legacy {
             if reasons.validity_changed {
                 #[cfg(feature = "profiling")]
                 let start = profile_start(run.profile.enabled());
-                let update = self.signal.on_signal_valid_update(run.context);
+                let update = self.signal.on_signal_valid_update(&run.values.ctx);
                 #[cfg(feature = "profiling")]
                 run.record_callback(
                     self.index,
@@ -487,7 +491,7 @@ impl Legacy {
         use Phase::*;
         #[cfg(feature = "profiling")]
         let start = profile_start(run.profile.enabled());
-        let ctx = &*run.context;
+        let ctx = &run.values.ctx;
         let signal = self.signal.as_mut();
         let update = match run.phase {
             Startup => {
@@ -550,7 +554,7 @@ impl SignalGraph {
         let nodes = &mut self.signals;
         let mut run = Run {
             phase,
-            context: &mut self.context,
+            values: &mut self.values,
             pending: &mut self.pending,
             staged: &mut self.staged,
             reasons: &mut self.reasons,
@@ -628,7 +632,7 @@ impl SignalGraph {
                 if indices.map_or(ids.is_empty(), <[usize]>::is_empty) {
                     return;
                 }
-                run.context.advance_feed_event_id();
+                run.values.ctx.advance_feed_event_id();
                 if let Some(indices) = indices {
                     indices
                 } else {

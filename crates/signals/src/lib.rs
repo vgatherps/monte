@@ -63,7 +63,7 @@ pub mod author;
 /// }
 /// ```
 pub mod prelude {
-    pub use crate::author::{Input, Inputs, Io, Output, SignalConfig};
+    pub use crate::author::{CustomValue, Input, Inputs, Io, Output, SignalConfig};
     pub use crate::{
         BuildError, SignalRegistry, SignalValue, optional_bool_param, optional_f64_param,
         optional_usize_param, required_f64_array_param, required_f64_param,
@@ -526,7 +526,7 @@ pub struct SignalGraph {
     notification_filter: Option<NotificationFilter>,
     id: u64,
     signals: Vec<Box<dyn Node>>,
-    context: SignalContext,
+    values: author::Values,
     order: Vec<SignalId>,
     signal_indices: SignalIndices,
     /// Signals that run `on_after_packet` on every packet (e.g. `PreviousPacket`).
@@ -561,6 +561,37 @@ struct Entry<'a> {
     calc: Box<dyn Bind>,
     config: &'a SignalConfig,
     output: usize,
+}
+
+fn check_input_types(
+    calculations: &BTreeMap<SignalId, Entry<'_>>,
+    dependencies: &BTreeMap<SignalId, Vec<SignalId>>,
+) -> Result<(), BuildError> {
+    let name = |ty: Option<author::ValueType>| ty.map_or("a number or text", |t| (t.name)());
+    for (id, deps) in dependencies {
+        let mut error = None;
+        let mut check = |key: &str, dep: &SignalId, expected: Option<author::ValueType>| {
+            let actual = calculations.get(dep).and_then(|e| e.calc.outputs()[e.output].value);
+            if actual.map(|t| t.id) != expected.map(|t| t.id) {
+                error = Some(BuildError::InvalidField {
+                    signal: Some(id.clone()),
+                    field: key.into(),
+                    message: format!("needs {}, but {dep} outputs {}", name(expected), name(actual)),
+                });
+            }
+        };
+        if let Some(entry) = calculations.get(id) {
+            entry.calc.visit_inputs(&mut check);
+        } else {
+            for dep in deps {
+                check(dep.as_str(), dep, None);
+            }
+        }
+        if let Some(error) = error {
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 // Build subscriptions and initial snapshots before dropping the sibling instances.
@@ -655,6 +686,7 @@ impl SignalGraph {
             }
         }
 
+        check_input_types(&calculations, &dependencies)?;
         let order = topological_order(&dependencies)?;
         let signal_indices = Self::build_signal_indices(&order);
         let dependents_by_index =
@@ -670,7 +702,8 @@ impl SignalGraph {
         let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &signals, &calculations, &order);
         let (market_data_update_mask, market_data_update_subscribers) =
             Self::build_market_data_update_subscribers(&signals, &order);
-        let mut context = Self::build_context(&signals, &calculations, &order, &signal_indices);
+        let mut values = Self::build_context(&signals, &calculations, &order, &signal_indices);
+        let context = &mut values.ctx;
         let staged = bind_groups(&mut calculations, &order, &signal_indices);
         let mut candle_subscribers = Vec::new();
         let reason_words = order
@@ -685,7 +718,7 @@ impl SignalGraph {
             .map(|(index, (id, edges))| {
                 let wake = Mixed::new(index, edges);
                 if let Some(mut signal) = signals.remove(id) {
-                    signal.resolve_dependencies(&context);
+                    signal.resolve_dependencies(context);
                     for instrument in signal.own_resting_order_subscriptions() {
                         context
                             .adjusted_books
@@ -703,7 +736,7 @@ impl SignalGraph {
                         wake,
                     }) as Box<dyn Node>
                 } else if let Some(entry) = calculations.remove(id) {
-                    entry.calc.bind(index, &context, wake)
+                    entry.calc.bind(index, context, wake)
                 } else {
                     Box::new(Sibling {
                         index,
@@ -717,7 +750,7 @@ impl SignalGraph {
             id: graph_id,
             notification_filter: None,
             signals,
-            context,
+            values,
             order,
             signal_indices,
             always_after_packet_subscribers,
@@ -759,15 +792,15 @@ impl SignalGraph {
     }
 
     pub fn signal_snapshot(&self, id: &SignalId) -> Option<SignalSnapshot> {
-        self.context.snapshot(id).cloned()
+        self.values.ctx.snapshot(id).cloned()
     }
 
     pub fn signal_index(&self, id: &SignalId) -> Option<usize> {
-        self.context.signal_index(id)
+        self.values.ctx.signal_index(id)
     }
 
     pub fn signal_snapshot_by_index(&self, index: usize) -> Option<&SignalSnapshot> {
-        self.context.snapshot_by_index(index)
+        self.values.ctx.snapshot_by_index(index)
     }
 
     pub fn signal_value(&self, id: &SignalId) -> Option<SignalValue> {
@@ -874,7 +907,7 @@ impl SignalGraph {
     ) {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        self.context.prepare_book_update(event.feed);
+        self.values.ctx.prepare_book_update(event.feed);
         self.dispatch(Phase::Book(event), notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
@@ -898,7 +931,7 @@ impl SignalGraph {
     ) {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        self.context.prepare_book_update(event.feed);
+        self.values.ctx.prepare_book_update(event.feed);
         self.dispatch(Phase::MultiBook(event), notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
@@ -1083,7 +1116,7 @@ impl SignalGraph {
     }
 
     pub fn now_ns(&self) -> u64 {
-        self.context.now_ns()
+        self.values.ctx.now_ns()
     }
 
     /// Advances `now_ns` to the timestamp of the event about to be applied.
@@ -1100,10 +1133,10 @@ impl SignalGraph {
         now_ns: u64,
         notifications: &mut Vec<SignalNotification>,
     ) {
-        if now_ns == self.context.now_ns() {
+        if now_ns == self.values.ctx.now_ns() {
             return;
         }
-        self.context.set_now_ns(now_ns);
+        self.values.ctx.set_now_ns(now_ns);
         if self.now_subscribers.is_empty() {
             return;
         }
@@ -1149,7 +1182,7 @@ impl SignalGraph {
             }),
             "set_own_resting_orders_without_notify requires every own_resting_order_subscriptions subscriber for {instrument} to also subscribe to book_update_subscriptions"
         );
-        self.context.set_own_resting_orders(instrument, orders)
+        self.values.ctx.set_own_resting_orders(instrument, orders)
     }
 
     /// Sets this strategy's orders the venue's book shows on `instrument`,
@@ -1161,7 +1194,7 @@ impl SignalGraph {
         instrument: &InstrumentId,
         orders: OwnRestingOrders,
     ) -> Vec<SignalNotification> {
-        if !self.context.set_own_resting_orders(instrument, orders) {
+        if !self.values.ctx.set_own_resting_orders(instrument, orders) {
             return Vec::new();
         }
         let mut notifications = Vec::new();
@@ -1402,22 +1435,27 @@ impl SignalGraph {
         calculations: &BTreeMap<SignalId, Entry<'_>>,
         order: &[SignalId],
         signal_indices: &SignalIndices,
-    ) -> SignalContext {
+    ) -> author::Values {
+        let mut custom = Vec::new();
         let snapshots = order
             .iter()
             .map(|id| match signals.get(id) {
                 Some(signal) => signal.snapshot(),
                 None => {
                     let entry = &calculations[id];
-                    let initial = entry.calc.outputs()[entry.output].initial;
-                    SignalSnapshot {
-                        value: SignalValue::Number(initial.unwrap_or(0.0)),
-                        is_valid: initial.is_some(),
-                    }
+                    let spec = &entry.calc.outputs()[entry.output];
+                    let value = match spec.value {
+                        Some(ty) => {
+                            custom.resize_with(order.len(), || None);
+                            SignalValue::Text((ty.name)().into())
+                        }
+                        None => SignalValue::Number(spec.initial.unwrap_or(0.0)),
+                    };
+                    SignalSnapshot { value, is_valid: spec.initial.is_some() }
                 }
             })
             .collect();
-        SignalContext::new(signal_indices.clone(), snapshots)
+        author::Values { ctx: SignalContext::new(signal_indices.clone(), snapshots), custom }
     }
 }
 

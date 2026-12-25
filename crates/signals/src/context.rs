@@ -80,7 +80,7 @@ pub struct SignalSnapshot {
 #[derive(Clone, Debug)]
 pub struct Dependency {
     pub(crate) id: SignalId,
-    index: usize,
+    pub(crate) index: usize,
 }
 
 impl Dependency {
@@ -273,6 +273,11 @@ impl SignalContext {
         debug_assert!(!matches!(slot.value, SignalValue::Number(x) if !x.is_finite()));
         self.numeric[index] = Self::numeric_value(slot);
         update
+    }
+
+    pub(crate) fn set_custom_validity(&mut self, index: usize, valid: bool, value_dirty: bool) -> SignalUpdate {
+        let was_valid = std::mem::replace(&mut self.snapshots[index].is_valid, valid);
+        SignalUpdate { value_dirty, validity_changed: valid != was_valid }
     }
 
     fn numeric_value(snapshot: &SignalSnapshot) -> f64 {

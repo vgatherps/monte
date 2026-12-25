@@ -2,11 +2,82 @@ use crate::{BuildError, Dependency, SignalContext, SignalUpdate, SignalValue};
 pub use monte_config::SignalConfig;
 use monte_core::InstrumentId;
 pub use monte_core::SignalId;
+use std::any::{Any, TypeId, type_name};
 use std::marker::PhantomData;
+
+/// Opt a Rust type into `Input<T>` and `Output<T>`.
+pub trait CustomValue: PartialEq + 'static {}
+
+#[derive(Clone, Copy)]
+pub struct ValueType {
+    pub(crate) id: TypeId,
+    pub(crate) name: fn() -> &'static str,
+}
+
+// Keep Io one pointer wide, including in recursive expression evaluation.
+pub(crate) struct Values {
+    pub ctx: SignalContext,
+    pub custom: Vec<Option<Box<dyn Any>>>,
+}
+
+pub trait ValueKind: Sized {
+    const TYPE: Option<ValueType>;
+    fn apply(out: &mut Output<Self>, publish: &mut Publish<'_>, index: usize) -> SignalUpdate;
+}
+
+impl ValueKind for f64 {
+    const TYPE: Option<ValueType> = None;
+
+    #[inline(always)]
+    fn apply(out: &mut Output<Self>, p: &mut Publish<'_>, index: usize) -> SignalUpdate {
+        p.values.ctx.apply(index, out.take(), &mut out.negative_zero)
+    }
+}
+
+impl ValueKind for SignalValue {
+    const TYPE: Option<ValueType> = None;
+
+    #[inline(always)]
+    fn apply(out: &mut Output<Self>, p: &mut Publish<'_>, index: usize) -> SignalUpdate {
+        p.values.ctx.apply(index, out.take(), &mut out.negative_zero)
+    }
+}
+
+impl<T: CustomValue> ValueKind for T {
+    const TYPE: Option<ValueType> = Some(ValueType {
+        id: TypeId::of::<T>(),
+        name: type_name::<T>,
+    });
+
+    fn apply(out: &mut Output<Self>, p: &mut Publish<'_>, index: usize) -> SignalUpdate {
+        let write = out.take();
+        let emit = matches!(write, Write::Emit(_));
+        let value_dirty = match write {
+            Write::Keep => return SignalUpdate::none(),
+            Write::Invalid => return p.values.ctx.set_custom_validity(index, false, false),
+            Write::Set(value) | Write::Emit(value) => match &mut p.values.custom[index] {
+                Some(slot) => {
+                    let stored = slot.downcast_mut::<T>().expect("checked signal output type");
+                    let changed = emit || *stored != value;
+                    if changed {
+                        *stored = value;
+                    }
+                    changed
+                }
+                slot @ None => {
+                    *slot = Some(Box::new(value));
+                    true
+                }
+            },
+        };
+        p.values.ctx.set_custom_validity(index, true, value_dirty)
+    }
+}
 
 pub struct OutputSpec {
     pub name: &'static str,
     pub initial: Option<f64>,
+    pub(crate) value: Option<ValueType>,
 }
 
 pub fn select_output<C: crate::Calculation>(config: &SignalConfig) -> Result<usize, BuildError> {
@@ -38,10 +109,13 @@ pub trait Ports: Sized {
         fields: Self::Fields,
     ) -> Result<Self, BuildError>;
     fn resolve(&mut self, ctx: &SignalContext);
-    fn visit_inputs(&self, visit: &mut dyn FnMut(&SignalId));
+    fn visit_inputs(&self, visit: &mut InputVisitor<'_>);
 }
 
+pub type InputVisitor<'a> = dyn FnMut(&str, &SignalId, Option<ValueType>) + 'a;
+
 pub trait InputPort: Sized {
+    const TYPE: Option<ValueType>;
     fn read(config: &SignalConfig, key: &str, ids: &mut Vec<SignalId>) -> Result<Self, BuildError>;
     fn resolve(&mut self, ctx: &SignalContext);
     fn visit(&self, visit: &mut dyn FnMut(&SignalId));
@@ -49,7 +123,8 @@ pub trait InputPort: Sized {
 
 pub struct Input<T>(Dependency, PhantomData<T>);
 
-impl<T> InputPort for Input<T> {
+impl<T: ValueKind> InputPort for Input<T> {
+    const TYPE: Option<ValueType> = T::TYPE;
     fn read(config: &SignalConfig, key: &str, ids: &mut Vec<SignalId>) -> Result<Self, BuildError> {
         let id = crate::required_signal_id_param(config, key)?;
         ids.push(id.clone());
@@ -68,7 +143,7 @@ impl<T> InputPort for Input<T> {
 impl Input<f64> {
     #[inline]
     pub fn get(&self, io: Io<'_>) -> Option<f64> {
-        io.ctx.valid_finite_number(&self.0)
+        io.values.ctx.valid_finite_number(&self.0)
     }
 
     #[inline]
@@ -79,12 +154,23 @@ impl Input<f64> {
 
 impl Input<SignalValue> {
     pub fn get<'a>(&self, io: Io<'a>) -> Option<&'a SignalValue> {
-        let slot = io.ctx.dependency_snapshot(&self.0);
+        let slot = io.values.ctx.dependency_snapshot(&self.0);
         slot.is_valid.then_some(&slot.value)
     }
 }
 
-impl<T> InputPort for Option<Input<T>> {
+impl<T: CustomValue> Input<T> {
+    pub fn get<'a>(&self, io: Io<'a>) -> Option<&'a T> {
+        io.values.ctx.dependency_is_valid(&self.0).then(|| {
+            io.values.custom[self.0.index].as_ref()
+                .and_then(|v| v.downcast_ref::<T>())
+                .expect("checked signal input type")
+        })
+    }
+}
+
+impl<T: ValueKind> InputPort for Option<Input<T>> {
+    const TYPE: Option<ValueType> = T::TYPE;
     fn read(config: &SignalConfig, key: &str, ids: &mut Vec<SignalId>) -> Result<Self, BuildError> {
         match config.params.get(key) {
             Some(serde_json::Value::String(_)) => Input::read(config, key, ids).map(Some),
@@ -112,7 +198,8 @@ impl<T> InputPort for Option<Input<T>> {
 
 pub struct Inputs<T>(Box<[Dependency]>, PhantomData<T>);
 
-impl<T> InputPort for Inputs<T> {
+impl<T: ValueKind> InputPort for Inputs<T> {
+    const TYPE: Option<ValueType> = T::TYPE;
     fn read(config: &SignalConfig, key: &str, ids: &mut Vec<SignalId>) -> Result<Self, BuildError> {
         let inputs = crate::required_signal_id_array_param(config, key)?;
         ids.extend_from_slice(&inputs);
@@ -145,11 +232,11 @@ impl<T> Inputs<T> {
 impl Inputs<f64> {
     #[inline]
     pub fn get(&self, io: Io<'_>, index: usize) -> Option<f64> {
-        io.ctx.valid_finite_number(self.0.get(index)?)
+        io.values.ctx.valid_finite_number(self.0.get(index)?)
     }
 
     pub fn iter(&self, io: Io<'_>) -> impl ExactSizeIterator<Item = Option<f64>> {
-        self.0.iter().map(move |d| io.ctx.valid_finite_number(d))
+        self.0.iter().map(move |d| io.values.ctx.valid_finite_number(d))
     }
 }
 
@@ -171,7 +258,7 @@ pub type Built<C> = (C, Vec<SignalId>, usize);
 
 #[derive(Clone, Copy)]
 pub struct Io<'a> {
-    pub(crate) ctx: &'a SignalContext,
+    pub(crate) values: &'a Values,
 }
 
 pub(crate) enum Write<T> {
@@ -189,6 +276,14 @@ pub struct Output<T> {
     negative_zero: bool,
 }
 
+impl<T: ValueKind> Output<T> {
+    #[doc(hidden)]
+    pub const fn spec(name: &'static str, initial: Option<f64>) -> OutputSpec {
+        assert!(initial.is_none() || T::TYPE.is_none(), "custom outputs cannot have an initial value");
+        OutputSpec { name, initial, value: T::TYPE }
+    }
+}
+
 impl<T> Output<T> {
     #[doc(hidden)]
     pub fn new(initial: Option<f64>) -> Self {
@@ -202,6 +297,10 @@ impl<T> Output<T> {
     #[doc(hidden)]
     pub fn bind(&mut self, slot: usize) {
         self.slot = slot;
+    }
+
+    fn take(&mut self) -> Write<T> {
+        std::mem::replace(&mut self.write, Write::Keep)
     }
 
     pub fn is_used(&self) -> bool {
@@ -231,7 +330,7 @@ impl<T> Output<T> {
 
 impl Output<f64> {
     pub fn last(&self, io: Io<'_>) -> f64 {
-        let x = io.ctx.snapshot_by_index(self.slot)
+        let x = io.values.ctx.snapshot_by_index(self.slot)
             .expect("last requires a configured output")
             .value.as_f64().unwrap();
         if x == 0.0 {
@@ -244,24 +343,23 @@ impl Output<f64> {
 
 pub struct Publish<'a> {
     pub(crate) staged: &'a mut [SignalUpdate],
-    pub(crate) ctx: &'a mut SignalContext,
+    pub(crate) values: &'a mut Values,
     pub(crate) index: usize,
 }
 
 impl Publish<'_> {
     #[inline(always)]
-    pub fn lead<T: Into<SignalValue>>(&mut self, out: &mut Output<T>) -> SignalUpdate {
-        let write = std::mem::replace(&mut out.write, Write::Keep);
-        self.ctx.apply(self.index, write, &mut out.negative_zero)
+    pub fn lead<T: ValueKind>(&mut self, out: &mut Output<T>) -> SignalUpdate {
+        T::apply(out, self, self.index)
     }
 
     #[inline(always)]
-    pub fn output<T: Into<SignalValue>>(&mut self, out: &mut Output<T>) -> SignalUpdate {
-        let write = std::mem::replace(&mut out.write, Write::Keep);
+    pub fn output<T: ValueKind>(&mut self, out: &mut Output<T>) -> SignalUpdate {
         if !out.is_used() {
+            out.write = Write::Keep;
             return SignalUpdate::none();
         }
-        let update = self.ctx.apply(out.slot, write, &mut out.negative_zero);
+        let update = T::apply(out, self, out.slot);
         if out.slot == self.index {
             return update;
         }

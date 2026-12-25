@@ -269,6 +269,28 @@ Then read inputs in callbacks with:
 For a parameter holding a list of Signal IDs, as in `LinearCombination`, use
 `required_signal_id_array_param`.
 
+### Passing a Rust value
+
+Two `#[signal]` Signals can share a value without copying it:
+
+```rust
+#[derive(PartialEq)]
+struct Touch { bid: f64, ask: f64 }
+impl CustomValue for Touch {}
+
+// Producer field: #[output] touch: Output<Touch>
+self.touch.set(Touch { bid, ask });
+// Reader field: #[input] touch: Input<Touch>
+let touch: Option<&Touch> = self.touch.get(io);
+```
+
+The type must be `'static`. Custom outputs start invalid and cannot specify
+`initial`. An equal `set` keeps the stored value; `emit` replaces it and
+always notifies. The graph checks both ends of each connection at build
+time. Only an `Input<T>` of the same type can read the value. Outside the
+graph, the snapshot contains the Rust type name as text and the output's
+validity. `SignalValue::as_f64()` returns `None`.
+
 ## Python Wrapper
 
 Add a `Signal` subclass in the domain module under `src/monte/signals/`
