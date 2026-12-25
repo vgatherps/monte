@@ -36,7 +36,7 @@ Key rules:
   `on_after_packet`.
 - **Measure elapsed time from timestamps, never by counting callbacks,** or signal sampling and
   the strategy diverge.
-- **Prefer a [factory for multiple outputs](#sharing-computation-across-outputs)**
+- Prefer [multiple output fields](#sharing-computation-across-outputs)
   when separate Signals would repeat substantial work or maintain the same
   history.
 - **Done means:** registered in `SignalRegistry` and `ValidationRegistry`, a
@@ -145,7 +145,8 @@ after `io`. Both subscribe to the `InstrumentId` stored in `self.instrument`.
 
 Implement `Signal` directly for other callbacks, including candles, raw
 market data, scalar updates, time clocks, changes to the current time and
-own orders. Use a factory for outputs that share state.
+own orders. If those callbacks need shared state across outputs, use a
+`SignalFactory`.
 
 ### Implementing Signal directly
 
@@ -176,30 +177,29 @@ field. To use the `set_number_and_validity` helper shown below, implement
 
 ## Sharing Computation Across Outputs
 
-For a built-in Signal with several outputs, ask what happens when a caller
-requests all of them together. If each output would maintain the same running
-totals or sample the same history, use a factory. For a simple field lookup
-like `CandleField`, a regular constructor is usually enough.
+Give each output its own `#[output]` field. For example,
+[`BollingerBand`](../../crates/signals/src/signals/bollinger_band.rs) updates
+one mean and variance for `middle`, `upper`, `lower`, and `percent_b`. Each
+configured output still has its own Signal ID. Include the field name in
+the config as `output`, or use `#[signal(name = "...", output = "attr")]`
+to select it with `attr` instead. A single-output Signal needs no selector.
 
-For example, [`BollingerBand`](../../crates/signals/src/signals/bollinger_band.rs)
-updates one mean and variance for `middle`, `upper`, `lower`, and `percent_b`.
-The factory key contains the Signal IDs for `input`, `clock`, `length`, and
-`num_std`. The `output` selector belongs in each Signal's deterministic ID
-but stays out of the factory key.
+Entries of the same type with the same config apart from the ID and selector
+share a Signal instance. A duplicate selector gets a separate instance.
+The handler runs once per instance. Each output notifies its own dependents
+at its position in graph order. Unrequested outputs discard writes. Use
+`self.upper.is_used()` to skip work, and only call `last(io)` on a configured
+output.
 
-1. Implement `monte_signals::SignalFactory` and `Default`. Call `register_factory`
-   on your extension registry or in `SignalRegistry::with_builtins()`, as in
-   `registry.register_factory::<BollingerBandFactory>("BollingerBand")`.
-   Each `SignalGraph` gets its own factory for that type.
-2. In `build`, look up or create one shared object per combination of parameters
-   that affect the calculation or its timing. Return a lightweight Signal that
-   references it, keeps its own ID, value, and validity, and reports its own
-   dirty flags.
-3. Advance shared state once per relevant event. Use `monte_signals::PropagationGate` for
-   dependency propagation or `ctx.feed_event_id()` for feed callbacks. Two
-   identical trades can share a timestamp and still count as separate events.
-   See [`TradePacketAccumulatorImpulse`](../../crates/signals/src/signals/trade_packet_accumulator_impulse.rs)
-   for accumulation and packet cleanup.
+Use `#[on(after_packet)]` for packet cleanup with several outputs.
+`after_packet(updated)` requires a single output. To handle changes to inputs
+during cleanup without resampling, put `#[on(cleanup)]` on a separate method
+from `#[on(change)]`, as `BollingerBand` does when its `num_std` input resets.
+
+For Signals that implement `Signal` directly, use `register_factory` with a
+`SignalFactory` to share state. The factory is local to one graph. Advance
+state once per event using `PropagationGate` for dependency propagation or
+`ctx.feed_event_id()` for feed callbacks.
 
 Test each output alone and alongside its siblings on the same replay. Check
 that values and validity agree and that different keys and graphs have
@@ -486,8 +486,8 @@ Python example with `PYTHONPATH=src`, build with
 1. Add the implementation under `crates/signals/src/signals/<name>.rs`, and
    declare it in `crates/signals/src/signals/mod.rs`:
    `mod <name>;` and `pub(crate) use <name>::build_<name>_signal;`.
-   For [shared computation](#sharing-computation-across-outputs), re-export
-   the factory type in place of the constructor.
+   For `#[derive(Signal)]`, re-export the struct instead of a constructor.
+   For a `SignalFactory`, re-export the factory type.
 2. Register the type name in both `SignalRegistry::with_builtins()`
    (`crates/signals/src/lib.rs`), which builds the Signal, and
    `ValidationRegistry::default()` (`crates/config/src/validation.rs`),

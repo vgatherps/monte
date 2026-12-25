@@ -48,6 +48,7 @@ pub(super) struct Run<'a> {
     phase: Phase<'a>,
     context: &'a mut SignalContext,
     pending: &'a mut PendingSignals,
+    staged: &'a mut [SignalUpdate],
     reasons: &'a mut [Reasons],
     dirty: &'a mut PendingSignals,
     order: &'a [SignalId],
@@ -61,6 +62,14 @@ pub(super) struct Run<'a> {
 }
 
 impl Run<'_> {
+    fn startup(&mut self, index: usize, wake: &impl Wake) -> u64 {
+        if !self.context.snapshot_by_index(index).unwrap().is_valid {
+            return 0;
+        }
+        let both = SignalUpdate { value_dirty: true, validity_changed: true };
+        wake.wake(self, both, false)
+    }
+
     #[inline(always)]
     fn notify(&mut self, index: usize, update: SignalUpdate) {
         if self.filter.is_none_or(|filter| filter.selected[index]) {
@@ -207,15 +216,23 @@ struct Fused<C: Calculation, W> {
 }
 
 pub(super) trait Bind {
-    fn initial(&self) -> Option<f64>;
+    fn outputs(&self) -> &'static [author::OutputSpec];
+    fn output_key(&self) -> Option<&'static str>;
+    fn bind_outputs(&mut self, slots: &[usize]);
     fn after(&self) -> author::After;
     fn subscriptions(&self) -> author::Subscriptions<'_>;
     fn bind(self: Box<Self>, index: usize, ctx: &SignalContext, wake: Mixed) -> Box<dyn Node>;
 }
 
 impl<C: Calculation> Bind for C {
-    fn initial(&self) -> Option<f64> {
-        C::INITIAL
+    fn outputs(&self) -> &'static [author::OutputSpec] {
+        C::OUTPUTS
+    }
+    fn output_key(&self) -> Option<&'static str> {
+        C::OUTPUT_KEY
+    }
+    fn bind_outputs(&mut self, slots: &[usize]) {
+        author::Ports::bind_outputs(self, slots);
     }
     fn after(&self) -> author::After {
         C::AFTER
@@ -230,7 +247,9 @@ impl<C: Calculation> Bind for C {
         wake: Mixed,
     ) -> Box<dyn Node> {
         self.resolve(ctx);
-        self.bind_outputs(&[index]);
+        if C::OUTPUTS.len() == 1 {
+            author::Ports::bind_outputs(&mut *self, &[index]);
+        }
         let local = wake.local.all;
         if wake.local.split != 0 || wake.remote.iter().any(|edge| edge.split != 0) {
             return fused(*self, index, wake);
@@ -283,13 +302,7 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
             Phase::Book(event) => self.calc.on_book(io, event),
             Phase::MultiBook(event) => self.calc.on_book(io, &event.as_book_update()),
             Phase::Trade(event) => self.calc.on_trade(io, event),
-            Phase::Startup => {
-                if !run.context.snapshot_by_index(self.index).unwrap().is_valid {
-                    return 0;
-                }
-                let both = SignalUpdate { value_dirty: true, validity_changed: true };
-                return self.wake.wake(run, both, false);
-            }
+            Phase::Startup => return run.startup(self.index, &self.wake),
             _ => return 0,
         };
         let after = matches!(run.phase, Phase::AfterChange | Phase::After);
@@ -305,6 +318,7 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
         let start = profile_start(run.profile.enabled());
         let update = self.calc.publish(&mut author::Publish {
             ctx: run.context,
+            staged: run.staged,
             index: self.index,
         });
         if !update.has_changes() {
@@ -326,6 +340,38 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
         #[cfg(feature = "profiling")]
         run.record_publication(phase, start);
         local
+    }
+}
+
+// Each output has the same inputs and subscriptions, but publishes in its own turn.
+pub(super) struct Sibling {
+    pub(super) index: usize,
+    pub(super) inputs: Box<[SignalId]>,
+    pub(super) wake: Mixed,
+}
+
+impl Node for Sibling {
+    fn signal(&self) -> Option<&dyn Signal> {
+        None
+    }
+
+    fn visit_inputs(&self, visit: &mut dyn FnMut(&SignalId)) {
+        for id in &self.inputs {
+            visit(id);
+        }
+    }
+
+    fn call(&mut self, run: &mut Run<'_>) -> u64 {
+        if matches!(run.phase, Phase::Startup) {
+            return run.startup(self.index, &self.wake);
+        }
+        let update = std::mem::take(&mut run.staged[self.index]);
+        if !update.has_changes() {
+            return 0;
+        }
+        run.notify(self.index, update);
+        let after = matches!(run.phase, Phase::AfterChange | Phase::After);
+        self.wake.wake(run, update, after)
     }
 }
 
@@ -506,6 +552,7 @@ impl SignalGraph {
             phase,
             context: &mut self.context,
             pending: &mut self.pending,
+            staged: &mut self.staged,
             reasons: &mut self.reasons,
             dirty: &mut self.dirty_after_packet,
             order: &self.order,
@@ -587,6 +634,12 @@ impl SignalGraph {
                 } else {
                     for id in ids {
                         if let Some(&index) = self.signal_indices.get(id) {
+                            run.direct(nodes, index);
+                        }
+                    }
+                    // A foreign feed can omit a sibling or list it before the lead.
+                    for index in 0..run.staged.len() {
+                        if run.staged[index].has_changes() {
                             run.direct(nodes, index);
                         }
                     }

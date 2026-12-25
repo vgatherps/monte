@@ -4,10 +4,31 @@ use monte_core::InstrumentId;
 pub use monte_core::SignalId;
 use std::marker::PhantomData;
 
+pub struct OutputSpec {
+    pub name: &'static str,
+    pub initial: Option<f64>,
+}
+
+pub fn select_output<C: crate::Calculation>(config: &SignalConfig) -> Result<usize, BuildError> {
+    let Some(key) = C::OUTPUT_KEY else { return Ok(0) };
+    let selected = crate::required_string_param(config, key)?;
+    if let Some(index) = C::OUTPUTS.iter().position(|o| o.name == selected) {
+        return Ok(index);
+    }
+    let (last, rest) = C::OUTPUTS.split_last().unwrap();
+    let names = rest.iter().map(|o| o.name).collect::<Vec<_>>().join(", ");
+    let comma = if rest.len() > 1 { "," } else { "" };
+    Err(BuildError::InvalidField {
+        signal: config.id.clone(),
+        field: key.into(),
+        message: format!("must be {names}{comma} or {}, got {selected}", last.name),
+    })
+}
+
 pub trait Ports: Sized {
     type Fields;
     const INPUTS: &'static [&'static str];
-    const INITIAL: Option<f64>;
+    const OUTPUTS: &'static [OutputSpec];
     fn bind_outputs(&mut self, slots: &[usize]);
     fn publish(&mut self, publish: &mut Publish<'_>) -> SignalUpdate;
 
@@ -146,7 +167,7 @@ pub struct Subscriptions<'a> {
     pub before: bool,
 }
 
-pub type Built<C> = (C, Vec<SignalId>);
+pub type Built<C> = (C, Vec<SignalId>, usize);
 
 #[derive(Clone, Copy)]
 pub struct Io<'a> {
@@ -160,6 +181,8 @@ pub(crate) enum Write<T> {
     Invalid,
 }
 
+pub(crate) const UNUSED: usize = usize::MAX;
+
 pub struct Output<T> {
     slot: usize,
     write: Write<T>,
@@ -170,7 +193,7 @@ impl<T> Output<T> {
     #[doc(hidden)]
     pub fn new(initial: Option<f64>) -> Self {
         Self {
-            slot: usize::MAX,
+            slot: UNUSED,
             write: Write::Keep,
             negative_zero: initial.is_some_and(f64::is_sign_negative),
         }
@@ -179,6 +202,10 @@ impl<T> Output<T> {
     #[doc(hidden)]
     pub fn bind(&mut self, slot: usize) {
         self.slot = slot;
+    }
+
+    pub fn is_used(&self) -> bool {
+        self.slot != UNUSED
     }
 
     #[inline]
@@ -204,7 +231,9 @@ impl<T> Output<T> {
 
 impl Output<f64> {
     pub fn last(&self, io: Io<'_>) -> f64 {
-        let x = io.ctx.snapshot_by_index(self.slot).unwrap().value.as_f64().unwrap();
+        let x = io.ctx.snapshot_by_index(self.slot)
+            .expect("last requires a configured output")
+            .value.as_f64().unwrap();
         if x == 0.0 {
             if self.negative_zero { -0.0 } else { 0.0 }
         } else {
@@ -214,6 +243,7 @@ impl Output<f64> {
 }
 
 pub struct Publish<'a> {
+    pub(crate) staged: &'a mut [SignalUpdate],
     pub(crate) ctx: &'a mut SignalContext,
     pub(crate) index: usize,
 }
@@ -223,6 +253,22 @@ impl Publish<'_> {
     pub fn lead<T: Into<SignalValue>>(&mut self, out: &mut Output<T>) -> SignalUpdate {
         let write = std::mem::replace(&mut out.write, Write::Keep);
         self.ctx.apply(self.index, write, &mut out.negative_zero)
+    }
+
+    #[inline(always)]
+    pub fn output<T: Into<SignalValue>>(&mut self, out: &mut Output<T>) -> SignalUpdate {
+        let write = std::mem::replace(&mut out.write, Write::Keep);
+        if !out.is_used() {
+            return SignalUpdate::none();
+        }
+        let update = self.ctx.apply(out.slot, write, &mut out.negative_zero);
+        if out.slot == self.index {
+            return update;
+        }
+        if update.has_changes() {
+            self.staged[out.slot].combine(update);
+        }
+        SignalUpdate::none()
     }
 }
 

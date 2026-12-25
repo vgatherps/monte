@@ -25,28 +25,43 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
     };
     let mut inputs = Vec::new();
     let mut input_types = Vec::new();
-    let mut output = None;
-    let mut initial = quote!(::core::option::Option::None);
+    let mut outputs = Vec::new();
+    let mut output_types = Vec::new();
+    let mut specs = Vec::new();
     let mut state = Vec::new();
     let mut state_types = Vec::new();
     for field in fields.named {
         let id = field.ident.unwrap();
         let input = field.attrs.iter().any(|a| a.path().is_ident("input"));
-        if let Some(attr) = field.attrs.iter().find(|a| a.path().is_ident("output")) {
-            if input || output.is_some() {
-                return Err(Error::new_spanned(attr, "expected one output field"));
+        let mut attrs = field.attrs.iter().filter(|a| a.path().is_ident("output"));
+        if let Some(attr) = attrs.next() {
+            if let Some(duplicate) = attrs.next() {
+                return Err(Error::new_spanned(duplicate, "duplicate #[output]"));
             }
+            if input {
+                return Err(Error::new_spanned(attr, "an input cannot be an output"));
+            }
+            let mut initial = None;
             if !matches!(attr.meta, syn::Meta::Path(_)) {
                 attr.parse_nested_meta(|meta| {
                     if !meta.path.is_ident("initial") {
                         return Err(meta.error("expected initial"));
                     }
-                    let value: Expr = meta.value()?.parse()?;
-                    initial = quote!(::core::option::Option::Some(#value));
+                    if initial.is_some() {
+                        return Err(meta.error("duplicate initial"));
+                    }
+                    initial = Some(meta.value()?.parse::<Expr>()?);
                     Ok(())
                 })?;
             }
-            output = Some((id, field.ty));
+            let initial = match initial {
+                Some(value) => quote!(::core::option::Option::Some(#value)),
+                None => quote!(::core::option::Option::None),
+            };
+            let key = id.unraw().to_string();
+            specs.push(quote!(::monte_signals::author::OutputSpec { name: #key, initial: #initial }));
+            outputs.push(id);
+            output_types.push(field.ty);
         } else if input {
             inputs.push(id);
             input_types.push(field.ty);
@@ -55,7 +70,16 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
             state_types.push(field.ty);
         }
     }
-    let (out, out_type) = output.ok_or_else(|| Error::new_spanned(&name, "expected #[output]"))?;
+    let publish = match outputs.as_slice() {
+        [] => return Err(Error::new_spanned(&name, "expected #[output]")),
+        [only] => quote!(p.lead(&mut self.#only)),
+        [first, rest @ ..] => quote! {
+            let mut lead = p.output(&mut self.#first);
+            #(lead.combine(p.output(&mut self.#rest));)*
+            lead
+        },
+    };
+    let ordinals = (0..outputs.len()).collect::<Vec<_>>();
     let keys = inputs.iter().map(|id| id.unraw().to_string()).collect::<Vec<_>>();
     let fields = format_ident!("{name}Fields");
     let init = format_ident!("__init_{name}");
@@ -71,7 +95,7 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
         impl ::monte_signals::author::Ports for #name {
             type Fields = #fields;
             const INPUTS: &'static [&'static str] = &[#(#keys),*];
-            const INITIAL: ::core::option::Option<f64> = #initial;
+            const OUTPUTS: &'static [::monte_signals::author::OutputSpec] = &[#(#specs),*];
 
             fn assemble(
                 config: &::monte_signals::author::SignalConfig,
@@ -80,18 +104,18 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
             ) -> ::core::result::Result<Self, ::monte_signals::BuildError> {
                 ::core::result::Result::Ok(Self {
                     #(#inputs: <#input_types as ::monte_signals::author::InputPort>::read(config, #keys, ids)?,)*
-                    #out: <#out_type>::new(Self::INITIAL),
+                    #(#outputs: <#output_types>::new(<Self as ::monte_signals::author::Ports>::OUTPUTS[#ordinals].initial),)*
                     #(#state: fields.#state,)*
                 })
             }
 
             fn bind_outputs(&mut self, slots: &[usize]) {
-                self.#out.bind(slots[0]);
+                #(self.#outputs.bind(slots[#ordinals]);)*
             }
 
             #[inline(always)]
             fn publish(&mut self, p: &mut ::monte_signals::author::Publish<'_>) -> ::monte_signals::SignalUpdate {
-                p.lead(&mut self.#out)
+                #publish
             }
 
             fn resolve(&mut self, ctx: &::monte_signals::SignalContext) {
@@ -116,6 +140,7 @@ pub fn signal(args: TokenStream, item: TokenStream) -> TokenStream {
 #[derive(Default)]
 struct Options {
     name: Option<LitStr>,
+    output: Option<LitStr>,
 }
 
 impl Options {
@@ -124,8 +149,10 @@ impl Options {
         syn::meta::parser(|meta| {
             if meta.path.is_ident("name") {
                 options.name = Some(meta.value()?.parse()?);
+            } else if meta.path.is_ident("output") {
+                options.output = Some(meta.value()?.parse()?);
             } else {
-                return Err(meta.error("expected name"));
+                return Err(meta.error("expected name or output"));
             }
             Ok(())
         })
@@ -147,13 +174,14 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let mut handlers = Vec::new();
     let mut feed_fields = Vec::new();
     let mut after = quote!(Never);
+    let mut check_after = None;
+    let output_key = options.output.unwrap_or_else(|| syn::parse_quote!("output"));
     for item in &mut block.items {
         let ImplItem::Fn(method) = item else {
             return Err(Error::new_spanned(item, "expected a signal method"));
         };
         let id = &method.sig.ident;
         let mut routes = Vec::new();
-        let mut cleanup = None;
         for attr in &method.attrs {
             if attr.path().is_ident("init") {
                 if init.replace(id.clone()).is_some() {
@@ -163,12 +191,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 attr.parse_nested_meta(|meta| {
                     let token = meta.path.get_ident().ok_or_else(|| meta.error("expected handler kind"))?;
                     let kind = token.to_string();
-                    if matches!(kind.as_str(), "cleanup" | "ignore_cleanup") {
-                        if cleanup.replace(kind == "cleanup").is_some() {
-                            return Err(meta.error("choose cleanup or ignore_cleanup, not both"));
-                        }
-                        return Ok(());
-                    }
                     if !declared.insert(kind.clone()) {
                         return Err(meta.error("duplicate handler kind"));
                     }
@@ -176,7 +198,8 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                         return Err(meta.error("implement Signal to combine change and before_end_of_packet"));
                     }
                     match kind.as_str() {
-                        "change" | "before_end_of_packet" => {}
+                        "change" | "cleanup" | "before_end_of_packet" => {}
+                        "ignore_cleanup" => return Ok(()),
                         "after_packet" if meta.input.peek(syn::token::Paren) => {
                             let arg;
                             parenthesized!(arg in meta.input);
@@ -184,6 +207,12 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                                 return Err(meta.error("expected after_packet(updated)"));
                             }
                             after = quote!(Updated);
+                            check_after = Some(quote! {
+                                const _: () = assert!(
+                                    <#ty as ::monte_signals::author::Ports>::OUTPUTS.len() == 1,
+                                    "after_packet(updated) requires a single output"
+                                );
+                            });
                         }
                         "after_packet" => after = quote!(Always),
                         "book" | "trade" => {
@@ -206,13 +235,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             if method.attrs.iter().any(|a| a.path().is_ident("init")) {
                 return Err(Error::new_spanned(id, "an initializer cannot be a handler"));
             }
-            let change = routes.iter().find(|k| *k == "change");
-            if change.is_some() != cleanup.is_some() {
-                return Err(Error::new_spanned(change.unwrap_or(id), "change requires cleanup or ignore_cleanup"));
-            }
-            if cleanup == Some(true) {
-                routes.push(format_ident!("cleanup"));
-            }
             for route in routes {
                 let key = route.to_string();
                 let entry = if key == "change" { format_ident!("on_inputs") } else { format_ident!("on_{}", route) };
@@ -234,6 +256,12 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         }
         method.attrs.retain(|a| !a.path().is_ident("on") && !a.path().is_ident("init"));
     }
+    if declared.contains("ignore_cleanup") && (!declared.contains("change") || declared.contains("cleanup")) {
+        return Err(Error::new_spanned(ty, "use ignore_cleanup with change instead of cleanup"));
+    }
+    if declared.contains("change") && !declared.contains("cleanup") && !declared.contains("ignore_cleanup") {
+        return Err(Error::new_spanned(ty, "change requires cleanup or ignore_cleanup"));
+    }
     if handlers.is_empty() {
         return Err(Error::new_spanned(ty, "expected at least one handler"));
     }
@@ -244,13 +272,20 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     };
     Ok(quote! {
         #block
+        #check_after
         impl ::monte_signals::Calculation for #ty {
             const NAME: &'static str = #name;
+            const OUTPUT_KEY: ::core::option::Option<&'static str> = if <Self as ::monte_signals::author::Ports>::OUTPUTS.len() > 1 {
+                ::core::option::Option::Some(#output_key)
+            } else {
+                ::core::option::Option::None
+            };
             fn build(__config: &::monte_signals::author::SignalConfig) -> ::core::result::Result<::monte_signals::author::Built<Self>, ::monte_signals::BuildError> {
+                let output = ::monte_signals::author::select_output::<Self>(__config)?;
                 let fields = #make;
                 let mut ids = ::std::vec::Vec::new();
                 let signal = <Self as ::monte_signals::author::Ports>::assemble(__config, &mut ids, fields)?;
-                ::core::result::Result::Ok((signal, ids))
+                ::core::result::Result::Ok((signal, ids, output))
             }
             const AFTER: ::monte_signals::author::After = ::monte_signals::author::After::#after;
             fn subscriptions(&self) -> ::monte_signals::author::Subscriptions<'_> {

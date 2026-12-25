@@ -211,6 +211,9 @@ Inside `SignalGraph`, each feed callback has two phases:
    for a dirty dependency value, then `on_signal_valid_update` for a change
    in dependency validity. A `#[signal]` change handler runs once for either
    or both changes.
+   If the Signal has several outputs, the handler runs once for the group.
+   Each changed output notifies consumers and wakes dependents at its own
+   position in graph order.
 
 Dirty tracking:
 
@@ -365,8 +368,9 @@ After EOP consumers have read packet-final values, the caller invokes
    `after_packet_subscribed() == true`.
 3. Record value and validity changes.
 4. Recompute dependents of changed cleanup signals with
-   `on_after_packet_signal_changed`. For `#[signal]`, a `change` handler
-   runs again on these changes with `cleanup` and skips them with `ignore_cleanup`.
+   `on_after_packet_signal_changed`. With `#[signal]`, `#[on(change, cleanup)]`
+   runs the same handler again. A separate `#[on(cleanup)]` can refresh
+   outputs without resampling. `ignore_cleanup` skips these changes.
 
 - Impulse signals reset here: `TradeAttrImpulse` and
   `TradePacketAccumulatorImpulse` return to `0.0` after consumers have seen the
