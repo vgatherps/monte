@@ -66,7 +66,7 @@ pub(crate) use time_lag::build_time_lag_signal;
 pub(crate) use time_to_expiry::build_time_to_expiry_signal;
 pub(crate) use trade_attr_impulse::TradeAttrImpulseSignal;
 pub(crate) use trade_impact_impulse::build_trade_impact_impulse_signal;
-pub(crate) use trade_packet_accumulator_impulse::TradePacketFactory;
+pub(crate) use trade_packet_accumulator_impulse::TradePacketAccumulatorImpulse;
 pub(crate) use tree_ensemble::build_tree_ensemble_signal;
 pub(crate) use volume_clocked_ema::build_volume_clocked_ema_signal;
 pub(crate) use weighted_ema::build_weighted_ema_signal;

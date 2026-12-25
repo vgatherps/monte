@@ -98,7 +98,7 @@ pub use profile::{
     write_indented_profile_counter_line, write_profile_counter_line,
 };
 use signals::{
-    AggressorTradeFactory, BollingerBand, PassiveOfiFactory, TradePacketFactory,
+    AggressorTradeFactory, BollingerBand, PassiveOfiFactory, TradePacketAccumulatorImpulse,
     AccumulatorSignal, TradeAttrImpulseSignal, build_aggregate_signal, build_blockchain_attr_signal,
     build_book_field_signal, build_candle_field_signal, build_cond_signal, build_constant_signal,
     EmaSignal, ExpressionSignal, HoldSignal, build_external_scalar_signal,
@@ -423,7 +423,7 @@ impl SignalRegistry {
         registry.register("BlockchainAttr", build_blockchain_attr_signal);
         registry.register("ExternalScalar", build_external_scalar_signal);
         registry.register_signal::<TradeAttrImpulseSignal>();
-        registry.register_factory::<TradePacketFactory>("TradePacketAccumulatorImpulse");
+        registry.register_signal::<TradePacketAccumulatorImpulse>();
         registry.register_factory::<AggressorTradeFactory>("AggressorTradeImpulse");
         registry.register("MarketDataCounter", build_market_data_counter_signal);
         registry.register("Now", build_now_signal);

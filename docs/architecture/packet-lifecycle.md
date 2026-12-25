@@ -372,9 +372,9 @@ After EOP consumers have read packet-final values, the caller invokes
    runs the same handler again. A separate `#[on(cleanup)]` can refresh
    outputs without resampling. `ignore_cleanup` skips these changes.
 
-- Impulse signals reset here: `TradeAttrImpulse` and
-  `TradePacketAccumulatorImpulse` return to `0.0` after consumers have seen the
-  packet's trade values.
+- After consumers have seen the packet's trades, `TradeAttrImpulse` resets to
+  `0.0`. `TradePacketAccumulatorImpulse` invalidates `min_price` and `max_price`
+  and resets the other outputs to `0.0`.
 - Strategy actors are not called.
 - Signal sampling records after-packet notifications for lookahead
   bookkeeping, then clears its per-packet dirty set. It writes no rows.
