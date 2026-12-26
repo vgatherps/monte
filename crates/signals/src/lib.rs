@@ -142,15 +142,16 @@ pub use profile::{
     write_indented_profile_counter_line, write_profile_counter_line,
 };
 use signals::{
-    AggressorTradeFactory, BollingerBandFactory, PassiveOfiFactory, TradePacketFactory,
-    AccumulatorSignal, build_aggregate_signal, build_blockchain_attr_signal,
+    AggressorTradeImpulse, BollingerBand, PassiveOfiFactory,
+    TradePacketAccumulatorImpulse,
+    AccumulatorSignal, TradeAttrImpulseSignal, build_aggregate_signal, build_blockchain_attr_signal,
     build_book_field_signal, build_candle_field_signal, build_cond_signal, build_constant_signal,
-    EmaSignal, ExpressionSignal, build_external_scalar_signal, HoldSignal,
-    build_implied_apy_signal, build_invalid_signal, build_linear_combination_signal,
+    EmaSignal, ExpressionSignal, HoldSignal, ImpliedApy, build_external_scalar_signal,
+    build_invalid_signal, build_linear_combination_signal,
     build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
     build_now_signal, build_previous_packet_signal, build_price_for_notional_signal,
     build_price_for_resting_quantity_signal, build_price_for_size_signal, build_time_clock_signal,
-    build_time_lag_signal, build_time_to_expiry_signal, build_trade_attr_impulse_signal,
+    build_time_lag_signal, build_time_to_expiry_signal,
     build_trade_impact_impulse_signal, build_tree_ensemble_signal,
     build_volume_clocked_ema_signal, build_weighted_ema_signal,
 };
@@ -466,7 +467,7 @@ impl SignalRegistry {
         registry.register("TimeClock", build_time_clock_signal);
         registry.register_signal::<EmaSignal>();
         registry.register("WeightedEMA", build_weighted_ema_signal);
-        registry.register_factory::<BollingerBandFactory>("BollingerBand");
+        registry.register_signal::<BollingerBand>();
         registry.register("VolumeClockedEMA", build_volume_clocked_ema_signal);
         registry.register_signal::<ExpressionSignal>();
         registry.register_signal::<AccumulatorSignal>();
@@ -478,13 +479,13 @@ impl SignalRegistry {
         registry.register_factory::<PassiveOfiFactory>("PassiveOFIImpulse");
         registry.register("BlockchainAttr", build_blockchain_attr_signal);
         registry.register("ExternalScalar", build_external_scalar_signal);
-        registry.register("TradeAttrImpulse", build_trade_attr_impulse_signal);
-        registry.register_factory::<TradePacketFactory>("TradePacketAccumulatorImpulse");
-        registry.register_factory::<AggressorTradeFactory>("AggressorTradeImpulse");
+        registry.register_signal::<TradeAttrImpulseSignal>();
+        registry.register_signal::<TradePacketAccumulatorImpulse>();
+        registry.register_signal::<AggressorTradeImpulse>();
         registry.register("MarketDataCounter", build_market_data_counter_signal);
         registry.register("Now", build_now_signal);
         registry.register("TimeToExpiry", build_time_to_expiry_signal);
-        registry.register("ImpliedApy", build_implied_apy_signal);
+        registry.register_signal::<ImpliedApy>();
         registry.register("TreeEnsemble", build_tree_ensemble_signal);
         registry.register("TimeLag", build_time_lag_signal);
         registry.register("TradeImpactImpulse", build_trade_impact_impulse_signal);

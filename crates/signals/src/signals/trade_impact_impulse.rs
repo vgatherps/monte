@@ -18,8 +18,9 @@
 //! - Tracks `pre_mid` from non-synthetic book updates so leading-trade venues
 //!   still measure sweep impact against the pre-trade book.
 
+use super::side_sign;
 use monte_config::SignalConfig;
-use monte_core::{InstrumentId, Side, SignalId};
+use monte_core::{InstrumentId, SignalId};
 use monte_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate};
 
 use crate::{
@@ -194,13 +195,6 @@ impl MutableSignalState for TradeImpactImpulseSignal {
     }
 }
 
-fn side_sign(side: Side) -> f64 {
-    match side {
-        Side::Buy => 1.0,
-        Side::Sell => -1.0,
-    }
-}
-
 fn feed_midpoint(feed: &Feed) -> Option<f64> {
     let bid = feed.buy_book().best()?.price;
     let ask = feed.sell_book().best()?.price;
@@ -251,6 +245,7 @@ mod tests {
         SignalGraph, SignalRegistry,
         test_support::{apply_book, assert_signal_number_close, signal_config},
     };
+    use monte_core::Side;
     use monte_feed::{BookUpdate, FeedBookLevel, TradeUpdate};
     use serde_json::Value;
 
