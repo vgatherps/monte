@@ -13,9 +13,11 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from monte.signal_sampling import (
+    BookSampler,
     ImpulseSampler,
     SignalSampling,
     SignalSamplingSpec,
+    TradeSampler,
 )
 from monte.signals import (
     AggressorTradeImpulse,
@@ -74,6 +76,41 @@ def sampling_spec(output_path: Path) -> SignalSamplingSpec:
 
 
 class AggressorTradeSignalSamplingTest(unittest.TestCase):
+    def test_aggressor_outputs_at_packet_end(self) -> None:
+        trade = TradeSampler(INSTRUMENT)
+        outputs = list(agg.values())
+        totals = {"count", "quantity", "signed_quantity", "notional", "buy_notional", "sell_notional"}
+        reset = ["0" if attr in totals else "" for attr in agg_attrs]
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "packets.csv"
+            spec = SignalSamplingSpec(
+                signals=outputs,
+                output_signals=outputs,
+                samplers=[BookSampler(INSTRUMENT), trade],
+                init_ts=INIT_TS,
+                start_ts=START_TS,
+                end_ts=END_TS,
+                output_path=str(path),
+                output_format="csv",
+            )
+            SignalSampling.run(spec, env={"MARKET_DATA_ROOT": FIXTURES / "market_data"})
+            with path.open(newline="") as f, (FIXTURES / f"{STEM}.csv").open(newline="") as ref:
+                prints = csv.DictReader(ref)
+                quiet_after_trade = False
+                printed = False
+                for row in csv.DictReader(f):
+                    if row[trade.id] == "1":
+                        fill = next(prints)
+                        self.assertEqual(row["timestamp"], fill["timestamp"])
+                        expected = [fill[s.id] for s in outputs]
+                        printed = True
+                    else:
+                        expected = reset
+                        quiet_after_trade |= printed
+                    self.assertEqual([row[s.id] for s in outputs], expected, row["timestamp"])
+                self.assertIsNone(next(prints, None))
+                self.assertTrue(quiet_after_trade)
+
     def test_aggressor_trade_impulse_sampling_and_multi_fill_grouping(self) -> None:
         with TemporaryDirectory() as tmp:
             out_csv = Path(tmp) / f"{STEM}.csv"

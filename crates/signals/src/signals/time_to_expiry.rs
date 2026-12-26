@@ -90,31 +90,15 @@ impl MutableSignalState for TimeToExpirySignal {
 
 /// Parse required positive integer `expiry_s` (UNIX seconds) and convert to `u64` nanoseconds.
 pub(crate) fn required_expiry_ns_param(config: &SignalConfig) -> Result<u64, BuildError> {
-    let expiry_s = match config.params.get("expiry_s") {
-        Some(value) => {
-            value
-                .as_u64()
-                .filter(|&v| v > 0)
-                .ok_or_else(|| BuildError::InvalidField {
-                    signal: config.id.clone(),
-                    field: "expiry_s".to_owned(),
-                    message: "must be a positive integer UNIX timestamp in seconds".to_owned(),
-                })?
-        }
-        None => {
-            return Err(BuildError::MissingField {
-                signal: config.id.clone(),
-                field: "expiry_s".to_owned(),
-            });
-        }
-    };
-    expiry_s
-        .checked_mul(NS_PER_SECOND)
-        .ok_or_else(|| BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "expiry_s".to_owned(),
-            message: "expiry_s overflows u64 nanoseconds".to_owned(),
-        })
+    let expiry_s = config.params.get("expiry_s")
+        .ok_or_else(|| BuildError::missing(config, "expiry_s"))?
+        .as_u64()
+        .filter(|&v| v > 0)
+        .ok_or_else(|| BuildError::invalid(
+            config, "expiry_s", "must be a positive integer UNIX timestamp in seconds",
+        ))?;
+    expiry_s.checked_mul(NS_PER_SECOND)
+        .ok_or_else(|| BuildError::invalid(config, "expiry_s", "expiry_s overflows u64 nanoseconds"))
 }
 
 fn optional_unit_param(config: &SignalConfig) -> Result<ExpiryUnit, BuildError> {
