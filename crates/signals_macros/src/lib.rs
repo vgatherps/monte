@@ -216,7 +216,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                         return Err(meta.error("implement Signal to combine change and before_end_of_packet"));
                     }
                     match kind.as_str() {
-                        "change" | "cleanup" | "before_end_of_packet" => {}
+                        "change" | "cleanup" | "before_end_of_packet" | "now" => {}
                         "ignore_cleanup" => return Ok(()),
                         "after_packet" if meta.input.peek(syn::token::Paren) => {
                             let arg;
@@ -243,7 +243,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                             }
                             feed_fields.push(quote!(#token: ::core::option::Option::Some(#subscription),));
                         }
-                        _ => return Err(meta.error("supported handlers: change, before_end_of_packet, after_packet, after_packet(updated), book(instrument), trade(instrument), market_data(instrument, FILTER); implement Signal for other events")),
+                        _ => return Err(meta.error("supported handlers: change, now, before_end_of_packet, after_packet, after_packet(updated), book(instrument), trade(instrument), market_data(instrument, FILTER); implement Signal for other events")),
                     }
                     routes.push(token.clone());
                     Ok(())
@@ -286,6 +286,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         return Err(Error::new_spanned(ty, "expected at least one handler"));
     }
     let before = declared.contains("before_end_of_packet");
+    let now = declared.contains("now");
     let make = match init {
         Some(id) => quote!(#init_macro!(Self::#id, __config)),
         None => quote!(#init_macro!()),
@@ -311,6 +312,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 ::monte_signals::author::Subscriptions {
                     #(#feed_fields)*
                     before: #before,
+                    now: #now,
                     ..::core::default::Default::default()
                 }
             }

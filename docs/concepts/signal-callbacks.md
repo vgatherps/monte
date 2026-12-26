@@ -187,7 +187,7 @@ Every callback follows the same topological-order rule; they differ only in
 | Resetting a one-shot impulse *after* consumers read the packet | `#[on(after_packet(updated))]` or `after_packet_subscribed()` (optionally `after_packet_only_when_updated()`) | Reset handler or `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse`, `AggressorTradeImpulse` |
 | Reflecting post-read cleanup resets from upstream impulses | `dependencies()` and `resolve_dependencies()` | `on_after_packet_signal_changed` | Stateless derived Signals (`Expression`, `Cond`, `LinearCombination`); stateful EMA-family Signals ignore cleanup |
 | Synthetic periodic timer ticks | `time_clock_interval_ns()` | `on_time_clock` and `on_time_clock_cleanup` | `TimeClock` |
-| Event timestamp (`ctx.now_ns()`) whenever it advances | `now_subscribed()` | `on_now_changed` | `Now` |
+| Event timestamp whenever it advances | `#[on(now)]` or `now_subscribed()` | Read `io.now_ns()` in the handler or `ctx.now_ns()` in `on_now_changed` | `ImpliedApy`, `Now` |
 | This strategy's own resting orders (live mode only) | `own_resting_order_subscriptions()` | `on_own_resting_orders_update`, reading `ctx.own_resting_orders(instrument)` | `Microprice`, `Midpoint`, and `BookField` with `exclude_own_orders` |
 
 ## Market-Data Callbacks
@@ -315,9 +315,9 @@ being processed. Read it via `ctx.now_ns()` inside callbacks (or
   [Timestamps](timestamps.md).
 - Candle replay sets `now_ns` to the exclusive end of each candle before
   calling `on_candle`.
-- **`now_subscribed()` nodes run first:** whenever `now_ns` advances, subscribed
-  Signals receive `on_now_changed` (in topological order, with downstream
-  propagation) *before* the packet's updates are applied.
+- **Time subscribers run first:** whenever `now_ns` advances, `#[on(now)]`
+  and `on_now_changed` run in graph order, then changes propagate downstream,
+  all *before* the packet's updates are applied.
 
 ### Depend on elapsed time, never on callback count
 

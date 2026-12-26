@@ -102,8 +102,8 @@ use signals::{
     TradePacketAccumulatorImpulse,
     AccumulatorSignal, TradeAttrImpulseSignal, build_aggregate_signal, build_blockchain_attr_signal,
     build_book_field_signal, build_candle_field_signal, build_cond_signal, build_constant_signal,
-    EmaSignal, ExpressionSignal, HoldSignal, build_external_scalar_signal,
-    build_implied_apy_signal, build_invalid_signal, build_linear_combination_signal,
+    EmaSignal, ExpressionSignal, HoldSignal, ImpliedApy, build_external_scalar_signal,
+    build_invalid_signal, build_linear_combination_signal,
     build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
     build_now_signal, build_previous_packet_signal, build_price_for_notional_signal,
     build_price_for_resting_quantity_signal, build_price_for_size_signal, build_time_clock_signal,
@@ -371,6 +371,7 @@ pub trait Calculation: author::Ports + 'static {
     fn on_book(&mut self, _: author::Io<'_>, _: &FeedBookUpdate<'_>) {}
     fn on_trade(&mut self, _: author::Io<'_>, _: &FeedTradeUpdate<'_>) {}
     fn on_market_data(&mut self, _: author::Io<'_>, _: &MarketDataUpdate) {}
+    fn on_now(&mut self, _: author::Io<'_>) {}
 }
 
 enum Definition {
@@ -432,7 +433,7 @@ impl SignalRegistry {
         registry.register("MarketDataCounter", build_market_data_counter_signal);
         registry.register("Now", build_now_signal);
         registry.register("TimeToExpiry", build_time_to_expiry_signal);
-        registry.register("ImpliedApy", build_implied_apy_signal);
+        registry.register_signal::<ImpliedApy>();
         registry.register("TreeEnsemble", build_tree_ensemble_signal);
         registry.register("TimeLag", build_time_lag_signal);
         registry.register("TradeImpactImpulse", build_trade_impact_impulse_signal);
@@ -700,7 +701,7 @@ impl SignalGraph {
         let before_end_of_packet_subscribers =
             Self::build_before_end_of_packet_subscribers(&signals, &calculations, &order);
         let time_clock_subscribers = Self::build_time_clock_subscribers(&signals, &order);
-        let now_subscribers = Self::build_now_subscribers(&signals, &order);
+        let now_subscribers = Self::build_now_subscribers(&signals, &calculations, &order);
         let own_resting_order_subscribers =
             Self::build_own_resting_order_subscribers(&signals, &order);
         let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &signals, &calculations, &order);
@@ -1324,16 +1325,18 @@ impl SignalGraph {
     }
     fn build_now_subscribers(
         signals: &BTreeMap<SignalId, Box<dyn Signal>>,
+        calculations: &BTreeMap<SignalId, Entry<'_>>,
         order: &[SignalId],
     ) -> Vec<usize> {
         order
             .iter()
             .enumerate()
             .filter_map(|(index, id)| {
-                signals
-                    .get(id)
-                    .is_some_and(|signal| signal.now_subscribed())
-                    .then_some(index)
+                let now = match signals.get(id) {
+                    Some(signal) => signal.now_subscribed(),
+                    None => calculations[id].calc.subscriptions().now,
+                };
+                now.then_some(index)
             })
             .collect()
     }

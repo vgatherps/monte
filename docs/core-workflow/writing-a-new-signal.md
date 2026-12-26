@@ -149,9 +149,14 @@ For venue-specific fields, `#[on(market_data(instrument, TRADES))]` passes
 the handler and publish only what another Signal reads. See
 [AggressorTradeImpulse](../../crates/signals/src/signals/aggressor_trade_impulse.rs).
 
-Implement `Signal` directly for candles, scalar updates, time clocks, changes
-to the current time and own orders. If those callbacks need shared state
-across outputs, use a `SignalFactory`.
+`#[on(now)]` runs when the packet timestamp advances, before feed updates.
+Read the timestamp in nanoseconds with `io.now_ns()`. If time and input
+changes require the same calculation, use `#[on(now, change, cleanup)]`
+as [ImpliedApy](../../crates/signals/src/signals/implied_apy.rs) does.
+
+Implement `Signal` directly for candles, scalar updates, time clocks and
+own orders. If those callbacks need shared state across outputs, use a
+`SignalFactory`.
 
 ### Implementing Signal directly
 

@@ -307,6 +307,7 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
             Phase::MultiBook(event) => self.calc.on_book(io, &event.as_book_update()),
             Phase::Trade(event) => self.calc.on_trade(io, event),
             Phase::MarketData { event, .. } => self.calc.on_market_data(io, event),
+            Phase::Now => self.calc.on_now(io),
             Phase::Startup => return run.startup(self.index, &self.wake),
             _ => return 0,
         };

@@ -48,7 +48,7 @@ pub(crate) use ema::EmaSignal;
 pub(crate) use expression::ExpressionSignal;
 pub(crate) use external_scalar::build_external_scalar_signal;
 pub(crate) use hold::HoldSignal;
-pub(crate) use implied_apy::build_implied_apy_signal;
+pub(crate) use implied_apy::ImpliedApy;
 pub(crate) use invalid::build_invalid_signal;
 pub(crate) use linear_combination::build_linear_combination_signal;
 pub(crate) use market_data_counter::build_market_data_counter_signal;

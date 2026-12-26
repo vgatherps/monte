@@ -257,6 +257,7 @@ pub struct Subscriptions<'a> {
     pub book: Option<&'a InstrumentId>,
     pub trade: Option<&'a InstrumentId>,
     pub market_data: Option<(&'a InstrumentId, crate::MarketDataUpdateFilter)>,
+    pub now: bool,
     pub before: bool,
 }
 
@@ -265,6 +266,12 @@ pub type Built<C> = (C, Vec<SignalId>, usize);
 #[derive(Clone, Copy)]
 pub struct Io<'a> {
     pub(crate) values: &'a Values,
+}
+
+impl Io<'_> {
+    pub fn now_ns(self) -> u64 {
+        self.values.ctx.now_ns()
+    }
 }
 
 pub(crate) enum Write<T> {
