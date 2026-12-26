@@ -13,6 +13,7 @@
 //!
 //! Packet cleanup resets the outputs but keeps the open aggressor across packets.
 
+use super::side_sign;
 use crate::prelude::*;
 use monte_core::Side;
 use monte_feed::{
@@ -101,16 +102,11 @@ impl AggressorTradeImpulse {
 
     #[on(market_data(instrument, TRADES))]
     fn print(&mut self, _: Io<'_>, update: &MarketDataUpdate) {
-        let keyed = self.aggressor_key.is_used()
-            || self.count.is_used()
-            || self.quantity.is_used()
-            || self.signed_quantity.is_used()
-            || self.average_price.is_used()
-            || self.notional.is_used()
-            || self.buy_notional.is_used()
-            || self.sell_notional.is_used()
-            || self.min_price.is_used()
-            || self.max_price.is_used();
+        // Include every output except side here so requesting it alone still builds the key.
+        let keyed = self.aggressor_key.is_used() || [
+            &self.count, &self.quantity, &self.signed_quantity, &self.average_price,
+            &self.notional, &self.buy_notional, &self.sell_notional, &self.min_price, &self.max_price,
+        ].into_iter().any(Output::is_used);
         let Some(trade) = self.open.fold(update, keyed) else { return };
         let sign = side_sign(trade.side);
         self.side.emit(sign);
@@ -121,7 +117,9 @@ impl AggressorTradeImpulse {
         self.count.emit(a.count as f64);
         self.quantity.emit(a.quantity);
         self.signed_quantity.emit(sign * a.quantity);
-        self.average_price.emit(if a.quantity == 0.0 { trade.price } else { a.notional / a.quantity });
+        if self.average_price.is_used() {
+            self.average_price.emit(if a.quantity == 0.0 { trade.price } else { a.notional / a.quantity });
+        }
         self.notional.emit(a.notional);
         self.buy_notional.emit(if sign > 0.0 { a.notional } else { 0.0 });
         self.sell_notional.emit(if sign < 0.0 { a.notional } else { 0.0 });
@@ -308,13 +306,6 @@ fn fnv1a_key(tag: u8, side: Side, primary: &[u8], secondary: &[u8]) -> u64 {
         hash = hash.wrapping_mul(FNV_PRIME);
     }
     hash
-}
-
-fn side_sign(side: Side) -> f64 {
-    match side {
-        Side::Buy => 1.0,
-        Side::Sell => -1.0,
-    }
 }
 
 #[cfg(test)]

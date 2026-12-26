@@ -374,20 +374,18 @@ class PriceForRestingQuantity(Signal):
         return {self.instrument}
 
 
-def _check_ofi_output(field: str, value: str) -> None:
-    if value not in {
-        "net", "add", "cancel", "queue_add", "queue_cancel", "reprice_add", "reprice_cancel"
-    }:
-        raise ValueError(
-            f"{field} must be one of 'net', 'add', 'cancel', "
-            "'queue_add', 'queue_cancel', 'reprice_add', or 'reprice_cancel'"
-        )
+_OFI_OUTPUTS = ("net", "add", "cancel", "queue_add", "queue_cancel", "reprice_add", "reprice_cancel")
 
 
-def _ofi_power(power: int | float) -> int | float:
+def _set_ofi_output(params: dict[str, object], selector: str, value: str, power: int | float) -> None:
+    if value not in _OFI_OUTPUTS:
+        choices = ", ".join(map(repr, _OFI_OUTPUTS[:-1]))
+        raise ValueError(f"{selector} must be one of {choices}, or {_OFI_OUTPUTS[-1]!r}")
     if not isinstance(power, int | float) or isinstance(power, bool) or power < 0:
         raise ValueError("power must be a non-negative number")
-    return int(power) if isinstance(power, float) and power.is_integer() else power
+    params[selector] = value
+    if power != 1:
+        params["power"] = int(power) if isinstance(power, float) and power.is_integer() else power
 
 
 def _ofi_book_params(
@@ -449,11 +447,8 @@ class PassiveOFI(Signal):
     def __init__(self, diff: BookDiff, power: int | float = 1, output: str = "net") -> None:
         if not isinstance(diff, BookDiff):
             raise TypeError("diff must be a BookDiff")
-        _check_ofi_output("output", output)
-        params: dict[str, object] = {"diff": diff, "output": output}
-        power = _ofi_power(power)
-        if power != 1:
-            params["power"] = power
+        params: dict[str, object] = {"diff": diff}
+        _set_ofi_output(params, "output", output, power)
         super().__init__(name="PassiveOFI", params=params)
 
     @property
@@ -496,11 +491,7 @@ class PassiveOFIImpulse(Signal):
         power: int | float = 1.0,
     ) -> None:
         params = _ofi_book_params(instrument, band_bps, unit, passive_only, decay_bps, levels)
-        _check_ofi_output("component", component)
-        params["component"] = component
-        power = _ofi_power(power)
-        if power != 1:
-            params["power"] = power
+        _set_ofi_output(params, "component", component, power)
         super().__init__(name="PassiveOFIImpulse", params=params)
 
     @property

@@ -22,6 +22,7 @@
 //! - After the packet, resets its accumulator and value to `0.0`, or to
 //!   invalid for `min_price` and `max_price`.
 
+use super::side_sign;
 use crate::prelude::*;
 use monte_core::Side;
 
@@ -111,38 +112,29 @@ impl TradePacketAccumulatorImpulse {
 
     #[on(trade(instrument))]
     fn trade(&mut self, _: Io<'_>, event: &FeedTradeUpdate<'_>) {
-        let packet = &mut self.packet;
-        packet.update(event);
-        self.count.set(packet.trade_count as f64);
-        self.quantity.set(packet.total_quantity);
-        self.signed_quantity.set(packet.signed_quantity);
-        self.average_price.set(packet.average_price(event.update.price));
-        self.notional.set(packet.total_notional);
-        self.buy_notional.set(packet.buy_notional);
-        self.sell_notional.set(packet.sell_notional);
-        self.min_price.set(packet.min_price);
-        self.max_price.set(packet.max_price);
+        self.packet.update(event);
+        self.publish_packet(event.update.price);
     }
 
     #[on(after_packet(updated))]
     fn reset(&mut self, _: Io<'_>) {
         self.packet = TradePacket::default();
-        self.count.set(0.0);
-        self.quantity.set(0.0);
-        self.signed_quantity.set(0.0);
-        self.average_price.set(0.0);
-        self.notional.set(0.0);
-        self.buy_notional.set(0.0);
-        self.sell_notional.set(0.0);
-        self.min_price.invalidate();
-        self.max_price.invalidate();
+        self.publish_packet(0.0);
     }
-}
 
-fn side_sign(side: Side) -> f64 {
-    match side {
-        Side::Buy => 1.0,
-        Side::Sell => -1.0,
+    fn publish_packet(&mut self, price: f64) {
+        let p = &self.packet;
+        self.count.set(p.trade_count as f64);
+        self.quantity.set(p.total_quantity);
+        self.signed_quantity.set(p.signed_quantity);
+        if self.average_price.is_used() {
+            self.average_price.set(p.average_price(price));
+        }
+        self.notional.set(p.total_notional);
+        self.buy_notional.set(p.buy_notional);
+        self.sell_notional.set(p.sell_notional);
+        self.min_price.set_or_invalidate((p.trade_count != 0).then_some(p.min_price));
+        self.max_price.set_or_invalidate((p.trade_count != 0).then_some(p.max_price));
     }
 }
 

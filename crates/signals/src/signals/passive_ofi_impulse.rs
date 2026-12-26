@@ -32,6 +32,7 @@
 
 mod matching;
 
+use super::side_sign;
 use crate::prelude::*;
 use matching::{Level, Packet, Removal};
 use monte_core::Side;
@@ -215,7 +216,6 @@ struct OfiBook {
 
 // A later trade can revise a contribution using this output's power.
 struct Accumulator {
-    component: OfiComponent,
     power: f64,
     packet: Packet,
     packet_ofi: f64,
@@ -223,18 +223,10 @@ struct Accumulator {
 
 impl Accumulator {
     fn all(power: f64) -> [Self; 7] {
-        use OfiComponent::*;
-        [Net, Add, Cancel, QueueAdd, QueueCancel, RepriceAdd, RepriceCancel].map(|component| {
-            Self { component, power, packet: Packet::default(), packet_ofi: 0.0 }
-        })
+        std::array::from_fn(|_| Self { power, packet: Packet::default(), packet_ofi: 0.0 })
     }
 
-    fn reset(&mut self) {
-        self.packet_ofi = 0.0;
-        self.packet.clear();
-    }
-
-    fn apply(&mut self, diff: &BookDiff) -> Option<f64> {
+    fn apply(&mut self, diff: &BookDiff, component: OfiComponent) -> Option<f64> {
         let (trade, delta, weight, in_scope, resting) = match diff.transition {
             Transition::Invalid => unreachable!(),
             Transition::Snapshot => {
@@ -245,10 +237,10 @@ impl Accumulator {
             Transition::Skip => return None,
             Transition::Book(delta, paired) => {
                 let denom = diff.denominator(delta);
-                let inc = if !self.component.is_add_only() && !diff.removals.is_empty() {
-                    self.packet.book(&diff.removals, self.component, delta, denom, self.power, paired)
+                let inc = if !component.is_add_only() && !diff.removals.is_empty() {
+                    self.packet.book(&diff.removals, component, delta, denom, self.power, paired)
                 } else if denom > 0.0 {
-                    apply_power(delta.raw(self.component) / denom, self.power)
+                    apply_power(delta.raw(component) / denom, self.power)
                 } else {
                     0.0
                 };
@@ -261,7 +253,7 @@ impl Accumulator {
                 (trade, delta, weight, in_scope, resting)
             }
         };
-        if self.component.is_add_only() {
+        if component.is_add_only() {
             return None;
         }
         let level = Level::execution(trade.side, trade.price);
@@ -276,7 +268,7 @@ impl Accumulator {
                 if removal.level == level {
                     matching::consume_quantity(&mut residual, &mut qty, removal.before);
                 }
-                passive += removal.selected(self.component) * (residual / removal.qty);
+                passive += removal.selected(component) * (residual / removal.qty);
             }
             if passive != 0. && diff.denominator(delta) > 0. {
                 change += apply_power(passive / diff.denominator(delta), self.power);
@@ -304,7 +296,7 @@ impl Accumulator {
                 change += self.packet.provisional(
                     level,
                     qty,
-                    provisional.selected(self.component),
+                    provisional.selected(component),
                     denom,
                     self.power,
                 );
@@ -942,13 +934,6 @@ fn valid_book_bbo(feed: &Feed) -> Option<(f64, BboState)> {
     }
 }
 
-fn side_sign(side: Side) -> f64 {
-    match side {
-        Side::Buy => 1.0,
-        Side::Sell => -1.0,
-    }
-}
-
 struct BookParams {
     instrument: InstrumentId,
     band_bps: f64,
@@ -981,9 +966,10 @@ impl BookParams {
         Ok(Self { instrument, band_bps, decay_bps, levels })
     }
 
-    fn book(&self, unit: OfiUnit, match_trades: bool) -> OfiBook {
-        OfiBook {
-            match_trades,
+    fn book(&self, config: &SignalConfig) -> Result<OfiBook, BuildError> {
+        let unit = OfiUnit::parse(config)?;
+        Ok(OfiBook {
+            match_trades: optional_bool_param(config, "passive_only", true)?,
             diff: BookDiff { transition: Transition::Invalid, unit, removals: Vec::new() },
             band_bps: self.band_bps,
             retain_bps: (self.band_bps * 2.0).max(self.band_bps + EXTRA_RETAIN_BPS),
@@ -998,7 +984,7 @@ impl BookParams {
             cached_bid_dw: Vec::new(),
             cached_ask_dw: Vec::new(),
             dw_scratch: Vec::new(),
-        }
+        })
     }
 }
 
@@ -1010,20 +996,41 @@ fn parse_power(config: &SignalConfig) -> Result<f64, BuildError> {
     Ok(power)
 }
 
+type Outputs<'a> = [(OfiComponent, &'a mut Output<f64>); 7];
+
 macro_rules! outputs {
-    ($s:ident) => {
-        $s.sums.iter_mut().zip([
-            &mut $s.net, &mut $s.add, &mut $s.cancel,
-            &mut $s.queue_add, &mut $s.queue_cancel,
-            &mut $s.reprice_add, &mut $s.reprice_cancel,
-        ]).filter(|(_, out)| out.is_used())
-    };
+    ($s:ident) => {{
+        use OfiComponent::*;
+        [
+            (Net, &mut $s.net), (Add, &mut $s.add), (Cancel, &mut $s.cancel),
+            (QueueAdd, &mut $s.queue_add), (QueueCancel, &mut $s.queue_cancel),
+            (RepriceAdd, &mut $s.reprice_add), (RepriceCancel, &mut $s.reprice_cancel),
+        ]
+    }};
+}
+
+fn apply(sums: &mut [Accumulator; 7], outputs: Outputs<'_>, diff: &BookDiff) {
+    for (sum, (component, out)) in sums.iter_mut().zip(outputs) {
+        if out.is_used() && let Some(value) = sum.apply(diff, component) {
+            out.set(value);
+        }
+    }
+}
+
+fn reset(sums: &mut [Accumulator; 7], outputs: Outputs<'_>, seeded: bool) {
+    for (sum, (_, out)) in sums.iter_mut().zip(outputs) {
+        if out.is_used() {
+            sum.packet_ofi = 0.0;
+            sum.packet.clear();
+            out.set_or_invalidate(seeded.then_some(0.0));
+        }
+    }
 }
 
 #[derive(Signal)]
 pub(crate) struct PassiveOfiImpulse {
     instrument: InstrumentId,
-    passive_only: bool,
+    trades: Option<InstrumentId>,
     book: OfiBook,
     sums: [Accumulator; 7],
     #[output(default)]
@@ -1048,60 +1055,48 @@ impl PassiveOfiImpulse {
     fn init(config: &SignalConfig) -> Result<PassiveOfiImpulseFields, BuildError> {
         let params = BookParams::parse(config)?;
         let power = parse_power(config)?;
-        let unit = OfiUnit::parse(config)?;
-        let passive_only = optional_bool_param(config, "passive_only", true)?;
+        let book = params.book(config)?;
         Ok(PassiveOfiImpulseFields {
-            book: params.book(unit, false),
+            trades: book.match_trades.then(|| params.instrument.clone()),
             instrument: params.instrument,
-            passive_only,
+            book,
             sums: Accumulator::all(power),
         })
     }
 
     #[on(book(instrument))]
     fn book(&mut self, _: Io<'_>, event: &FeedBookUpdate<'_>) {
-        self.step(event.feed, book_event(event, self.passive_only));
+        self.step(event.feed, book_event(event, self.trades.is_some()));
     }
 
-    #[on(trade(instrument))]
+    #[on(trade(trades))]
     fn trade(&mut self, _: Io<'_>, event: &FeedTradeUpdate<'_>) {
-        if self.passive_only {
-            self.step(event.feed, OfiEvent::Trade(&event.update));
-        }
+        self.step(event.feed, OfiEvent::Trade(&event.update));
     }
 
     fn step(&mut self, feed: &Feed, event: OfiEvent<'_>) {
-        self.book.match_trades = self.passive_only
+        self.book.match_trades = self.trades.is_some()
             && (self.net.is_used() || self.cancel.is_used()
                 || self.queue_cancel.is_used() || self.reprice_cancel.is_used());
         self.book.diff.transition = self.book.advance(feed, event);
-        if !self.book.seeded {
-            return self.reset();
-        }
-        for (sum, out) in outputs!(self) {
-            if let Some(value) = sum.apply(&self.book.diff) {
-                out.set(value);
-            }
+        if self.book.seeded {
+            apply(&mut self.sums, outputs!(self), &self.book.diff);
+        } else {
+            reset(&mut self.sums, outputs!(self), false);
         }
     }
 
     // Both OFI signals can match a trade without writing an output.
     #[on(after_packet)]
     fn after_packet(&mut self, _: Io<'_>) {
-        self.reset();
-    }
-
-    fn reset(&mut self) {
-        for (sum, out) in outputs!(self) {
-            sum.reset();
-            out.set_or_invalidate(self.book.seeded.then_some(0.0));
-        }
+        reset(&mut self.sums, outputs!(self), self.book.seeded);
     }
 }
 
 #[derive(Signal)]
 pub(crate) struct BookDiffSignal {
     instrument: InstrumentId,
+    trades: Option<InstrumentId>,
     book: OfiBook,
     #[output]
     diff: Output<BookDiff>,
@@ -1112,11 +1107,11 @@ impl BookDiffSignal {
     #[init]
     fn init(config: &SignalConfig) -> Result<BookDiffSignalFields, BuildError> {
         let params = BookParams::parse(config)?;
-        let unit = OfiUnit::parse(config)?;
-        let passive_only = optional_bool_param(config, "passive_only", true)?;
+        let book = params.book(config)?;
         Ok(BookDiffSignalFields {
-            book: params.book(unit, passive_only),
+            trades: book.match_trades.then(|| params.instrument.clone()),
             instrument: params.instrument,
+            book,
         })
     }
 
@@ -1125,11 +1120,9 @@ impl BookDiffSignal {
         self.step(event.feed, book_event(event, self.book.match_trades));
     }
 
-    #[on(trade(instrument))]
+    #[on(trade(trades))]
     fn trade(&mut self, _: Io<'_>, event: &FeedTradeUpdate<'_>) {
-        if self.book.match_trades {
-            self.step(event.feed, OfiEvent::Trade(&event.update));
-        }
+        self.step(event.feed, OfiEvent::Trade(&event.update));
     }
 
     fn step(&mut self, feed: &Feed, event: OfiEvent<'_>) {
@@ -1176,20 +1169,12 @@ impl PassiveOfi {
     #[on(change, ignore_cleanup)]
     fn change(&mut self, io: Io<'_>) {
         let Some(diff) = self.diff.get(io) else { return self.reset(io) };
-        for (sum, out) in outputs!(self) {
-            if let Some(value) = sum.apply(diff) {
-                out.set(value);
-            }
-        }
+        apply(&mut self.sums, outputs!(self), diff);
     }
 
     #[on(after_packet)]
     fn reset(&mut self, io: Io<'_>) {
-        let seeded = self.diff.get(io).is_some();
-        for (sum, out) in outputs!(self) {
-            sum.reset();
-            out.set_or_invalidate(seeded.then_some(0.0));
-        }
+        reset(&mut self.sums, outputs!(self), self.diff.get(io).is_some());
     }
 }
 
@@ -1348,9 +1333,7 @@ mod tests {
             let id = config.id.as_ref().unwrap();
             let expected = trace(&configs, id);
             assert_eq!(expected, trace(std::slice::from_ref(config), id), "{id:?}");
-            for ((old, _), (new, _)) in expected.iter().zip(trace(&split, id)) {
-                assert_eq!(old, &new, "{id:?}");
-            }
+            assert_eq!(expected, trace(&split, id), "{id:?}");
         }
     }
 
@@ -1555,6 +1538,7 @@ mod tests {
         let mut graph =
             SignalGraph::from_configs(&[diff, old, split], &SignalRegistry::with_builtins()).unwrap();
         let mut feed = seeded_feed(&graph, &[(100., 5.)], &[(101., 5.)]);
+        assert!(feed.subscriptions().trade_update_subscribers().is_empty());
         send_snapshot(&mut graph, &feed, 1);
         let trade = TradeUpdate::new(2, Side::Buy, 101., 2.);
         assert!(feed.apply_trade_impact(&trade));

@@ -71,6 +71,14 @@ pub(crate) use tree_ensemble::build_tree_ensemble_signal;
 pub(crate) use volume_clocked_ema::build_volume_clocked_ema_signal;
 pub(crate) use weighted_ema::build_weighted_ema_signal;
 
+#[inline]
+fn side_sign(side: monte_core::Side) -> f64 {
+    match side {
+        monte_core::Side::Buy => 1.0,
+        monte_core::Side::Sell => -1.0,
+    }
+}
+
 /// Deduplicates `on_signal_update` and `on_signal_valid_update` calls within a
 /// single dependency propagation pass.
 #[derive(Clone, Copy, Debug, Default)]

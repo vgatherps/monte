@@ -230,17 +230,19 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                             let arg;
                             parenthesized!(arg in meta.input);
                             let key: Ident = arg.parse()?;
-                            let subscription = if kind == "market_data" {
+                            let filter = if kind == "market_data" {
                                 arg.parse::<syn::Token![,]>()?;
                                 let filter: Ident = arg.parse()?;
-                                quote!((&self.#key, ::monte_signals::MarketDataUpdateFilter::#filter))
+                                Some(quote!(.map(|id| (id, ::monte_signals::MarketDataUpdateFilter::#filter))))
                             } else {
-                                quote!(&self.#key)
+                                None
                             };
                             if !arg.is_empty() {
                                 return Err(arg.error("unexpected subscription argument"));
                             }
-                            feed_fields.push(quote!(#token: ::core::option::Option::Some(#subscription),));
+                            feed_fields.push(quote! {
+                                #token: ::core::option::Option::<&::monte_signals::prelude::InstrumentId>::from(&self.#key) #filter,
+                            });
                         }
                         _ => return Err(meta.error("supported handlers: change, now, before_end_of_packet, after_packet, after_packet(updated), book(instrument), trade(instrument), market_data(instrument, FILTER); implement Signal for other events")),
                     }

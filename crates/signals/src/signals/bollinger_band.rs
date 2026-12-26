@@ -128,7 +128,9 @@ impl BollingerBand {
         let finite = |x: f64| x.is_finite().then_some(x);
         self.upper.set_or_invalidate(half.and_then(|w| finite(mean + w)));
         self.lower.set_or_invalidate(half.and_then(|w| finite(mean - w)));
-        self.percent_b.set_or_invalidate(half.and_then(|w| state.percent_b(w)).and_then(finite));
+        if self.percent_b.is_used() {
+            self.percent_b.set_or_invalidate(half.and_then(|w| state.percent_b(w)).and_then(finite));
+        }
     }
 
     fn needs_width(&self) -> bool {

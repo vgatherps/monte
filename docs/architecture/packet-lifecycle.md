@@ -204,8 +204,8 @@ For each update, `MarketDataEngine`:
 Inside `SignalGraph`, each feed callback has two phases:
 
 1. **Feed callback phase**: subscribed signals receive the feed callback in
-   topological order. Before each callback the runtime builds a fresh
-   read-only `SignalContext` from current signal values and validities.
+   topological order. The graph reuses its `SignalContext`, updating each
+   cached value and validity as the Signal publishes a change.
 2. **Signal dependency phase**: the runtime visits affected Signals in
    topological order. A Signal implementing `Signal` receives `on_signal_update`
    for a dirty dependency value, then `on_signal_valid_update` for a change

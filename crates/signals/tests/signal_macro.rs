@@ -65,45 +65,20 @@ impl Total {
     }
 }
 
-#[derive(Signal)]
-struct Prices {
-    instrument: InstrumentId,
-    #[output(initial = 0.0)]
-    bid: Output<f64>,
-    #[output]
-    ask: Output<f64>,
-}
-
-#[signal(name = "Prices")]
-impl Prices {
-    #[init]
-    fn init(config: &SignalConfig) -> Result<PricesFields, BuildError> {
-        Ok(PricesFields {
-            instrument: required_string_param(config, "instrument")?.into(),
-        })
-    }
-
-    #[on(book(instrument))]
-    fn update(&mut self, _: Io<'_>, event: &FeedBookUpdate<'_>) {
-        self.bid.set_or_invalidate(event.feed.best_bid().map(|b| b.price));
-        self.ask.set_or_invalidate(event.feed.best_ask().map(|a| a.price));
-    }
-}
-
 #[test]
 fn outputs_publish_when_feed_subscriptions_come_from_another_graph() {
     let mut registry = SignalRegistry::with_builtins();
-    registry.register_signal::<Prices>();
+    registry.register_signal::<Quotes>();
     let mut configs: Vec<SignalConfig> = serde_json::from_value(json!([
-        {"id":"ask", "type":"Prices", "instrument":"EX.A", "output":"ask"},
-        {"id":"bid", "type":"Prices", "instrument":"EX.A", "output":"bid"},
-        {"id":"double", "type":"LinearCombination", "signals":["bid"], "weights":[2.0]}
+        {"id":"a_touch", "type":"Quotes", "output":"touch"},
+        {"id":"mid", "type":"Quotes", "output":"mid"},
+        {"id":"double", "type":"LinearCombination", "signals":["mid"], "weights":[2.0]}
     ])).unwrap();
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
     assert!(graph.is_valid(&"double".into()));
-    assert!(!graph.is_valid(&"ask".into()));
+    assert!(!graph.is_valid(&"a_touch".into()));
 
-    // Visiting this dependent first puts bid before ask in the foreign feed.
+    // Visiting this dependent first puts mid before a_touch in the foreign feed.
     configs[2].id = Some("a".into());
     let foreign = SignalGraph::from_configs(&configs, &registry).unwrap();
     let mut feed = Feed::from_levels(
@@ -115,9 +90,9 @@ fn outputs_publish_when_feed_subscriptions_come_from_another_graph() {
     let notes = graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
     assert_eq!(
         notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
-        ["ask", "bid", "double"]
+        ["a_touch", "mid", "double"]
     );
-    assert_eq!(graph.signal_value(&"double".into()), Some(SignalValue::Number(198.0)));
+    assert_eq!(graph.signal_value(&"double".into()), Some(SignalValue::Number(200.0)));
     assert!(graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 2)).is_empty());
 }
 
@@ -226,7 +201,7 @@ impl CustomValue for Print {}
 #[derive(Signal)]
 struct Quotes {
     instrument: InstrumentId,
-    #[output]
+    #[output(initial = 0.0)]
     mid: Output<f64>,
     #[output]
     touch: Output<Touch>,

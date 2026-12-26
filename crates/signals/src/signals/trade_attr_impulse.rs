@@ -14,8 +14,8 @@
 //! - Behaves as an impulse: after downstream packet consumers have observed a
 //!   trade value, the after-packet callback resets the value to `0.0`.
 
+use super::side_sign;
 use crate::prelude::*;
-use monte_core::Side;
 
 #[derive(Clone, Copy)]
 pub(crate) enum TradeAttrImpulseKind {
@@ -70,17 +70,10 @@ impl TradeAttrImpulseSignal {
     }
 }
 
-fn side_sign(side: Side) -> f64 {
-    match side {
-        Side::Buy => 1.0,
-        Side::Sell => -1.0,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use monte_core::SignalId;
+    use monte_core::{Side, SignalId};
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{assert_notification, signal_config},
