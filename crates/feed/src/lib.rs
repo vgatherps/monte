@@ -360,6 +360,26 @@ struct SubscriberLists {
     trade_update_indices: Vec<usize>,
 }
 
+impl SubscriberLists {
+    fn clear_indices(&mut self) {
+        self.graph_id = None;
+        self.book_update_indices.clear();
+        self.trade_update_indices.clear();
+    }
+
+    // Keep every public ID, but run a shared calculation only once per update.
+    fn same_graph(&mut self, graph_id: u64) -> bool {
+        if self.book_update_subscribers.is_empty() && self.trade_update_subscribers.is_empty() {
+            self.graph_id = Some(graph_id);
+        }
+        if self.graph_id == Some(graph_id) {
+            return true;
+        }
+        self.clear_indices();
+        false
+    }
+}
+
 impl PartialEq for SubscriberLists {
     fn eq(&self, other: &Self) -> bool {
         self.book_update_subscribers == other.book_update_subscribers
@@ -378,9 +398,7 @@ impl FeedSubscriptions {
         if !self.0.book_update_subscribers.contains(&signal_id) {
             let lists = Arc::make_mut(&mut self.0);
             lists.book_update_subscribers.push(signal_id);
-            lists.graph_id = None;
-            lists.book_update_indices.clear();
-            lists.trade_update_indices.clear();
+            lists.clear_indices();
         }
     }
 
@@ -393,26 +411,10 @@ impl FeedSubscriptions {
         let signal_id = signal_id.into();
         if !self.0.book_update_subscribers.contains(&signal_id) {
             let lists = Arc::make_mut(&mut self.0);
-            let same_graph = match lists.graph_id {
-                None if lists.book_update_subscribers.is_empty()
-                    && lists.trade_update_subscribers.is_empty() =>
-                {
-                    lists.graph_id = Some(graph_id);
-                    true
-                }
-                Some(existing) => existing == graph_id,
-                None => false,
-            };
-            let keep_indices =
-                same_graph && lists.book_update_indices.len() == lists.book_update_subscribers.len();
-            lists.book_update_subscribers.push(signal_id);
-            if keep_indices {
+            if lists.same_graph(graph_id) && !lists.book_update_indices.contains(&index) {
                 lists.book_update_indices.push(index);
-            } else {
-                lists.graph_id = None;
-                lists.book_update_indices.clear();
-                lists.trade_update_indices.clear();
             }
+            lists.book_update_subscribers.push(signal_id);
         }
     }
 
@@ -421,9 +423,7 @@ impl FeedSubscriptions {
         if !self.0.trade_update_subscribers.contains(&signal_id) {
             let lists = Arc::make_mut(&mut self.0);
             lists.trade_update_subscribers.push(signal_id);
-            lists.graph_id = None;
-            lists.book_update_indices.clear();
-            lists.trade_update_indices.clear();
+            lists.clear_indices();
         }
     }
 
@@ -436,26 +436,10 @@ impl FeedSubscriptions {
         let signal_id = signal_id.into();
         if !self.0.trade_update_subscribers.contains(&signal_id) {
             let lists = Arc::make_mut(&mut self.0);
-            let same_graph = match lists.graph_id {
-                None if lists.book_update_subscribers.is_empty()
-                    && lists.trade_update_subscribers.is_empty() =>
-                {
-                    lists.graph_id = Some(graph_id);
-                    true
-                }
-                Some(existing) => existing == graph_id,
-                None => false,
-            };
-            let keep_indices = same_graph
-                && lists.trade_update_indices.len() == lists.trade_update_subscribers.len();
-            lists.trade_update_subscribers.push(signal_id);
-            if keep_indices {
+            if lists.same_graph(graph_id) && !lists.trade_update_indices.contains(&index) {
                 lists.trade_update_indices.push(index);
-            } else {
-                lists.graph_id = None;
-                lists.book_update_indices.clear();
-                lists.trade_update_indices.clear();
             }
+            lists.trade_update_subscribers.push(signal_id);
         }
     }
 
@@ -476,9 +460,7 @@ impl FeedSubscriptions {
         if self.0.book_update_subscribers.is_empty() {
             return Some(&[]);
         }
-        (self.0.graph_id == Some(graph_id)
-            && self.0.book_update_indices.len() == self.0.book_update_subscribers.len())
-            .then_some(self.0.book_update_indices.as_slice())
+        (self.0.graph_id == Some(graph_id)).then_some(&self.0.book_update_indices)
     }
 
     pub fn trade_update_subscribers(&self) -> &[SignalId] {
@@ -499,9 +481,7 @@ impl FeedSubscriptions {
         if self.0.trade_update_subscribers.is_empty() {
             return Some(&[]);
         }
-        (self.0.graph_id == Some(graph_id)
-            && self.0.trade_update_indices.len() == self.0.trade_update_subscribers.len())
-            .then_some(self.0.trade_update_indices.as_slice())
+        (self.0.graph_id == Some(graph_id)).then_some(&self.0.trade_update_indices)
     }
 }
 

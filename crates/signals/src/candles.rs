@@ -30,9 +30,9 @@ impl SignalGraph {
         instrument: &InstrumentId,
         interval_ns: u64,
     ) -> Result<(), BuildError> {
-        for node in &self.signals {
-            let signal = node.signal();
-            if !signal.book_update_subscriptions().is_empty()
+        for (index, id) in self.order.iter().enumerate() {
+            let unavailable = if let Some(signal) = self.nodes[index].signal() {
+                !signal.book_update_subscriptions().is_empty()
                 || !signal.trade_update_subscriptions().is_empty()
                 || !signal.market_data_update_subscriptions().is_empty()
                 || !signal.scalar_update_subscriptions().is_empty()
@@ -43,9 +43,13 @@ impl SignalGraph {
                 || signal
                     .time_clock_interval_ns()
                     .is_some_and(|ns| ns != interval_ns)
-            {
+            } else {
+                self.feed_subscriptions.values().any(|subs| subs.contains_subscriber(id))
+                    || self.raw_instruments(index).next().is_some()
+            };
+            if unavailable {
                 return Err(BuildError::InvalidField {
-                    signal: Some(signal.id().clone()),
+                    signal: Some(id.clone()),
                     field: "subscription".to_owned(),
                     message: format!("unavailable from {instrument} candles at {interval_ns} ns"),
                 });
