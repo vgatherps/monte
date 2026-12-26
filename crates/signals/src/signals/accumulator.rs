@@ -28,6 +28,12 @@ pub(crate) struct AccumulatorIo<'a> {
     sum: Output<'a, f64>,
 }
 
+#[derive(Params)]
+struct AccumulatorParams {
+    #[param(default = true, omit_default)]
+    invalid_as_zero: bool,
+}
+
 pub(crate) struct AccumulatorSignal {
     total: f64,
     invalid_as_zero: bool,
@@ -35,12 +41,13 @@ pub(crate) struct AccumulatorSignal {
     corrupted: bool,
 }
 
-#[signal(name = "Accumulator")]
+/// Accumulate values on a snap signal and optionally reset the sum.
+#[signal(name = "Accumulator", keyword_only(invalid_as_zero))]
 impl AccumulatorSignal {
     #[init]
-    fn init(config: &SignalConfig) -> Result<Self, BuildError> {
+    fn init(params: AccumulatorParams) -> Result<Self, BuildError> {
         Ok(Self {
-            invalid_as_zero: optional_bool_param(config, "invalid_as_zero", true)?,
+            invalid_as_zero: params.invalid_as_zero,
             total: 0.0,
             has_accumulated: false,
             corrupted: false,

@@ -18,11 +18,12 @@ from monte.signal_sampling._spec import (
     JsonObject,
     json_value as _json_value,
     lookahead_id as _lookahead_id,
+    require_scalar,
     sampler_id as _sampler_id,
 )
 from monte.signal_sampling.lookaheads import Lookahead
 from monte.signal_sampling.samplers import Sampler
-from monte.signals import Signal
+from monte.signals import Signal, SignalBase
 from monte._cargo import (
     SIGNAL_SAMPLING_BINARY_ENV,
     cargo_manifest_path,
@@ -163,6 +164,8 @@ class SignalSamplingSpec:
         self.__post_init__()
 
     def __post_init__(self) -> None:
+        for signal in self.output_signals:
+            require_scalar("output_signals", signal)
         if self.name is not None:
             _validate_sampling_name(self.name, "SignalSamplingSpec.name")
         if self.feed_settings is not None:
@@ -179,7 +182,7 @@ class SignalSamplingSpec:
         literal_signals = [
             _json_value(signal)
             for signal in self.signals
-            if not isinstance(signal, Signal)
+            if not isinstance(signal, SignalBase)
         ]
         signals = [signal.to_json() for signal in signal_objects] + literal_signals
         samplers = [_sampler_json(sampler) for sampler in self.samplers]
@@ -234,15 +237,15 @@ class SignalSamplingSpec:
         return [{"instrument": instrument} for instrument in sorted(canonical)]
 
     @staticmethod
-    def _signal_closure(values: Sequence[Any]) -> list[Signal]:
-        signals: dict[str, Signal] = {}
+    def _signal_closure(values: Sequence[Any]) -> list[SignalBase]:
+        signals: dict[str, SignalBase] = {}
         for value in values:
             _collect_signal_closure_from_value(value, signals)
         return list(signals.values())
 
 
-def _collect_signal_closure_from_value(value: Any, signals: dict[str, Signal]) -> None:
-    if isinstance(value, Signal):
+def _collect_signal_closure_from_value(value: Any, signals: dict[str, SignalBase]) -> None:
+    if isinstance(value, SignalBase):
         for signal in value.closure():
             signals.setdefault(signal.id, signal)
         return

@@ -91,6 +91,7 @@ impl BandIo<'_> {
     }
 }
 
+/// Select one output of exponentially weighted Bollinger bands.
 #[signal(name = "BollingerBand")]
 impl BollingerBand {
     #[on(change)]

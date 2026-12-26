@@ -62,6 +62,9 @@ pub(crate) struct AggressorTradeImpulse {
     open: Aggressor,
 }
 
+#[derive(Params)]
+struct TradeParams { instrument: InstrumentId }
+
 #[derive(Io)]
 pub(crate) struct AggressorIo<'a> {
     count: Output<'a, f64>,
@@ -81,9 +84,9 @@ pub(crate) struct AggressorIo<'a> {
 #[signal(name = "AggressorTradeImpulse", output = "attr")]
 impl AggressorTradeImpulse {
     #[init]
-    fn init(config: &SignalConfig) -> Result<Self, BuildError> {
+    fn init(params: TradeParams) -> Result<Self, BuildError> {
         Ok(Self {
-            instrument: required_string_param(config, "instrument")?.into(),
+            instrument: params.instrument,
             open: Aggressor::default(),
         })
     }

@@ -223,7 +223,7 @@ pub(crate) fn build_aggregate_signal(config: &SignalConfig) -> Result<Box<dyn Si
     let input_signal = required_signal_id_param(config, "input_signal")?;
     let sample_signal = optional_signal_id_param(config, "sample_signal")?;
     let mode = AggregateMode::parse(config)?;
-    let start_ns = optional_u64_param(config, "start_ns")?;
+    let start_ns = crate::params::Rule::default().read(config, "start_ns", None)?;
     let mut dependencies = vec![input_signal.clone()];
     if let Some(sample_signal) = &sample_signal {
         dependencies.push(sample_signal.clone());
@@ -265,20 +265,6 @@ fn optional_signal_id_param(
             field: field.to_owned(),
             message: "must be a signal id string or null".to_owned(),
         }),
-    }
-}
-
-fn optional_u64_param(config: &SignalConfig, field: &str) -> Result<Option<u64>, BuildError> {
-    match config.params.get(field) {
-        Some(Value::Null) | None => Ok(None),
-        Some(value) => value
-            .as_u64()
-            .map(Some)
-            .ok_or_else(|| BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: field.to_owned(),
-                message: "must be a non-negative integer or null".to_owned(),
-            }),
     }
 }
 

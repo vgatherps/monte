@@ -3,14 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, ClassVar, Iterator, Mapping, Sequence
 
-from monte.market_data.venue_names import canonicalize_payload
+from monte.market_data.venue_names import canonical_instrument_id, canonicalize_payload
 from monte._hashing import canonical_json_digest
 
 JsonObject = dict[str, Any]
 
 
 def _json_value(value: Any, *, signal_refs: bool = True) -> Any:
-    if isinstance(value, Signal):
+    if isinstance(value, SignalBase):
         return value.id if signal_refs else value.to_json()
     if isinstance(value, Mapping):
         return {
@@ -23,104 +23,30 @@ def _json_value(value: Any, *, signal_refs: bool = True) -> Any:
 
 
 @dataclass(frozen=True)
-class Signal:
-    """Generic Signal definition used to generate JSON specs."""
+class SignalBase:
+    """Identity and dependency traversal shared by all signal values."""
 
     name: str
     params: Mapping[str, Any] = field(default_factory=dict)
     __signal_id: ClassVar[str]
+    _defaults: ClassVar[Mapping[str, Any]] = {}
+    _instrument_fields: ClassVar[tuple[str, ...]] = ()
 
     def __post_init__(self) -> None:
         # A renamed venue's old name (`KURU.MONUSDC`) is stored as its current
-        # one, so either name gives the same Signal and the same ID.
-        object.__setattr__(self, "params", canonicalize_payload(dict(self.params)))
-
-    def __add__(self, other: object) -> object:
-        return self._binary_expression("s0+s1", other)
-
-    def __radd__(self, other: object) -> object:
-        return self._reverse_binary_expression("s0+s1", other)
-
-    def __sub__(self, other: object) -> object:
-        return self._binary_expression("s0-s1", other)
-
-    def __rsub__(self, other: object) -> object:
-        return self._reverse_binary_expression("s0-s1", other)
-
-    def __mul__(self, other: object) -> object:
-        return self._binary_expression("s0*s1", other)
-
-    def __rmul__(self, other: object) -> object:
-        return self._reverse_binary_expression("s0*s1", other)
-
-    def __truediv__(self, other: object) -> object:
-        return self._binary_expression("s0/s1", other)
-
-    def __rtruediv__(self, other: object) -> object:
-        return self._reverse_binary_expression("s0/s1", other)
-
-    def __pow__(self, other: object, modulo: object | None = None) -> object:
-        if modulo is not None:
-            return NotImplemented
-        return self._binary_expression("pow(s0,s1)", other)
-
-    def __rpow__(self, other: object) -> object:
-        return self._reverse_binary_expression("pow(s0,s1)", other)
-
-    def __neg__(self) -> "Signal":
-        from .component import Expression
-
-        return Expression("-s0", [self])
-
-    def __abs__(self) -> "Signal":
-        from .component import Expression
-
-        return Expression("abs(s0)", [self])
-
-    def __lt__(self, other: object) -> object:
-        return self._binary_expression("s0<s1", other)
-
-    def __le__(self, other: object) -> object:
-        return self._binary_expression("s0<=s1", other)
-
-    def __gt__(self, other: object) -> object:
-        return self._binary_expression("s0>s1", other)
-
-    def __ge__(self, other: object) -> object:
-        return self._binary_expression("s0>=s1", other)
-
-    def _binary_expression(self, expression: str, other: object) -> object:
-        other_signal = self._coerce_operand(other)
-        if other_signal is None:
-            return NotImplemented
-        from .component import Expression
-
-        return Expression(expression, [self, other_signal])
-
-    def _reverse_binary_expression(self, expression: str, other: object) -> object:
-        other_signal = self._coerce_operand(other)
-        if other_signal is None:
-            return NotImplemented
-        from .component import Expression
-
-        return Expression(expression, [other_signal, self])
-
-    @staticmethod
-    def _coerce_operand(value: object) -> "Signal | None":
-        if isinstance(value, Signal):
-            return value
-        if isinstance(value, int | float) and not isinstance(value, bool):
-            from .component import Constant
-
-            return Constant(value)
-        return None
+        # one, so either name gives the same SignalBase and the same ID.
+        params = canonicalize_payload(dict(self.params))
+        for key in self._instrument_fields:
+            if isinstance(params.get(key), str):
+                params[key] = canonical_instrument_id(params[key])
+        object.__setattr__(self, "params", params)
 
     @property
     def id(self) -> str:
-        if "_Signal__signal_id" not in self.__dict__:
+        if "_SignalBase__signal_id" not in self.__dict__:
             for signal in _postorder(self, _uncached_id_inputs):
                 digest = canonical_json_digest(_json_value(signal.params), 16)
-                object.__setattr__(signal, "_Signal__signal_id", f"{signal.name}:{digest}")
+                object.__setattr__(signal, "_SignalBase__signal_id", f"{signal.name}:{digest}")
         return self.__signal_id
 
     def to_json(self) -> JsonObject:
@@ -130,8 +56,8 @@ class Signal:
             **_json_value(self.params, signal_refs=True),
         }
 
-    def dependencies(self) -> list["Signal"]:
-        deps: dict[str, Signal] = {}
+    def dependencies(self) -> list["SignalBase"]:
+        deps: dict[str, SignalBase] = {}
         visited: set[int] = set()
         for child in _signals_in(self.params):
             key = id(child)
@@ -140,12 +66,12 @@ class Signal:
                 deps.setdefault(child.id, child)
         return list(deps.values())
 
-    def closure(self) -> list["Signal"]:
+    def closure(self) -> list["SignalBase"]:
         # Distinct objects with the same ID can override dependencies differently.
-        visited: dict[int, Signal] = {}
-        signals: dict[str, Signal] = {}
+        visited: dict[int, SignalBase] = {}
+        signals: dict[str, SignalBase] = {}
 
-        def inputs(signal: Signal) -> Iterator[Signal]:
+        def inputs(signal: SignalBase) -> Iterator[SignalBase]:
             return (dep for dep in signal.dependencies() if id(dep) not in visited)
 
         for signal in _postorder(self, inputs):
@@ -165,6 +91,12 @@ class Signal:
             dependency_label, dependency_lines = expanded_dependencies[0]
             if len(dependency_lines) == 1 and label.endswith(")"):
                 return f"{label[:-1]}, {dependency_label}={dependency_lines[0]})"
+        if self.name == "Expression" and self.params["expression"] == "s0+s1" and len(expanded_dependencies) == 2:
+            (_, first), (_, second) = expanded_dependencies
+            if len(first) > 1 or len(second) > 1:
+                lines = ["Expression(", *("  " + line for line in first), "  + " + second[0]]
+                lines.extend("    " + line for line in second[1:])
+                return "\n".join([*lines, ")"])
         expanded_label = self._expanded_readable_str(label, expanded_dependencies)
         if expanded_label is not None:
             return expanded_label
@@ -175,10 +107,16 @@ class Signal:
         return "\n".join(lines)
 
     def _readable_str(self) -> str:
-        if not self.params:
-            return self.name
+        from .component import _readable_ref
+
+        if self.name == "Expression":
+            return f"Expression({self.params['expression']})"
+        return self._param_label(_readable_ref)
+
+    def _param_label(self, display: Callable[[Any], str]) -> str:
         params = ", ".join(
-            f"{key}={_readable_value(value)}" for key, value in self.params.items()
+            f"{key}={display(value)}" for key, value in self.params.items()
+            if key not in self._defaults or value != self._defaults[key]
         )
         return f"{self.name}({params})"
 
@@ -190,9 +128,13 @@ class Signal:
         return None
 
     def _compact_readable_str(self) -> str:
+        from .component import _compact_readable_ref
+
+        if type(self)._readable_str is SignalBase._readable_str and self.name != "Expression":
+            return self._param_label(_compact_readable_ref)
         return self._readable_str()
 
-    def _instrument_sources(self) -> Mapping[str, Any] | Sequence[Signal]:
+    def _instrument_sources(self) -> Mapping[str, Any] | Sequence[SignalBase]:
         return self.params
 
     def _compute_instruments(self, memo: dict[int, set[str]]) -> set[str]:
@@ -201,20 +143,23 @@ class Signal:
             return set().union(*(memo[id(child)] for child in sources))
         instruments: set[str] = set()
         _collect_instruments(sources, instruments, memo)
+        for key in self._instrument_fields:
+            if isinstance(sources.get(key), str):
+                instruments.add(sources[key])
         return instruments
 
     @property
     def required_instruments(self) -> set[str]:
         memo: dict[int, set[str]] = {}
 
-        def overridden(signal: Signal) -> bool:
+        def overridden(signal: SignalBase) -> bool:
             # A subclass calling super() asks for the base result at the root.
             return (
                 signal is not self
-                and type(signal).required_instruments is not Signal.required_instruments
+                and type(signal).required_instruments is not SignalBase.required_instruments
             )
 
-        def inputs(signal: Signal) -> Iterator[Signal]:
+        def inputs(signal: SignalBase) -> Iterator[SignalBase]:
             if not overridden(signal):
                 for child in _signals_in(signal._instrument_sources()):
                     if id(child) not in memo:
@@ -232,28 +177,118 @@ class Signal:
         return self.required_instruments
 
 
-def _require_signal(field: str, value: object) -> None:
-    if not isinstance(value, Signal):
-        raise TypeError(f"{field} must be a Signal, got {type(value).__name__}")
+@dataclass(frozen=True)
+class Signal(SignalBase):
+    """Signal with a scalar output. Operators build Expression nodes."""
+
+    def __add__(self, other: Signal | int | float) -> Signal:
+        return _binary("s0+s1", self, other)
+
+    def __radd__(self, other: Signal | int | float) -> Signal:
+        return _binary("s0+s1", other, self)
+
+    def __sub__(self, other: Signal | int | float) -> Signal:
+        return _binary("s0-s1", self, other)
+
+    def __rsub__(self, other: Signal | int | float) -> Signal:
+        return _binary("s0-s1", other, self)
+
+    def __mul__(self, other: Signal | int | float) -> Signal:
+        return _binary("s0*s1", self, other)
+
+    def __rmul__(self, other: Signal | int | float) -> Signal:
+        return _binary("s0*s1", other, self)
+
+    def __truediv__(self, other: Signal | int | float) -> Signal:
+        return _binary("s0/s1", self, other)
+
+    def __rtruediv__(self, other: Signal | int | float) -> Signal:
+        return _binary("s0/s1", other, self)
+
+    def __pow__(self, other: Signal | int | float, modulo: object | None = None) -> Signal:
+        if modulo is not None:
+            return NotImplemented
+        return _binary("pow(s0,s1)", self, other)
+
+    def __rpow__(self, other: Signal | int | float) -> Signal:
+        return _binary("pow(s0,s1)", other, self)
+
+    def __lt__(self, other: Signal | int | float) -> Signal:
+        return _binary("s0<s1", self, other)
+
+    def __le__(self, other: Signal | int | float) -> Signal:
+        return _binary("s0<=s1", self, other)
+
+    def __gt__(self, other: Signal | int | float) -> Signal:
+        return _binary("s0>s1", self, other)
+
+    def __ge__(self, other: Signal | int | float) -> Signal:
+        return _binary("s0>=s1", self, other)
+
+    def __neg__(self) -> Signal:
+        from .generated import Expression
+
+        return Expression("-s0", [self])
+
+    def __abs__(self) -> Signal:
+        from .generated import Expression
+
+        return Expression("abs(s0)", [self])
 
 
-def _require_optional_signal(field: str, value: object) -> None:
-    if value is not None and not isinstance(value, Signal):
+def _operand(value: Signal | int | float) -> Signal:
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        from .component import Constant
+
+        return Constant(value)
+    if isinstance(value, Signal):
+        return value
+    if isinstance(value, SignalBase):
+        raise TypeError(f"{value.name} is not a numeric signal")
+    return NotImplemented
+
+
+def _binary(expression: str, left: Signal | int | float, right: Signal | int | float) -> Signal:
+    from .generated import Expression
+
+    left, right = _operand(left), _operand(right)
+    if left is NotImplemented or right is NotImplemented:
+        return NotImplemented
+    return Expression(expression, [left, right])
+
+
+def _require_signal(field: str, value: object, expected: type[SignalBase] = Signal) -> SignalBase:
+    if not isinstance(value, expected):
+        if not isinstance(value, SignalBase):
+            raise TypeError(f"{field} must be a Signal, got {type(value).__name__}")
+        raise TypeError(f"{field} must be a {expected.__name__}, got {value.name}")
+    return value
+
+
+def _require_optional_signal(
+    field: str, value: object, expected: type[SignalBase] = Signal
+) -> SignalBase | None:
+    if value is None:
+        return None
+    if not isinstance(value, SignalBase):
         raise TypeError(f"{field} must be a Signal or None, got {type(value).__name__}")
+    return _require_signal(field, value, expected)
 
 
-def _signal_list(signals: Sequence[Signal]) -> list[Signal]:
-    if isinstance(signals, Mapping):
-        raise TypeError("signals must be a sequence of Signals")
+def _signal_list(
+    signals: Sequence[SignalBase], field: str = "signals", expected: type[SignalBase] = Signal
+) -> list[SignalBase]:
+    if isinstance(signals, Mapping | str | bytes | bytearray):
+        raise TypeError(f"{field} must be a sequence of Signals")
     result = list(signals)
     for idx, signal in enumerate(result):
-        _require_signal(f"signals[{idx}]", signal)
+        _require_signal(f"{field}[{idx}]", signal, expected)
     return result
 
 
 def _postorder(
-    root: Signal, inputs: Callable[[Signal], Iterator[Signal]]
-) -> Iterator[Signal]:
+    root: SignalBase, inputs: Callable[[SignalBase], Iterator[SignalBase]]
+) -> Iterator[SignalBase]:
     end = object()
     stack = [(root, inputs(root))]
     path = {id(root): 0}
@@ -274,8 +309,8 @@ def _postorder(
         stack.append((child, inputs(child)))
 
 
-def _signals_in(value: Any) -> Iterator[Signal]:
-    if isinstance(value, Signal):
+def _signals_in(value: Any) -> Iterator[SignalBase]:
+    if isinstance(value, SignalBase):
         yield value
     elif isinstance(value, Mapping):
         for item in value.values():
@@ -285,16 +320,16 @@ def _signals_in(value: Any) -> Iterator[Signal]:
             yield from _signals_in(item)
 
 
-def _uncached_id_inputs(signal: Signal) -> Iterator[Signal]:
+def _uncached_id_inputs(signal: SignalBase) -> Iterator[SignalBase]:
     for child in _signals_in(signal.params):
-        if type(child).id is Signal.id and "_Signal__signal_id" not in child.__dict__:
+        if type(child).id is SignalBase.id and "_SignalBase__signal_id" not in child.__dict__:
             yield child
 
 
 def _collect_instruments(
     value: Any, instruments: set[str], memo: dict[int, set[str]]
 ) -> None:
-    if isinstance(value, Signal):
+    if isinstance(value, SignalBase):
         instruments.update(memo[id(value)])
     elif isinstance(value, Mapping):
         instrument = value.get("instrument")
@@ -308,7 +343,7 @@ def _collect_instruments(
 
 
 def _readable_value(value: Any) -> str:
-    if isinstance(value, Signal):
+    if isinstance(value, SignalBase):
         return value.readable_str()
     if isinstance(value, Mapping):
         items = ", ".join(
@@ -322,8 +357,8 @@ def _readable_value(value: Any) -> str:
     return str(value)
 
 
-def _labeled_signal_dependencies(signal: Signal) -> list[tuple[str, Signal]]:
-    dependencies: list[tuple[str, Signal]] = []
+def _labeled_signal_dependencies(signal: SignalBase) -> list[tuple[str, SignalBase]]:
+    dependencies: list[tuple[str, SignalBase]] = []
     for key, value in signal.params.items():
         _collect_labeled_signal_dependencies(
             signal.name,
@@ -338,9 +373,9 @@ def _collect_labeled_signal_dependencies(
     signal_name: str,
     label: str,
     value: Any,
-    dependencies: list[tuple[str, Signal]],
+    dependencies: list[tuple[str, SignalBase]],
 ) -> None:
-    if isinstance(value, Signal):
+    if isinstance(value, SignalBase):
         dependencies.append((_readable_dependency_label(label), value))
         return
     if isinstance(value, Mapping):
@@ -388,4 +423,5 @@ def _readable_dependency_label(label: str) -> str:
 __all__ = [
     "JsonObject",
     "Signal",
+    "SignalBase",
 ]

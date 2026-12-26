@@ -5,6 +5,7 @@
 use super::side_sign;
 use crate::prelude::*;
 
+#[derive(Params)]
 pub(crate) struct TradeAttrImpulseSignal { instrument: InstrumentId }
 
 #[derive(Io)]
@@ -16,13 +17,8 @@ pub(crate) struct TradeAttrIo<'a> {
 }
 
 /// Emit an attribute of each trade.
-#[signal(name = "TradeAttrImpulse", output = "attr")]
+#[signal(name = "TradeAttrImpulse", output = "attr", params = Self)]
 impl TradeAttrImpulseSignal {
-    #[init]
-    fn init(config: &SignalConfig) -> Result<Self, BuildError> {
-        Ok(Self { instrument: required_string_param(config, "instrument")?.into() })
-    }
-
     #[on(trade(instrument))]
     fn trade(&mut self, io: TradeAttrIo<'_>, event: &FeedTradeUpdate<'_>) {
         let side = side_sign(event.update.side);

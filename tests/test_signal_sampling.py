@@ -28,11 +28,13 @@ from monte.signal_sampling import (
     TradeSampler,
     VolumeLookahead,
 )
+from monte.signal_sampling.signal_viewer._builder import _viewer_output_signals
 from monte.fit_signals import CumulativeTradeVolumeFitSignal
 from monte.signals import (
     Accumulator,
     BlockchainAttr,
     BollingerBand,
+    BookDiff,
     BookField,
     Cond,
     Constant,
@@ -43,6 +45,7 @@ from monte.signals import (
     LinearCombination,
     MarketDataCounter,
     Midpoint,
+    PassiveOFI,
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
@@ -77,6 +80,34 @@ class SignalSamplingSpecTests(unittest.TestCase):
             bid, ask = row["best_bid_price_0"], row["best_ask_price_0"]
             self.assertTrue(bid and ask, row["timestamp"])
             self.assertLess(float(bid), float(ask), row["timestamp"])
+
+    def test_book_diff_can_trigger_sampling_but_is_not_a_column(self) -> None:
+        diff = BookDiff("KURU2.MONUSDC")
+        ofi = PassiveOFI(diff)
+        columns = _viewer_output_signals([ofi])
+        self.assertEqual(columns, [ofi])
+        spec = SignalSamplingSpec([], [ImpulseSampler(diff)], columns).to_dict()
+        self.assertEqual(spec["signals"], [diff.to_json(), ofi.to_json()])
+        self.assertEqual(spec["samplers"][0]["input_signal"], diff.id)
+        self.assertEqual(spec["output_signals"], [ofi.id])
+
+        for invalid in (
+            lambda: _viewer_output_signals([diff]),
+            lambda: SignalSamplingSpec([diff], [], [diff]),
+            lambda: SignalSamplingSpec([], [], [diff.to_json()]),
+            lambda: SignalSamplingSpec([diff], [], [diff.id]),
+            lambda: TimeLookahead({"id": diff.id}, 5),
+            lambda: TimeLookahead(diff, 5),
+            lambda: TradeCountLookahead(diff, "KURU2.MONUSDC", 1),
+            lambda: SignalLookahead(diff, ofi, ofi),
+            lambda: SignalLookahead(ofi, diff, ofi),
+            lambda: SignalLookahead(ofi, ofi, diff),
+            lambda: EOPSignalSampler(diff, 1, "absolute"),
+            lambda: EOPSignalSampler(ofi, diff, "relative"),
+        ):
+            with self.subTest(line=invalid.__code__.co_firstlineno):
+                with self.assertRaisesRegex(TypeError, "BookDiff"):
+                    invalid()
 
     def test_signal_arithmetic_operators_return_expressions(self) -> None:
         left = Midpoint("COINBASE.MONUSD")
@@ -117,13 +148,13 @@ class SignalSamplingSpecTests(unittest.TestCase):
 
         self.assertEqual(
             signal.readable_str(),
-            "EMA(input=Expression, length=10, clock=TimeClock(1.0s))",
+            "EMA(input=Expression, clock=TimeClock(1.0s), length=10)",
         )
         self.assertEqual(
             signal.readable_str(expand=True),
             "\n".join(
                 [
-                    "EMA(input=Expression, length=10, clock=TimeClock(1.0s))",
+                    "EMA(input=Expression, clock=TimeClock(1.0s), length=10)",
                     "  input: Expression(s0+s1)",
                     "    s0: Midpoint(COINBASE.MONUSD)",
                     "    s1: Constant(1.0)",
@@ -139,7 +170,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
 
         self.assertEqual(
             signal.readable_str(expand=True),
-            "Expression(s0 != 0, s0=TradeAttrImpulse(KURU1.MONUSDC, quantity))",
+            "Expression(s0 != 0, s0=TradeAttrImpulse(instrument=KURU1.MONUSDC, attr=quantity))",
         )
 
     def test_single_input_expression_readable_str_keeps_nested_child_expanded(
@@ -157,7 +188,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 [
                     "Expression(s0 != 0)",
                     "  s0: PreviousPacket(input=TradeAttrImpulse)",
-                    "    input: TradeAttrImpulse(KURU1.MONUSDC, quantity)",
+                    "    input: TradeAttrImpulse(instrument=KURU1.MONUSDC, attr=quantity)",
                 ]
             ),
         )
@@ -221,11 +252,11 @@ class SignalSamplingSpecTests(unittest.TestCase):
                         "length=5, "
                         "clock=Expression)"
                     ),
-                    "          input: TradeAttrImpulse(BINANCE.MONUSDTP, price)",
-                    "          weight: TradeAttrImpulse(BINANCE.MONUSDTP, quantity)",
+                    "          input: TradeAttrImpulse(instrument=BINANCE.MONUSDTP, attr=price)",
+                    "          weight: TradeAttrImpulse(instrument=BINANCE.MONUSDTP, attr=quantity)",
                     (
                         "          clock: Expression(s0 != 0, "
-                        "s0=TradeAttrImpulse(BINANCE.MONUSDTP, quantity))"
+                        "s0=TradeAttrImpulse(instrument=BINANCE.MONUSDTP, attr=quantity))"
                     ),
                     "          length: Constant(5)",
                     "      +0.143167 * Midpoint(BYBIT.MONUSDT)",
@@ -247,11 +278,11 @@ class SignalSamplingSpecTests(unittest.TestCase):
                         "length=5, "
                         "clock=Expression)"
                     ),
-                    "          input: TradeAttrImpulse(COINBASE.MONUSD, price)",
-                    "          weight: TradeAttrImpulse(COINBASE.MONUSD, quantity)",
+                    "          input: TradeAttrImpulse(instrument=COINBASE.MONUSD, attr=price)",
+                    "          weight: TradeAttrImpulse(instrument=COINBASE.MONUSD, attr=quantity)",
                     (
                         "          clock: Expression(s0 != 0, "
-                        "s0=TradeAttrImpulse(COINBASE.MONUSD, quantity))"
+                        "s0=TradeAttrImpulse(instrument=COINBASE.MONUSD, attr=quantity))"
                     ),
                     "          length: Constant(5)",
                     "      -0.579204 * Midpoint(COINBASE.MONUSD)",
@@ -546,7 +577,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
         strict = Accumulator(clock, clock, invalid_as_zero=False)
         self.assertFalse(strict.invalid_as_zero)
         self.assertNotEqual(default.id, strict.id)
-        with self.assertRaisesRegex(TypeError, "invalid_as_zero"):
+        with self.assertRaisesRegex(ValueError, "invalid_as_zero"):
             Accumulator(clock, clock, invalid_as_zero="false")
 
     def test_bollinger_band_id_depends_on_output(self) -> None:

@@ -46,5 +46,6 @@ drops from 20 to 14 units, `linear.net` adds 6. A buy of 6 at that price
 in the same packet cancels the contribution.
 
 At packet cleanup `PassiveOFI` resets to zero if the book is valid.
-`BookDiff` keeps its last change. Sample `PassiveOFI` for numbers:
-a sampled `BookDiff` shows only the Rust type name.
+`BookDiff` retains its last change. Use `ImpulseSampler(diff)` to take a
+sample when it changes. Put `linear.net` or another `PassiveOFI` output in
+the column. `BookDiff` itself cannot be a column or a lookahead.

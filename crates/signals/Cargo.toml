@@ -19,6 +19,7 @@ monte-feed.workspace = true
 monte-signals-macros.workspace = true
 libm.workspace = true
 rustc-hash = "2.1"
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

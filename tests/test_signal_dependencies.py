@@ -2,10 +2,12 @@ import unittest
 from unittest.mock import patch
 
 from monte._hashing import canonical_json_digest
+from monte.strategy import Aggressor
 from monte.signals import (
     Accumulator,
     Aggregate,
     BollingerBand,
+    BookDiff,
     BookField,
     Cond,
     Constant,
@@ -15,9 +17,11 @@ from monte.signals import (
     ImpliedApy,
     LinearCombination,
     Midpoint,
+    PassiveOFI,
     PreviousPacket,
     Signal,
     TimeClock,
+    TimeLag,
     TreeEnsemble,
     VolumeClockedEMA,
     WeightedEMA,
@@ -26,6 +30,24 @@ from monte.signals import (
 
 
 class SignalDependencyTests(unittest.TestCase):
+    def test_custom_values_do_not_become_numbers(self) -> None:
+        price = Midpoint("KURU2.MONUSDC")
+        diff = BookDiff(price.instrument)
+        self.assertIsInstance(Signal("Raw") + price, Signal)
+        self.assertIs(price.__add__(object()), NotImplemented)
+        for invalid in (
+            lambda: Aggressor(diff, price.instrument, 1, 1, 1, 0, 0).id,
+            lambda: diff * 2,
+            lambda: price < diff,
+            lambda: Accumulator(price, price, diff),
+            lambda: EMA(diff, price, price),
+            lambda: Expression("s0", [diff]),
+            lambda: PreviousPacket(diff),
+            lambda: PassiveOFI(price),
+        ):
+            with self.subTest(line=invalid.__code__.co_firstlineno):
+                self.assertRaises(TypeError, invalid)
+
     def test_long_chain_does_not_recurse(self) -> None:
         price = Midpoint("KURU2.MONUSDC")
         chain = sum([price] * 2000)

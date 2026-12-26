@@ -256,8 +256,11 @@ def _viewer_instruments(instrument: str | Sequence[str]) -> list[str]:
 def _viewer_output_signals(signals: Sequence[Signal]) -> list[Signal]:
     output_signals: dict[str, Signal] = {}
     for signal in signals:
+        if not isinstance(signal, Signal):
+            raise TypeError(f"Viewer columns require a scalar Signal, got {signal.name}")
         for closure_signal in signal.closure():
-            output_signals.setdefault(closure_signal.id, closure_signal)
+            if isinstance(closure_signal, Signal):
+                output_signals.setdefault(closure_signal.id, closure_signal)
     return list(output_signals.values())
 
 
