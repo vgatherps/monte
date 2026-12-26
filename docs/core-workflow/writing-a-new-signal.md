@@ -192,9 +192,11 @@ at its position in graph order. Unrequested outputs discard writes. Use
 `self.upper.is_used()` to skip work, and only call `last(io)` on a configured
 output.
 
-Use `#[on(after_packet)]` for packet cleanup with several outputs.
-`after_packet(updated)` requires a single output. To handle changes to inputs
-during cleanup without resampling, put `#[on(cleanup)]` on a separate method
+`#[on(after_packet(updated))]` runs if any handler wrote an output in the
+packet, even an equal value or an unrequested output. Cleanup writes do not
+count. Use `#[on(after_packet)]` if private state can change without a write.
+To handle input changes during cleanup without resampling, put
+`#[on(cleanup)]` on a separate method
 from `#[on(change)]`, as `BollingerBand` does when its `num_std` input resets.
 
 For Signals that implement `Signal` directly, use `register_factory` with a

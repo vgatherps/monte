@@ -161,6 +161,60 @@ fn packet_changes_cross_both_signal_interfaces() {
     assert_eq!(value(&graph, "sum"), -1.0);
 }
 
+#[derive(Signal)]
+struct Pair {
+    instrument: InstrumentId,
+    #[output]
+    first: Output<f64>,
+    #[output(initial = 0.0)]
+    second: Output<f64>,
+}
+
+#[signal(name = "Pair")]
+impl Pair {
+    #[init]
+    fn init(_: &SignalConfig) -> Result<PairFields, BuildError> {
+        Ok(PairFields { instrument: "EX.A".into() })
+    }
+
+    #[on(trade(instrument))]
+    fn trade(&mut self, _: Io<'_>, _: &FeedTradeUpdate<'_>) {
+        self.second.set(0.0);
+    }
+
+    #[on(after_packet(updated))]
+    fn reset(&mut self, _: Io<'_>) {
+        self.first.emit(0.0);
+        self.second.emit(0.0);
+    }
+}
+
+#[test]
+fn cleanup_follows_writes_and_notifies_siblings_in_order() {
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Pair>();
+    registry.register_signal::<Pulse>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"a", "type":"Pair", "output":"first"},
+        {"id":"b", "type":"Pulse", "instrument":"EX.A"},
+        {"id":"c", "type":"Pair", "output":"second"}
+    ]))
+    .unwrap();
+    for n in [3, 2] {
+        let mut graph = SignalGraph::from_configs(&configs[..n], &registry).unwrap();
+        let mut feed = Feed::new("EX.A");
+        graph.apply_feed_subscriptions(&mut feed);
+        let trade = TradeUpdate::new(1, Side::Buy, 101., 2.);
+        graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
+        let notes = graph.on_after_packet();
+        assert_eq!(
+            notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            ["a", "b", "c"][..n]
+        );
+        assert!(graph.on_after_packet().is_empty());
+    }
+}
+
 #[derive(PartialEq)]
 struct Touch(f64, f64);
 impl CustomValue for Touch {}

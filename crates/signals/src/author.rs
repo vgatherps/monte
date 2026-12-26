@@ -105,6 +105,7 @@ pub trait Ports: Sized {
     const OUTPUTS: &'static [OutputSpec];
     const DEFAULT_OUTPUT: Option<usize> = None;
     fn bind_outputs(&mut self, slots: &[usize]);
+    fn wrote_output(&self) -> bool;
     fn publish(&mut self, publish: &mut Publish<'_>) -> SignalUpdate;
 
     fn assemble(
@@ -303,6 +304,11 @@ impl<T> Output<T> {
         self.slot = slot;
     }
 
+    #[doc(hidden)]
+    pub fn written(&self) -> bool {
+        !matches!(self.write, Write::Keep)
+    }
+
     fn take(&mut self) -> Write<T> {
         std::mem::replace(&mut self.write, Write::Keep)
     }
@@ -347,6 +353,7 @@ impl Output<f64> {
 
 pub struct Publish<'a> {
     pub(crate) staged: &'a mut [SignalUpdate],
+    pub(crate) cleanup: Option<&'a mut crate::pending::PendingSignals>,
     pub(crate) values: &'a mut Values,
     pub(crate) index: usize,
 }
@@ -369,6 +376,9 @@ impl Publish<'_> {
         }
         if update.has_changes() {
             self.staged[out.slot].combine(update);
+            if let Some(cleanup) = &mut self.cleanup {
+                cleanup.insert(out.slot);
+            }
         }
         SignalUpdate::none()
     }

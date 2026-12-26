@@ -124,11 +124,8 @@ impl TradePacketAccumulatorImpulse {
         self.max_price.set(packet.max_price);
     }
 
-    #[on(after_packet)]
+    #[on(after_packet(updated))]
     fn reset(&mut self, _: Io<'_>) {
-        if self.packet.trade_count == 0 {
-            return;
-        }
         self.packet = TradePacket::default();
         self.count.set(0.0);
         self.quantity.set(0.0);

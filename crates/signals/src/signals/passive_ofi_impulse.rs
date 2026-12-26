@@ -1109,6 +1109,7 @@ impl PassiveOfiImpulse {
         }
     }
 
+    // Both OFI signals can match a trade without writing an output.
     #[on(after_packet)]
     fn after_packet(&mut self, _: Io<'_>) {
         self.reset();

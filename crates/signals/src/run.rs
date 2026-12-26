@@ -320,8 +320,13 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
         run.record_callback(self.index, phase, start);
         #[cfg(feature = "profiling")]
         let start = profile_start(run.profile.enabled());
+        let updated = C::AFTER == author::After::Updated;
+        if updated && !after && self.calc.wrote_output() {
+            run.dirty.insert(self.index);
+        }
         let update = self.calc.publish(&mut author::Publish {
             staged: run.staged,
+            cleanup: (updated && matches!(run.phase, Phase::After)).then_some(&mut *run.dirty),
             values: run.values,
             index: self.index,
         });
@@ -331,9 +336,6 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
                 run.profile.context_refresh_skipped += 1;
             }
             return 0;
-        }
-        if !after && C::AFTER == author::After::Updated {
-            run.dirty.insert(self.index);
         }
         #[cfg(feature = "profiling")]
         run.record_refresh(phase, start);

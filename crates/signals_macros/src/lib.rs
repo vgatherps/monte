@@ -126,6 +126,11 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
             }
 
             #[inline(always)]
+            fn wrote_output(&self) -> bool {
+                #(self.#outputs.written())||*
+            }
+
+            #[inline(always)]
             fn publish(&mut self, p: &mut ::monte_signals::author::Publish<'_>) -> ::monte_signals::SignalUpdate {
                 #publish
             }
@@ -188,7 +193,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let mut handlers = Vec::new();
     let mut feed_fields = Vec::new();
     let mut after = quote!(Never);
-    let mut check_after = None;
     let output_key = options.output.unwrap_or_else(|| syn::parse_quote!("output"));
     for item in &mut block.items {
         let ImplItem::Fn(method) = item else {
@@ -221,12 +225,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                                 return Err(meta.error("expected after_packet(updated)"));
                             }
                             after = quote!(Updated);
-                            check_after = Some(quote! {
-                                const _: () = assert!(
-                                    <#ty as ::monte_signals::author::Ports>::OUTPUTS.len() == 1,
-                                    "after_packet(updated) requires a single output"
-                                );
-                            });
                         }
                         "after_packet" => after = quote!(Always),
                         "book" | "trade" => {
@@ -286,7 +284,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     };
     Ok(quote! {
         #block
-        #check_after
         impl ::monte_signals::Calculation for #ty {
             const NAME: &'static str = #name;
             const OUTPUT_KEY: ::core::option::Option<&'static str> = if <Self as ::monte_signals::author::Ports>::OUTPUTS.len() > 1 {
