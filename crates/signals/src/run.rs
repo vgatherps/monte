@@ -1,5 +1,121 @@
+//! A shared calculation runs at its first output. Each output wakes its own
+//! readers. `drain` merges wakes in the current word and queues later words.
+
 use super::*;
+use author::{Array, Binding, Slots, Storage};
 use pending::Reasons;
+
+impl SignalGraph {
+    pub(super) fn dispatch(&mut self, phase: Phase<'_>, notes: &mut Vec<SignalNotification>) {
+        use Phase::*;
+        self.context.fired.fill(0);
+        let nodes = &mut self.nodes;
+        let mut run = Run {
+            phase,
+            context: &mut self.context,
+            storage: &mut self.storage,
+            pending: &mut self.pending,
+            other_outputs: &self.other_outputs,
+            reasons: &mut self.reasons,
+            dirty: &mut self.dirty_after_packet,
+            order: &self.order,
+            filter: self.notification_filter.as_ref(),
+            notes,
+            started: false,
+            #[cfg(feature = "profiling")]
+            event: phase.feed_kind(),
+            #[cfg(feature = "profiling")]
+            profile: &mut self.profile,
+        };
+        let indices: &[usize] = match phase {
+            Startup => {
+                for index in 0..nodes.len() { run.run_node(nodes, index); }
+                &[]
+            }
+            BeforeEndOfPacket => {
+                for &index in &self.before_end_of_packet_subscribers {
+                    run.drain(nodes, index);
+                    run.run_node(nodes, index);
+                }
+                &[]
+            }
+            AfterPacket | CandleCleanup => {
+                run.phase = AfterPacket;
+                let mut always = self.always_after_packet_subscribers.iter().copied().peekable();
+                loop {
+                    let index = match (always.peek(), run.dirty.first()) {
+                        (Some(&a), Some(d)) if d < a => d,
+                        (Some(_), _) => always.next().unwrap(),
+                        (None, Some(d)) => d,
+                        (None, None) => break,
+                    };
+                    run.dirty.remove(index);
+                    run.run_node(nodes, index);
+                }
+                if matches!(phase, CandleCleanup) {
+                    run.phase = CandleCleanup;
+                    for &index in &self.time_clock_subscribers {
+                        run.run_node(nodes, index);
+                    }
+                }
+                if !run.pending.is_empty() {
+                    run.drain(nodes, usize::MAX);
+                }
+                return;
+            }
+            Candle(..) => &self.candle_subscribers,
+            Now => &self.now_subscribers,
+            OwnOrders(_) => &self.own_resting_order_subscribers,
+            Clock(_) | ClockCleanup => &self.time_clock_subscribers,
+            Book(_) | MultiBook(_) | Trade(_) | Scalar(_) | MarketData { .. } => {
+                let (indices, ids) = match phase {
+                    Book(event) => book_targets(event.feed.subscriptions(), self.id),
+                    MultiBook(event) => book_targets(event.feed.subscriptions(), self.id),
+                    Trade(event) => {
+                        let subs = event.feed.subscriptions();
+                        (
+                            subs.trade_update_subscriber_indices_for_graph(self.id),
+                            subs.trade_update_subscribers(),
+                        )
+                    }
+                    Scalar(event) => (None, event.feed.subscriptions().scalar_update_subscribers()),
+                    MarketData { subscribers, .. } => (Some(subscribers), &[][..]),
+                    _ => unreachable!(),
+                };
+                if indices.map_or(ids.is_empty(), <[usize]>::is_empty) {
+                    return;
+                }
+                run.context.advance_feed_event_id();
+                if let Some(indices) = indices {
+                    indices
+                } else {
+                    let mut seen = BTreeSet::new();
+                    for id in ids {
+                        let Some(i) = run.context.signal_index(id) else { continue };
+                        let lead = self.other_outputs.get(&i).map_or(i, |&(lead, _)| lead);
+                        if ids.len() == 1 || self.other_outputs.is_empty() || seen.insert(lead) {
+                            run.run_node(nodes, lead);
+                        }
+                    }
+                    &[]
+                }
+            }
+            Change | Cleanup => unreachable!(),
+        };
+        for &index in indices {
+            run.run_node(nodes, index);
+        }
+        if !run.pending.is_empty() {
+            #[cfg(feature = "profiling")]
+            let start = profile_start(run.profile.enabled());
+            run.drain(nodes, usize::MAX);
+            #[cfg(feature = "profiling")]
+            if let (Some(kind), Some(start)) = (run.event, start) {
+                run.profile.event_profile_mut(kind).dependency_total.record(start.elapsed());
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Phase<'a> {
@@ -16,16 +132,20 @@ pub(super) enum Phase<'a> {
     Clock(&'a [u64]),
     ClockCleanup,
     /// Settle inputs through each subscriber before its end-of-packet callback.
-    Before,
-    After,
+    BeforeEndOfPacket,
+    AfterPacket,
     /// Reset clocks and packet impulses in the same cleanup pass.
     CandleCleanup,
-    Inputs,
+    Change,
     /// An input changed during packet cleanup.
-    AfterChange,
+    Cleanup,
 }
 
 impl Phase<'_> {
+    fn is_cleanup(self) -> bool {
+        matches!(self, Self::AfterPacket | Self::Cleanup | Self::CandleCleanup)
+    }
+
     fn feed_kind(self) -> Option<SignalEventKind> {
         match self {
             Self::Book(_) | Self::MultiBook(_) => Some(SignalEventKind::Book),
@@ -37,16 +157,25 @@ impl Phase<'_> {
     }
 }
 
-pub(super) trait Node {
+pub(super) trait Node: nodes::Place {
     /// Return only the wakes in this node's word. Later words go into `run`.
     fn call(&mut self, run: &mut Run<'_>) -> u64;
-    fn signal(&self) -> &dyn Signal;
+    fn signal(&self) -> Option<&dyn Signal> {
+        None
+    }
+}
+
+// Non-lead slots have snapshots but no callbacks. Keep the dispatch table dense.
+impl Node for () {
+    fn call(&mut self, _: &mut Run<'_>) -> u64 { 0 }
 }
 
 pub(super) struct Run<'a> {
     phase: Phase<'a>,
     context: &'a mut SignalContext,
+    storage: &'a mut Storage,
     pending: &'a mut PendingSignals,
+    other_outputs: &'a FxHashMap<usize, (usize, Mixed)>,
     reasons: &'a mut [Reasons],
     dirty: &'a mut PendingSignals,
     order: &'a [SignalId],
@@ -60,38 +189,57 @@ pub(super) struct Run<'a> {
 }
 
 impl Run<'_> {
-    #[inline]
-    fn notify(&mut self, index: usize, update: SignalUpdate) {
+    fn startup(&mut self, index: usize, wake: &impl Wake) -> u64 {
+        if !self.context.snapshot_by_index(index).unwrap().is_valid {
+            return 0;
+        }
+        self.context.fired[index / 64] |= 1 << (index % 64);
+        let both = SignalUpdate { value_dirty: true, validity_changed: true };
+        wake.wake(self, both)
+    }
+
+    #[inline(always)]
+    fn publish(
+        &mut self,
+        index: usize,
+        update: SignalUpdate,
+        wake: &impl Wake,
+        _phase: Option<ContextRefreshPhase>,
+    ) -> u64 {
+        #[cfg(feature = "profiling")]
+        let start = profile_start(self.profile.enabled());
+        if matches!(self.phase, Phase::Startup) { return self.startup(index, wake); }
+        self.context.fired[index / 64] |= 1 << (index % 64);
         if self.filter.is_none_or(|filter| filter.selected[index]) {
             self.notes.push(SignalNotification {
                 id: self.order[index].clone(),
                 update,
             });
         }
+        let local = wake.wake(self, update);
+        #[cfg(feature = "profiling")]
+        self.record_publication(_phase, start);
+        local
     }
 
     #[inline]
-    fn direct(&mut self, nodes: &mut [Box<dyn Node>], index: usize) {
+    fn run_node(&mut self, nodes: &mut nodes::Nodes, index: usize) {
         let local = nodes[index].call(self);
         if local != 0 {
             self.pending.insert_mask(index / 64, local);
         }
     }
 
-    fn drain(&mut self, nodes: &mut [Box<dyn Node>], through: usize, after: bool) {
+    fn drain(&mut self, nodes: &mut nodes::Nodes, through: usize) {
         let phase = self.phase;
-        self.phase = if after {
-            Phase::AfterChange
-        } else {
-            Phase::Inputs
-        };
+        self.phase = if phase.is_cleanup() { Phase::Cleanup } else { Phase::Change };
         while let Some((word, mut pending)) = self.pending.take_word(through) {
             let allowed = if word == through / 64 {
                 u64::MAX >> (63 - through % 64)
             } else {
                 u64::MAX
             };
-            if !after && !self.started {
+            if !phase.is_cleanup() && !self.started {
                 self.context.advance_propagation_id();
                 self.started = true;
             }
@@ -117,36 +265,245 @@ impl Run<'_> {
     }
 }
 
-pub(super) struct Legacy {
-    pub(super) signal: Box<dyn Signal>,
-    pub(super) index: usize,
-    pub(super) after_update: bool,
-    pub(super) local: u64,
-    pub(super) remote: Box<[(usize, u64)]>,
+pub(super) struct Edge {
+    pub(super) word: usize,
+    pub(super) all: u64,
+    pub(super) split: u64,
 }
 
-impl Legacy {
-    #[inline(always)]
-    fn wake(&self, run: &mut Run<'_>, update: SignalUpdate, after: bool) -> u64 {
-        if !after && self.local != 0 {
-            run.reasons[self.index / 64].add(self.local, update);
+// Only direct Signal implementations need separate value and validity callbacks.
+pub(super) struct Mixed {
+    local: Edge,
+    remote: Box<[Edge]>,
+}
+
+impl Mixed {
+    pub(super) fn new(index: usize, edges: Vec<Edge>) -> Self {
+        let word = index / 64;
+        let mut edges = edges.into_iter().peekable();
+        let local = edges.next_if(|edge| edge.word == word).unwrap_or(Edge {
+            word,
+            all: 0,
+            split: 0,
+        });
+        Self {
+            local,
+            remote: edges.collect(),
         }
+    }
+}
+
+trait Wake: 'static {
+    fn wake(&self, run: &mut Run<'_>, update: SignalUpdate) -> u64;
+}
+
+impl Wake for Mixed {
+    #[inline(always)]
+    fn wake(&self, run: &mut Run<'_>, update: SignalUpdate) -> u64 {
+        let cleanup = run.phase.is_cleanup();
+        if !cleanup && self.local.split != 0 {
+            run.reasons[self.local.word].add(self.local.split, update);
+        }
+        for edge in &self.remote {
+            run.pending.insert_mask(edge.word, edge.all);
+            if !cleanup && edge.split != 0 {
+                run.reasons[edge.word].add(edge.split, update);
+            }
+        }
+        self.local.all
+    }
+}
+
+struct Local(u64);
+struct One {
+    local: u64,
+    word: usize,
+    mask: u64,
+}
+struct Many {
+    local: u64,
+    remote: Box<[(usize, u64)]>,
+}
+
+impl Wake for Local {
+    fn wake(&self, _: &mut Run<'_>, _: SignalUpdate) -> u64 {
+        self.0
+    }
+}
+
+impl Wake for One {
+    fn wake(&self, run: &mut Run<'_>, _: SignalUpdate) -> u64 {
+        run.pending.insert_mask(self.word, self.mask);
+        self.local
+    }
+}
+
+impl Wake for Many {
+    fn wake(&self, run: &mut Run<'_>, _: SignalUpdate) -> u64 {
         for &(word, mask) in &self.remote {
             run.pending.insert_mask(word, mask);
-            if !after {
-                run.reasons[word].add(mask, update);
-            }
         }
         self.local
     }
+}
 
+struct CalculationNode<C: Calculation, W> {
+    signal: C,
+    slots: Slots<C>,
+    index: usize,
+    wake: W,
+}
+
+pub(super) trait Bind {
+    fn outputs(&self) -> &'static [author::Spec];
+    fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>);
+    fn bind_outputs(&mut self, slots: &[usize]);
+    fn subscriptions(&self) -> author::Subscriptions<'_>;
+    fn bind(self: Box<Self>, index: usize, ctx: &SignalContext, storage: &mut Storage, wake: Mixed) -> Box<dyn Node>;
+}
+
+impl<C: Calculation> Bind for Binding<C> {
+    fn outputs(&self) -> &'static [author::Spec] {
+        Ports::<C>::OUTPUTS
+    }
+    fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>) {
+        self.visit(visit);
+    }
+    fn bind_outputs(&mut self, slots: &[usize]) {
+        self.outputs = slots.to_vec();
+    }
+    fn subscriptions(&self) -> author::Subscriptions<'_> {
+        self.signal.subscriptions()
+    }
+    fn bind(
+        mut self: Box<Self>,
+        index: usize,
+        ctx: &SignalContext,
+        storage: &mut Storage,
+        wake: Mixed,
+    ) -> Box<dyn Node> {
+        if Ports::<C>::OUTPUTS.len() == 1 {
+            self.outputs.push(index);
+        }
+        let slots = self.resolve(ctx, storage);
+        let signal = self.signal;
+        let local = wake.local.all;
+        if wake.local.split != 0 || wake.remote.iter().any(|edge| edge.split != 0) {
+            return calculation_node::<C, _>(signal, slots, index, wake);
+        }
+        match &*wake.remote {
+            [] => calculation_node::<C, _>(signal, slots, index, Local(local)),
+            [edge] => calculation_node::<C, _>(signal, slots, index, One {
+                local,
+                word: edge.word,
+                mask: edge.all,
+            }),
+            edges => {
+                let remote = edges.iter().map(|edge| (edge.word, edge.all)).collect();
+                calculation_node::<C, _>(signal, slots, index, Many { local, remote })
+            }
+        }
+    }
+}
+
+fn calculation_node<C: Calculation, W: Wake + 'static>(
+    signal: C,
+    slots: Slots<C>,
+    index: usize,
+    wake: W,
+) -> Box<dyn Node> {
+    Box::new(CalculationNode::<C, _> { signal, slots, index, wake })
+}
+
+impl<C: Calculation, W: Wake> CalculationNode<C, W> {
+    #[inline(never)]
+    fn publish_output(&self, run: &mut Run<'_>, i: usize, bits: u8, phase: Option<ContextRefreshPhase>) -> Option<u64> {
+        let index = self.slots.offsets()[i] as usize;
+        let update = run.storage.finish_output(run.context, index, &Ports::<C>::OUTPUTS[i], bits);
+        if !update.has_changes() { return None; }
+        Some(if index == self.index {
+            run.publish(index, update, &self.wake, phase)
+        } else {
+            let wake = &run.other_outputs[&index].1;
+            run.publish(index, update, wake, phase)
+        })
+    }
+}
+
+impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
+    fn call(&mut self, run: &mut Run<'_>) -> u64 {
+        #[cfg(feature = "profiling")]
+        let start = profile_start(run.profile.enabled());
+        let slots = self.slots.offsets();
+        let flags = Slots::<C>::flags();
+        let flags = flags.as_ref();
+        let call = run.storage.call(run.context, slots, flags, self.index);
+        let signal = &mut self.signal;
+        let ran = match run.phase {
+            Phase::Change => signal.on_change(&call),
+            Phase::Cleanup => signal.on_cleanup(&call),
+            Phase::BeforeEndOfPacket => signal.on_before_end_of_packet(&call),
+            Phase::AfterPacket => signal.on_after_packet(&call),
+            Phase::Book(event) => signal.on_book(&call, event),
+            Phase::MultiBook(event) => signal.on_book(&call, &event.as_book_update()),
+            Phase::Trade(event) => signal.on_trade(&call, event),
+            Phase::MarketData { event, .. } => signal.on_market_data(&call, event),
+            Phase::Now => signal.on_now(&call),
+            Phase::Startup => signal.on_startup(&call),
+            _ => return 0,
+        };
+        let phase = match run.phase {
+            Phase::Change => Some(ContextRefreshPhase::DependencyValue),
+            _ => run.phase.feed_kind().map(|_| ContextRefreshPhase::Feed),
+        };
+        #[cfg(feature = "profiling")]
+        run.record_callback(self.index, phase, start);
+        #[cfg(feature = "profiling")]
+        let start = profile_start(run.profile.enabled());
+        let mut local = 0;
+        #[cfg(feature = "profiling")]
+        let mut changed = false;
+        Ports::<C>::for_each_output(|i| {
+            let bits = flags[i].get();
+            if bits == 0 { return; }
+            local |= if Ports::<C>::OUTPUTS.len() == 1 {
+                let update = run.storage.finish_output(run.context, self.index, &Ports::<C>::OUTPUTS[0], bits);
+                if !update.has_changes() { return; }
+                run.publish(self.index, update, &self.wake, phase)
+            } else {
+                let Some(mask) = self.publish_output(run, i, bits, phase) else { return };
+                mask
+            };
+            #[cfg(feature = "profiling")]
+            { changed = true; }
+        });
+        if C::AFTER && ran && !run.phase.is_cleanup() {
+            run.dirty.insert(self.index);
+        }
+        #[cfg(feature = "profiling")]
+        if changed {
+            run.record_refresh(phase, start);
+        } else if run.profile.enabled() && matches!(run.phase, Phase::Change | Phase::Cleanup) {
+            run.profile.context_refresh_skipped += 1;
+        }
+        local
+    }
+}
+
+pub(super) struct SignalNode {
+    pub(super) signal: Box<dyn Signal>,
+    pub(super) index: usize,
+    pub(super) after_update: bool,
+    pub(super) wake: Mixed,
+}
+
+impl SignalNode {
     #[inline(always)]
     fn publish(
         &self,
         run: &mut Run<'_>,
         update: SignalUpdate,
         phase: Option<ContextRefreshPhase>,
-        after: bool,
     ) -> u64 {
         if !update.has_changes() {
             if phase == Some(ContextRefreshPhase::Feed)
@@ -159,100 +516,68 @@ impl Legacy {
             if run.profile.enabled()
                 && matches!(
                     run.phase,
-                    Phase::Inputs | Phase::AfterChange | Phase::CandleCleanup
+                    Phase::Change | Phase::Cleanup | Phase::CandleCleanup
                 )
             {
                 run.profile.context_refresh_skipped += 1;
             }
             return 0;
         }
-        if !after && self.after_update {
+        if self.after_update && !run.phase.is_cleanup() {
             run.dirty.insert(self.index);
         }
         #[cfg(feature = "profiling")]
         let start = profile_start(run.profile.enabled());
-        run.context
-            .update_snapshot(self.index, self.signal.snapshot());
+        let snapshot = self.signal.snapshot();
+        run.context.update_snapshot(self.index, snapshot);
         #[cfg(feature = "profiling")]
         run.record_refresh(phase, start);
-        #[cfg(feature = "profiling")]
-        let start = profile_start(run.profile.enabled());
-        run.notify(self.index, update);
-        let local = self.wake(run, update, after);
-        #[cfg(feature = "profiling")]
-        run.record_publication(phase, start);
-        local
+        run.publish(self.index, update, &self.wake, phase)
     }
 }
 
-impl Node for Legacy {
-    fn signal(&self) -> &dyn Signal {
-        self.signal.as_ref()
+impl Node for SignalNode {
+    fn signal(&self) -> Option<&dyn Signal> {
+        Some(self.signal.as_ref())
     }
 
     fn call(&mut self, run: &mut Run<'_>) -> u64 {
         use Phase::*;
-        if matches!(run.phase, Inputs) {
+        if matches!(run.phase, Change) {
             let mut local = 0;
             let reasons = run.reasons[self.index / 64].take(self.index);
             if reasons.value_dirty {
                 #[cfg(feature = "profiling")]
                 let start = profile_start(run.profile.enabled());
-                let update = self.signal.on_signal_update(run.context);
+                let update = self.signal.on_signal_update(&*run.context);
                 #[cfg(feature = "profiling")]
                 run.record_callback(
                     self.index,
                     Some(ContextRefreshPhase::DependencyValue),
                     start,
                 );
-                local |= self.publish(
-                    run,
-                    update,
-                    Some(ContextRefreshPhase::DependencyValue),
-                    false,
-                );
+                local |= self.publish(run, update, Some(ContextRefreshPhase::DependencyValue));
             }
             if reasons.validity_changed {
                 #[cfg(feature = "profiling")]
                 let start = profile_start(run.profile.enabled());
-                let update = self.signal.on_signal_valid_update(run.context);
+                let update = self.signal.on_signal_valid_update(&*run.context);
                 #[cfg(feature = "profiling")]
                 run.record_callback(
                     self.index,
                     Some(ContextRefreshPhase::DependencyValid),
                     start,
                 );
-                local |= self.publish(
-                    run,
-                    update,
-                    Some(ContextRefreshPhase::DependencyValid),
-                    false,
-                );
+                local |= self.publish(run, update, Some(ContextRefreshPhase::DependencyValid));
             }
             return local;
         }
-        self.direct(run)
-    }
-}
-
-impl Legacy {
-    fn direct(&mut self, run: &mut Run<'_>) -> u64 {
-        use Phase::*;
         #[cfg(feature = "profiling")]
         let start = profile_start(run.profile.enabled());
         let ctx = &*run.context;
         let signal = self.signal.as_mut();
         let update = match run.phase {
-            Startup => {
-                if !signal.is_valid() {
-                    return 0;
-                }
-                let both = SignalUpdate {
-                    value_dirty: true,
-                    validity_changed: true,
-                };
-                return self.wake(run, both, false);
-            }
+            Startup => return run.startup(self.index, &self.wake),
             Book(event) => signal.on_book_update(ctx, event),
             MultiBook(event) => signal.on_multi_level_book_update(ctx, event),
             Trade(event) => signal.on_trade_update(ctx, event),
@@ -284,131 +609,15 @@ impl Legacy {
                 signal.on_time_clock(ctx)
             }
             ClockCleanup | CandleCleanup => signal.on_time_clock_cleanup(ctx),
-            Before => signal.on_before_end_of_packet(ctx),
-            After => signal.on_after_packet(ctx),
-            AfterChange => signal.on_after_packet_signal_changed(ctx),
-            Inputs => unreachable!(),
+            BeforeEndOfPacket => signal.on_before_end_of_packet(ctx),
+            AfterPacket => signal.on_after_packet(ctx),
+            Cleanup => signal.on_after_packet_signal_changed(ctx),
+            Change => unreachable!(),
         };
         let phase = run.phase.feed_kind().map(|_| ContextRefreshPhase::Feed);
         #[cfg(feature = "profiling")]
         run.record_callback(self.index, phase, start);
-        let after = matches!(run.phase, After | AfterChange | CandleCleanup);
-        self.publish(run, update, phase, after)
-    }
-}
-
-impl SignalGraph {
-    pub(super) fn dispatch(&mut self, phase: Phase<'_>, notes: &mut Vec<SignalNotification>) {
-        use Phase::*;
-        let nodes = &mut self.signals;
-        let mut run = Run {
-            phase,
-            context: &mut self.context,
-            pending: &mut self.pending,
-            reasons: &mut self.reasons,
-            dirty: &mut self.dirty_after_packet,
-            order: &self.order,
-            filter: self.notification_filter.as_ref(),
-            notes,
-            started: false,
-            #[cfg(feature = "profiling")]
-            event: phase.feed_kind(),
-            #[cfg(feature = "profiling")]
-            profile: &mut self.profile,
-        };
-        let indices: &[usize] = match phase {
-            Startup => {
-                for index in 0..nodes.len() {
-                    run.direct(nodes, index);
-                }
-                &[]
-            }
-            Before => {
-                for &index in &self.before_end_of_packet_subscribers {
-                    run.drain(nodes, index, false);
-                    run.direct(nodes, index);
-                }
-                &[]
-            }
-            After | CandleCleanup => {
-                run.phase = After;
-                let mut always = self
-                    .always_after_packet_subscribers
-                    .iter()
-                    .copied()
-                    .peekable();
-                loop {
-                    let index = match (always.peek(), run.dirty.first()) {
-                        (Some(&a), Some(d)) if d < a => d,
-                        (Some(_), _) => always.next().unwrap(),
-                        (None, Some(d)) => d,
-                        (None, None) => break,
-                    };
-                    run.dirty.remove(index);
-                    run.direct(nodes, index);
-                }
-                if matches!(phase, CandleCleanup) {
-                    run.phase = CandleCleanup;
-                    for &index in &self.time_clock_subscribers {
-                        run.direct(nodes, index);
-                    }
-                }
-                if !run.pending.is_empty() {
-                    run.drain(nodes, usize::MAX, true);
-                }
-                return;
-            }
-            Candle(..) => &self.candle_subscribers,
-            Now => &self.now_subscribers,
-            OwnOrders(_) => &self.own_resting_order_subscribers,
-            Clock(_) | ClockCleanup => &self.time_clock_subscribers,
-            Book(_) | MultiBook(_) | Trade(_) | Scalar(_) | MarketData { .. } => {
-                let (indices, ids) = match phase {
-                    Book(event) => book_targets(event.feed.subscriptions(), self.id),
-                    MultiBook(event) => book_targets(event.feed.subscriptions(), self.id),
-                    Trade(event) => {
-                        let subs = event.feed.subscriptions();
-                        (
-                            subs.trade_update_subscriber_indices_for_graph(self.id),
-                            subs.trade_update_subscribers(),
-                        )
-                    }
-                    Scalar(event) => (None, event.feed.subscriptions().scalar_update_subscribers()),
-                    MarketData { subscribers, .. } => (Some(subscribers), &[][..]),
-                    _ => unreachable!(),
-                };
-                if indices.map_or(ids.is_empty(), <[usize]>::is_empty) {
-                    return;
-                }
-                run.context.advance_feed_event_id();
-                if let Some(indices) = indices {
-                    indices
-                } else {
-                    for id in ids {
-                        if let Some(&index) = self.signal_indices.get(id) {
-                            run.direct(nodes, index);
-                        }
-                    }
-                    &[]
-                }
-            }
-            Inputs | AfterChange => unreachable!(),
-        };
-        for &index in indices {
-            run.direct(nodes, index);
-        }
-        if !run.pending.is_empty() {
-            #[cfg(feature = "profiling")]
-            let start = profile_start(run.profile.enabled());
-            run.drain(nodes, usize::MAX, false);
-            #[cfg(feature = "profiling")]
-            if let (Some(kind), Some(start)) = (run.event, start) {
-                run.profile
-                    .event_profile_mut(kind)
-                    .dependency_total
-                    .record(start.elapsed());
-            }
-        }
+        self.publish(run, update, phase)
     }
 }
 
@@ -438,10 +647,10 @@ impl Run<'_> {
             Some(ContextRefreshPhase::DependencyValid) => {
                 self.profile.record_signal_valid_update(id, elapsed)
             }
-            None if matches!(self.phase, Phase::After) => {
+            None if matches!(self.phase, Phase::AfterPacket) => {
                 self.profile.record_after_packet_callback(id, elapsed)
             }
-            None if matches!(self.phase, Phase::AfterChange) => {
+            None if matches!(self.phase, Phase::Cleanup) => {
                 self.profile.record_after_packet_signal_change(id, elapsed)
             }
             None => return,

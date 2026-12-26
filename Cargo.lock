@@ -1767,9 +1767,19 @@ dependencies = [
  "monte-config",
  "monte-core",
  "monte-feed",
+ "monte-signals-macros",
  "proptest",
  "rustc-hash",
  "serde_json",
+]
+
+[[package]]
+name = "monte-signals-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]
