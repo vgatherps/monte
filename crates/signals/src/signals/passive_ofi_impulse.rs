@@ -32,24 +32,16 @@
 
 mod matching;
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
-
+use crate::prelude::*;
 use matching::{Level, Packet, Removal};
-use monte_config::SignalConfig;
-use monte_core::{InstrumentId, Side, SignalId};
-use monte_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate, TradeUpdate};
-
-use crate::prelude::{CustomValue, Input, Io, Output, Signal, signal};
-use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    optional_bool_param, optional_f64_param, required_id, required_string_param,
-};
+use monte_core::Side;
+use monte_feed::{Feed, TradeUpdate};
 
 const DEFAULT_BAND_BPS: f64 = 15.0;
 const EXTRA_RETAIN_BPS: f64 = 50.0;
 const BBO_PRICE_EPS_REL: f64 = 1e-9;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OfiUnit {
     Notional,
     Base,
@@ -100,35 +92,6 @@ enum OfiComponent {
 }
 
 impl OfiComponent {
-    fn parse(config: &SignalConfig) -> Result<Self, BuildError> {
-        let Some(raw) = config.params.get("component") else {
-            return Ok(Self::Net);
-        };
-        let Some(s) = raw.as_str() else {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "component".to_owned(),
-                message: "must be a string".to_owned(),
-            });
-        };
-        match s {
-            "net" => Ok(Self::Net),
-            "add" => Ok(Self::Add),
-            "cancel" => Ok(Self::Cancel),
-            "queue_add" => Ok(Self::QueueAdd),
-            "queue_cancel" => Ok(Self::QueueCancel),
-            "reprice_add" => Ok(Self::RepriceAdd),
-            "reprice_cancel" => Ok(Self::RepriceCancel),
-            other => Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "component".to_owned(),
-                message: format!(
-                    "must be net, add, cancel, queue_add, queue_cancel, reprice_add, or reprice_cancel, got {other}"
-                ),
-            }),
-        }
-    }
-
     fn is_add_only(self) -> bool {
         matches!(self, Self::Add | Self::QueueAdd | Self::RepriceAdd)
     }
@@ -238,12 +201,9 @@ struct BookDiff {
 
 impl CustomValue for BookDiff {}
 
-/// Shared across components and powers. Only the first callback for a feed
-/// event advances the book. The rest read the same delta and removals.
 struct OfiBook {
     match_trades: bool,
     diff: BookDiff,
-    last: Option<u64>,
     band_bps: f64,
     retain_bps: f64,
     decay_bps: Option<f64>,
@@ -261,17 +221,6 @@ struct OfiBook {
     dw_scratch: Vec<(f64, f64)>,
 }
 
-struct PassiveOfiImpulseSignal {
-    id: SignalId,
-    book_update_subscriptions: Vec<InstrumentId>,
-    trade_update_subscriptions: Vec<InstrumentId>,
-    book: Rc<RefCell<OfiBook>>,
-    passive_only: bool,
-    sum: Accumulator,
-    value: SignalValue,
-    is_valid: bool,
-}
-
 // A later trade can revise a contribution using this output's power.
 struct Accumulator {
     component: OfiComponent,
@@ -280,86 +229,12 @@ struct Accumulator {
     packet_ofi: f64,
 }
 
-impl Signal for PassiveOfiImpulseSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &[]
-    }
-
-    fn book_update_subscriptions(&self) -> &[InstrumentId] {
-        &self.book_update_subscriptions
-    }
-
-    fn trade_update_subscriptions(&self) -> &[InstrumentId] {
-        &self.trade_update_subscriptions
-    }
-
-    fn after_packet_subscribed(&self) -> bool {
-        true
-    }
-
-    fn on_book_update(&mut self, ctx: &SignalContext, event: &FeedBookUpdate) -> SignalUpdate {
-        self.step(ctx, event.feed, book_event(event, self.passive_only))
-    }
-
-    fn on_multi_level_book_update(
-        &mut self,
-        ctx: &SignalContext,
-        event: &FeedMultiLevelBookUpdate,
-    ) -> SignalUpdate {
-        let update = if event.is_snapshot { OfiEvent::Snapshot } else { OfiEvent::Book(None) };
-        self.step(ctx, event.feed, update)
-    }
-
-    fn on_trade_update(&mut self, ctx: &SignalContext, event: &FeedTradeUpdate) -> SignalUpdate {
-        if !self.passive_only {
-            return SignalUpdate::none();
-        }
-        self.step(ctx, event.feed, OfiEvent::Trade(&event.update))
-    }
-
-    fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        let seeded = self.book.borrow().seeded;
-        self.sum.reset();
-        self.set_number_and_validity(seeded.then_some(0.0))
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
-impl PassiveOfiImpulseSignal {
-    fn step(&mut self, ctx: &SignalContext, feed: &Feed, event: OfiEvent<'_>) -> SignalUpdate {
-        let mut book = self.book.borrow_mut();
-        if book.last != Some(ctx.feed_event_id) {
-            book.diff.transition = book.advance(feed, event);
-            book.last = Some(ctx.feed_event_id);
-        }
-        let next = if book.seeded {
-            let Some(value) = self.sum.apply(&book.diff) else {
-                return SignalUpdate::none();
-            };
-            Some(value)
-        } else {
-            self.sum.reset();
-            None
-        };
-        drop(book);
-        self.set_number_and_validity(next)
-    }
-}
-
 impl Accumulator {
-    fn new(component: OfiComponent, power: f64) -> Self {
-        Self { component, power, packet: Packet::default(), packet_ofi: 0.0 }
+    fn all(power: f64) -> [Self; 7] {
+        use OfiComponent::*;
+        [Net, Add, Cancel, QueueAdd, QueueCancel, RepriceAdd, RepriceCancel].map(|component| {
+            Self { component, power, packet: Packet::default(), packet_ofi: 0.0 }
+        })
     }
 
     fn reset(&mut self) {
@@ -992,15 +867,6 @@ impl OfiBook {
         d
     }
 }
-impl MutableSignalState for PassiveOfiImpulseSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
 
 #[inline]
 fn band_distance_weight(
@@ -1091,21 +957,6 @@ fn side_sign(side: Side) -> f64 {
     }
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-struct OfiKey {
-    instrument: InstrumentId,
-    band_bits: u64,
-    decay_bits: Option<u64>,
-    levels: Option<usize>,
-    unit: OfiUnit,
-    passive_only: bool,
-}
-
-#[derive(Default)]
-pub(crate) struct PassiveOfiFactory {
-    books: BTreeMap<OfiKey, Rc<RefCell<OfiBook>>>,
-}
-
 struct BookParams {
     instrument: InstrumentId,
     band_bps: f64,
@@ -1147,14 +998,11 @@ impl BookParams {
                 Some(v as usize)
             }
         };
-        // Top-N ignores the band and only a positive band uses decay.
-        let band_bps = if levels.is_some() || band_bps == 0.0 { 0.0 } else { band_bps };
-        Ok(Self { instrument, band_bps, decay_bps: decay_bps.filter(|_| band_bps > 0.0), levels })
+        Ok(Self { instrument, band_bps, decay_bps, levels })
     }
 
     fn book(&self, unit: OfiUnit, match_trades: bool) -> OfiBook {
         OfiBook {
-            last: None,
             match_trades,
             diff: BookDiff { transition: Transition::Invalid, unit, removals: Vec::new() },
             band_bps: self.band_bps,
@@ -1186,41 +1034,91 @@ fn parse_power(config: &SignalConfig) -> Result<f64, BuildError> {
     Ok(power)
 }
 
-impl crate::SignalFactory for PassiveOfiFactory {
-    fn build(&mut self, config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
+macro_rules! outputs {
+    ($s:ident) => {
+        $s.sums.iter_mut().zip([
+            &mut $s.net, &mut $s.add, &mut $s.cancel,
+            &mut $s.queue_add, &mut $s.queue_cancel,
+            &mut $s.reprice_add, &mut $s.reprice_cancel,
+        ]).filter(|(_, out)| out.is_used())
+    };
+}
+
+#[derive(Signal)]
+pub(crate) struct PassiveOfiImpulse {
+    instrument: InstrumentId,
+    passive_only: bool,
+    book: OfiBook,
+    sums: [Accumulator; 7],
+    #[output(default)]
+    net: Output<f64>,
+    #[output]
+    add: Output<f64>,
+    #[output]
+    cancel: Output<f64>,
+    #[output]
+    queue_add: Output<f64>,
+    #[output]
+    queue_cancel: Output<f64>,
+    #[output]
+    reprice_add: Output<f64>,
+    #[output]
+    reprice_cancel: Output<f64>,
+}
+
+#[signal(name = "PassiveOFIImpulse", output = "component")]
+impl PassiveOfiImpulse {
+    #[init]
+    fn init(config: &SignalConfig) -> Result<PassiveOfiImpulseFields, BuildError> {
         let params = BookParams::parse(config)?;
         let power = parse_power(config)?;
         let unit = OfiUnit::parse(config)?;
-        let component = OfiComponent::parse(config)?;
         let passive_only = optional_bool_param(config, "passive_only", true)?;
-        let trade_update_subscriptions = if passive_only {
-            vec![params.instrument.clone()]
-        } else {
-            Vec::new()
-        };
+        Ok(PassiveOfiImpulseFields {
+            book: params.book(unit, false),
+            instrument: params.instrument,
+            passive_only,
+            sums: Accumulator::all(power),
+        })
+    }
 
-        let key = OfiKey {
-            instrument: params.instrument.clone(),
-            band_bits: params.band_bps.to_bits(),
-            decay_bits: params.decay_bps.map(f64::to_bits),
-            levels: params.levels,
-            unit,
-            passive_only,
-        };
-        let book = self.books.entry(key).or_insert_with(|| {
-            Rc::new(RefCell::new(params.book(unit, false)))
-        });
-        book.borrow_mut().match_trades |= passive_only && !component.is_add_only();
-        Ok(Box::new(PassiveOfiImpulseSignal {
-            id: required_id(config)?,
-            book_update_subscriptions: vec![params.instrument],
-            trade_update_subscriptions,
-            book: Rc::clone(book),
-            sum: Accumulator::new(component, power),
-            passive_only,
-            value: SignalValue::default(),
-            is_valid: false,
-        }))
+    #[on(book(instrument))]
+    fn book(&mut self, _: Io<'_>, event: &FeedBookUpdate<'_>) {
+        self.step(event.feed, book_event(event, self.passive_only));
+    }
+
+    #[on(trade(instrument))]
+    fn trade(&mut self, _: Io<'_>, event: &FeedTradeUpdate<'_>) {
+        if self.passive_only {
+            self.step(event.feed, OfiEvent::Trade(&event.update));
+        }
+    }
+
+    fn step(&mut self, feed: &Feed, event: OfiEvent<'_>) {
+        self.book.match_trades = self.passive_only
+            && (self.net.is_used() || self.cancel.is_used()
+                || self.queue_cancel.is_used() || self.reprice_cancel.is_used());
+        self.book.diff.transition = self.book.advance(feed, event);
+        if !self.book.seeded {
+            return self.reset();
+        }
+        for (sum, out) in outputs!(self) {
+            if let Some(value) = sum.apply(&self.book.diff) {
+                out.set(value);
+            }
+        }
+    }
+
+    #[on(after_packet)]
+    fn after_packet(&mut self, _: Io<'_>) {
+        self.reset();
+    }
+
+    fn reset(&mut self) {
+        for (sum, out) in outputs!(self) {
+            sum.reset();
+            out.set_or_invalidate(self.book.seeded.then_some(0.0));
+        }
     }
 }
 
@@ -1295,24 +1193,13 @@ pub(crate) struct PassiveOfi {
 impl PassiveOfi {
     #[init]
     fn init(config: &SignalConfig) -> Result<PassiveOfiFields, BuildError> {
-        use OfiComponent::*;
-        let power = parse_power(config)?;
-        let components = [Net, Add, Cancel, QueueAdd, QueueCancel, RepriceAdd, RepriceCancel];
-        Ok(PassiveOfiFields { sums: components.map(|c| Accumulator::new(c, power)) })
-    }
-
-    fn outputs(&mut self) -> impl Iterator<Item = (&mut Accumulator, &mut Output<f64>)> {
-        self.sums.iter_mut().zip([
-            &mut self.net, &mut self.add, &mut self.cancel,
-            &mut self.queue_add, &mut self.queue_cancel,
-            &mut self.reprice_add, &mut self.reprice_cancel,
-        ]).filter(|(_, out)| out.is_used())
+        Ok(PassiveOfiFields { sums: Accumulator::all(parse_power(config)?) })
     }
 
     #[on(change, ignore_cleanup)]
     fn change(&mut self, io: Io<'_>) {
         let Some(diff) = self.diff.get(io) else { return self.reset(io) };
-        for (sum, out) in self.outputs() {
+        for (sum, out) in outputs!(self) {
             if let Some(value) = sum.apply(diff) {
                 out.set(value);
             }
@@ -1322,7 +1209,7 @@ impl PassiveOfi {
     #[on(after_packet)]
     fn reset(&mut self, io: Io<'_>) {
         let seeded = self.diff.get(io).is_some();
-        for (sum, out) in self.outputs() {
+        for (sum, out) in outputs!(self) {
             sum.reset();
             out.set_or_invalidate(seeded.then_some(0.0));
         }
@@ -1333,10 +1220,10 @@ impl PassiveOfi {
 mod tests {
     use super::*;
     use crate::{
-        SignalFactory, SignalGraph, SignalRegistry,
+        SignalGraph, SignalRegistry,
         test_support::{assert_signal_number_close, signal_config},
     };
-    use monte_core::Side;
+    use monte_core::{Side, SignalId};
     use monte_feed::{
         BookUpdate, Feed, FeedBookLevel, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate,
         MultiLevelBookUpdate, TradeUpdate,
@@ -1378,45 +1265,30 @@ mod tests {
     }
 
     #[test]
-    fn factory_keys_book_history_and_enables_matching_only_when_needed() {
-        let mut factory = PassiveOfiFactory::default();
-        let mut config = signal_config(
-            "add",
-            "PassiveOFIImpulse",
-            vec![("instrument", json!("EX.A")), ("component", json!("add"))],
-        );
-        let _add = factory.build(&config).unwrap();
-        let book = Rc::clone(factory.books.values().next().unwrap());
-        assert!(!book.borrow().match_trades);
+    fn only_cancel_readers_need_removals() {
+        use crate::Calculation;
+        use crate::author::{Ports, UNUSED};
 
-        config.id = Some("cancel".into());
-        config.params.insert("component".into(), json!("cancel"));
-        config.params.insert("power".into(), json!(0.5));
-        let _cancel = factory.build(&config).unwrap();
-        assert_eq!(factory.books.len(), 1);
-        assert!(book.borrow().match_trades);
-
-        for (field, value) in [
-            ("instrument", json!("EX.B")),
-            ("band_bps", json!(0)),
-            ("decay_bps", json!(5)),
-            ("levels", json!(3)),
-            ("unit", json!("normalized")),
-            ("passive_only", json!(false)),
-        ] {
-            let mut other = config.clone();
-            other.params.insert(field.into(), value);
-            factory.build(&other).unwrap();
+        for (component, needed) in [("add", false), ("queue_cancel", true)] {
+            let config = signal_config("ofi", "PassiveOFIImpulse", vec![
+                ("instrument", json!("EX.A")),
+                ("band_bps", json!(0)),
+                ("component", json!(component)),
+            ]);
+            let (mut signal, _, output) = PassiveOfiImpulse::build(&config).unwrap();
+            let mut slots = [UNUSED; 7];
+            slots[output] = 0;
+            signal.bind_outputs(&slots);
+            let mut feed = Feed::from_levels(
+                "EX.A",
+                vec![FeedBookLevel::aggregate(100., 5.)],
+                vec![FeedBookLevel::aggregate(101., 5.)],
+            );
+            signal.step(&feed, OfiEvent::Snapshot);
+            feed.apply_book_update(&book_upd(Side::Sell, 101., 3., 2));
+            signal.step(&feed, OfiEvent::Book(None));
+            assert_eq!(!signal.book.diff.removals.is_empty(), needed, "{component}");
         }
-        assert_eq!(factory.books.len(), 7);
-
-        // Neither top-N nor BBO uses distance decay. Top-N also ignores the band.
-        config.params.insert("decay_bps".into(), json!(2));
-        config.params.insert("band_bps".into(), json!(-0.0));
-        factory.build(&config).unwrap();
-        config.params.insert("levels".into(), json!(3));
-        factory.build(&config).unwrap();
-        assert_eq!(factory.books.len(), 7);
     }
 
     #[test]
@@ -2054,7 +1926,7 @@ mod tests {
             params.push((field, bad_val));
             let cfg = signal_config("PassiveOFIImpulse:bad", "PassiveOFIImpulse", params);
             assert!(
-                PassiveOfiFactory::default().build(&cfg).is_err(),
+                SignalGraph::from_configs(&[cfg], &SignalRegistry::with_builtins()).is_err(),
                 "expected error for invalid {field}"
             );
         }

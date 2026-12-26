@@ -82,6 +82,9 @@ pub struct OutputSpec {
 
 pub fn select_output<C: crate::Calculation>(config: &SignalConfig) -> Result<usize, BuildError> {
     let Some(key) = C::OUTPUT_KEY else { return Ok(0) };
+    if let Some(index) = C::DEFAULT_OUTPUT && !config.params.contains_key(key) {
+        return Ok(index);
+    }
     let selected = crate::required_string_param(config, key)?;
     if let Some(index) = C::OUTPUTS.iter().position(|o| o.name == selected) {
         return Ok(index);
@@ -100,6 +103,7 @@ pub trait Ports: Sized {
     type Fields;
     const INPUTS: &'static [&'static str];
     const OUTPUTS: &'static [OutputSpec];
+    const DEFAULT_OUTPUT: Option<usize> = None;
     fn bind_outputs(&mut self, slots: &[usize]);
     fn publish(&mut self, publish: &mut Publish<'_>) -> SignalUpdate;
 

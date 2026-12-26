@@ -98,7 +98,7 @@ pub use profile::{
     write_indented_profile_counter_line, write_profile_counter_line,
 };
 use signals::{
-    AggressorTradeFactory, BollingerBand, BookDiffSignal, PassiveOfi, PassiveOfiFactory,
+    AggressorTradeFactory, BollingerBand, BookDiffSignal, PassiveOfi, PassiveOfiImpulse,
     TradePacketAccumulatorImpulse,
     AccumulatorSignal, TradeAttrImpulseSignal, build_aggregate_signal, build_blockchain_attr_signal,
     build_book_field_signal, build_candle_field_signal, build_cond_signal, build_constant_signal,
@@ -422,7 +422,7 @@ impl SignalRegistry {
         registry.register("CandleField", build_candle_field_signal);
         registry.register_signal::<BookDiffSignal>();
         registry.register_signal::<PassiveOfi>();
-        registry.register_factory::<PassiveOfiFactory>("PassiveOFIImpulse");
+        registry.register_signal::<PassiveOfiImpulse>();
         registry.register("BlockchainAttr", build_blockchain_attr_signal);
         registry.register("ExternalScalar", build_external_scalar_signal);
         registry.register_signal::<TradeAttrImpulseSignal>();

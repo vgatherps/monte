@@ -183,6 +183,7 @@ one mean and variance for `middle`, `upper`, `lower`, and `percent_b`. Each
 configured output still has its own Signal ID. Include the field name in
 the config as `output`, or use `#[signal(name = "...", output = "attr")]`
 to select it with `attr` instead. A single-output Signal needs no selector.
+Mark one field `#[output(default)]` to select it when the key is absent.
 
 Entries of the same type with the same config apart from the ID and selector
 share a Signal instance. A duplicate selector gets a separate instance.

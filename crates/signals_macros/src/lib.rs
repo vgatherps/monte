@@ -27,6 +27,7 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
     let mut input_types = Vec::new();
     let mut outputs = Vec::new();
     let mut output_types = Vec::new();
+    let mut default_output = None;
     let mut specs = Vec::new();
     let mut state = Vec::new();
     let mut state_types = Vec::new();
@@ -44,8 +45,14 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
             let mut initial = None;
             if !matches!(attr.meta, syn::Meta::Path(_)) {
                 attr.parse_nested_meta(|meta| {
+                    if meta.path.is_ident("default") {
+                        if default_output.replace(outputs.len()).is_some() {
+                            return Err(meta.error("only one output can be the default"));
+                        }
+                        return Ok(());
+                    }
                     if !meta.path.is_ident("initial") {
-                        return Err(meta.error("expected initial"));
+                        return Err(meta.error("expected initial or default"));
                     }
                     if initial.is_some() {
                         return Err(meta.error("duplicate initial"));
@@ -80,6 +87,9 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
             lead
         },
     };
+    let default_output = default_output.map(|index| quote! {
+        const DEFAULT_OUTPUT: ::core::option::Option<usize> = ::core::option::Option::Some(#index);
+    });
     let ordinals = (0..outputs.len()).collect::<Vec<_>>();
     let keys = inputs.iter().map(|id| id.unraw().to_string()).collect::<Vec<_>>();
     let fields = format_ident!("{name}Fields");
@@ -97,6 +107,7 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
             type Fields = #fields;
             const INPUTS: &'static [&'static str] = &[#(#keys),*];
             const OUTPUTS: &'static [::monte_signals::author::OutputSpec] = &[#(#specs),*];
+            #default_output
 
             fn assemble(
                 config: &::monte_signals::author::SignalConfig,
