@@ -4,6 +4,7 @@ members = [
     "crates/config",
     "crates/feed",
     "crates/signals",
+    "crates/signals_macros",
     "crates/engine",
     "crates/actors",
     "crates/strategy",
@@ -31,6 +32,7 @@ monte-core = { path = "crates/core" }
 monte-config = { path = "crates/config" }
 monte-feed = { path = "crates/feed" }
 monte-signals = { path = "crates/signals" }
+monte-signals-macros = { path = "crates/signals_macros" }
 monte-engine = { path = "crates/engine" }
 monte-actors = { path = "crates/actors" }
 monte-execution = { path = "crates/execution" }
@@ -66,6 +68,9 @@ num-rational = "0.4"
 num-traits = "0.2"
 poseidon-hash = "=0.1.4"
 proptest = "1"
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+syn = { version = "2.0.117", features = ["full"] }
 rand = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "gzip", "json", "rustls-tls"] }
 ring = "0.17"
