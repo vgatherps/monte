@@ -256,6 +256,7 @@ pub enum After {
 pub struct Subscriptions<'a> {
     pub book: Option<&'a InstrumentId>,
     pub trade: Option<&'a InstrumentId>,
+    pub market_data: Option<(&'a InstrumentId, crate::MarketDataUpdateFilter)>,
     pub before: bool,
 }
 

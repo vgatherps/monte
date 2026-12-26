@@ -143,10 +143,15 @@ notify consumers. Reset it in `after_packet(updated)` or `after_packet`
 for `trade(instrument)`. `book(instrument)` takes a `&FeedBookUpdate<'_>`
 after `io`. Both subscribe to the `InstrumentId` stored in `self.instrument`.
 
-Implement `Signal` directly for other callbacks, including candles, raw
-market data, scalar updates, time clocks, changes to the current time and
-own orders. If those callbacks need shared state across outputs, use a
-`SignalFactory`.
+For venue-specific fields, `#[on(market_data(instrument, TRADES))]` passes
+`&MarketDataUpdate` after `io`, before the feed applies the update.
+`TRADES` names a `MarketDataUpdateFilter` constant. Borrow the update in
+the handler and publish only what another Signal reads. See
+[AggressorTradeImpulse](../../crates/signals/src/signals/aggressor_trade_impulse.rs).
+
+Implement `Signal` directly for candles, scalar updates, time clocks, changes
+to the current time and own orders. If those callbacks need shared state
+across outputs, use a `SignalFactory`.
 
 ### Implementing Signal directly
 

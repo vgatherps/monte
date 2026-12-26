@@ -227,16 +227,23 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                             after = quote!(Updated);
                         }
                         "after_packet" => after = quote!(Always),
-                        "book" | "trade" => {
+                        "book" | "trade" | "market_data" => {
                             let arg;
                             parenthesized!(arg in meta.input);
                             let key: Ident = arg.parse()?;
+                            let subscription = if kind == "market_data" {
+                                arg.parse::<syn::Token![,]>()?;
+                                let filter: Ident = arg.parse()?;
+                                quote!((&self.#key, ::monte_signals::MarketDataUpdateFilter::#filter))
+                            } else {
+                                quote!(&self.#key)
+                            };
                             if !arg.is_empty() {
-                                return Err(Error::new_spanned(key, "expected one InstrumentId field"));
+                                return Err(arg.error("unexpected subscription argument"));
                             }
-                            feed_fields.push(quote!(#token: ::core::option::Option::Some(&self.#key),));
+                            feed_fields.push(quote!(#token: ::core::option::Option::Some(#subscription),));
                         }
-                        _ => return Err(meta.error("supported handlers: change, before_end_of_packet, after_packet, after_packet(updated), book(instrument), trade(instrument); implement Signal for other events")),
+                        _ => return Err(meta.error("supported handlers: change, before_end_of_packet, after_packet, after_packet(updated), book(instrument), trade(instrument), market_data(instrument, FILTER); implement Signal for other events")),
                     }
                     routes.push(token.clone());
                     Ok(())
@@ -253,6 +260,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 let event = match key.as_str() {
                     "book" => Some(quote!(::monte_signals::prelude::FeedBookUpdate<'_>)),
                     "trade" => Some(quote!(::monte_signals::prelude::FeedTradeUpdate<'_>)),
+                    "market_data" => Some(quote!(::monte_signals::prelude::MarketDataUpdate)),
                     _ => None,
                 };
                 let arg = event.as_ref().map(|_| quote!(, __event));

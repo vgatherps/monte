@@ -178,13 +178,13 @@ Every callback follows the same topological-order rule; they differ only in
 
 | What the Signal needs | Declare | Implement | Examples |
 | --- | --- | --- | --- |
-| Raw, venue-specific update payload *before* local `Feed` state updates | `market_data_update_subscriptions()` + `market_data_update_filter()` | `on_market_data_update` | `AggressorTradeImpulse` |
+| Raw, venue-specific update payload *before* local `Feed` state updates | `#[on(market_data(instrument, TRADES))]` or `market_data_update_subscriptions()` + `market_data_update_filter()` | Handler taking `&MarketDataUpdate` or `on_market_data_update` | `AggressorTradeImpulse` |
 | Normalized order-book state *after* local `Feed` updates | `book_update_subscriptions()` | `on_book_update`; optionally `on_multi_level_book_update` | `Midpoint`, `BookField`, `PriceForSize`, `PriceForNotional` |
 | Normalized trade prints | `trade_update_subscriptions()` | `on_trade_update` | `TradeAttrImpulse`, trade counters |
 | Completed candles during [historical candle replay](../core-workflow/candle-replay.md) | `candle_instrument()` | `on_candle` | [`CandleField`](../signals/candle-field.md) |
 | Outputs of other Signals in the graph | `dependencies()` and `resolve_dependencies()` | `on_signal_update`, often `on_signal_valid_update` | `Expression`, `LinearCombination`, `Hold`, `EMA` |
 | A batch-final value after all updates in the packet finish | `before_end_of_packet_subscribed()`, plus `dependencies()` | `on_before_end_of_packet` | `Accumulator` |
-| Resetting a one-shot impulse *after* consumers read the packet | `after_packet_subscribed()` (optionally `after_packet_only_when_updated()`) | `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse`, `AggressorTradeImpulse` |
+| Resetting a one-shot impulse *after* consumers read the packet | `#[on(after_packet(updated))]` or `after_packet_subscribed()` (optionally `after_packet_only_when_updated()`) | Reset handler or `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse`, `AggressorTradeImpulse` |
 | Reflecting post-read cleanup resets from upstream impulses | `dependencies()` and `resolve_dependencies()` | `on_after_packet_signal_changed` | Stateless derived Signals (`Expression`, `Cond`, `LinearCombination`); stateful EMA-family Signals ignore cleanup |
 | Synthetic periodic timer ticks | `time_clock_interval_ns()` | `on_time_clock` and `on_time_clock_cleanup` | `TimeClock` |
 | Event timestamp (`ctx.now_ns()`) whenever it advances | `now_subscribed()` | `on_now_changed` | `Now` |

@@ -306,6 +306,7 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
             Phase::Book(event) => self.calc.on_book(io, event),
             Phase::MultiBook(event) => self.calc.on_book(io, &event.as_book_update()),
             Phase::Trade(event) => self.calc.on_trade(io, event),
+            Phase::MarketData { event, .. } => self.calc.on_market_data(io, event),
             Phase::Startup => return run.startup(self.index, &self.wake),
             _ => return 0,
         };
@@ -313,7 +314,9 @@ impl<C: Calculation, W: Wake> Node for Fused<C, W> {
         #[cfg(feature = "profiling")]
         let phase = match run.phase {
             Phase::Inputs => Some(ContextRefreshPhase::DependencyValue),
-            Phase::Book(_) | Phase::MultiBook(_) | Phase::Trade(_) => Some(ContextRefreshPhase::Feed),
+            Phase::Book(_) | Phase::MultiBook(_) | Phase::Trade(_) | Phase::MarketData { .. } => {
+                Some(ContextRefreshPhase::Feed)
+            }
             _ => None,
         };
         #[cfg(feature = "profiling")]

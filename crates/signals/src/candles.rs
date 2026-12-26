@@ -30,7 +30,7 @@ impl SignalGraph {
         instrument: &InstrumentId,
         interval_ns: u64,
     ) -> Result<(), BuildError> {
-        for (id, node) in self.order.iter().zip(&self.signals) {
+        for (index, (id, node)) in self.order.iter().zip(&self.signals).enumerate() {
             let unavailable = if let Some(signal) = node.signal() {
                 !signal.book_update_subscriptions().is_empty()
                 || !signal.trade_update_subscriptions().is_empty()
@@ -45,6 +45,7 @@ impl SignalGraph {
                     .is_some_and(|ns| ns != interval_ns)
             } else {
                 self.feed_subscriptions.values().any(|subs| subs.contains_subscriber(id))
+                    || self.raw_instruments(index).next().is_some()
             };
             if unavailable {
                 return Err(BuildError::InvalidField {

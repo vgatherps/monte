@@ -71,7 +71,7 @@ pub mod prelude {
         required_usize_param,
     };
     pub use monte_core::InstrumentId;
-    pub use monte_feed::{FeedBookUpdate, FeedTradeUpdate};
+    pub use monte_feed::{FeedBookUpdate, FeedTradeUpdate, MarketDataUpdate};
     pub use monte_signals_macros::{Signal, signal};
 }
 
@@ -98,7 +98,7 @@ pub use profile::{
     write_indented_profile_counter_line, write_profile_counter_line,
 };
 use signals::{
-    AggressorTradeFactory, BollingerBand, BookDiffSignal, PassiveOfi, PassiveOfiImpulse,
+    AggressorTradeImpulse, BollingerBand, BookDiffSignal, PassiveOfi, PassiveOfiImpulse,
     TradePacketAccumulatorImpulse,
     AccumulatorSignal, TradeAttrImpulseSignal, build_aggregate_signal, build_blockchain_attr_signal,
     build_book_field_signal, build_candle_field_signal, build_cond_signal, build_constant_signal,
@@ -370,6 +370,7 @@ pub trait Calculation: author::Ports + 'static {
     fn on_after_packet(&mut self, _: author::Io<'_>) {}
     fn on_book(&mut self, _: author::Io<'_>, _: &FeedBookUpdate<'_>) {}
     fn on_trade(&mut self, _: author::Io<'_>, _: &FeedTradeUpdate<'_>) {}
+    fn on_market_data(&mut self, _: author::Io<'_>, _: &MarketDataUpdate) {}
 }
 
 enum Definition {
@@ -427,7 +428,7 @@ impl SignalRegistry {
         registry.register("ExternalScalar", build_external_scalar_signal);
         registry.register_signal::<TradeAttrImpulseSignal>();
         registry.register_signal::<TradePacketAccumulatorImpulse>();
-        registry.register_factory::<AggressorTradeFactory>("AggressorTradeImpulse");
+        registry.register_signal::<AggressorTradeImpulse>();
         registry.register("MarketDataCounter", build_market_data_counter_signal);
         registry.register("Now", build_now_signal);
         registry.register("TimeToExpiry", build_time_to_expiry_signal);
@@ -704,7 +705,7 @@ impl SignalGraph {
             Self::build_own_resting_order_subscribers(&signals, &order);
         let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &signals, &calculations, &order);
         let (market_data_update_mask, market_data_update_subscribers) =
-            Self::build_market_data_update_subscribers(&signals, &order);
+            Self::build_market_data_update_subscribers(&signals, &calculations, &order);
         let mut values = Self::build_context(&signals, &calculations, &order, &signal_indices);
         let context = &mut values.ctx;
         let staged = bind_groups(&mut calculations, &order, &signal_indices);
@@ -861,6 +862,12 @@ impl SignalGraph {
             .collect()
     }
 
+    fn raw_instruments(&self, index: usize) -> impl Iterator<Item = &InstrumentId> {
+        self.market_data_update_subscribers.iter().filter_map(move |(instrument, subs)| {
+            subs.by_kind.iter().any(|list| list.binary_search(&index).is_ok()).then_some(instrument)
+        })
+    }
+
     /// Instruments that `id` or any of its transitive signal dependencies
     /// subscribe to for feed updates.
     pub fn required_instruments_for(&self, id: &SignalId) -> BTreeSet<InstrumentId> {
@@ -873,9 +880,7 @@ impl SignalGraph {
         visited[root_index] = true;
         while let Some(index) = stack.pop() {
             let signal_id = &self.order[index];
-            if let Some(signal) = self.signals[index].signal() {
-                instruments.extend(signal.market_data_update_subscriptions().iter().cloned());
-            }
+            instruments.extend(self.raw_instruments(index).cloned());
             for (instrument, subs) in &self.feed_subscriptions {
                 if subs.contains_subscriber(signal_id) {
                     instruments.insert(instrument.clone());
@@ -1396,18 +1401,25 @@ impl SignalGraph {
 
     fn build_market_data_update_subscribers(
         signals: &BTreeMap<SignalId, Box<dyn Signal>>,
+        calculations: &BTreeMap<SignalId, Entry<'_>>,
         order: &[SignalId],
     ) -> (u8, FxHashMap<InstrumentId, MarketDataInstrumentSubscribers>) {
         let mut global_mask = 0u8;
         let mut grouped: FxHashMap<InstrumentId, (u8, [Vec<usize>; 8])> = FxHashMap::default();
         for (index, id) in order.iter().enumerate() {
-            let Some(signal) = signals.get(id) else { continue };
-            let subs = signal.market_data_update_subscriptions();
-            if subs.is_empty() {
-                continue;
-            }
-            let filter = signal.market_data_update_filter();
-            if filter.bits() == 0 {
+            let (subs, filter) = match signals.get(id) {
+                Some(signal) => (
+                    signal.market_data_update_subscriptions(),
+                    signal.market_data_update_filter(),
+                ),
+                None => {
+                    let Some((instrument, filter)) = calculations[id].calc.subscriptions().market_data else {
+                        continue;
+                    };
+                    (std::slice::from_ref(instrument), filter)
+                }
+            };
+            if subs.is_empty() || filter.bits() == 0 {
                 continue;
             }
             global_mask |= filter.bits();

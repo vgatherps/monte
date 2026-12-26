@@ -1,7 +1,6 @@
 //! `AggressorTradeImpulse` signal.
 //!
-//! Subscribes directly to raw [`MarketDataUpdate`]s via
-//! [`Signal::on_market_data_update`] so it can combine multiple trade prints
+//! Subscribes to raw [`MarketDataUpdate`]s to combine multiple trade prints
 //! from a single aggressor trade using venue-specific identifiers
 //! (`taker_order_id` on Coinbase/Lighter, `(tx_hash, taker_user)` on
 //! Hyperliquid, on-chain transaction/taker metadata on `TradeOrder` venues, or
@@ -12,97 +11,37 @@
 //! aggressor key, accumulates running totals; on a print with a new key, resets
 //! the accumulator to the new trade and emits immediately.
 //!
-//! In `on_after_packet`, resets only its **published** value/validity (matching
-//! `TradePacketAccumulatorImpulse` so downstream `EMA`, `Accumulator`, and
-//! `EOPSignalSampler` never see stale trade impulses on book-only packets)
-//! while preserving the internal open-aggressor accumulator across packets so
-//! multi-packet sweeps continue to combine cleanly.
+//! Packet cleanup resets the outputs but keeps the open aggressor across packets.
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
-
-use monte_config::SignalConfig;
-use monte_core::{InstrumentId, Side, SignalId};
+use crate::prelude::*;
+use monte_core::Side;
 use monte_feed::{
-    BlockchainAttrs, MarketDataUpdate, MarketDataUpdatePayload, PublicTradeUpdate,
-    TradeOrderUpdate, TradeUpdate,
+    BlockchainAttrs, MarketDataUpdatePayload, PublicTradeUpdate, TradeOrderUpdate, TradeUpdate,
 };
-
-use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
-    required_string_param,
-};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AggressorTradeAttr {
-    Count,
-    Quantity,
-    SignedQuantity,
-    AveragePrice,
-    Notional,
-    BuyNotional,
-    SellNotional,
-    MinPrice,
-    MaxPrice,
-    Side,
-    AggressorKey,
-}
-
-impl AggressorTradeAttr {
-    /// Whether the published value is valid at `0.0` outside a trade packet.
-    fn valid_without_trades(self) -> bool {
-        matches!(
-            self,
-            Self::Count
-                | Self::Quantity
-                | Self::SignedQuantity
-                | Self::Notional
-                | Self::BuyNotional
-                | Self::SellNotional
-        )
-    }
-}
 
 #[derive(Default)]
 struct Aggressor {
-    needs_key: bool,
-    update_id: Option<u64>,
-    valid_print: bool,
     key: u64,
     side: Option<Side>,
     count: u64,
     quantity: f64,
     notional: f64,
-    last_price: f64,
     min_price: f64,
     max_price: f64,
 }
 
 impl Aggressor {
-    fn update(&mut self, id: u64, event: &MarketDataUpdate) -> bool {
-        if self.update_id == Some(id) {
-            return self.valid_print;
-        }
-        self.update_id = Some(id);
-        self.valid_print = false;
+    fn fold(&mut self, update: &MarketDataUpdate, keyed: bool) -> Option<TradeUpdate> {
         // A side-only subscription can skip venue-specific key hashing.
-        if !self.needs_key {
-            if let Some(trade) = extract_trade_only(event) {
-                self.valid_print = (trade.price * trade.size).is_finite();
-                if self.valid_print {
-                    self.side = Some(trade.side);
-                }
-            }
-            return self.valid_print;
+        if !keyed {
+            let trade = extract_trade_only(update)?;
+            return (trade.price * trade.size).is_finite().then_some(trade);
         }
-        let Some((key, trade)) = extract_aggressor_trade(event) else {
-            return false;
-        };
+        let (key, trade) = extract_aggressor_trade(update)?;
         let notional = trade.price * trade.size;
-        if !trade.price.is_finite() || !trade.size.is_finite() || !notional.is_finite() {
-            return false;
+        if !notional.is_finite() {
+            return None;
         }
-        self.valid_print = true;
-        self.last_price = trade.price;
         if self.key == key && self.side == Some(trade.side) {
             self.count += 1;
             self.quantity += trade.size;
@@ -118,145 +57,96 @@ impl Aggressor {
             self.min_price = trade.price;
             self.max_price = trade.price;
         }
-        true
-    }
-
-    fn number(&self, attr: AggressorTradeAttr) -> f64 {
-        let side = self.side.expect("valid print has a side");
-        match attr {
-            AggressorTradeAttr::Count => self.count as f64,
-            AggressorTradeAttr::Quantity => self.quantity,
-            AggressorTradeAttr::SignedQuantity => side_sign(side) * self.quantity,
-            AggressorTradeAttr::AveragePrice if self.quantity == 0.0 => self.last_price,
-            AggressorTradeAttr::AveragePrice => self.notional / self.quantity,
-            AggressorTradeAttr::Notional => self.notional,
-            AggressorTradeAttr::BuyNotional => {
-                if side == Side::Buy {
-                    self.notional
-                } else {
-                    0.0
-                }
-            }
-            AggressorTradeAttr::SellNotional => {
-                if side == Side::Sell {
-                    self.notional
-                } else {
-                    0.0
-                }
-            }
-            AggressorTradeAttr::MinPrice => self.min_price,
-            AggressorTradeAttr::MaxPrice => self.max_price,
-            AggressorTradeAttr::Side => side_sign(side),
-            AggressorTradeAttr::AggressorKey => unreachable!(),
-        }
+        Some(trade)
     }
 }
 
-struct AggressorTradeImpulseSignal {
-    id: SignalId,
-    subscriptions: Vec<InstrumentId>,
-    attr: AggressorTradeAttr,
-    aggressor: Rc<RefCell<Aggressor>>,
-    value: SignalValue,
-    is_valid: bool,
-    published_in_packet: bool,
+#[derive(Signal)]
+pub(crate) struct AggressorTradeImpulse {
+    instrument: InstrumentId,
+    open: Aggressor,
+    #[output(initial = 0.0)]
+    count: Output<f64>,
+    #[output(initial = 0.0)]
+    quantity: Output<f64>,
+    #[output(initial = 0.0)]
+    signed_quantity: Output<f64>,
+    #[output]
+    average_price: Output<f64>,
+    #[output(initial = 0.0)]
+    notional: Output<f64>,
+    #[output(initial = 0.0)]
+    buy_notional: Output<f64>,
+    #[output(initial = 0.0)]
+    sell_notional: Output<f64>,
+    #[output]
+    min_price: Output<f64>,
+    #[output]
+    max_price: Output<f64>,
+    #[output]
+    side: Output<f64>,
+    #[output]
+    aggressor_key: Output<SignalValue>,
 }
 
-impl Signal for AggressorTradeImpulseSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
+#[signal(name = "AggressorTradeImpulse", output = "attr")]
+impl AggressorTradeImpulse {
+    #[init]
+    fn init(config: &SignalConfig) -> Result<AggressorTradeImpulseFields, BuildError> {
+        Ok(AggressorTradeImpulseFields {
+            instrument: required_string_param(config, "instrument")?.into(),
+            open: Aggressor::default(),
+        })
     }
 
-    fn dependencies(&self) -> &[SignalId] {
-        &[]
-    }
-
-    fn market_data_update_subscriptions(&self) -> &[InstrumentId] {
-        &self.subscriptions
-    }
-
-    fn market_data_update_filter(&self) -> crate::MarketDataUpdateFilter {
-        crate::MarketDataUpdateFilter::TRADES
-    }
-
-    fn after_packet_subscribed(&self) -> bool {
-        true
-    }
-
-    fn after_packet_only_when_updated(&self) -> bool {
-        true
-    }
-
-    fn on_market_data_update(
-        &mut self,
-        ctx: &SignalContext,
-        event: &MarketDataUpdate,
-    ) -> SignalUpdate {
-        let mut aggressor = self.aggressor.borrow_mut();
-        if !aggressor.update(ctx.feed_event_id, event) {
-            return SignalUpdate::none();
+    #[on(market_data(instrument, TRADES))]
+    fn print(&mut self, _: Io<'_>, update: &MarketDataUpdate) {
+        let keyed = self.aggressor_key.is_used()
+            || self.count.is_used()
+            || self.quantity.is_used()
+            || self.signed_quantity.is_used()
+            || self.average_price.is_used()
+            || self.notional.is_used()
+            || self.buy_notional.is_used()
+            || self.sell_notional.is_used()
+            || self.min_price.is_used()
+            || self.max_price.is_used();
+        let Some(trade) = self.open.fold(update, keyed) else { return };
+        let sign = side_sign(trade.side);
+        self.side.emit(sign);
+        if !keyed {
+            return;
         }
-        let was_valid = self.is_valid;
-        self.is_valid = true;
-        self.published_in_packet = true;
-
-        if self.attr == AggressorTradeAttr::AggressorKey {
-            let hex = format_u64_hex(aggressor.key);
-            let hex_str = std::str::from_utf8(&hex).expect("ascii hex");
-            match &mut self.value {
-                SignalValue::Text(buf) => {
-                    buf.clear();
-                    buf.push_str(hex_str);
-                }
-                other => {
-                    let mut buf = String::with_capacity(16);
-                    buf.push_str(hex_str);
-                    *other = SignalValue::Text(buf);
-                }
-            }
-        } else {
-            self.value = SignalValue::Number(aggressor.number(self.attr));
-        }
-
-        SignalUpdate {
-            value_dirty: true,
-            validity_changed: !was_valid,
+        let a = &self.open;
+        self.count.emit(a.count as f64);
+        self.quantity.emit(a.quantity);
+        self.signed_quantity.emit(sign * a.quantity);
+        self.average_price.emit(if a.quantity == 0.0 { trade.price } else { a.notional / a.quantity });
+        self.notional.emit(a.notional);
+        self.buy_notional.emit(if sign > 0.0 { a.notional } else { 0.0 });
+        self.sell_notional.emit(if sign < 0.0 { a.notional } else { 0.0 });
+        self.min_price.emit(a.min_price);
+        self.max_price.emit(a.max_price);
+        if self.aggressor_key.is_used() {
+            let hex = format_u64_hex(a.key);
+            let text = std::str::from_utf8(&hex).expect("ascii hex");
+            self.aggressor_key.emit(SignalValue::Text(text.into()));
         }
     }
 
-    fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        if !self.published_in_packet {
-            return SignalUpdate::none();
-        }
-        self.published_in_packet = false;
-        // Reset only the published output so non-trade packets never see a
-        // stale impulse, while preserving the internal running aggressor state
-        // across packets for multi-packet sweeps.
-        if self.attr.valid_without_trades() {
-            self.set_number_and_validity(Some(0.0))
-        } else if self.attr == AggressorTradeAttr::AggressorKey {
-            let validity_changed = self.is_valid;
-            self.is_valid = false;
-            if let SignalValue::Text(buf) = &mut self.value {
-                buf.clear();
-            } else {
-                self.value = SignalValue::Text(String::new());
-            }
-            SignalUpdate {
-                value_dirty: false,
-                validity_changed,
-            }
-        } else {
-            self.set_number_and_validity(None)
-        }
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
+    #[on(after_packet(updated))]
+    fn reset(&mut self, _: Io<'_>) {
+        self.count.set(0.0);
+        self.quantity.set(0.0);
+        self.signed_quantity.set(0.0);
+        self.average_price.invalidate();
+        self.notional.set(0.0);
+        self.buy_notional.set(0.0);
+        self.sell_notional.set(0.0);
+        self.min_price.invalidate();
+        self.max_price.invalidate();
+        self.side.invalidate();
+        self.aggressor_key.invalidate();
     }
 }
 
@@ -269,64 +159,6 @@ fn format_u64_hex(mut v: u64) -> [u8; 16] {
         v >>= 4;
     }
     out
-}
-
-impl MutableSignalState for AggressorTradeImpulseSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct AggressorTradeFactory {
-    aggressors: BTreeMap<InstrumentId, Rc<RefCell<Aggressor>>>,
-}
-
-impl crate::SignalFactory for AggressorTradeFactory {
-    fn build(&mut self, config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-        let attr = match required_string_param(config, "attr")?.as_str() {
-            "count" => AggressorTradeAttr::Count,
-            "quantity" => AggressorTradeAttr::Quantity,
-            "signed_quantity" => AggressorTradeAttr::SignedQuantity,
-            "average_price" => AggressorTradeAttr::AveragePrice,
-            "notional" => AggressorTradeAttr::Notional,
-            "buy_notional" => AggressorTradeAttr::BuyNotional,
-            "sell_notional" => AggressorTradeAttr::SellNotional,
-            "min_price" => AggressorTradeAttr::MinPrice,
-            "max_price" => AggressorTradeAttr::MaxPrice,
-            "side" => AggressorTradeAttr::Side,
-            "aggressor_key" => AggressorTradeAttr::AggressorKey,
-            other => {
-                return Err(BuildError::InvalidField {
-                    signal: config.id.clone(),
-                    field: "attr".to_owned(),
-                    message: format!(
-                        "expected one of count, quantity, signed_quantity, average_price, notional, buy_notional, sell_notional, min_price, max_price, side, or aggressor_key; got {other}"
-                    ),
-                });
-            }
-        };
-        let instrument = InstrumentId::from(required_string_param(config, "instrument")?);
-        let initial_value = match attr {
-            AggressorTradeAttr::AggressorKey => SignalValue::Text(String::new()),
-            _ => SignalValue::Number(0.0),
-        };
-        let aggressor = self.aggressors.entry(instrument.clone()).or_default();
-        aggressor.borrow_mut().needs_key |= attr != AggressorTradeAttr::Side;
-        Ok(Box::new(AggressorTradeImpulseSignal {
-            id: required_id(config)?,
-            aggressor: Rc::clone(aggressor),
-            subscriptions: vec![instrument],
-            attr,
-            value: initial_value,
-            is_valid: attr.valid_without_trades(),
-            published_in_packet: false,
-        }))
-    }
 }
 
 fn extract_trade_only(event: &MarketDataUpdate) -> Option<TradeUpdate> {
@@ -488,7 +320,8 @@ fn side_sign(side: Side) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{SignalGraph, SignalRegistry};
+    use crate::{SignalGraph, test_support::assert_signal_number_close};
+    use monte_core::SignalId;
     use monte_feed::{
         BinanceTradeUpdate, BookUpdate, CoinbaseTradeUpdate, HyperliquidTradeUpdate,
         Kuru2TradeOrderUpdate, LighterTradeUpdate, OrderBookUpdate,
@@ -507,18 +340,22 @@ mod tests {
     }
 
     #[test]
-    fn factory_shares_attributes_by_instrument() {
-        use crate::SignalFactory;
-
-        let mut factory = AggressorTradeFactory::default();
-        let _side = factory.build(&cfg("side", "EX.A", "side")).unwrap();
-        let a = InstrumentId::from("EX.A");
-        assert!(!factory.aggressors[&a].borrow().needs_key);
-        let _count = factory.build(&cfg("count", "EX.A", "count")).unwrap();
-        let _other = factory.build(&cfg("other", "EX.B", "quantity")).unwrap();
-        assert_eq!(factory.aggressors.len(), 2);
-        assert!(factory.aggressors[&a].borrow().needs_key);
-        assert_eq!(Rc::strong_count(&factory.aggressors[&a]), 3);
+    fn dependents_of_every_aggressor_output_see_each_print() {
+        let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+            {"id":"count", "type":"AggressorTradeImpulse", "instrument":"EX.A", "attr":"count"},
+            {"id":"qty", "type":"AggressorTradeImpulse", "instrument":"EX.A", "attr":"quantity"},
+            {"id":"fills", "type":"Expression", "expression":"s0 * 2", "signals":["count"]},
+            {"id":"size", "type":"Expression", "expression":"s0 * 2", "signals":["qty"]}
+        ]))
+        .unwrap();
+        let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+        let print = MarketDataUpdate::public_trade_update(
+            "EX.A",
+            PublicTradeUpdate::TradeUpdate(TradeUpdate::new(1, Side::Buy, 10.0, 3.0)),
+        );
+        graph.on_market_data_update(&print);
+        assert_signal_number_close(&graph, "fills", 2.0);
+        assert_signal_number_close(&graph, "size", 6.0);
     }
 
     #[test]
