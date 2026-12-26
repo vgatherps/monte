@@ -16,10 +16,9 @@ a trading background to understand how it executes:
 - **Diamonds never glitch:** because pending dependents are drained in
   topological order, a node with two dirty parents runs **once**, after both
   parents have finished updating.
-- **Callbacks return dirty flags, not values:** each callback mutates its own
-  state on `self` and returns `SignalUpdate { value_dirty, validity_changed }`.
-  If either flag is set, the graph calls `snapshot()` to refresh the cached
-  output and schedules downstream nodes.
+- **Changes wake readers:** `#[signal]` handlers write outputs. The graph
+  tracks value and validity changes for each output. Direct `Signal`
+  implementations return those flags themselves.
 - **Every network message ("packet") is a small batch:** it applies one or more
   updates, runs a pre-read finalization hook (`on_before_end_of_packet`), lets
   external consumers read the settled graph, and finishes with a post-read
@@ -67,8 +66,8 @@ A **push-based callback model** solves both problems:
 ### Startup: one topological order for the entire graph
 
 When `SignalGraph` is constructed, it validates that there are no missing
-references or cycles and **topologically sorts** every Signal into a flat
-`Vec<Box<dyn Signal>>` indexed `0..N`:
+references or cycles and sorts the nodes into a flat array in topological
+order, with one index per configured output:
 
 - If node `B` depends on node `A`, then `index(A) < index(B)`.
 - Unrelated nodes are ordered deterministically by Signal ID.
@@ -77,28 +76,17 @@ references or cycles and **topologically sorts** every Signal into a flat
 
 ### Runtime: the two-stage topological wave
 
-Every time an event hits `SignalGraph`—whether it is a data update, a timer
-tick, a timestamp change, or a packet-tail hook—the graph runs the same
-two-stage wave:
+For each feed update, timer tick or timestamp change:
 
-1. **Stage 1 — Visit subscribed nodes in topological order.**
-   The graph iterates through the pre-sorted subscriber indices for that event.
-   For each subscribed node:
-   - Invoke its callback, passing a read-only snapshot of all current node
-     outputs (`&SignalContext`).
-   - If the callback returns `value_dirty = true` or `validity_changed = true`:
-     - Refresh that node's cached `(value, is_valid)` in `SignalContext` by
-       calling `snapshot()`.
-     - Add its direct dependents' indices to the pending bitset/queue.
-2. **Stage 2 — Propagate downstream in topological order.**
-   While the pending queue is non-empty, pop the **smallest topological index**
-   next:
-   - Call `on_signal_update` if any parent reported `value_dirty`, and
-     `on_signal_valid_update` if any parent reported `validity_changed`
-     (during post-read cleanup, this calls `on_after_packet_signal_changed`
-     instead).
-   - If this node also reports a change, refresh its snapshot in
-     `SignalContext` and enqueue *its* direct dependents.
+1. Visit direct subscribers in graph order. A handler reads inputs through
+   its `Io` struct or `&SignalContext`. A shared calculation runs once at
+   its first output. Each changed output queues its own dependents.
+2. Visit pending dependents in graph order. A `change` handler runs once
+   whether inputs changed value, validity or both. Each change can queue
+   more dependents.
+
+[Packet-tail callbacks](#packet-tail-callbacks) follow the same order but
+settle inputs before each packet-final calculation and handle resets separately.
 
 ### Concrete walkthrough (diamond DAG)
 
@@ -130,8 +118,7 @@ When the event fires:
    - Pop **`D` (3)**: `D` runs **once**, after both `B` and `C` have settled,
      reading the fresh snapshots of both parents.
 
-No node is ever visited before an upstream parent that changed in the same
-wave, and diamond merges never trigger duplicate downstream recomputations.
+A dependent runs once per pass, after the inputs that woke it have settled.
 
 ### Snapshots and `SignalUpdate`
 
@@ -139,8 +126,10 @@ Callbacks never pass values directly to each other. Instead:
 
 - The runtime maintains a flat snapshot array of every Signal's latest
   `(value, is_valid)` inside `SignalContext`.
-- A callback reads parent outputs from `&SignalContext`, mutates only `self`,
-  and returns a `SignalUpdate`:
+- For `#[signal]`, the graph publishes the handler's writes and computes
+  the flags. Custom Rust values live in typed slots in the graph.
+- A direct `Signal` callback reads `&SignalContext`, mutates `self`, and
+  returns a `SignalUpdate`:
 
   ```rust
   SignalUpdate {
@@ -149,13 +138,15 @@ Callbacks never pass values directly to each other. Instead:
   }
   ```
 
-- `SignalUpdate` does **not** carry the new value. When either flag is `true`,
-  the graph calls `signal.snapshot()` and schedules dependents. By default,
-  `snapshot()` reads `value()` and `is_valid()`.
+- For a direct implementation, either flag tells the graph to call
+  `signal.snapshot()` and schedule dependents. By default, `snapshot()`
+  reads `value()` and `is_valid()`.
 
 ## Dirty Flags
 
-The most common bug in a new Signal is returning the wrong `SignalUpdate`.
+Direct `Signal` implementations return these flags. With `#[signal]`, use
+`set` for a value change, `emit` for every occurrence, and `invalidate`
+when the output is no longer valid.
 
 | Return | When |
 | --- | --- |
@@ -178,16 +169,16 @@ Every callback follows the same topological-order rule; they differ only in
 
 | What the Signal needs | Declare | Implement | Examples |
 | --- | --- | --- | --- |
-| Raw, venue-specific update payload *before* local `Feed` state updates | `market_data_update_subscriptions()` + `market_data_update_filter()` | `on_market_data_update` | `AggressorTradeImpulse` |
-| Normalized order-book state *after* local `Feed` updates | `book_update_subscriptions()` | `on_book_update`; optionally `on_multi_level_book_update` | `Midpoint`, `BookField`, `PriceForSize`, `PriceForNotional` |
-| Normalized trade prints | `trade_update_subscriptions()` | `on_trade_update` | `TradeAttrImpulse`, trade counters |
+| Raw, venue-specific update payload *before* local `Feed` state updates | `#[on(market_data(instrument, TRADES))]` or `market_data_update_subscriptions()` + `market_data_update_filter()` | Handler taking `&MarketDataUpdate` or `on_market_data_update` | `AggressorTradeImpulse` |
+| Normalized book state *after* local `Feed` updates | `#[on(book(instrument))]` or `book_update_subscriptions()` | Handler taking `&FeedBookUpdate` or `on_book_update`; direct implementations can override `on_multi_level_book_update` | `Midpoint`, `BookField` |
+| Normalized trade prints | `#[on(trade(instrument))]` or `trade_update_subscriptions()` | Handler taking `&FeedTradeUpdate` or `on_trade_update` | `TradeAttrImpulse`, trade counters |
 | Completed candles during [historical candle replay](../core-workflow/candle-replay.md) | `candle_instrument()` | `on_candle` | [`CandleField`](../signals/candle-field.md) |
-| Outputs of other Signals in the graph | `dependencies()` and `resolve_dependencies()` | `on_signal_update`, often `on_signal_valid_update` | `Expression`, `LinearCombination`, `Hold`, `EMA` |
-| A batch-final value after all updates in the packet finish | `before_end_of_packet_subscribed()`, plus `dependencies()` | `on_before_end_of_packet` | `Accumulator` |
-| Resetting a one-shot impulse *after* consumers read the packet | `after_packet_subscribed()` (optionally `after_packet_only_when_updated()`) | `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse`, `AggressorTradeImpulse` |
-| Reflecting post-read cleanup resets from upstream impulses | `dependencies()` and `resolve_dependencies()` | `on_after_packet_signal_changed` | Stateless derived Signals (`Expression`, `Cond`, `LinearCombination`); stateful EMA-family Signals ignore cleanup |
+| Outputs of other Signals | `Input` or `Inputs` fields, or `dependencies()` and `resolve_dependencies()` | `#[on(change, cleanup)]` or `#[on(change, ignore_cleanup)]`; direct implementations use `on_signal_update` and `on_signal_valid_update` | `Expression`, `LinearCombination`, `Hold`, `EMA` |
+| A packet-final value | `#[on(before_end_of_packet)]` or `before_end_of_packet_subscribed()` | Packet-final handler or `on_before_end_of_packet` | `Accumulator` |
+| Resetting a one-shot impulse *after* consumers read the packet | `#[on(after_packet)]` or `after_packet_subscribed()` (optionally `after_packet_only_when_updated()`) | Reset handler or `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse`, `AggressorTradeImpulse` |
+| Reflecting post-read cleanup resets | Input dependencies | `#[on(change, cleanup)]` or `on_after_packet_signal_changed` | `Expression`, `Cond`, `LinearCombination` |
 | Synthetic periodic timer ticks | `time_clock_interval_ns()` | `on_time_clock` and `on_time_clock_cleanup` | `TimeClock` |
-| Event timestamp (`ctx.now_ns()`) whenever it advances | `now_subscribed()` | `on_now_changed` | `Now` |
+| Event timestamp whenever it advances | `#[on(now)]` or `now_subscribed()` | Use `now: Now<'a>` and read `io.now.ns()`, or `ctx.now_ns()` in `on_now_changed` | `ImpliedApy`, `Now` |
 | This strategy's own resting orders (live mode only) | `own_resting_order_subscriptions()` | `on_own_resting_orders_update`, reading `ctx.own_resting_orders(instrument)` | `Microprice`, `Midpoint`, and `BookField` with `exclude_own_orders` |
 
 ## Market-Data Callbacks
@@ -197,7 +188,7 @@ individual updates (such as a price-level change or a trade print). For each
 update in a packet, the engine runs up to two callback waves:
 
 1. **Raw update wave (`on_market_data_update`) — *before* `Feed` mutates.**
-   Signals that opted into `market_data_update_subscriptions()` and match the
+   Signals that subscribed to raw updates and match the
    payload's bit in `MarketDataUpdateFilter` (`SNAPSHOT`, `LEVEL`, `ORDER`,
    `TRADE_ORDER`, `PUBLIC_TRADE`, `ACCOUNT_TRADE`, `ORDER_LIFECYCLE`, `TRADES`,
    `ALL`) are visited in topological order, followed by downstream dependency
@@ -230,27 +221,17 @@ Notes on normalized book callbacks:
 
 ## Dependency Callbacks
 
-A derived Signal does not subscribe to raw market data; it only reacts when an
-upstream Signal changes.
+An input can change validity without changing its last value. With `#[signal]`,
+declare inputs on the `Io` struct. The graph resolves them at startup.
+It calls `change` once per propagation pass for either kind of change.
+Use `get()` for the current value or `fired()` for a valid value that
+notified in this pass. During cleanup, `EMA` ignores resets and
+`BollingerBand` refreshes its outputs without taking another sample.
 
-- **Declare and resolve once at startup.** List every parent Signal in
-  `dependencies()`, store each as a `Dependency`, and resolve them in
-  `resolve_dependencies()`. A resolved `Dependency` holds the parent's integer
-  index in `SignalContext`, so reads are direct `Vec` lookups rather than map
-  lookups.
-- **Two callbacks in one visit:** when a node is popped in topological order
-  during Stage 2, the graph invokes:
-  1. `on_signal_update` if any parent reported `value_dirty = true`.
-  2. `on_signal_valid_update` if any parent reported `validity_changed = true`.
-- **Why value and validity are separate:** a parent can become invalid (for
-  example, its data feed went stale) without changing its last numeric value,
-  and downstream nodes still need to react.
-- **Shared helper and deduplication:** most derived Signals call the same
-  recompute helper from both callbacks. Clocked EMA-family Signals (`EMA`,
-  `WeightedEMA`, `BollingerBand`) also sample on validity changes while their
-  clock is active, deduplicating per propagation pass via
-  `SignalContext::propagation_id()` so a combined value + validity update
-  applies once.
+Direct `Signal` implementations declare `dependencies()` and resolve each
+`Dependency` in `resolve_dependencies()`. In one visit the graph calls
+`on_signal_update` for a value change, then `on_signal_valid_update` for a
+validity change. `WeightedEMA` uses `PropagationGate` to avoid sampling twice.
 
 ## Packet-Tail Callbacks
 
@@ -260,18 +241,17 @@ packet. Both walk their subscribed nodes in topological order:
 
 | Phase | When it runs | Purpose | How dependents are notified |
 | --- | --- | --- | --- |
-| `on_before_end_of_packet` | After all updates in the packet, **before** external consumers read the graph | Compute batch-final values (e.g., `Accumulator` adding its input once per packet) | Normal `on_signal_update` / `on_signal_valid_update`. As the graph walks EOP subscribers in topological order, it flushes pending dependency updates up through each subscriber's index so later EOP nodes see settled inputs from earlier ones. |
-| `on_after_packet` | **After** external consumers have observed the packet | Cleanup—mainly resetting one-shot impulse Signals to their neutral state before the next packet | `on_after_packet_signal_changed`, so stateful downstream nodes (like EMAs) do not mistake a reset for a new event. |
+| `before_end_of_packet` | Before consumers read the graph | Compute packet totals, as `Accumulator` does | Normal dependency handlers run through each subscriber's index before its callback so it sees settled inputs. |
+| `after_packet` | After consumers read the graph | Reset impulses | `cleanup` or `on_after_packet_signal_changed` runs instead of normal dependency handlers. |
 
-- **Dirty-only cleanup optimization:** an impulse Signal whose
-  `on_after_packet` only clears what it emitted during the current packet can
-  override `after_packet_only_when_updated() -> true`. The graph then visits it
-  in `on_after_packet` only on packets where it actually reported an update.
+- `#[on(after_packet)]` runs if a handler ran since the last cleanup, even if
+  it wrote nothing. Direct implementations can opt into cleanup after a
+  reported change with `after_packet_only_when_updated()`.
 - **The impulse lifecycle:**
-  1. An update callback emits an event value and returns `value_dirty = true`.
+  1. A handler calls `emit`, or a direct callback returns `value_dirty = true`.
   2. Downstream Signals and external consumers observe that value during the
      packet and at end-of-packet.
-  3. `on_after_packet` resets the impulse to its neutral value (or invalid)
+  3. The after-packet handler resets the impulse to its neutral value (or invalid)
      before the next packet begins.
 - **Never emit a consumer-visible value in `on_after_packet`**—consumers have
   already read the graph for the current packet.
@@ -315,9 +295,9 @@ being processed. Read it via `ctx.now_ns()` inside callbacks (or
   [Timestamps](timestamps.md).
 - Candle replay sets `now_ns` to the exclusive end of each candle before
   calling `on_candle`.
-- **`now_subscribed()` nodes run first:** whenever `now_ns` advances, subscribed
-  Signals receive `on_now_changed` (in topological order, with downstream
-  propagation) *before* the packet's updates are applied.
+- **Time subscribers run first:** whenever `now_ns` advances, `#[on(now)]`
+  and `on_now_changed` run in graph order, then changes propagate downstream,
+  all *before* the packet's updates are applied.
 
 ### Depend on elapsed time, never on callback count
 
