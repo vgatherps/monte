@@ -3,11 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import isfinite
 
-from .signal import Signal
+from .signal import Number
 
 
 @dataclass(frozen=True)
-class Midpoint(Signal):
+class Midpoint(Number):
     """Best-bid/best-ask midpoint signal for one instrument.
 
     With `exclude_own_orders`, a live strategy reads the best prices without
@@ -39,7 +39,7 @@ class Midpoint(Signal):
 
 
 @dataclass(frozen=True)
-class Microprice(Signal):
+class Microprice(Number):
     """Best-level quantity-weighted midpoint for one instrument.
 
     Emits `(bid * ask_quantity + ask * bid_quantity) / (bid_quantity +
@@ -72,7 +72,7 @@ class Microprice(Signal):
 
 
 @dataclass(frozen=True)
-class BookField(Signal):
+class BookField(Number):
     """Book field signal for a bid or ask price/quantity level.
 
     With `exclude_own_orders`, a live strategy reads the level without its own
@@ -161,7 +161,7 @@ def _validated_depth_bps(max_depth_bps: int | float) -> int | float:
 
 
 @dataclass(frozen=True)
-class PriceForSize(Signal):
+class PriceForSize(Number):
     """Book-derived price required to execute a target base quantity."""
 
     def __init__(
@@ -231,7 +231,7 @@ class PriceForSize(Signal):
 
 
 @dataclass(frozen=True)
-class PriceForNotional(Signal):
+class PriceForNotional(Number):
     """Book-derived price required to execute a target quote notional."""
 
     def __init__(
@@ -302,7 +302,7 @@ class PriceForNotional(Signal):
 
 
 @dataclass(frozen=True)
-class PriceForRestingQuantity(Signal):
+class PriceForRestingQuantity(Number):
     """Book-derived price inferred from resting quantity across book levels."""
 
     def __init__(
@@ -377,181 +377,10 @@ class PriceForRestingQuantity(Signal):
         return {self.instrument}
 
 
-_OFI_OUTPUTS = ("net", "add", "cancel", "queue_add", "queue_cancel", "reprice_add", "reprice_cancel")
-
-
-def _set_ofi_output(params: dict[str, object], selector: str, value: str, power: int | float) -> None:
-    if value not in _OFI_OUTPUTS:
-        choices = ", ".join(map(repr, _OFI_OUTPUTS[:-1]))
-        raise ValueError(f"{selector} must be one of {choices}, or {_OFI_OUTPUTS[-1]!r}")
-    if not _finite_number(power) or power < 0:
-        raise ValueError("power must be a non-negative number")
-    params[selector] = value
-    if power != 1:
-        params["power"] = int(power) if isinstance(power, float) and power.is_integer() else power
-
-
-def _ofi_book_params(
-    instrument: str,
-    band_bps: int | float,
-    unit: str,
-    passive_only: bool,
-    decay_bps: int | float | None,
-    levels: int | None,
-) -> dict[str, object]:
-    params: dict[str, object] = {
-        "instrument": instrument,
-        "band_bps": _validated_depth_bps(band_bps),
-        "unit": unit,
-    }
-    if unit not in {"notional", "base", "normalized"}:
-        raise ValueError("unit must be 'notional', 'base', or 'normalized'")
-    if not isinstance(passive_only, bool):
-        raise ValueError("passive_only must be a bool")
-    params["passive_only"] = passive_only
-    if decay_bps is not None:
-        if not _finite_number(decay_bps) or decay_bps <= 0:
-            raise ValueError("decay_bps must be a positive number")
-        if isinstance(decay_bps, float) and decay_bps.is_integer():
-            decay_bps = int(decay_bps)
-        params["decay_bps"] = decay_bps
-    if levels is not None:
-        if not isinstance(levels, int) or isinstance(levels, bool) or levels < 1:
-            raise ValueError("levels must be a positive integer")
-        params["levels"] = levels
-    return params
-
-
-@dataclass(frozen=True)
-class BookDiff(Signal):
-    """Book changes and trades shared by PassiveOFI Signals."""
-
-    def __init__(
-        self,
-        instrument: str,
-        band_bps: int | float = 15,
-        unit: str = "notional",
-        passive_only: bool = True,
-        decay_bps: int | float | None = None,
-        levels: int | None = None,
-    ) -> None:
-        params = _ofi_book_params(instrument, band_bps, unit, passive_only, decay_bps, levels)
-        super().__init__(name="BookDiff", params=params)
-
-
-@dataclass(frozen=True)
-class PassiveOFI(Signal):
-    """One output of the packet's passive order flow imbalance."""
-
-    def __init__(self, diff: BookDiff, power: int | float = 1, output: str = "net") -> None:
-        if not isinstance(diff, BookDiff):
-            raise TypeError("diff must be a BookDiff")
-        params: dict[str, object] = {"diff": diff}
-        _set_ofi_output(params, "output", output, power)
-        super().__init__(name="PassiveOFI", params=params)
-
-    @property
-    def diff(self) -> BookDiff:
-        return self.params["diff"]
-
-    @property
-    def power(self) -> int | float:
-        return self.params.get("power", 1)
-
-    @property
-    def output(self) -> str:
-        return self.params["output"]
-
-    def _with(self, output: str) -> PassiveOFI:
-        return PassiveOFI(self.diff, self.power, output)
-
-    net = property(lambda self: self._with("net"))
-    add = property(lambda self: self._with("add"))
-    cancel = property(lambda self: self._with("cancel"))
-    queue_add = property(lambda self: self._with("queue_add"))
-    queue_cancel = property(lambda self: self._with("queue_cancel"))
-    reprice_add = property(lambda self: self._with("reprice_add"))
-    reprice_cancel = property(lambda self: self._with("reprice_cancel"))
-
-
-@dataclass(frozen=True)
-class PassiveOFIImpulse(Signal):
-    """Packet-level impulse measuring passive (non-trade) order flow imbalance."""
-
-    def __init__(
-        self,
-        instrument: str,
-        band_bps: int | float = 15,
-        unit: str = "notional",
-        component: str = "net",
-        passive_only: bool = True,
-        decay_bps: int | float | None = None,
-        levels: int | None = None,
-        power: int | float = 1.0,
-    ) -> None:
-        params = _ofi_book_params(instrument, band_bps, unit, passive_only, decay_bps, levels)
-        _set_ofi_output(params, "component", component, power)
-        super().__init__(name="PassiveOFIImpulse", params=params)
-
-    @property
-    def instrument(self) -> str:
-        return str(self.params["instrument"])
-
-    @property
-    def band_bps(self) -> int | float:
-        return self.params["band_bps"]
-
-    @property
-    def unit(self) -> str:
-        return str(self.params["unit"])
-
-    @property
-    def component(self) -> str:
-        return str(self.params["component"])
-
-    @property
-    def passive_only(self) -> bool:
-        return bool(self.params["passive_only"])
-
-    @property
-    def decay_bps(self) -> int | float | None:
-        value = self.params.get("decay_bps")
-        return None if value is None else value
-
-    @property
-    def levels(self) -> int | None:
-        value = self.params.get("levels")
-        return None if value is None else int(value)
-
-    @property
-    def power(self) -> int | float:
-        return self.params.get("power", 1.0)
-
-    def _readable_str(self) -> str:
-        scope = f"levels={self.levels}" if self.levels is not None else f"band={self.band_bps}bps"
-        parts = [self.instrument, scope, self.unit]
-        if self.decay_bps is not None and self.levels is None:
-            parts.append(f"decay={self.decay_bps}bps")
-        if self.component != "net":
-            parts.append(self.component)
-        if self.power != 1:
-            parts.append(f"power={self.power}")
-        if not self.passive_only:
-            parts.append("total")
-        return f"PassiveOFIImpulse({', '.join(parts)})"
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return {self.instrument}
-
-
 __all__ = [
-    "BookDiff",
     "BookField",
     "Microprice",
     "Midpoint",
-    "PassiveOFI",
-    "PassiveOFIImpulse",
     "PriceForNotional",
     "PriceForRestingQuantity",
     "PriceForSize",

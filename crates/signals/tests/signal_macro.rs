@@ -6,6 +6,7 @@ use monte_signals::{SignalGraph, prelude::*};
 use monte_signals::prelude::Inputs as Terms;
 use serde_json::json;
 
+#[derive(Params)]
 struct Pulse { instrument: InstrumentId }
 
 #[derive(Io)]
@@ -13,15 +14,8 @@ struct PulseIo<'a> {
     value: Output<'a, f64>,
 }
 
-#[signal(name = "Pulse")]
+#[signal(name = "Pulse", params = Self)]
 impl Pulse {
-    #[init]
-    fn init(config: &SignalConfig) -> Result<Self, BuildError> {
-        Ok(Self {
-            instrument: required_string_param(config, "instrument")?.into(),
-        })
-    }
-
     #[on(book(instrument))]
     fn spread(&mut self, io: PulseIo<'_>, event: &FeedBookUpdate<'_>) {
         match (event.feed.best_bid(), event.feed.best_ask()) {
@@ -189,7 +183,7 @@ struct PairIo<'a> {
 #[signal(name = "Pair")]
 impl Pair {
     #[init]
-    fn init(_: &SignalConfig) -> Result<Self, BuildError> {
+    fn init() -> Result<Self, BuildError> {
         Ok(Self { instrument: "EX.A".into() })
     }
 
@@ -299,7 +293,7 @@ struct QuotesIo<'a> {
 #[signal(name = "Quotes")]
 impl Quotes {
     #[init]
-    fn init(_: &SignalConfig) -> Result<Self, BuildError> {
+    fn init() -> Result<Self, BuildError> {
         Ok(Self { instrument: "EX.A".into() })
     }
 
@@ -486,6 +480,52 @@ fn fired_ignores_stale_inputs_even_when_notifications_are_filtered() {
 }
 
 #[test]
+fn constructor_orders_required_inputs_and_settings_before_defaults() {
+    #[derive(Params)]
+    struct Filter { r#match: usize }
+    #[signal(name = "Filter", params = Self)]
+    impl Filter {
+        #[on(startup)]
+        fn start(&mut self, io: TotalIo<'_>) { io.sum.set(self.r#match as f64); }
+    }
+    let mut registry = SignalRegistry::new();
+    registry.register_signal::<Filter>();
+    let dump = serde_json::to_value(registry.describe_signals()).unwrap();
+    assert_eq!(dump["signals"][0]["args"], json!(["terms", "match", "extra"]));
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"type":"Filter", "id":"f", "terms":[], "match":3}
+    ])).unwrap();
+    let graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    assert_eq!(graph.signal_value(&"f".into()), Some(3.0.into()));
+}
+
+#[test]
+#[should_panic(expected = "duplicate field")]
+fn settings_cannot_shadow_output_properties() {
+    #[derive(Params)]
+    struct Conflict { first: f64 }
+    #[signal(name = "Conflict", params = Self)]
+    impl Conflict {
+        #[on(startup)]
+        fn publish(&mut self, io: PairIo<'_>) { io.second.set(self.first); }
+    }
+    SignalRegistry::new().register_signal::<Conflict>();
+}
+
+#[test]
+#[should_panic(expected = "reserved by Signal")]
+fn fields_cannot_shadow_signal_identity() {
+    #[derive(Params)]
+    struct Identity { id: f64 }
+    #[signal(name = "Identity", params = Self)]
+    impl Identity {
+        #[on(startup)]
+        fn start(&mut self, io: PulseIo<'_>) { io.value.set(self.id); }
+    }
+    SignalRegistry::new().register_signal::<Identity>();
+}
+
+#[test]
 #[should_panic(expected = "different custom types share the name")]
 fn distinct_custom_types_need_distinct_names() {
     struct Other;
@@ -517,7 +557,7 @@ fn value_types_are_checked_when_the_graph_is_built() {
     let quote = |output: &str| json!({"type":"Quotes", "id":"src", "output":output});
     let spread = json!({"type":"Spread", "id":"dst", "touch":"src", "others":[], "mid":"src"});
     let total = json!({"type":"Total", "id":"dst", "terms":["src"]});
-    let old = json!({"type":"LinearCombination", "id":"dst", "signals":["src"], "weights":[1]});
+    let old = json!({"type":"PreviousPacket", "id":"dst", "input_signal":"src"});
     let touch = Touch::NAME;
     let price = Print::NAME;
     let number = "a number or text";

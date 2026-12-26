@@ -32,6 +32,8 @@ use std::time::Instant;
 
 #[doc(hidden)]
 pub mod author;
+#[doc(hidden)]
+pub mod params;
 
 /// Types and attributes for defining a Signal.
 ///
@@ -114,7 +116,7 @@ pub mod prelude {
     };
     pub use monte_core::InstrumentId;
     pub use monte_feed::{FeedBookUpdate, FeedTradeUpdate, MarketDataUpdate};
-    pub use monte_signals_macros::{Io, signal};
+    pub use monte_signals_macros::{Choice, Io, Params, signal};
 }
 
 mod book_pricing;
@@ -405,6 +407,7 @@ pub trait Calculation: Sized + 'static {
     const NAME: &'static str;
     const SELECTOR: &'static str;
     fn build(config: &SignalConfig) -> Result<Self, BuildError>;
+    fn schema() -> author::SignalSchema;
     const AFTER: bool;
     fn subscriptions(&self) -> author::Subscriptions<'_>;
 
@@ -436,7 +439,7 @@ enum Definition<'a> {
 enum Constructor {
     Single(SignalConstructor),
     Factory(fn() -> Box<dyn SignalFactory>),
-    Calculation(fn(&SignalConfig) -> Result<Definition<'_>, BuildError>),
+    Calculation(fn(&SignalConfig) -> Result<Definition<'_>, BuildError>, Box<author::SignalSchema>),
 }
 
 #[derive(Clone, Default)]
@@ -500,13 +503,7 @@ impl SignalRegistry {
     }
 
     pub fn register_signal<C: Calculation>(&mut self) {
-        if let Some(key) = selector::<C>() {
-            assert!(
-                !Ports::<C>::inputs().any(|input| input.key == key),
-                "{}: output selector {key:?} conflicts with an input of the same name",
-                C::NAME,
-            );
-        }
+        let schema = C::schema();
         for ty in Ports::<C>::PORTS.iter().filter_map(|p| p.value) {
             assert!(!matches!(ty.name, "number" | "scalar"), "reserved value type {:?}", ty.name);
             assert_eq!(*self.custom_types.entry(ty.name).or_insert(ty.id), ty.id,
@@ -518,7 +515,7 @@ impl SignalRegistry {
                 let (calc, output) = author::build::<C>(config)?;
                 let group = selector::<C>().map(|key| (config, key));
                 Ok(Definition::Calculation { calc: Box::new(calc), output, group })
-            }),
+            }, Box::new(schema)),
         );
     }
 
@@ -530,6 +527,20 @@ impl SignalRegistry {
             signal_type.into(),
             Constructor::Factory(|| Box::<F>::default()),
         );
+    }
+
+    /// Constructor arguments and port types for generated Python Signals.
+    pub fn describe_signals(&self) -> impl serde::Serialize + '_ {
+        #[derive(serde::Serialize)]
+        struct Dump<'a> {
+            signals: Vec<&'a author::SignalSchema>,
+            custom_types: Vec<&'static str>,
+        }
+        let signals = self.constructors.values().filter_map(|constructor| match constructor {
+            Constructor::Calculation(_, schema) => Some(schema.as_ref()),
+            _ => None,
+        }).collect();
+        Dump { signals, custom_types: self.custom_types.keys().copied().collect() }
     }
 
     pub fn signal_types(&self) -> impl Iterator<Item = &str> {
@@ -558,7 +569,7 @@ impl SignalRegistry {
                 .or_insert_with(create)
                 .build(config)
                 .map(Definition::Signal),
-            Constructor::Calculation(build) => build(config),
+            Constructor::Calculation(build, _) => build(config),
         }
     }
 }
@@ -1576,8 +1587,8 @@ pub fn optional_bool_param(
 
 fn usize_param(config: &SignalConfig, field: &str) -> Result<Option<usize>, BuildError> {
     config.params.get(field).map(|v| {
-        let n = v.as_u64().ok_or_else(|| BuildError::invalid(config, field, "must be a non-negative integer"))?;
-        usize::try_from(n).map_err(|_| BuildError::invalid(config, field, "must fit in usize"))
+        <usize as params::Param>::parse(v)
+            .ok_or_else(|| BuildError::invalid(config, field, "must be a non-negative integer"))
     }).transpose()
 }
 

@@ -103,6 +103,9 @@ enum Token {
     Comma,
 }
 
+#[derive(Params)]
+struct ExpressionParams { expression: String }
+
 pub(crate) struct ExpressionSignal {
     expression: Expr,
 }
@@ -238,14 +241,14 @@ fn sign_value(value: f64) -> f64 {
     }
 }
 
-#[signal(name = "Expression")]
+/// Evaluate an expression over positional inputs.
+#[signal(name = "Expression", args(expression, signals))]
 impl ExpressionSignal {
     #[init]
-    fn parse(config: &SignalConfig) -> Result<Self, BuildError> {
-        let expression = required_string_param(config, "expression")?;
+    fn parse(params: ExpressionParams, config: &SignalConfig) -> Result<Self, BuildError> {
         let count = crate::required_array(config, "signals")?.len();
         let invalid = |message| BuildError::invalid(config, "expression", message);
-        let expression = parse_expression(&expression).map_err(invalid)?;
+        let expression = parse_expression(&params.expression).map_err(invalid)?;
         if let Some(index) = expression.max_var_index()
             && index >= count
         {

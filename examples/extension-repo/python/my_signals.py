@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from monte.signals import Signal, register_signal_type
+from monte.signals import Number, register_signal_type
 
 
 @register_signal_type
 @dataclass(frozen=True)
-class SpreadBps(Signal):
+class SpreadBps(Number):
     """Top-of-book spread in basis points for `instrument`."""
 
     def __init__(self, instrument: str) -> None:

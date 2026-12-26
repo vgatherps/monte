@@ -26,6 +26,7 @@ pub(crate) struct HoldIo<'a> {
     held: Output<'a, SignalValue>,
 }
 
+/// Keep the latest value seen while the update signal is active.
 #[signal(name = "Hold")]
 impl HoldSignal {
     #[on(change, cleanup)]

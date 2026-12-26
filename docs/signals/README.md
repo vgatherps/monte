@@ -16,8 +16,13 @@ Every Signal config has an `id` and a `type`; the Python wrappers in
 Nested Signal parameters are represented by the nested Signal ID when computing
 the hash and when serializing the Rust config.
 
-In Python, pass `Signal` instances to constructors such as `EMA` and
-`Expression`. Passing a dictionary or an ID as a dependency raises
+In Python, `Number` is the base class for scalar Signals. Use these Signals
+in arithmetic, `EMA`, `Expression`, sample columns and lookaheads.
+`BookDiff` has a custom value. It can drive an `ImpulseSampler` or feed
+`PassiveOFI`, but it cannot appear in a column or an expression.
+A raw `Signal(name, params)` has no arithmetic operators.
+
+Passing a dictionary or an ID as a dependency raises
 `TypeError`. If you have serialized configs, use `deserialize_signal` from
 `monte.signals` with the complete list of configs for the Signal and its
 dependencies. This example smooths a saved Signal every second.

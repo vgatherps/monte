@@ -14,7 +14,7 @@ pinning its behavior with a signal sampling test.
 | --- | --- |
 | 1. Use `#[signal]` or implement `Signal` | `crates/signals/src/` |
 | 2. Register in `SignalRegistry` & `ValidationRegistry` | `crates/signals/src/lib.rs` & `crates/config/src/validation.rs` |
-| 3. Add the Python wrapper (deterministic ID) | `src/monte/signals/` |
+| 3. Generate the Python class | `src/monte/signals/` |
 | 4. Document parameters & behavior | `docs/signals/<name>.md`, [Signal Library](../signals/README.md), and `apps/docs/.vitepress/config.mts` |
 | 5. Add Rust and Python unit tests + 200-row signal sampling test | `crates/signals/`, `tests/test_*signal_sampling*.py` |
 
@@ -183,12 +183,41 @@ means `io.reset` is `None`. A connected input can still be invalid.
 To read event time, declare `now: Now<'a>` and call `io.now.ns()`.
 Add `#[on(now)]` only if a new timestamp should trigger a calculation.
 
-Implement `Default` for the state or mark an initializer with `#[init]`:
-`fn init(config: &SignalConfig) -> Result<Self, BuildError>`. Read static parameters
-with helpers such as `required_string_param` and `optional_bool_param` from
-`monte_signals::prelude`. Unknown keys are ignored. The initializer runs once
-before the graph reads the inputs. See [Expression](../../crates/signals/src/signals/expression.rs)
-for validation that also needs the number of inputs.
+### Static settings
+
+Declare each setting once in Rust. Derive `Params` on the state itself if
+it needs no other fields. The first paragraph on the `impl` becomes the
+Python class description. Defaults are Rust values of the field type, including enum variants.
+
+```rust
+#[derive(Params)]
+struct Scale {
+    #[param(default = 1.0, min = 0, omit_default)]
+    factor: f64,
+}
+
+/// Multiply an input by a fixed factor.
+#[signal(name = "Scale", params = Self)]
+impl Scale {
+    #[on(change, cleanup)]
+    fn calculate(&mut self, io: DoubleIo<'_>) {
+        io.doubled.set_or_invalidate(io.input.get().map(|x| self.factor * x));
+    }
+}
+```
+
+For separate state, use `#[init] fn init(params: MyParams) -> Result<Self, BuildError>`.
+An optional second argument, `&SignalConfig`, gives access to input counts
+and lets you report errors involving several fields. Without settings or
+an initializer the state uses `Default`.
+
+Use `bool`, `String`, `InstrumentId`, `usize`, `f64`, `Vec<f64>`, or an enum
+with `#[derive(Choice)]`. `Option<T>` accepts null. Use `min` for an inclusive
+limit and `gt` for a strict one. `whole` writes `15.0` as `15`; `to_float`
+writes `15` as `15.0`. `omit_default` leaves the default out of the ID.
+Constructor arguments follow inputs, settings, then the output selector.
+Use `args(...)` or `keyword_only(...)` on `#[signal]` to preserve a public
+constructor's order.
 
 ### Passing a Rust value
 
@@ -206,7 +235,7 @@ io.spread.set_or_invalidate(io.touch.get().map(|t| t.ask - t.bid));
 ```
 
 `get()` returns `Option<&T>` for the duration of the call. The type must be
-`'static`.
+`'static`. Choose a stable `NAME` for diagnostics and the generated Python type.
 `set` needs `PartialEq`; `emit` does not. The graph checks the types at
 build time. Only `Input<'a, T>` and `Inputs<'a, T>` of the same type can
 read the value. Outside the graph, the snapshot contains the Rust type
@@ -237,31 +266,19 @@ and [TimeLag](../../crates/signals/src/signals/time_lag.rs).
 
 ## Python Wrapper
 
-Add a `Signal` subclass in the domain module under `src/monte/signals/`
-(`book.py`, `trade.py`, `market_update.py`, or `component.py` for building
-blocks), and export it from `src/monte/signals/__init__.py`:
+After registering your signal, generate its Python class from the registry.
+Do not write a wrapper by hand. The generator cannot mix a custom output
+with a scalar or a different custom type in one Python class.
 
-```python
-@dataclass(frozen=True)
-class MySignal(Signal):
-    def __init__(self, instrument: str, input: Signal, window_s: float) -> None:
-        super().__init__(
-            name="MySignal",  # exactly the string registered in Rust
-            params={"instrument": instrument, "input": input, "window_s": window_s},
-        )
+```bash
+cargo run -q -p monte-signal-sampling --bin signal_sampling -- --describe-signals | \
+  PYTHONPATH=src python3 -m monte.signals._codegen > target/generated.py &&
+  mv target/generated.py src/monte/signals/generated.py
 ```
 
-- `name` becomes the config `type` and the ID prefix; config validation
-  rejects an ID whose prefix differs from its type.
-- Each `params` key must match a constructor keyword argument:
-  `deserialize_signal` rebuilds the wrapper with `MySignal(**params)`.
-- Pass Signal inputs as `Signal` objects. They serialize as ID references, and
-  the spec includes their definitions automatically.
-- Name the instrument parameter `instrument`. Signal sampling infers its
-  `feeds` from that key; under any other name, override
-  `required_instruments`, or the feed is silently left out of replay.
-- The ID is `{name}:{first 16 hex of sha256(sorted params JSON)}`; see
-  [Signal Library](../signals/README.md).
+Export the name in `src/monte/signals/__init__.py`. Extensions run their own
+binary and pass `--module <name>` to the generator. The module imports
+built-ins and registers only the extension's classes.
 
 ## Common Mistakes
 
@@ -321,7 +338,7 @@ Python example with `PYTHONPATH=src`, build with
    which validates every signal sampling and strategy config.
    `every_built_in_signal_type_passes_config_validation` fails if they differ.
 3. Declare the inputs, handlers and output validity rules.
-4. Add a [Python wrapper](#python-wrapper) that emits deterministic config and IDs.
+4. Regenerate the [Python classes](#python-wrapper) and check the IDs.
 5. [Document the Signal](#documenting-the-signal), link it from the library
    and sidebar, and verify the example and docs build.
 6. Add tests (below).

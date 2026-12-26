@@ -6,6 +6,7 @@ import struct
 from typing import Any, Mapping, Sequence
 
 from .signal import (
+    Number,
     Signal,
     _readable_value,
     _require_optional_signal,
@@ -66,68 +67,11 @@ def _readable_weight(value: int | float) -> str:
     return f"{sign}{label}"
 
 
-@dataclass(frozen=True)
-class Accumulator(Signal):
-    """Accumulate input values, snapshot on a signal, and optionally reset."""
-
-    def __init__(
-        self,
-        input_signal: Signal,
-        snap_signal: Signal,
-        reset_signal: Signal | None = None,
-        *,
-        invalid_as_zero: bool = True,
-    ) -> None:
-        _require_signal("input_signal", input_signal)
-        _require_signal("snap_signal", snap_signal)
-        _require_optional_signal("reset_signal", reset_signal)
-        if not isinstance(invalid_as_zero, bool):
-            raise TypeError("invalid_as_zero must be a boolean")
-        super().__init__(
-            name="Accumulator",
-            params={
-                "input_signal": input_signal,
-                "snap_signal": snap_signal,
-                "reset_signal": reset_signal,
-                # Omit the default to preserve existing Signal IDs.
-                **({} if invalid_as_zero else {"invalid_as_zero": False}),
-            },
-        )
-
-    @property
-    def input_signal(self) -> Signal:
-        return self.params["input_signal"]
-
-    @property
-    def snap_signal(self) -> Signal:
-        return self.params["snap_signal"]
-
-    @property
-    def reset_signal(self) -> Signal | None:
-        return self.params["reset_signal"]
-
-    @property
-    def invalid_as_zero(self) -> bool:
-        return self.params.get("invalid_as_zero", True)
-
-    def _readable_str(self) -> str:
-        label = (
-            "Accumulator("
-            f"input={_readable_ref(self.input_signal)}, "
-            f"snap={_readable_ref(self.snap_signal)}"
-        )
-        if self.reset_signal is not None:
-            label += f", reset={_readable_ref(self.reset_signal)}"
-        if not self.invalid_as_zero:
-            label += ", invalid_as_zero=False"
-        return f"{label})"
-
-
 AGGREGATE_MODES = ("sum", "delta", "min", "max", "mean", "first", "last", "count")
 
 
 @dataclass(frozen=True)
-class Aggregate(Signal):
+class Aggregate(Number):
     """Aggregate an input's samples over a run, from ``start_ns`` on.
 
     Samples at every end of packet, or each time ``sample_signal`` turns
@@ -187,43 +131,7 @@ class Aggregate(Signal):
 
 
 @dataclass(frozen=True)
-class Hold(Signal):
-    """Hold the latest input value when an update signal permits a refresh."""
-
-    def __init__(
-        self,
-        input_signal: Signal,
-        update_signal: Signal,
-    ) -> None:
-        _require_signal("input_signal", input_signal)
-        _require_signal("update_signal", update_signal)
-        super().__init__(
-            name="Hold",
-            params={
-                "input_signal": input_signal,
-                "update_signal": update_signal,
-            },
-        )
-
-    @property
-    def input_signal(self) -> Signal:
-        return self.params["input_signal"]
-
-    @property
-    def update_signal(self) -> Signal:
-        return self.params["update_signal"]
-
-    def _readable_str(self) -> str:
-        return (
-            "Hold("
-            f"input={_readable_ref(self.input_signal)}, "
-            f"update={_readable_ref(self.update_signal)}"
-            ")"
-        )
-
-
-@dataclass(frozen=True)
-class PreviousPacket(Signal):
+class PreviousPacket(Number):
     """Emit the input signal's value from the previous packet."""
 
     def __init__(self, input_signal: Signal) -> None:
@@ -242,7 +150,7 @@ class PreviousPacket(Signal):
 
 
 @dataclass(frozen=True)
-class Constant(Signal):
+class Constant(Number):
     """Numeric constant signal used inside signal graphs."""
 
     def __init__(self, value: int | float) -> None:
@@ -264,7 +172,7 @@ class Constant(Signal):
 
 
 @dataclass(frozen=True)
-class Invalid(Signal):
+class Invalid(Number):
     """Signal that is always invalid."""
 
     def __init__(self) -> None:
@@ -279,7 +187,7 @@ class Invalid(Signal):
 
 
 @dataclass(frozen=True)
-class TimeClock(Signal):
+class TimeClock(Number):
     """Time-based clock signal that ticks at a fixed second interval."""
 
     def __init__(self, interval_seconds: int | float) -> None:
@@ -301,7 +209,7 @@ class TimeClock(Signal):
 
 
 @dataclass(frozen=True)
-class Now(Signal):
+class Now(Number):
     """Timestamp in integer nanoseconds of the packet or clock event being applied."""
 
     def __init__(self) -> None:
@@ -316,7 +224,7 @@ class Now(Signal):
 
 
 @dataclass(frozen=True)
-class Cond(Signal):
+class Cond(Number):
     """Select between two signals based on a condition signal."""
 
     def __init__(
@@ -363,112 +271,7 @@ class Cond(Signal):
 
 
 @dataclass(frozen=True)
-class Expression(Signal):
-    """Evaluate an expression over positional child signals."""
-
-    def __init__(
-        self,
-        expression: str,
-        signals: Sequence[Signal],
-    ) -> None:
-        super().__init__(
-            name="Expression",
-            params={"expression": expression, "signals": _signal_list(signals)},
-        )
-
-    @property
-    def expression(self) -> str:
-        return str(self.params["expression"])
-
-    @property
-    def signals(self) -> list[Signal]:
-        return self.params["signals"]
-
-    def _readable_str(self) -> str:
-        return f"Expression({self.expression})"
-
-    def _expanded_readable_str(
-        self,
-        label: str,
-        expanded_dependencies: list[tuple[str, list[str]]],
-    ) -> str | None:
-        refs = [_compact_readable_ref(signal) for signal in self.signals]
-        if (
-            self.expression != "s0+s1"
-            or len(refs) != 2
-            or all("\n" not in ref for ref in refs)
-        ):
-            return None
-        dependency_lines = dict(expanded_dependencies)
-        refs = [
-            "\n".join(dependency_lines.get(f"s{index}", [ref]))
-            if "\n" in ref
-            else ref
-            for index, ref in enumerate(refs)
-        ]
-        lines = ["Expression("]
-        lines.extend(_prefixed_lines(refs[0], "  "))
-        lines.extend(_prefixed_lines(refs[1], "  + ", "    "))
-        lines.append(")")
-        return "\n".join(lines)
-
-    def _compact_readable_str(self) -> str:
-        if len(self.signals) == 1:
-            return (
-                f"Expression({self.expression}, "
-                f"s0={_compact_readable_ref(self.signals[0])})"
-            )
-        return self._readable_str()
-
-    def _instrument_sources(self) -> Sequence[Signal]:
-        return self.signals
-
-
-@dataclass(frozen=True)
-class EMA(Signal):
-    """Exponential moving average driven by an explicit clock signal."""
-
-    def __init__(
-        self,
-        input: Signal,
-        clock: Signal,
-        length: Signal,
-    ) -> None:
-        _require_signal("input", input)
-        _require_signal("clock", clock)
-        _require_signal("length", length)
-        super().__init__(
-            name="EMA",
-            params={"input": input, "clock": clock, "length": length},
-        )
-
-    @property
-    def input(self) -> Signal:
-        return self.params["input"]
-
-    @property
-    def clock(self) -> Signal:
-        return self.params["clock"]
-
-    @property
-    def length(self) -> Signal:
-        return self.params["length"]
-
-    def _readable_str(self) -> str:
-        return (
-            "EMA("
-            f"input={_readable_ref(self.input)}, "
-            f"length={_readable_ref(self.length)}, "
-            f"clock={_readable_ref(self.clock)}"
-            ")"
-        )
-
-    def _instrument_sources(self) -> Sequence[Signal]:
-        return (self.input, self.clock, self.length)
-
-
-@dataclass(frozen=True)
-class WeightedEMA(Signal):
+class WeightedEMA(Number):
     """Weighted exponential moving average over an input signal."""
 
     def __init__(
@@ -532,83 +335,8 @@ class WeightedEMA(Signal):
         return (self.input, self.weight, self.clock, self.length)
 
 
-_BOLLINGER_BAND_OUTPUTS = ("middle", "upper", "lower", "percent_b")
-
-
 @dataclass(frozen=True)
-class BollingerBand(Signal):
-    """One output of exponentially weighted Bollinger bands on an explicit clock.
-
-    Samples ``input`` exactly when ``EMA(input, clock, length)`` would, so
-    ``output="middle"`` equals that EMA. ``upper`` and ``lower`` are the middle
-    plus and minus ``num_std`` exponentially weighted standard deviations, and
-    ``percent_b`` places the last sampled input within the band (0 at
-    ``lower``, 1 at ``upper``).
-    """
-
-    def __init__(
-        self,
-        input: Signal,
-        clock: Signal,
-        length: Signal,
-        num_std: Signal,
-        output: str,
-    ) -> None:
-        _require_signal("input", input)
-        _require_signal("clock", clock)
-        _require_signal("length", length)
-        _require_signal("num_std", num_std)
-        if output not in _BOLLINGER_BAND_OUTPUTS:
-            raise ValueError(
-                "output must be 'middle', 'upper', 'lower', or 'percent_b'"
-            )
-        super().__init__(
-            name="BollingerBand",
-            params={
-                "input": input,
-                "clock": clock,
-                "length": length,
-                "num_std": num_std,
-                "output": output,
-            },
-        )
-
-    @property
-    def input(self) -> Signal:
-        return self.params["input"]
-
-    @property
-    def clock(self) -> Signal:
-        return self.params["clock"]
-
-    @property
-    def length(self) -> Signal:
-        return self.params["length"]
-
-    @property
-    def num_std(self) -> Signal:
-        return self.params["num_std"]
-
-    @property
-    def output(self) -> str:
-        return str(self.params["output"])
-
-    def _readable_str(self) -> str:
-        return (
-            f"BollingerBand.{self.output}("
-            f"input={_readable_ref(self.input)}, "
-            f"length={_readable_ref(self.length)}, "
-            f"num_std={_readable_ref(self.num_std)}, "
-            f"clock={_readable_ref(self.clock)}"
-            ")"
-        )
-
-    def _instrument_sources(self) -> Sequence[Signal]:
-        return (self.input, self.clock, self.length, self.num_std)
-
-
-@dataclass(frozen=True)
-class VolumeClockedEMA(Signal):
+class VolumeClockedEMA(Number):
     """Exponential moving average whose decay advances by observed volume.
 
     By default the first input seeds the average. With `bias_corrected`, the
@@ -669,7 +397,7 @@ class VolumeClockedEMA(Signal):
 
 
 @dataclass(frozen=True)
-class LinearCombination(Signal):
+class LinearCombination(Number):
     """Weighted sum of child signals."""
 
     def __init__(
@@ -871,7 +599,7 @@ def _normalize_tree(tree: Mapping[str, Any], num_features: int, tree_index: int)
 
 
 @dataclass(frozen=True)
-class TreeEnsemble(Signal):
+class TreeEnsemble(Number):
     """Gradient-boosted decision tree ensemble over ordered child signals."""
 
     def __init__(
@@ -959,7 +687,7 @@ class TreeEnsemble(Signal):
 
 
 @dataclass(frozen=True)
-class TimeLag(Signal):
+class TimeLag(Number):
     """Event-time lagged value of another numeric signal."""
 
     def __init__(
@@ -967,8 +695,7 @@ class TimeLag(Signal):
         input: Signal,
         lag_seconds: int | float,
     ) -> None:
-        if not isinstance(input, Signal):
-            raise TypeError("TimeLag input must be a Signal")
+        _require_signal("input", input)
         if (
             not isinstance(lag_seconds, int | float)
             or isinstance(lag_seconds, bool)
@@ -997,13 +724,8 @@ class TimeLag(Signal):
 
 
 __all__ = [
-    "Accumulator",
-    "BollingerBand",
     "Cond",
     "Constant",
-    "EMA",
-    "Expression",
-    "Hold",
     "Invalid",
     "LinearCombination",
     "Now",

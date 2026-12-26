@@ -7,7 +7,7 @@ import pkgutil
 import re
 from typing import Any, Callable, TypeVar, overload
 
-from .signal import JsonObject, Signal
+from .signal import JsonObject, Number, Signal
 from monte._hashing import canonical_json_digest
 
 SIGNAL_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:[0-9a-f]{16}$")
@@ -144,7 +144,7 @@ def register_signal_type(
     """
 
     def decorator(cls: type[_SignalT]) -> type[_SignalT]:
-        if not isinstance(cls, type) or not issubclass(cls, Signal) or cls is Signal:
+        if not isinstance(cls, type) or not issubclass(cls, Signal) or cls in (Signal, Number):
             raise TypeError(f"{cls!r} must be a Signal subclass")
         resolved_name = str(
             type_name if type_name is not None else getattr(cls, "signal_type", cls.__name__)
@@ -202,6 +202,8 @@ def _builtin_signal_types() -> dict[str, type[Signal]]:
         package_prefix = f"{__package__}."
         signal_types: dict[str, type[Signal]] = {}
         for signal_type in _signal_subclasses(Signal):
+            if signal_type is Number or signal_type.__name__.startswith("_"):
+                continue
             if not signal_type.__module__.startswith(package_prefix):
                 continue
             type_name = str(

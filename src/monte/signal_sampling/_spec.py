@@ -3,10 +3,24 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from monte.signals import Signal
+from monte.signals import Number, Signal, registered_signal_types
 from monte._hashing import canonical_json_digest
 
 JsonObject = dict[str, Any]
+
+
+def require_scalar(field: str, value: Any) -> None:
+    if isinstance(value, Signal) and not isinstance(value, Number):
+        raise TypeError(f"{field} requires a scalar Signal, got {value.name}; numeric extension wrappers must inherit from Number")
+    if isinstance(value, Mapping):
+        name = value.get("type") or str(value.get("id", "")).partition(":")[0]
+    elif isinstance(value, str) and ":" in value:
+        name = value.partition(":")[0]
+    else:
+        return
+    signal_type = registered_signal_types().get(name)
+    if signal_type is not None and not issubclass(signal_type, Number):
+        raise TypeError(f"{field} requires a scalar Signal, got {name}; numeric extension wrappers must inherit from Number")
 
 
 def json_value(value: Any, *, signal_refs: bool = False) -> Any:
@@ -30,9 +44,12 @@ def find_instruments(value: Any) -> set[str]:
     if required_instruments is not None:
         return set(required_instruments)
     if isinstance(value, Mapping):
-        instrument = value.get("instrument")
-        if isinstance(instrument, str):
-            instruments.add(instrument)
+        fields = Signal._instrument_fields
+        if isinstance(name := value.get("type"), str):
+            fields = registered_signal_types().get(name, Signal)._instrument_fields
+        for field in ("instrument", *fields):
+            if isinstance(instrument := value.get(field), str):
+                instruments.add(instrument)
         for item in value.values():
             instruments.update(find_instruments(item))
     elif isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):

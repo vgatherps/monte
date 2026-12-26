@@ -38,11 +38,10 @@ use matching::{Level, Packet, Removal};
 use monte_core::Side;
 use monte_feed::{Feed, TradeUpdate};
 
-const DEFAULT_BAND_BPS: f64 = 15.0;
 const EXTRA_RETAIN_BPS: f64 = 50.0;
 const BBO_PRICE_EPS_REL: f64 = 1e-9;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Choice, Clone, Copy, Debug, PartialEq, Eq)]
 enum OfiUnit {
     Notional,
     Base,
@@ -50,21 +49,6 @@ enum OfiUnit {
 }
 
 impl OfiUnit {
-    fn parse(config: &SignalConfig) -> Result<Self, BuildError> {
-        let Some(raw) = config.params.get("unit") else {
-            return Ok(Self::Notional);
-        };
-        let Some(s) = raw.as_str() else {
-            return Err(BuildError::invalid(config, "unit", "must be a string"));
-        };
-        match s {
-            "notional" => Ok(Self::Notional),
-            "base" => Ok(Self::Base),
-            "normalized" => Ok(Self::Normalized),
-            other => Err(BuildError::invalid(config, "unit", format!("must be notional, base, or normalized, got {other}"))),
-        }
-    }
-
     fn price_weight(self, price: f64) -> f64 {
         match self {
             Self::Base => 1.0,
@@ -933,43 +917,40 @@ fn valid_book_bbo(feed: &Feed) -> Option<(f64, BboState)> {
     }
 }
 
+#[derive(Params)]
 struct BookParams {
     instrument: InstrumentId,
+    #[param(default = 15.0, min = 0, whole)]
     band_bps: f64,
+    #[param(default = OfiUnit::Notional)]
+    unit: OfiUnit,
+    #[param(default = true)]
+    passive_only: bool,
+    #[param(gt = 0, whole, omit_default)]
     decay_bps: Option<f64>,
+    #[param(min = 1, omit_default)]
     levels: Option<usize>,
 }
 
-impl BookParams {
-    fn parse(config: &SignalConfig) -> Result<Self, BuildError> {
-        let instrument: InstrumentId = required_string_param(config, "instrument")?.into();
-        let band_bps = optional_f64_param(config, "band_bps")?.unwrap_or(DEFAULT_BAND_BPS);
-        if !band_bps.is_finite() || band_bps < 0.0 {
-            return Err(BuildError::invalid(config, "band_bps", "must be finite and non-negative"));
-        }
-        let decay_bps = optional_f64_param(config, "decay_bps")?;
-        if let Some(d) = decay_bps
-            && (!d.is_finite() || d <= 0.0)
-        {
-            return Err(BuildError::invalid(config, "decay_bps", "must be finite and positive"));
-        }
-        let levels = match optional_f64_param(config, "levels")? {
-            None => None,
-            Some(v) => {
-                if !v.is_finite() || v < 1.0 || v.fract() != 0.0 {
-                    return Err(BuildError::invalid(config, "levels", "must be a positive integer"));
-                }
-                Some(v as usize)
-            }
-        };
-        Ok(Self { instrument, band_bps, decay_bps, levels })
-    }
+#[derive(Params)]
+struct PowerParams {
+    #[param(default = 1.0, min = 0, whole, omit_default)]
+    power: f64,
+}
 
-    fn book(&self, config: &SignalConfig) -> Result<OfiBook, BuildError> {
-        let unit = OfiUnit::parse(config)?;
-        Ok(OfiBook {
-            match_trades: optional_bool_param(config, "passive_only", true)?,
-            diff: BookDiff { transition: Transition::Invalid, unit, removals: Vec::new() },
+#[derive(Params)]
+struct ImpulseParams {
+    #[param(flatten)]
+    book: BookParams,
+    #[param(flatten)]
+    compression: PowerParams,
+}
+
+impl BookParams {
+    fn book(&self) -> OfiBook {
+        OfiBook {
+            match_trades: self.passive_only,
+            diff: BookDiff { transition: Transition::Invalid, unit: self.unit, removals: Vec::new() },
             band_bps: self.band_bps,
             retain_bps: (self.band_bps * 2.0).max(self.band_bps + EXTRA_RETAIN_BPS),
             decay_bps: self.decay_bps,
@@ -983,16 +964,8 @@ impl BookParams {
             cached_bid_dw: Vec::new(),
             cached_ask_dw: Vec::new(),
             dw_scratch: Vec::new(),
-        })
+        }
     }
-}
-
-fn parse_power(config: &SignalConfig) -> Result<f64, BuildError> {
-    let power = optional_f64_param(config, "power")?.unwrap_or(1.0);
-    if !power.is_finite() || power < 0.0 {
-        return Err(BuildError::invalid(config, "power", "must be finite and non-negative"));
-    }
-    Ok(power)
 }
 
 type Outputs<'a> = [Output<'a, f64>; 7];
@@ -1044,13 +1017,15 @@ pub(crate) struct PassiveOfiImpulseIo<'a> {
     reprice_cancel: Output<'a, f64>,
 }
 
-#[signal(name = "PassiveOFIImpulse", output = "component")]
+/// Measure passive order flow imbalance within each packet.
+#[signal(name = "PassiveOFIImpulse", output = "component",
+    args(instrument, band_bps, unit, component, passive_only, decay_bps, levels, power))]
 impl PassiveOfiImpulse {
     #[init]
-    fn init(config: &SignalConfig) -> Result<Self, BuildError> {
-        let params = BookParams::parse(config)?;
-        let power = parse_power(config)?;
-        let book = params.book(config)?;
+    fn init(params: ImpulseParams) -> Result<Self, BuildError> {
+        let power = params.compression.power;
+        let params = params.book;
+        let book = params.book();
         Ok(Self {
             trades: book.match_trades.then(|| params.instrument.clone()),
             instrument: params.instrument,
@@ -1099,12 +1074,12 @@ pub(crate) struct BookDiffIo<'a> {
     diff: Output<'a, BookDiff>,
 }
 
+/// Book changes and trades shared by PassiveOFI Signals.
 #[signal(name = "BookDiff")]
 impl BookDiffSignal {
     #[init]
-    fn init(config: &SignalConfig) -> Result<Self, BuildError> {
-        let params = BookParams::parse(config)?;
-        let book = params.book(config)?;
+    fn init(params: BookParams) -> Result<Self, BuildError> {
+        let book = params.book();
         Ok(Self {
             trades: book.match_trades.then(|| params.instrument.clone()),
             instrument: params.instrument,
@@ -1153,11 +1128,12 @@ pub(crate) struct PassiveOfiIo<'a> {
     reprice_cancel: Output<'a, f64>,
 }
 
+/// Select a component of passive order flow imbalance from a BookDiff.
 #[signal(name = "PassiveOFI")]
 impl PassiveOfi {
     #[init]
-    fn init(config: &SignalConfig) -> Result<Self, BuildError> {
-        Ok(Self { sums: Accumulator::all(parse_power(config)?) })
+    fn init(params: PowerParams) -> Result<Self, BuildError> {
+        Ok(Self { sums: Accumulator::all(params.power) })
     }
 
     #[on(change, ignore_cleanup)]
