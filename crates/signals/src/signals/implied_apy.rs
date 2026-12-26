@@ -20,126 +20,56 @@
 //!   invalid or non-finite, `pt_price` is outside `(0.0, 1.0)`, or the
 //!   annualized APY overflows `f64`.
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
-
 use super::time_to_expiry::{NS_PER_YEAR, required_expiry_ns_param};
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    optional_bool_param, required_id, required_signal_id_param,
-};
+use crate::prelude::*;
 
-#[derive(Clone, Debug)]
-struct ImpliedApySignal {
-    id: SignalId,
-    input: Dependency,
-    dependencies: Vec<SignalId>,
+pub(crate) struct ImpliedApy {
     expiry_ns: u64,
     is_yt_price: bool,
-    value: SignalValue,
-    is_valid: bool,
 }
 
-impl Signal for ImpliedApySignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.input.resolve(ctx);
-    }
-
-    fn now_subscribed(&self) -> bool {
-        true
-    }
-
-    fn on_now_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
+#[derive(Io)]
+pub(crate) struct ApyIo<'a> {
+    now: Now<'a>,
+    input: Input<'a, f64>,
+    value: Output<'a, f64>,
 }
 
-impl ImpliedApySignal {
-    fn recompute(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let now_ns = ctx.now_ns();
+#[signal(name = "ImpliedApy")]
+impl ImpliedApy {
+    #[init]
+    fn init(config: &SignalConfig) -> Result<Self, BuildError> {
+        Ok(Self {
+            expiry_ns: required_expiry_ns_param(config)?,
+            is_yt_price: optional_bool_param(config, "is_yt_price", false)?,
+        })
+    }
+
+    #[on(now, change, cleanup)]
+    fn recompute(&mut self, io: ApyIo<'_>) {
+        io.value.set_or_invalidate(self.apy(io.now.ns(), io.input.get()));
+    }
+
+    fn apy(&self, now_ns: u64, price: Option<f64>) -> Option<f64> {
         if now_ns == 0 || now_ns >= self.expiry_ns {
-            return self.set_number_and_validity(None);
+            return None;
         }
-        let Some(raw_price) = ctx.valid_finite_number(&self.input) else {
-            return self.set_number_and_validity(None);
-        };
+        let raw_price = price?;
         let pt_price = if self.is_yt_price {
             1.0 - raw_price
         } else {
             raw_price
         };
-        if !(pt_price.is_finite() && pt_price > 0.0 && pt_price < 1.0) {
-            return self.set_number_and_validity(None);
+        if !(pt_price > 0.0 && pt_price < 1.0) {
+            return None;
         }
-        let t_years = ((self.expiry_ns - now_ns) as f64) / NS_PER_YEAR;
-        if !(t_years.is_finite() && t_years > 0.0) {
-            return self.set_number_and_validity(None);
-        }
-        let ln_implied_rate = -libm::log(pt_price) / t_years;
-        let implied_apy = libm::expm1(ln_implied_rate);
-        let next = Some(implied_apy).filter(|v| v.is_finite());
-        self.set_number_and_validity(next)
+        let t_years = (self.expiry_ns - now_ns) as f64 / NS_PER_YEAR;
+        Some(libm::expm1(-libm::log(pt_price) / t_years))
     }
-}
-
-impl MutableSignalState for ImpliedApySignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_implied_apy_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let input = required_signal_id_param(config, "input")?;
-    let expiry_ns = required_expiry_ns_param(config)?;
-    let is_yt_price = optional_bool_param(config, "is_yt_price", false)?;
-    Ok(Box::new(ImpliedApySignal {
-        id: required_id(config)?,
-        dependencies: vec![input.clone()],
-        input: Dependency::new(input),
-        expiry_ns,
-        is_yt_price,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::{
         SignalGraph, SignalRegistry,
         signals::time_to_expiry::NS_PER_SECOND,
@@ -148,12 +78,29 @@ mod tests {
             signal_config,
         },
     };
-    use monte_core::Side;
+    use monte_core::{Side, SignalId};
     use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
     use serde_json::Value;
 
     const SUSDE_EXPIRY_S: u64 = 1_801_094_400; // 2027-01-28T00:00:00Z
     const MONAD_SNAPSHOT_TS_S: u64 = 1_797_346_873; // block 131_042_226
+
+    #[test]
+    fn implied_apy_follows_now_without_a_price_change() {
+        let configs = [
+            signal_config("px", "Midpoint", vec![("instrument", Value::from("EX.A"))]),
+            signal_config("apy", "ImpliedApy", vec![
+                ("input", Value::from("px")),
+                ("expiry_s", Value::from(SUSDE_EXPIRY_S)),
+            ]),
+        ];
+        let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+        graph.set_now_ns((SUSDE_EXPIRY_S - 2 * 31_536_000) * NS_PER_SECOND);
+        apply_book(&mut graph, "EX.A", 0.24, 0.26);
+        assert_signal_number_close(&graph, "apy", 1.0);
+        graph.set_now_ns((SUSDE_EXPIRY_S - 31_536_000) * NS_PER_SECOND);
+        assert_signal_number_close(&graph, "apy", 3.0);
+    }
 
     #[test]
     fn matches_monad_susde_implied_apy_and_pt_yt_duality() {
@@ -282,7 +229,8 @@ mod tests {
             vec![input, expiry, ("is_yt_price", Value::from("yes"))],
         ] {
             let config = signal_config("ImpliedApy:test", "ImpliedApy", params);
-            assert!(build_implied_apy_signal(&config).is_err());
+            let price = signal_config("Midpoint:pt", "Constant", vec![("value", Value::from(0.5))]);
+            assert!(SignalGraph::from_configs(&[price, config], &SignalRegistry::with_builtins()).is_err());
         }
     }
 
