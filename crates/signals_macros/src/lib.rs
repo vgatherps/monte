@@ -97,6 +97,7 @@ struct Options {
     params: Option<Type>,
     args: Vec<Ident>,
     keyword_only: Vec<Ident>,
+    omit_default: Vec<Ident>,
 }
 
 impl Options {
@@ -110,8 +111,10 @@ impl Options {
             } else {
                 if meta.path.is_ident("params") && options.params.is_none() {
                     options.params = Some(meta.value()?.parse()?);
-                } else if meta.path.is_ident("args") || meta.path.is_ident("keyword_only") {
-                    let names = if meta.path.is_ident("args") { &mut options.args } else { &mut options.keyword_only };
+                } else if meta.path.is_ident("args") || meta.path.is_ident("keyword_only") || meta.path.is_ident("omit_default") {
+                    let names = if meta.path.is_ident("args") { &mut options.args }
+                        else if meta.path.is_ident("keyword_only") { &mut options.keyword_only }
+                        else { &mut options.omit_default };
                     meta.parse_nested_meta(|key| {
                         names.push(key.path.require_ident()?.unraw());
                         Ok(())
@@ -142,6 +145,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let mut io = None;
     let args = &options.args;
     let keyword = &options.keyword_only;
+    let omit = &options.omit_default;
     let mut params = options.params;
     let name = options.name.ok_or_else(|| Error::new_spanned(ty, "expected name = \"...\""))?;
     let mut init = None;
@@ -291,7 +295,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 #make
             }
             fn schema() -> ::monte_signals::author::SignalSchema {
-                ::monte_signals::author::schema::<Self, #params>(#doc, &[#(stringify!(#args)),*], &[#(stringify!(#keyword)),*])
+                ::monte_signals::author::schema::<Self, #params>(#doc, &[#(stringify!(#args)),*], &[#(stringify!(#keyword)),*], &[#(stringify!(#omit)),*])
             }
             const AFTER: bool = #after;
             fn subscriptions(&self) -> ::monte_signals::author::Subscriptions<'_> {

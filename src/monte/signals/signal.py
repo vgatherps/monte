@@ -97,9 +97,13 @@ class Signal:
                 lines = ["Expression(", *("  " + line for line in first), "  + " + second[0]]
                 lines.extend("    " + line for line in second[1:])
                 return "\n".join([*lines, ")"])
-        expanded_label = self._expanded_readable_str(label, expanded_dependencies)
-        if expanded_label is not None:
-            return expanded_label
+        if self.name == "LinearCombination":
+            lines = ["LinearCombination("]
+            for weight, (_, term) in zip(self.params["weights"], expanded_dependencies):
+                label = f"{weight:+.6g}" if 0 < abs(weight) < 1e-6 else f"{weight:+.6f}".rstrip("0").rstrip(".")
+                lines.append(f"  {label} * {term[0]}")
+                lines.extend("    " + line for line in term[1:])
+            return "\n".join([*lines, ")"])
         lines = [label]
         for dependency_label, dependency_lines in expanded_dependencies:
             lines.append(f"  {dependency_label}: {dependency_lines[0]}")
@@ -119,13 +123,6 @@ class Signal:
             if key not in self._defaults or value != self._defaults[key]
         )
         return f"{self.name}({params})"
-
-    def _expanded_readable_str(
-        self,
-        label: str,
-        expanded_dependencies: list[tuple[str, list[str]]],
-    ) -> str | None:
-        return None
 
     def _compact_readable_str(self) -> str:
         from .component import _compact_readable_ref
@@ -237,7 +234,7 @@ class Number(Signal):
 
 def _operand(value: Number | int | float) -> Number:
     if isinstance(value, int | float) and not isinstance(value, bool):
-        from .component import Constant
+        from .generated import Constant
 
         return Constant(value)
     if isinstance(value, Signal) and not isinstance(value, Number):

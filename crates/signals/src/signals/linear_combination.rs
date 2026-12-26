@@ -14,110 +14,46 @@
 //! - Becomes invalid when any dependency is invalid or non-finite (`NaN`,
 //!   `±inf`), or when the sum overflows to a non-finite value.
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
+use crate::prelude::*;
 
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    required_f64_array_param, required_id, required_signal_id_array_param,
-};
+#[derive(Params)]
+pub(crate) struct LinearCombinationSignal { weights: Vec<f64> }
 
-#[derive(Clone, Debug)]
-struct LinearCombinationSignal {
-    id: SignalId,
-    weights: Vec<f64>,
-    inputs: Vec<Dependency>,
-    dependencies: Vec<SignalId>,
-    value: SignalValue,
-    is_valid: bool,
+#[derive(Io)]
+pub(crate) struct LinearIo<'a> {
+    signals: Inputs<'a, f64>,
+    sum: Output<'a, f64>,
 }
 
-impl Signal for LinearCombinationSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        for input in &mut self.inputs {
-            input.resolve(ctx);
-        }
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !self.all_dependencies_valid(ctx) {
-            return self.set_number_and_validity(None);
-        }
-        self.recompute(ctx)
-    }
-
-    fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
+/// Weighted sum of child signals.
+#[signal(name = "LinearCombination", args(weights, signals))]
 impl LinearCombinationSignal {
-    fn all_dependencies_valid(&self, ctx: &SignalContext) -> bool {
-        self.inputs
-            .iter()
-            .all(|input| ctx.dependency_is_valid(input))
-    }
-
-    fn recompute(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let mut total = 0.0;
-        for (weight, input) in self.weights.iter().zip(&self.inputs) {
-            // Preserve summation order. Invalid inputs poison the sum even
-            // at zero weight, and the final finite check rejects it.
-            total += weight * ctx.numeric_or_nan(input);
+    #[init]
+    fn init(params: Self, config: &SignalConfig) -> Result<Self, BuildError> {
+        if params.weights.len() != crate::required_array(config, "signals")?.len() {
+            return Err(BuildError::invalid(config, "weights", "weights and signals must have the same length"));
         }
-        self.set_number_and_validity(Some(total).filter(|value| value.is_finite()))
+        Ok(params)
+    }
+
+    #[on(change, cleanup)]
+    fn combine(&mut self, io: LinearIo<'_>) {
+        let mut sum = 0.0;
+        for (weight, input) in self.weights.iter().zip(io.signals.iter()) {
+            let Some(value) = input else { return io.sum.invalidate() };
+            sum += weight * value;
+        }
+        io.sum.set(sum);
     }
 }
 
-impl MutableSignalState for LinearCombinationSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_linear_combination_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let weights = required_f64_array_param(config, "weights")?;
-    let dependencies = required_signal_id_array_param(config, "signals")?;
-    if weights.len() != dependencies.len() {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "weights".to_owned(),
-            message: "weights and signals must have the same length".to_owned(),
-        });
-    }
-
-    Ok(Box::new(LinearCombinationSignal {
-        id: required_id(config)?,
-        weights,
-        inputs: dependencies.iter().cloned().map(Dependency::new).collect(),
-        dependencies,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
+#[test]
+fn rejects_unweighted_inputs() {
+    use crate::{SignalGraph, test_support::signal_config};
+    use serde_json::json;
+    let config = signal_config("sum", "LinearCombination", vec![
+        ("weights", json!([1])), ("signals", json!(["x", "y"])),
+    ]);
+    let err = SignalGraph::from_configs(&[config], &SignalRegistry::with_builtins()).unwrap_err();
+    assert!(err.to_string().contains("weights and signals must have the same length"));
 }
