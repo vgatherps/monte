@@ -15,14 +15,8 @@
 //! - Becomes invalid if a clocked update occurs while `input` or `length` is
 //!   invalid or non-finite.
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
-
-use super::{PropagationGate, clock_active, ema_alpha};
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    required_id, required_signal_id_param,
-};
+use super::ema_alpha;
+use crate::prelude::*;
 
 /// The EMA is anchor - residual. Anchoring at the last input lets a tiny
 /// residual keep decaying even when the published mean rounds to the input.
@@ -63,68 +57,28 @@ impl EmaState {
     }
 }
 
-#[derive(Clone, Debug)]
-struct EmaSignal {
-    id: SignalId,
-    input: Dependency,
-    clock: Dependency,
-    length: Dependency,
-    dependencies: Vec<SignalId>,
-    propagation: PropagationGate,
+#[derive(Default)]
+pub(crate) struct EmaSignal {
     state: Option<EmaState>,
-    value: SignalValue,
-    is_valid: bool,
 }
 
-impl Signal for EmaSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.input.resolve(ctx);
-        self.clock.resolve(ctx);
-        self.length.resolve(ctx);
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_once_per_propagation(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_once_per_propagation(ctx)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
+#[derive(Io)]
+pub(crate) struct EmaIo<'a> {
+    input: Input<'a, f64>,
+    clock: Input<'a, f64>,
+    length: Input<'a, f64>,
+    mean: Output<'a, f64>,
 }
 
+#[signal(name = "EMA")]
 impl EmaSignal {
-    fn update_once_per_propagation(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !self.propagation.enter(ctx) {
-            return SignalUpdate::none();
-        }
-        self.update_if_clocked(ctx)
-    }
-
-    fn update_if_clocked(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !clock_active(ctx, &self.clock) {
-            return SignalUpdate::none();
+    #[on(change, ignore_cleanup)]
+    fn sample(&mut self, io: EmaIo<'_>) {
+        if !io.clock.active() {
+            return;
         }
 
-        self.state = match (
-            ctx.valid_finite_number(&self.input),
-            ctx.valid_finite_number(&self.length),
-        ) {
+        self.state = match (io.input.get(), io.length.get()) {
             (Some(input), Some(length)) => Some(match self.state {
                 Some(previous) => previous.step(input, ema_alpha(length)).0,
                 None => EmaState::new(input),
@@ -132,42 +86,14 @@ impl EmaSignal {
             _ => None,
         }
         .filter(|state| state.mean().is_finite());
-        self.set_number_and_validity(self.state.map(EmaState::mean))
+        io.mean.set_or_invalidate(self.state.map(EmaState::mean));
     }
-}
-
-impl MutableSignalState for EmaSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_ema_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    let input = required_signal_id_param(config, "input")?;
-    let clock = required_signal_id_param(config, "clock")?;
-    let length = required_signal_id_param(config, "length")?;
-    let dependencies = vec![input.clone(), clock.clone(), length.clone()];
-
-    Ok(Box::new(EmaSignal {
-        id: required_id(config)?,
-        input: Dependency::new(input),
-        clock: Dependency::new(clock),
-        length: Dependency::new(length),
-        dependencies,
-        propagation: PropagationGate::default(),
-        state: None,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use monte_core::SignalId;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{apply_book, signal_config},

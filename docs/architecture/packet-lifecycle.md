@@ -203,13 +203,14 @@ For each update, `MarketDataEngine`:
 
 Inside `SignalGraph`, each feed callback has two phases:
 
-1. **Feed callback phase**: subscribed signals receive the feed callback in
-   topological order. Before each callback the runtime builds a fresh
-   read-only `SignalContext` from current signal values and validities.
-2. **Signal dependency phase**: the runtime walks every signal in topological
-   order exactly once. If a dependency value is dirty, the signal receives
-   `on_signal_update`; if a dependency validity changed, it then receives
-   `on_signal_valid_update`.
+1. The graph calls feed subscribers in topological order. Each change
+   updates the value and validity in `SignalContext`.
+2. The graph visits dependents in topological order. A direct `Signal`
+   gets `on_signal_update` for a value change, then `on_signal_valid_update`
+   for a validity change. A `#[signal]` handler runs once even if both changed.
+
+A shared calculation runs once for all outputs. Each changed output
+notifies its own readers. Don't rely on the order of those notifications.
 
 Dirty tracking:
 
@@ -327,11 +328,9 @@ The caller invokes `MarketDataEngine::on_before_end_of_packet` after a
 packet's updates are processed, or, for a synthetic time-clock packet, after
 `on_time_clock` and before sampling the clock row. Inside `SignalGraph`:
 
-1. Walk signals in topological order.
-2. Call `on_before_end_of_packet` on each signal with
-   `before_end_of_packet_subscribed() == true`.
-3. Record value and validity changes.
-4. Propagate them through `on_signal_update` and `on_signal_valid_update`.
+1. Visit `#[on(before_end_of_packet)]` handlers and direct subscribers in graph order.
+2. Settle each subscriber's inputs before calling it.
+3. Propagate its output changes to readers before consumers sample the graph.
 
 This lets signals see packet-final impulse values before cleanup.
 `Accumulator` is the main example: it adds an impulse into a rolling total or
@@ -360,15 +359,18 @@ After EOP consumers have read packet-final values, the caller invokes
 `on_time_clock_cleanup`). Inside `SignalGraph`:
 
 1. Walk signals in topological order.
-2. Call `on_after_packet` on each signal with
-   `after_packet_subscribed() == true`.
+2. Run `#[on(after_packet)]` if a handler ran since the previous cleanup. Direct
+   implementations use `after_packet_subscribed()` and can opt into
+   `after_packet_only_when_updated()`.
 3. Record value and validity changes.
 4. Recompute dependents of changed cleanup signals with
-   `on_after_packet_signal_changed`.
+   `on_after_packet_signal_changed`. With `#[signal]`, `#[on(change, cleanup)]`
+   runs the same handler again. A separate `#[on(cleanup)]` can refresh
+   outputs without resampling. `ignore_cleanup` skips these changes.
 
-- Impulse signals reset here: `TradeAttrImpulse` and
-  `TradePacketAccumulatorImpulse` return to `0.0` after consumers have seen the
-  packet's trade values.
+- After consumers have seen the packet's trades, `TradeAttrImpulse` resets to
+  `0.0`. `TradePacketAccumulatorImpulse` invalidates `min_price` and `max_price`
+  and resets the other outputs to `0.0`.
 - Strategy actors are not called.
 - Signal sampling records after-packet notifications for lookahead
   bookkeeping, then clears its per-packet dirty set. It writes no rows.
