@@ -589,6 +589,9 @@ fn check_input_types(
     for (id, deps) in dependencies {
         let mut error = None;
         let mut check = |key: &str, dep: &SignalId, expected: Option<author::ValueType>| {
+            if error.is_some() {
+                return;
+            }
             let actual = match &definitions[dep] {
                 Definition::Calculation { calc, output, .. } => calc.outputs()[*output].value,
                 Definition::Signal(_) => None,

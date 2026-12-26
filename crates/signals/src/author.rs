@@ -164,11 +164,7 @@ impl Input<SignalValue> {
 
 impl<T: CustomValue> Input<T> {
     pub fn get<'a>(&self, io: Io<'a>) -> Option<&'a T> {
-        io.values.ctx.dependency_is_valid(&self.0).then(|| {
-            io.values.custom[self.0.index].as_ref()
-                .and_then(|v| v.downcast_ref::<T>())
-                .expect("checked signal input type")
-        })
+        io.custom(&self.0)
     }
 }
 
@@ -238,6 +234,16 @@ impl Inputs<f64> {
     }
 }
 
+impl<T: CustomValue> Inputs<T> {
+    pub fn get<'a>(&self, io: Io<'a>, index: usize) -> Option<&'a T> {
+        io.custom(self.0.get(index)?)
+    }
+
+    pub fn iter<'a>(&self, io: Io<'a>) -> impl ExactSizeIterator<Item = Option<&'a T>> {
+        self.0.iter().map(move |d| io.custom(d))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AfterPacket {
     Never,
@@ -259,7 +265,14 @@ pub struct Io<'a> {
     pub(crate) values: &'a Values,
 }
 
-impl Io<'_> {
+impl<'a> Io<'a> {
+    fn custom<T: CustomValue>(self, dep: &Dependency) -> Option<&'a T> {
+        self.values.ctx.dependency_is_valid(dep).then(|| {
+            self.values.custom[dep.index].as_ref()
+                .and_then(|v| v.downcast_ref::<T>())
+                .expect("checked signal input type")
+        })
+    }
     pub fn now_ns(self) -> u64 {
         self.values.ctx.now_ns()
     }

@@ -234,6 +234,8 @@ impl Quotes {
 struct Spread {
     #[input]
     touch: Input<Touch>,
+    #[input]
+    others: Inputs<Touch>,
     #[output]
     spread: Output<f64>,
 }
@@ -242,7 +244,11 @@ struct Spread {
 impl Spread {
     #[on(change, cleanup)]
     fn read(&mut self, io: Io<'_>) {
-        match self.touch.get(io) {
+        let touch = self.touch.get(io);
+        assert!(self.others.get(io, 0) == touch);
+        assert!(self.others.get(io, 1).is_none());
+        assert!(self.others.iter(io).eq([touch]));
+        match touch {
             Some(Touch(bid, ask)) => self.spread.emit(ask - bid),
             None => self.spread.invalidate(),
         }
@@ -257,7 +263,7 @@ fn custom_values_flow_between_signals() {
     let configs: Vec<SignalConfig> = serde_json::from_value(json!([
         {"id":"mid", "type":"Quotes", "output":"mid"},
         {"id":"touch", "type":"Quotes", "output":"touch"},
-        {"id":"spread", "type":"Spread", "touch":"touch"}
+        {"id":"spread", "type":"Spread", "touch":"touch", "others":["touch"]}
     ])).unwrap();
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
     let mut feed = Feed::from_levels(
@@ -298,7 +304,7 @@ fn value_types_are_checked_when_the_graph_is_built() {
         SignalGraph::from_configs(&configs, &registry)
     };
     let quote = |output: &str| json!({"type":"Quotes", "id":"src", "output":output});
-    let spread = json!({"type":"Spread", "id":"dst", "touch":"src"});
+    let spread = json!({"type":"Spread", "id":"dst", "touch":"src", "others":[]});
     let total = json!({"type":"Total", "id":"dst", "terms":["src"]});
     let old = json!({"type":"LinearCombination", "id":"dst", "signals":["src"], "weights":[1]});
     let touch = std::any::type_name::<Touch>();
@@ -317,4 +323,14 @@ fn value_types_are_checked_when_the_graph_is_built() {
     }
     let text = json!({"type":"AggressorTradeImpulse", "id":"src", "instrument":"EX.A", "attr":"aggressor_key"});
     build(text, total).unwrap();
+
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        quote("touch"),
+        {"type":"Quotes", "id":"trade", "output":"price"},
+        {"type":"Total", "id":"dst", "terms":["src", "trade"]}
+    ])).unwrap();
+    let err = SignalGraph::from_configs(&configs, &registry).unwrap_err();
+    assert_eq!(err.to_string(), format!(
+        "signal dst invalid field terms: needs {number}, but src outputs {touch}"
+    ));
 }
