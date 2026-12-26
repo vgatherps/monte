@@ -37,9 +37,9 @@ mod weighted_ema;
 
 pub(crate) use accumulator::AccumulatorSignal;
 pub(crate) use aggregate::build_aggregate_signal;
-pub(crate) use aggressor_trade_impulse::AggressorTradeFactory;
+pub(crate) use aggressor_trade_impulse::AggressorTradeImpulse;
 pub(crate) use blockchain_attr::build_blockchain_attr_signal;
-pub(crate) use bollinger_band::BollingerBandFactory;
+pub(crate) use bollinger_band::BollingerBand;
 pub(crate) use book_field::build_book_field_signal;
 pub(crate) use candle_field::build_candle_field_signal;
 pub(crate) use cond::build_cond_signal;
@@ -48,7 +48,7 @@ pub(crate) use ema::EmaSignal;
 pub(crate) use expression::ExpressionSignal;
 pub(crate) use external_scalar::build_external_scalar_signal;
 pub(crate) use hold::HoldSignal;
-pub(crate) use implied_apy::build_implied_apy_signal;
+pub(crate) use implied_apy::ImpliedApy;
 pub(crate) use invalid::build_invalid_signal;
 pub(crate) use linear_combination::build_linear_combination_signal;
 pub(crate) use market_data_counter::build_market_data_counter_signal;
@@ -64,12 +64,20 @@ pub(crate) use time_clock::build_time_clock_signal;
 pub use time_clock::time_clock_interval_ns;
 pub(crate) use time_lag::build_time_lag_signal;
 pub(crate) use time_to_expiry::build_time_to_expiry_signal;
-pub(crate) use trade_attr_impulse::build_trade_attr_impulse_signal;
+pub(crate) use trade_attr_impulse::TradeAttrImpulseSignal;
 pub(crate) use trade_impact_impulse::build_trade_impact_impulse_signal;
-pub(crate) use trade_packet_accumulator_impulse::TradePacketFactory;
+pub(crate) use trade_packet_accumulator_impulse::TradePacketAccumulatorImpulse;
 pub(crate) use tree_ensemble::build_tree_ensemble_signal;
 pub(crate) use volume_clocked_ema::build_volume_clocked_ema_signal;
 pub(crate) use weighted_ema::build_weighted_ema_signal;
+
+#[inline]
+fn side_sign(side: monte_core::Side) -> f64 {
+    match side {
+        monte_core::Side::Buy => 1.0,
+        monte_core::Side::Sell => -1.0,
+    }
+}
 
 /// Deduplicates `on_signal_update` and `on_signal_valid_update` calls within a
 /// single dependency propagation pass.
