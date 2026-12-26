@@ -30,8 +30,8 @@ impl SignalGraph {
         instrument: &InstrumentId,
         interval_ns: u64,
     ) -> Result<(), BuildError> {
-        for (index, (id, node)) in self.order.iter().zip(&self.nodes).enumerate() {
-            let unavailable = if let Some(signal) = node.signal() {
+        for (index, id) in self.order.iter().enumerate() {
+            let unavailable = if let Some(signal) = self.nodes[index].signal() {
                 !signal.book_update_subscriptions().is_empty()
                 || !signal.trade_update_subscriptions().is_empty()
                 || !signal.market_data_update_subscriptions().is_empty()

@@ -167,7 +167,7 @@ impl Phase<'_> {
     }
 }
 
-pub(super) trait Node {
+pub(super) trait Node: nodes::Place {
     /// Return only the wakes in this node's word. Later words go into `run`.
     fn call(&mut self, run: &mut Run<'_>) -> u64;
     fn signal(&self) -> Option<&dyn Signal> {
@@ -229,14 +229,14 @@ impl Run<'_> {
     }
 
     #[inline]
-    fn run_node(&mut self, nodes: &mut [Box<dyn Node>], index: usize) {
+    fn run_node(&mut self, nodes: &mut nodes::Nodes, index: usize) {
         let local = nodes[index].call(self);
         if local != 0 {
             self.pending.insert_mask(index / 64, local);
         }
     }
 
-    fn drain(&mut self, nodes: &mut [Box<dyn Node>], through: usize) {
+    fn drain(&mut self, nodes: &mut nodes::Nodes, through: usize) {
         let phase = self.phase;
         self.phase = if phase.is_cleanup() { Phase::Cleanup } else { Phase::Change };
         while let Some((word, mut pending)) = self.pending.take_word(through) {
@@ -301,7 +301,7 @@ impl Mixed {
     }
 }
 
-trait Wake {
+trait Wake: 'static {
     fn wake(&self, run: &mut Run<'_>, update: SignalUpdate) -> u64;
 }
 

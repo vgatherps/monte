@@ -78,6 +78,7 @@ pub mod prelude {
 mod book_pricing;
 mod candles;
 mod context;
+mod nodes;
 mod own_orders;
 mod pending;
 mod profile;
@@ -549,7 +550,7 @@ pub struct NotificationFilter {
 pub struct SignalGraph {
     notification_filter: Option<NotificationFilter>,
     id: u64,
-    nodes: Vec<Box<dyn Node>>,
+    nodes: nodes::Nodes,
     other_outputs: FxHashMap<usize, (usize, Mixed)>,
     values: author::Values,
     order: Vec<SignalId>,
