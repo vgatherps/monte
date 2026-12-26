@@ -212,8 +212,8 @@ Inside `SignalGraph`, each feed callback has two phases:
    in dependency validity. A `#[signal]` change handler runs once for either
    or both changes.
    If the Signal has several outputs, the handler runs once for the group.
-   Each changed output notifies consumers and wakes dependents at its own
-   position in graph order.
+   Each changed output notifies consumers and wakes its own dependents
+   when the group runs. Notification order within the group isn't guaranteed.
 
 Dirty tracking:
 

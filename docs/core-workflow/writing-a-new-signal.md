@@ -143,8 +143,8 @@ Entries of the same type with the same config apart from the ID and selector
 share a Signal instance. A duplicate selector gets a separate instance.
 The shared instance keeps only one entry's `init` result, so keep `init`
 independent of the selector and check `is_used()` in the handler instead.
-The handler runs once per instance. Each output notifies its own dependents
-at its position in graph order. Unrequested outputs discard writes. Use
+The handler runs once per instance and each changed output wakes its own
+dependents. Unrequested outputs discard writes. Use
 `self.upper.is_used()` to skip work, and only call `last(io)` on a configured
 output.
 

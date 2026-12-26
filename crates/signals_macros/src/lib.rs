@@ -130,7 +130,7 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
             }
 
             #[inline(always)]
-            fn publish(&mut self, p: &mut ::monte_signals::author::Publish<'_>) -> ::monte_signals::SignalUpdate {
+            fn publish(&mut self, p: &mut ::monte_signals::author::Publish<'_, '_>) -> ::monte_signals::SignalUpdate {
                 #publish
             }
 

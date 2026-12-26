@@ -171,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn outputs_notify_in_graph_order_around_an_end_of_packet_cutoff() {
+    fn outputs_notify_once_across_an_end_of_packet_cutoff() {
         let configs: Vec<monte_config::SignalConfig> = serde_json::from_value(serde_json::json!([
             {"id":"c:x", "type":"Constant", "value":2.0},
             {"id":"c:one", "type":"Constant", "value":1.0},
@@ -195,10 +195,9 @@ mod tests {
             (6.0, 4.25, 0.5 + 3.5 / 71_f64.sqrt()),
         ] {
             let notes = graph.on_before_end_of_packet();
-            assert_eq!(
-                notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
-                ["a", "b1", "b2", "b3"]
-            );
+            let mut ids = notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>();
+            ids.sort_unstable();
+            assert_eq!(ids, ["a", "b1", "b2", "b3"]);
             assert_signal_number_close(&graph, "a", total);
             assert_signal_number_close(&graph, "b1", mean);
             assert_signal_number_close(&graph, "b2", total);

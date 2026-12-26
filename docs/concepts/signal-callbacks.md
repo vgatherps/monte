@@ -81,7 +81,7 @@ For each feed update, timer tick or timestamp change:
 1. Visit direct subscribers in graph order. A handler reads the current
    outputs through `io` or `&SignalContext`. If several outputs share a
    calculation, its first node runs the handler once. Each changed output
-   notifies consumers and queues its own dependents at its turn.
+   immediately notifies consumers and queues its own dependents.
 2. Visit pending dependents in graph order. A `change` handler runs once
    whether inputs changed value, validity or both. Each change can queue
    more dependents.

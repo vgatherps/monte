@@ -21,15 +21,15 @@ pub(crate) struct Values {
 
 pub trait ValueKind: Sized {
     const TYPE: Option<ValueType>;
-    fn apply(out: &mut Output<Self>, publish: &mut Publish<'_>, index: usize) -> SignalUpdate;
+    fn apply(out: &mut Output<Self>, publish: &mut Publish<'_, '_>, index: usize) -> SignalUpdate;
 }
 
 impl ValueKind for f64 {
     const TYPE: Option<ValueType> = None;
 
     #[inline(always)]
-    fn apply(out: &mut Output<Self>, p: &mut Publish<'_>, index: usize) -> SignalUpdate {
-        p.values.ctx.apply_number(index, out.take(), &mut out.negative_zero)
+    fn apply(out: &mut Output<Self>, p: &mut Publish<'_, '_>, index: usize) -> SignalUpdate {
+        p.run.values.ctx.apply_number(index, out.take(), &mut out.negative_zero)
     }
 }
 
@@ -37,8 +37,8 @@ impl ValueKind for SignalValue {
     const TYPE: Option<ValueType> = None;
 
     #[inline(always)]
-    fn apply(out: &mut Output<Self>, p: &mut Publish<'_>, index: usize) -> SignalUpdate {
-        p.values.ctx.apply(index, out.take(), &mut out.negative_zero)
+    fn apply(out: &mut Output<Self>, p: &mut Publish<'_, '_>, index: usize) -> SignalUpdate {
+        p.run.values.ctx.apply(index, out.take(), &mut out.negative_zero)
     }
 }
 
@@ -48,13 +48,13 @@ impl<T: CustomValue> ValueKind for T {
         name: type_name::<T>,
     });
 
-    fn apply(out: &mut Output<Self>, p: &mut Publish<'_>, index: usize) -> SignalUpdate {
+    fn apply(out: &mut Output<Self>, p: &mut Publish<'_, '_>, index: usize) -> SignalUpdate {
         let write = out.take();
         let emit = matches!(write, Write::Emit(_));
         let value_dirty = match write {
             Write::Keep => return SignalUpdate::none(),
-            Write::Invalid => return p.values.ctx.set_custom_validity(index, false, false),
-            Write::Set(value) | Write::Emit(value) => match &mut p.values.custom[index] {
+            Write::Invalid => return p.run.values.ctx.set_custom_validity(index, false, false),
+            Write::Set(value) | Write::Emit(value) => match &mut p.run.values.custom[index] {
                 Some(slot) => {
                     let stored = slot.downcast_mut::<T>().expect("checked signal output type");
                     let changed = emit || *stored != value;
@@ -69,7 +69,7 @@ impl<T: CustomValue> ValueKind for T {
                 }
             },
         };
-        p.values.ctx.set_custom_validity(index, true, value_dirty)
+        p.run.values.ctx.set_custom_validity(index, true, value_dirty)
     }
 }
 
@@ -106,7 +106,7 @@ pub trait Ports: Sized {
     const DEFAULT_OUTPUT: Option<usize> = None;
     fn bind_outputs(&mut self, slots: &[usize]);
     fn wrote_output(&self) -> bool;
-    fn publish(&mut self, publish: &mut Publish<'_>) -> SignalUpdate;
+    fn publish(&mut self, publish: &mut Publish<'_, '_>) -> SignalUpdate;
 
     fn assemble(
         config: &SignalConfig,
@@ -363,14 +363,14 @@ impl Output<f64> {
     }
 }
 
-pub struct Publish<'a> {
-    pub(crate) staged: &'a mut [SignalUpdate],
-    pub(crate) cleanup: Option<&'a mut crate::pending::PendingSignals>,
-    pub(crate) values: &'a mut Values,
+pub struct Publish<'a, 'r> {
+    pub(crate) run: &'a mut crate::run::Run<'r>,
     pub(crate) index: usize,
+    pub(crate) local: u64,
+    pub(crate) changed: bool,
 }
 
-impl Publish<'_> {
+impl Publish<'_, '_> {
     #[inline(always)]
     pub fn lead<T: ValueKind>(&mut self, out: &mut Output<T>) -> SignalUpdate {
         T::apply(out, self, self.index)
@@ -387,10 +387,7 @@ impl Publish<'_> {
             return update;
         }
         if update.has_changes() {
-            self.staged[out.slot].combine(update);
-            if let Some(cleanup) = &mut self.cleanup {
-                cleanup.insert(out.slot);
-            }
+            self.other(out.slot, update);
         }
         SignalUpdate::none()
     }

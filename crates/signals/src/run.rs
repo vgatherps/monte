@@ -1,7 +1,6 @@
 //! `dispatch` visits direct subscribers in graph order. Each node calls its
 //! handler and publishes any change to the graph's snapshots. A calculation
-//! with several outputs runs at the first output and stages changes for the
-//! others, so each notifies and wakes readers in its own turn.
+//! with several outputs runs at the first output and wakes all their readers.
 //!
 //! Waking returns a bit mask for readers in the same word and queues later
 //! words directly. `drain` runs these readers in order, merging more wakes
@@ -19,7 +18,7 @@ impl SignalGraph {
             phase,
             values: &mut self.values,
             pending: &mut self.pending,
-            staged: &mut self.staged,
+            other_outputs: &self.other_outputs,
             reasons: &mut self.reasons,
             dirty: &mut self.dirty_after_packet,
             order: &self.order,
@@ -34,7 +33,14 @@ impl SignalGraph {
         let indices: &[usize] = match phase {
             Startup => {
                 for index in 0..nodes.len() {
-                    run.run_node(nodes, index);
+                    if let Some((lead, wake)) = self.other_outputs.get(&index) {
+                        let local = run.startup(index, wake);
+                        if local != 0 {
+                            run.pending.insert_mask(lead / 64, local);
+                        }
+                    } else {
+                        run.run_node(nodes, index);
+                    }
                 }
                 &[]
             }
@@ -95,16 +101,11 @@ impl SignalGraph {
                 if let Some(indices) = indices {
                     indices
                 } else {
+                    let mut seen = BTreeSet::new();
                     for id in ids {
-                        if let Some(index) = run.values.ctx.signal_index(id) {
-                            run.run_node(nodes, index);
-                        }
-                    }
-                    // A foreign feed can omit a sibling or list it before the lead.
-                    for index in 0..run.staged.len() {
-                        if run.staged[index].has_changes() {
-                            run.run_node(nodes, index);
-                        }
+                        let Some(i) = run.values.ctx.signal_index(id) else { continue };
+                        let lead = self.other_outputs.get(&i).map_or(i, |&(lead, _)| lead);
+                        if seen.insert(lead) { run.run_node(nodes, lead); }
                     }
                     &[]
                 }
@@ -174,11 +175,16 @@ pub(super) trait Node {
     }
 }
 
+// Non-lead slots have snapshots but no callbacks. Keep the dispatch table dense.
+impl Node for () {
+    fn call(&mut self, _: &mut Run<'_>) -> u64 { 0 }
+}
+
 pub(super) struct Run<'a> {
     phase: Phase<'a>,
-    values: &'a mut author::Values,
+    pub(super) values: &'a mut author::Values,
     pending: &'a mut PendingSignals,
-    staged: &'a mut [SignalUpdate],
+    other_outputs: &'a FxHashMap<usize, (usize, Mixed)>,
     reasons: &'a mut [Reasons],
     dirty: &'a mut PendingSignals,
     order: &'a [SignalId],
@@ -451,41 +457,26 @@ impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
         if updated && !run.phase.is_cleanup() && self.calc.wrote_output() {
             run.dirty.insert(self.index);
         }
-        let update = self.calc.publish(&mut author::Publish {
-            staged: run.staged,
-            cleanup: (updated && matches!(run.phase, Phase::AfterPacket)).then_some(&mut *run.dirty),
-            values: run.values,
-            index: self.index,
-        });
-        if !update.has_changes() {
-            #[cfg(feature = "profiling")]
-            if run.profile.enabled() && matches!(run.phase, Phase::Change | Phase::Cleanup) {
-                run.profile.context_refresh_skipped += 1;
-            }
-            return 0;
-        }
+        let mut p = author::Publish { run, index: self.index, local: 0, changed: false };
+        let update = self.calc.publish(&mut p);
         #[cfg(feature = "profiling")]
-        run.record_refresh(phase, start);
-        run.publish(self.index, update, &self.wake, phase)
+        if p.changed || update.has_changes() {
+            p.run.record_refresh(phase, start);
+        } else if p.run.profile.enabled() && matches!(p.run.phase, Phase::Change | Phase::Cleanup) {
+            p.run.profile.context_refresh_skipped += 1;
+        }
+        if update.has_changes() {
+            p.local |= p.run.publish(self.index, update, &self.wake, phase);
+        }
+        p.local
     }
 }
 
-// Each output has the same inputs and subscriptions, but publishes in its own turn.
-pub(super) struct Sibling {
-    pub(super) index: usize,
-    pub(super) wake: Mixed,
-}
-
-impl Node for Sibling {
-    fn call(&mut self, run: &mut Run<'_>) -> u64 {
-        if matches!(run.phase, Phase::Startup) {
-            return run.startup(self.index, &self.wake);
-        }
-        let update = std::mem::take(&mut run.staged[self.index]);
-        if !update.has_changes() {
-            return 0;
-        }
-        run.publish(self.index, update, &self.wake, None)
+impl author::Publish<'_, '_> {
+    pub(super) fn other(&mut self, index: usize, update: SignalUpdate) {
+        self.changed = true;
+        let wake = &self.run.other_outputs[&index].1;
+        self.local |= self.run.publish(index, update, wake, None);
     }
 }
 

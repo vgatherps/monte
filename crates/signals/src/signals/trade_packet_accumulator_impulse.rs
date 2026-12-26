@@ -168,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn packet_outputs_notify_in_graph_order_around_other_subscribers() {
+    fn packet_outputs_notify_before_their_dependents() {
         let configs: Vec<SignalConfig> = serde_json::from_value(serde_json::json!([
             {"id":"a", "type":"TradePacketAccumulatorImpulse", "instrument":"EX.A", "attr":"count"},
             {"id":"b", "type":"TradeAttrImpulse", "instrument":"EX.A", "attr":"price"},
@@ -182,16 +182,12 @@ mod tests {
         graph.apply_feed_subscriptions(&mut feed);
         let trade = TradeUpdate::new(1, Side::Buy, 10.0, 3.0);
         let notes = graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
-        // Both direct phases finish before the dependent of count runs.
-        assert_eq!(
-            notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
-            ["a", "b", "d", "c"]
-        );
-        let reset = graph.on_after_packet();
-        assert_eq!(
-            reset.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
-            ["a", "b", "d", "c"]
-        );
+        for updates in [notes, graph.on_after_packet()] {
+            let mut ids = updates.iter().map(|n| n.id.as_str()).collect::<Vec<_>>();
+            assert_eq!(ids.pop(), Some("c"));
+            ids.sort_unstable();
+            assert_eq!(ids, ["a", "b", "d"]);
+        }
     }
 
     #[test]
