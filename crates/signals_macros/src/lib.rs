@@ -111,11 +111,10 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
 
             fn assemble(
                 config: &::monte_signals::author::SignalConfig,
-                ids: &mut ::std::vec::Vec<::monte_signals::author::SignalId>,
                 fields: Self::Fields,
             ) -> ::core::result::Result<Self, ::monte_signals::BuildError> {
                 ::core::result::Result::Ok(Self {
-                    #(#inputs: <#input_types as ::monte_signals::author::InputPort>::read(config, #keys, ids)?,)*
+                    #(#inputs: <#input_types as ::monte_signals::author::InputPort>::read(config, #keys)?,)*
                     #(#outputs: <#output_types>::new(<Self as ::monte_signals::author::Ports>::OUTPUTS[#ordinals].initial),)*
                     #(#state: fields.#state,)*
                 })
@@ -193,7 +192,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let mut handlers = Vec::new();
     let mut feed_fields = Vec::new();
     let mut after = quote!(Never);
-    let output_key = options.output.unwrap_or_else(|| syn::parse_quote!("output"));
+    let selector = options.output.unwrap_or_else(|| syn::parse_quote!("output"));
     for item in &mut block.items {
         let ImplItem::Fn(method) = item else {
             return Err(Error::new_spanned(item, "expected a signal method"));
@@ -256,7 +255,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             }
             for route in routes {
                 let key = route.to_string();
-                let entry = if key == "change" { format_ident!("on_inputs") } else { format_ident!("on_{}", route) };
+                let entry = format_ident!("on_{}", route);
                 let event = match key.as_str() {
                     "book" => Some(quote!(::monte_signals::prelude::FeedBookUpdate<'_>)),
                     "trade" => Some(quote!(::monte_signals::prelude::FeedTradeUpdate<'_>)),
@@ -295,19 +294,11 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         #block
         impl ::monte_signals::Calculation for #ty {
             const NAME: &'static str = #name;
-            const OUTPUT_KEY: ::core::option::Option<&'static str> = if <Self as ::monte_signals::author::Ports>::OUTPUTS.len() > 1 {
-                ::core::option::Option::Some(#output_key)
-            } else {
-                ::core::option::Option::None
-            };
-            fn build(__config: &::monte_signals::author::SignalConfig) -> ::core::result::Result<::monte_signals::author::Built<Self>, ::monte_signals::BuildError> {
-                let output = ::monte_signals::author::select_output::<Self>(__config)?;
-                let fields = #make;
-                let mut ids = ::std::vec::Vec::new();
-                let signal = <Self as ::monte_signals::author::Ports>::assemble(__config, &mut ids, fields)?;
-                ::core::result::Result::Ok((signal, ids, output))
+            const SELECTOR: &'static str = #selector;
+            fn fields(__config: &::monte_signals::author::SignalConfig) -> ::core::result::Result<Self::Fields, ::monte_signals::BuildError> {
+                ::core::result::Result::Ok(#make)
             }
-            const AFTER: ::monte_signals::author::After = ::monte_signals::author::After::#after;
+            const AFTER: ::monte_signals::author::AfterPacket = ::monte_signals::author::AfterPacket::#after;
             fn subscriptions(&self) -> ::monte_signals::author::Subscriptions<'_> {
                 ::monte_signals::author::Subscriptions {
                     #(#feed_fields)*

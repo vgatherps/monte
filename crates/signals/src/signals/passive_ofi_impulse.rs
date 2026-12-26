@@ -54,21 +54,13 @@ impl OfiUnit {
             return Ok(Self::Notional);
         };
         let Some(s) = raw.as_str() else {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "unit".to_owned(),
-                message: "must be a string".to_owned(),
-            });
+            return Err(BuildError::invalid(config, "unit", "must be a string"));
         };
         match s {
             "notional" => Ok(Self::Notional),
             "base" => Ok(Self::Base),
             "normalized" => Ok(Self::Normalized),
-            other => Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "unit".to_owned(),
-                message: format!("must be notional, base, or normalized, got {other}"),
-            }),
+            other => Err(BuildError::invalid(config, "unit", format!("must be notional, base, or normalized, got {other}"))),
         }
     }
 
@@ -969,31 +961,19 @@ impl BookParams {
         let instrument: InstrumentId = required_string_param(config, "instrument")?.into();
         let band_bps = optional_f64_param(config, "band_bps")?.unwrap_or(DEFAULT_BAND_BPS);
         if !band_bps.is_finite() || band_bps < 0.0 {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "band_bps".to_owned(),
-                message: "must be finite and non-negative".to_owned(),
-            });
+            return Err(BuildError::invalid(config, "band_bps", "must be finite and non-negative"));
         }
         let decay_bps = optional_f64_param(config, "decay_bps")?;
         if let Some(d) = decay_bps
             && (!d.is_finite() || d <= 0.0)
         {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "decay_bps".to_owned(),
-                message: "must be finite and positive".to_owned(),
-            });
+            return Err(BuildError::invalid(config, "decay_bps", "must be finite and positive"));
         }
         let levels = match optional_f64_param(config, "levels")? {
             None => None,
             Some(v) => {
                 if !v.is_finite() || v < 1.0 || v.fract() != 0.0 {
-                    return Err(BuildError::InvalidField {
-                        signal: config.id.clone(),
-                        field: "levels".to_owned(),
-                        message: "must be a positive integer".to_owned(),
-                    });
+                    return Err(BuildError::invalid(config, "levels", "must be a positive integer"));
                 }
                 Some(v as usize)
             }
@@ -1025,11 +1005,7 @@ impl BookParams {
 fn parse_power(config: &SignalConfig) -> Result<f64, BuildError> {
     let power = optional_f64_param(config, "power")?.unwrap_or(1.0);
     if !power.is_finite() || power < 0.0 {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "power".to_owned(),
-            message: "must be finite and non-negative".to_owned(),
-        });
+        return Err(BuildError::invalid(config, "power", "must be finite and non-negative"));
     }
     Ok(power)
 }
@@ -1267,8 +1243,7 @@ mod tests {
 
     #[test]
     fn only_cancel_readers_need_removals() {
-        use crate::Calculation;
-        use crate::author::{Ports, UNUSED};
+        use crate::author::{Ports, UNUSED, build};
 
         for (component, needed) in [("add", false), ("queue_cancel", true)] {
             let config = signal_config("ofi", "PassiveOFIImpulse", vec![
@@ -1276,7 +1251,7 @@ mod tests {
                 ("band_bps", json!(0)),
                 ("component", json!(component)),
             ]);
-            let (mut signal, _, output) = PassiveOfiImpulse::build(&config).unwrap();
+            let (mut signal, output) = build::<PassiveOfiImpulse>(&config).unwrap();
             let mut slots = [UNUSED; 7];
             slots[output] = 0;
             signal.bind_outputs(&slots);

@@ -243,11 +243,7 @@ impl ExpressionSignal {
     fn parse(config: &SignalConfig) -> Result<ExpressionSignalFields, BuildError> {
         let expression = required_string_param(config, "expression")?;
         let count = required_signal_id_array_param(config, "signals")?.len();
-        let invalid = |message| BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "expression".into(),
-            message,
-        };
+        let invalid = |message| BuildError::invalid(config, "expression", message);
         let expression = parse_expression(&expression).map_err(invalid)?;
         if let Some(index) = expression.max_var_index()
             && index >= count

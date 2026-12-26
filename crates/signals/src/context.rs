@@ -102,7 +102,7 @@ impl Dependency {
 
 #[derive(Debug)]
 pub struct SignalContext {
-    signal_indices: SignalIndices,
+    pub(super) signal_indices: SignalIndices,
     snapshots: Vec<SignalSnapshot>,
     // Dense numeric view for repeated dependency reads. NaN represents
     // invalid or nonnumeric values and never escapes to a valid output.

@@ -43,11 +43,8 @@ impl TradeAttrImpulseSignal {
             "quantity" => TradeAttrImpulseKind::Quantity,
             "signed_quantity" => TradeAttrImpulseKind::SignedQuantity,
             other => {
-                return Err(BuildError::InvalidField {
-                    signal: config.id.clone(),
-                    field: "attr".into(),
-                    message: format!("must be side, price, quantity, or signed_quantity, got {other}"),
-                });
+                return Err(BuildError::invalid(config, "attr",
+                    format!("must be side, price, quantity, or signed_quantity, got {other}")));
             }
         };
         Ok(TradeAttrImpulseSignalFields {

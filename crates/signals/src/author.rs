@@ -1,7 +1,6 @@
 use crate::{BuildError, Dependency, SignalContext, SignalUpdate, SignalValue};
 pub use monte_config::SignalConfig;
-use monte_core::InstrumentId;
-pub use monte_core::SignalId;
+use monte_core::{InstrumentId, SignalId};
 use std::any::{Any, TypeId, type_name};
 use std::marker::PhantomData;
 
@@ -80,8 +79,13 @@ pub struct OutputSpec {
     pub(crate) value: Option<ValueType>,
 }
 
-pub fn select_output<C: crate::Calculation>(config: &SignalConfig) -> Result<usize, BuildError> {
-    let Some(key) = C::OUTPUT_KEY else { return Ok(0) };
+pub(crate) fn build<C: crate::Calculation>(config: &SignalConfig) -> Result<(C, usize), BuildError> {
+    let output = select_output::<C>(config)?;
+    Ok((C::assemble(config, C::fields(config)?)?, output))
+}
+
+fn select_output<C: crate::Calculation>(config: &SignalConfig) -> Result<usize, BuildError> {
+    let Some(key) = crate::selector::<C>() else { return Ok(0) };
     if let Some(index) = C::DEFAULT_OUTPUT && !config.params.contains_key(key) {
         return Ok(index);
     }
@@ -92,11 +96,7 @@ pub fn select_output<C: crate::Calculation>(config: &SignalConfig) -> Result<usi
     let (last, rest) = C::OUTPUTS.split_last().unwrap();
     let names = rest.iter().map(|o| o.name).collect::<Vec<_>>().join(", ");
     let comma = if rest.len() > 1 { "," } else { "" };
-    Err(BuildError::InvalidField {
-        signal: config.id.clone(),
-        field: key.into(),
-        message: format!("must be {names}{comma} or {}, got {selected}", last.name),
-    })
+    Err(BuildError::invalid(config, key, format!("must be {names}{comma} or {}, got {selected}", last.name)))
 }
 
 pub trait Ports: Sized {
@@ -110,7 +110,6 @@ pub trait Ports: Sized {
 
     fn assemble(
         config: &SignalConfig,
-        ids: &mut Vec<SignalId>,
         fields: Self::Fields,
     ) -> Result<Self, BuildError>;
     fn resolve(&mut self, ctx: &SignalContext);
@@ -121,7 +120,7 @@ pub type InputVisitor<'a> = dyn FnMut(&str, &SignalId, Option<ValueType>) + 'a;
 
 pub trait InputPort: Sized {
     const TYPE: Option<ValueType>;
-    fn read(config: &SignalConfig, key: &str, ids: &mut Vec<SignalId>) -> Result<Self, BuildError>;
+    fn read(config: &SignalConfig, key: &str) -> Result<Self, BuildError>;
     fn resolve(&mut self, ctx: &SignalContext);
     fn visit(&self, visit: &mut dyn FnMut(&SignalId));
 }
@@ -130,9 +129,8 @@ pub struct Input<T>(Dependency, PhantomData<T>);
 
 impl<T: ValueKind> InputPort for Input<T> {
     const TYPE: Option<ValueType> = T::TYPE;
-    fn read(config: &SignalConfig, key: &str, ids: &mut Vec<SignalId>) -> Result<Self, BuildError> {
+    fn read(config: &SignalConfig, key: &str) -> Result<Self, BuildError> {
         let id = crate::required_signal_id_param(config, key)?;
-        ids.push(id.clone());
         Ok(Self(Dependency::new(id), PhantomData))
     }
 
@@ -176,15 +174,11 @@ impl<T: CustomValue> Input<T> {
 
 impl<T: ValueKind> InputPort for Option<Input<T>> {
     const TYPE: Option<ValueType> = T::TYPE;
-    fn read(config: &SignalConfig, key: &str, ids: &mut Vec<SignalId>) -> Result<Self, BuildError> {
+    fn read(config: &SignalConfig, key: &str) -> Result<Self, BuildError> {
         match config.params.get(key) {
-            Some(serde_json::Value::String(_)) => Input::read(config, key, ids).map(Some),
+            Some(serde_json::Value::String(_)) => Input::read(config, key).map(Some),
             Some(serde_json::Value::Null) | None => Ok(None),
-            Some(_) => Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: key.into(),
-                message: "must be a signal id string or null".into(),
-            }),
+            Some(_) => Err(BuildError::invalid(config, key, "must be a signal id string or null")),
         }
     }
 
@@ -205,9 +199,8 @@ pub struct Inputs<T>(Box<[Dependency]>, PhantomData<T>);
 
 impl<T: ValueKind> InputPort for Inputs<T> {
     const TYPE: Option<ValueType> = T::TYPE;
-    fn read(config: &SignalConfig, key: &str, ids: &mut Vec<SignalId>) -> Result<Self, BuildError> {
+    fn read(config: &SignalConfig, key: &str) -> Result<Self, BuildError> {
         let inputs = crate::required_signal_id_array_param(config, key)?;
-        ids.extend_from_slice(&inputs);
         Ok(Self(inputs.into_iter().map(Dependency::new).collect(), PhantomData))
     }
 
@@ -246,7 +239,7 @@ impl Inputs<f64> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum After {
+pub enum AfterPacket {
     Never,
     Always,
     Updated,
@@ -260,8 +253,6 @@ pub struct Subscriptions<'a> {
     pub now: bool,
     pub before: bool,
 }
-
-pub type Built<C> = (C, Vec<SignalId>, usize);
 
 #[derive(Clone, Copy)]
 pub struct Io<'a> {
