@@ -228,50 +228,83 @@ impl SignalContext {
     }
 
     #[inline(always)]
-    pub(crate) fn apply<T: Into<SignalValue>>(
+    fn invalidate(&mut self, index: usize, negative_zero: bool) -> SignalUpdate {
+        let slot = &mut self.snapshots[index];
+        let update = SignalUpdate {
+            value_dirty: matches!(slot.value, SignalValue::Number(x) if x.is_nan()),
+            validity_changed: slot.is_valid,
+        };
+        if update.has_changes() {
+            slot.is_valid = false;
+            slot.value.restore_zero_sign(negative_zero);
+            self.numeric[index] = f64::NAN;
+        }
+        update
+    }
+
+    #[inline(always)]
+    pub(crate) fn apply_number(
         &mut self,
         index: usize,
-        action: crate::author::Write<T>,
+        action: crate::author::Write<f64>,
         negative_zero: &mut bool,
     ) -> SignalUpdate {
         use crate::author::Write::*;
         let emit = matches!(action, Emit(_));
-        let slot = &mut self.snapshots[index];
-        let update = match action {
+        let value = match action {
             Keep => return SignalUpdate::none(),
-            Invalid => {
-                let update = SignalUpdate {
-                    value_dirty: matches!(slot.value, SignalValue::Number(x) if x.is_nan()),
-                    validity_changed: slot.is_valid,
-                };
-                if update.has_changes() {
-                    slot.is_valid = false;
-                    slot.value.restore_zero_sign(*negative_zero);
-                    self.numeric[index] = f64::NAN;
-                }
-                return update;
-            }
-            Set(value) | Emit(value) => {
-                let value = value.into();
-                // Equal zeros can have different signs. Retain the last write,
-                // but don't change what readers see until the next publication.
-                if let SignalValue::Number(x) = value && x == 0.0 {
-                    *negative_zero = x.is_sign_negative();
-                }
-                let update = SignalUpdate {
-                    value_dirty: emit || value != slot.value,
-                    validity_changed: !slot.is_valid,
-                };
-                if !update.has_changes() {
-                    return update;
-                }
-                slot.value = value;
-                slot.is_valid = true;
-                update
-            }
+            Invalid => return self.invalidate(index, *negative_zero),
+            Set(value) | Emit(value) => value,
         };
-        debug_assert!(!matches!(slot.value, SignalValue::Number(x) if !x.is_finite()));
-        self.numeric[index] = Self::numeric_value(slot);
+        let slot = &mut self.snapshots[index];
+        let SignalValue::Number(old) = &mut slot.value else {
+            unreachable!("numeric output has a numeric slot")
+        };
+        // An equal zero keeps the published sign until the next invalidation.
+        if value == 0.0 {
+            *negative_zero = value.is_sign_negative();
+        }
+        let update = SignalUpdate {
+            value_dirty: emit || value != *old,
+            validity_changed: !slot.is_valid,
+        };
+        if update.has_changes() {
+            debug_assert!(value.is_finite());
+            *old = value;
+            slot.is_valid = true;
+            self.numeric[index] = value;
+        }
+        update
+    }
+
+    #[inline(always)]
+    pub(crate) fn apply(
+        &mut self,
+        index: usize,
+        action: crate::author::Write<SignalValue>,
+        negative_zero: &mut bool,
+    ) -> SignalUpdate {
+        use crate::author::Write::*;
+        let emit = matches!(action, Emit(_));
+        let value = match action {
+            Keep => return SignalUpdate::none(),
+            Invalid => return self.invalidate(index, *negative_zero),
+            Set(value) | Emit(value) => value,
+        };
+        let slot = &mut self.snapshots[index];
+        if let SignalValue::Number(x) = value && x == 0.0 {
+            *negative_zero = x.is_sign_negative();
+        }
+        let update = SignalUpdate {
+            value_dirty: emit || value != slot.value,
+            validity_changed: !slot.is_valid,
+        };
+        if update.has_changes() {
+            debug_assert!(!matches!(value, SignalValue::Number(x) if !x.is_finite()));
+            slot.value = value;
+            slot.is_valid = true;
+            self.numeric[index] = Self::numeric_value(slot);
+        }
         update
     }
 

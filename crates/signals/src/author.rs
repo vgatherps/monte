@@ -30,7 +30,7 @@ impl ValueKind for f64 {
 
     #[inline(always)]
     fn apply(out: &mut Output<Self>, p: &mut Publish<'_>, index: usize) -> SignalUpdate {
-        p.values.ctx.apply(index, out.take(), &mut out.negative_zero)
+        p.values.ctx.apply_number(index, out.take(), &mut out.negative_zero)
     }
 }
 
