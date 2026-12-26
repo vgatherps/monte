@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from monte.market_data.venue_names import canonicalize_payload
-from monte.signal_sampling._spec import JsonObject, find_instruments, json_value, sampler_id
+from monte.signal_sampling._spec import JsonObject, find_instruments, json_value, require_scalar, sampler_id
 from monte.signals import Constant, Signal
 
 
@@ -158,6 +158,8 @@ class EOPSignalSampler(Sampler):
         threshold: Signal | Mapping[str, Any] | int | float,
         mode: str,
     ) -> None:
+        require_scalar("input_signal", input_signal)
+        require_scalar("threshold", threshold)
         if mode not in {"absolute", "relative"}:
             raise ValueError("mode must be 'absolute' or 'relative'")
         threshold_signal = (

@@ -56,6 +56,10 @@ fn run_cli_inner(
     dotenvy::dotenv().ok();
 
     let args = Args::parse(args.into_iter())?;
+    if args.describe_signals {
+        println!("{}", serde_json::to_string(&registry.describe_signals())?);
+        return Ok(());
+    }
     eprintln!(
         "{}",
         startup_line_with_extension("signal_sampling", env!("MONTE_GIT_COMMIT"), extension)

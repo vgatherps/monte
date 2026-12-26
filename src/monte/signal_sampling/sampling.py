@@ -18,6 +18,7 @@ from monte.signal_sampling._spec import (
     JsonObject,
     json_value as _json_value,
     lookahead_id as _lookahead_id,
+    require_scalar,
     sampler_id as _sampler_id,
 )
 from monte.signal_sampling.lookaheads import Lookahead
@@ -163,6 +164,8 @@ class SignalSamplingSpec:
         self.__post_init__()
 
     def __post_init__(self) -> None:
+        for signal in self.output_signals:
+            require_scalar("output_signals", signal)
         if self.name is not None:
             _validate_sampling_name(self.name, "SignalSamplingSpec.name")
         if self.feed_settings is not None:

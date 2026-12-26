@@ -5,8 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .component import _compact_readable_ref, _readable_ref
-from .signal import Signal, _require_signal
+from .signal import Number
 
 _VALID_EXPIRY_UNITS = frozenset({"years", "seconds"})
 
@@ -20,7 +19,7 @@ def _validated_expiry_s(expiry_s: int) -> int:
 
 
 @dataclass(frozen=True)
-class TimeToExpiry(Signal):
+class TimeToExpiry(Number):
     """Remaining time until a fixed UNIX expiry timestamp (`years` or `seconds`)."""
 
     def __init__(self, expiry_s: int, unit: str = "years") -> None:
@@ -45,53 +44,6 @@ class TimeToExpiry(Signal):
         return f"TimeToExpiry(expiry_s={self.expiry_s}{suffix})"
 
 
-@dataclass(frozen=True)
-class ImpliedApy(Signal):
-    """Annualized implied APY from a zero-coupon PT (or YT) price Signal and expiry."""
-
-    def __init__(
-        self,
-        input: Signal,
-        expiry_s: int,
-        is_yt_price: bool = False,
-    ) -> None:
-        _require_signal("input", input)
-        expiry_s = _validated_expiry_s(expiry_s)
-        if not isinstance(is_yt_price, bool):
-            raise ValueError("is_yt_price must be a bool")
-        params: dict[str, Any] = {"input": input, "expiry_s": expiry_s}
-        if is_yt_price:
-            params["is_yt_price"] = True
-        super().__init__(name="ImpliedApy", params=params)
-
-    @property
-    def input(self) -> Signal:
-        return self.params["input"]
-
-    @property
-    def expiry_s(self) -> int:
-        return int(self.params["expiry_s"])
-
-    @property
-    def is_yt_price(self) -> bool:
-        return bool(self.params.get("is_yt_price", False))
-
-    def _readable_str(self) -> str:
-        suffix = ", is_yt_price" if self.is_yt_price else ""
-        return (
-            f"ImpliedApy(input={_readable_ref(self.input)}, "
-            f"expiry_s={self.expiry_s}{suffix})"
-        )
-
-    def _compact_readable_str(self) -> str:
-        suffix = ", is_yt_price" if self.is_yt_price else ""
-        return (
-            f"ImpliedApy(input={_compact_readable_ref(self.input)}, "
-            f"expiry_s={self.expiry_s}{suffix})"
-        )
-
-
 __all__ = [
-    "ImpliedApy",
     "TimeToExpiry",
 ]

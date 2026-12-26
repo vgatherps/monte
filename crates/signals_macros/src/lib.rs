@@ -1,11 +1,23 @@
+mod params;
+
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
 use syn::ext::IdentExt;
 use syn::{
-    Error, FnArg, GenericParam, Ident, ImplItem, ItemImpl, ItemStruct, LitStr, Result, Type,
+    Error, Expr, FnArg, GenericParam, Ident, ImplItem, ItemImpl, ItemStruct, LitStr, Result, Type,
     parenthesized, parse::Parser, parse_macro_input,
 };
+
+#[proc_macro_derive(Params, attributes(param))]
+pub fn derive_params(item: TokenStream) -> TokenStream {
+    params::params(parse_macro_input!(item as syn::ItemStruct)).unwrap_or_else(Error::into_compile_error).into()
+}
+
+#[proc_macro_derive(Choice)]
+pub fn derive_choice(item: TokenStream) -> TokenStream {
+    params::choice(parse_macro_input!(item as syn::ItemEnum)).unwrap_or_else(Error::into_compile_error).into()
+}
 
 #[proc_macro_attribute]
 pub fn signal(args: TokenStream, item: TokenStream) -> TokenStream {
@@ -82,6 +94,9 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
 struct Options {
     name: Option<LitStr>,
     output: Option<LitStr>,
+    params: Option<Type>,
+    args: Vec<Ident>,
+    keyword_only: Vec<Ident>,
 }
 
 impl Options {
@@ -93,7 +108,17 @@ impl Options {
             } else if meta.path.is_ident("output") && options.output.is_none() {
                 options.output = Some(meta.value()?.parse()?);
             } else {
-                return Err(meta.error("expected name or output, each only once"));
+                if meta.path.is_ident("params") && options.params.is_none() {
+                    options.params = Some(meta.value()?.parse()?);
+                } else if meta.path.is_ident("args") || meta.path.is_ident("keyword_only") {
+                    let names = if meta.path.is_ident("args") { &mut options.args } else { &mut options.keyword_only };
+                    meta.parse_nested_meta(|key| {
+                        names.push(key.path.require_ident()?.unraw());
+                        Ok(())
+                    })?;
+                } else {
+                    return Err(meta.error("unknown or duplicate signal option"));
+                }
             }
             Ok(())
         })
@@ -105,10 +130,19 @@ impl Options {
 fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let options = Options::parse(args)?;
     let ty = &block.self_ty;
+    let doc = block.attrs.iter().filter(|a| a.path().is_ident("doc")).filter_map(|attr| {
+        if let syn::Meta::NameValue(pair) = &attr.meta
+            && let Expr::Lit(lit) = &pair.value && let syn::Lit::Str(text) = &lit.lit {
+            Some(text.value().trim().to_owned())
+        } else { None }
+    }).take_while(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
     if !block.generics.params.is_empty() {
         return Err(Error::new_spanned(&block.generics, "signals cannot be generic"));
     }
     let mut io = None;
+    let args = &options.args;
+    let keyword = &options.keyword_only;
+    let mut params = options.params;
     let name = options.name.ok_or_else(|| Error::new_spanned(ty, "expected name = \"...\""))?;
     let mut init = None;
     let mut declared = std::collections::BTreeSet::new();
@@ -125,9 +159,13 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         let mut on = false;
         for attr in &method.attrs {
             if attr.path().is_ident("init") {
-                if init.replace(id.clone()).is_some() {
+                if init.is_some() || params.is_some() {
                     return Err(Error::new_spanned(attr, "duplicate initializer"));
                 }
+                if let Some(FnArg::Typed(arg)) = method.sig.inputs.first() {
+                    params = Some((*arg.ty).clone());
+                }
+                init = Some((id.clone(), method.sig.inputs.len()));
             } else if attr.path().is_ident("on") {
                 if on { return Err(Error::new_spanned(attr, "put all handlers in one #[on(...)]")); }
                 on = true;
@@ -233,9 +271,15 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let now = declared.contains("now");
     let after = declared.contains("after_packet");
     let make = match init {
-        Some(id) => quote!(Self::#id(__config)),
-        None => quote!(::core::result::Result::Ok(Self::default())),
+        Some((id, 0)) => quote!(Self::#id()),
+        Some((id, 1)) => quote!(Self::#id(params)),
+        Some((id, 2)) => quote!(Self::#id(params, __config)),
+        Some((id, _)) => return Err(Error::new_spanned(id, "init takes params and optionally &SignalConfig")),
+        None if params.is_some() => quote!(Ok(params)),
+        None => quote!(Ok(Self::default())),
     };
+    let read = params.as_ref().map(|ty| quote!(let params = <#ty as ::monte_signals::params::Params>::parse(__config)?;));
+    let params = params.unwrap_or_else(|| syn::parse_quote!(()));
     Ok(quote! {
         #block
         impl ::monte_signals::Calculation for #ty {
@@ -243,7 +287,11 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             const NAME: &'static str = #name;
             const SELECTOR: &'static str = #selector;
             fn build(__config: &::monte_signals::author::SignalConfig) -> ::core::result::Result<Self, ::monte_signals::BuildError> {
+                #read
                 #make
+            }
+            fn schema() -> ::monte_signals::author::SignalSchema {
+                ::monte_signals::author::schema::<Self, #params>(#doc, &[#(stringify!(#args)),*], &[#(stringify!(#keyword)),*])
             }
             const AFTER: bool = #after;
             fn subscriptions(&self) -> ::monte_signals::author::Subscriptions<'_> {

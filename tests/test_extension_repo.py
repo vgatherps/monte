@@ -21,6 +21,7 @@ from monte.deployment.services import DeploymentConfig
 from monte.signal_sampling.sampling import _sampling_command
 from monte.signals import (
     Midpoint,
+    Number,
     SIGNAL_MODULES_ENV,
     Signal,
     deserialize_signal,
@@ -50,7 +51,7 @@ class CustomSignalRegistrationTests(unittest.TestCase):
     def test_register_and_deserialize_custom_signal(self) -> None:
         @register_signal_type
         @dataclass(frozen=True)
-        class TestSpreadBps(Signal):
+        class TestSpreadBps(Number):
             def __init__(self, instrument: str, scale: float = 1.0) -> None:
                 super().__init__(
                     name="TestSpreadBps",

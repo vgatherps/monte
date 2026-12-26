@@ -70,6 +70,7 @@ pub(crate) struct EmaIo<'a> {
     mean: Output<'a, f64>,
 }
 
+/// Exponential moving average on an explicit clock.
 #[signal(name = "EMA")]
 impl EmaSignal {
     #[on(change, ignore_cleanup)]

@@ -13,8 +13,8 @@ An extension repo contains:
    `SignalRegistry::with_builtins()` and registers your private Signals.
 3. Thin `signal_sampling`, `strategy_simulation`, and `monte_bot` binary
    wrappers passing that `SignalRegistry` to Monte's library entrypoints.
-4. Matching Python `Signal` subclasses decorated with `@register_signal_type`,
-   alongside your fitting scripts and strategy builders.
+4. Python wrappers generated from your registry, alongside your fitting
+   scripts and strategy builders.
 
 A complete working starter lives in
 [`examples/extension-repo/`](../../examples/extension-repo/).
@@ -76,7 +76,7 @@ use monte_signals::SignalRegistry;
 
 pub fn signal_registry() -> SignalRegistry {
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("MySignal", build_my_signal);
+    registry.register_signal::<MySignal>();
     registry
 }
 ```
@@ -104,20 +104,34 @@ so they do not need wrappers.
 
 ## 2. Register Python Wrappers
 
-Subclass `monte.signals.Signal` in your extension repo's Python package and
-decorate it with `@register_signal_type`:
+For Signals with a parameter schema, run your extension's binary from the
+extension repo and save the generated module:
+
+```sh
+cargo run -q --bin signal_sampling -- --describe-signals |
+  PYTHONPATH=/path/to/monte/src python3 -m monte.signals._codegen --module generated_signals > target/generated_signals.py &&
+  mv target/generated_signals.py python/generated_signals.py
+```
+
+The generator skips built-in Signals and registers your classes with
+`@register_signal_type`. Check the module in and regenerate it when the Rust
+settings change.
+
+For an older Signal without a schema, put its wrapper in a separate module.
+Inherit from `Number` for a scalar output. A raw `Signal` has no arithmetic
+operators.
 
 ```python
 from dataclasses import dataclass
-from monte.signals import Signal, register_signal_type
+from monte.signals import Number, register_signal_type
 
 
 @register_signal_type
 @dataclass(frozen=True)
-class MySignal(Signal):
+class LegacySignal(Number):
     def __init__(self, instrument: str, window_s: float) -> None:
         super().__init__(
-            name="MySignal",
+            name="LegacySignal",
             params={"instrument": instrument, "window_s": window_s},
         )
 ```
@@ -128,7 +142,7 @@ module paths (with your package on `PYTHONPATH`):
 
 ```sh
 export PYTHONPATH=/path/to/monte/src:/path/to/my-extension-repo/python
-export MONTE_SIGNAL_MODULES=my_signals
+export MONTE_SIGNAL_MODULES=my_signals,generated_signals
 ```
 
 `deserialize_signal` and `deserialize_signal_closure` import those modules
@@ -152,7 +166,7 @@ Example:
 ```sh
 export MONTE_CARGO_MANIFEST_PATH=/path/to/my-extension-repo/Cargo.toml
 export MONTE_CARGO_PROFILE=release
-export MONTE_SIGNAL_MODULES=my_signals
+export MONTE_SIGNAL_MODULES=my_signals,generated_signals
 export PYTHONPATH=/path/to/monte/src:/path/to/my-extension-repo/python
 ```
 

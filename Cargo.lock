@@ -1770,6 +1770,7 @@ dependencies = [
  "monte-signals-macros",
  "proptest",
  "rustc-hash",
+ "serde",
  "serde_json",
 ]
 

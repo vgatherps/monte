@@ -569,14 +569,22 @@ Across every venue archetype:
 See [Writing A New Signal](../core-workflow/writing-a-new-signal.md) for the
 full checklist:
 
-1. Implement `Signal` in `crates/signals/src/signals/passive_ofi_impulse.rs`
-   and export `build_passive_ofi_impulse_signal` in `signals/mod.rs`.
-2. Register `"PassiveOFIImpulse"` in `SignalRegistry::with_builtins()`
+1. Declare the settings, inputs and outputs in Rust. See
+   `crates/signals/src/signals/passive_ofi_impulse.rs`.
+2. Register `PassiveOFIImpulse` in `SignalRegistry::with_builtins()`
    (`crates/signals/src/lib.rs`) and `ValidationRegistry::default()`
    (`crates/config/src/validation.rs`).
-3. Add the frozen dataclass wrapper in `src/monte/signals/book.py` and export
-   it from `src/monte/signals/__init__.py` (`serde.py` auto-discovers `Signal`
-   subclasses).
+3. Generate the Python wrapper from the registered inputs, settings and
+   outputs. From the Monte checkout, run:
+
+   ```sh
+   cargo run -q --bin signal_sampling -- --describe-signals |
+     PYTHONPATH=src python3 -m monte.signals._codegen > target/generated.py &&
+     mv target/generated.py src/monte/signals/generated.py &&
+     PYTHONPATH=src python3 -m unittest tests.test_signal_ids
+   ```
+
+   Check in `generated.py`. Import the class from `monte.signals`.
 
 ---
 

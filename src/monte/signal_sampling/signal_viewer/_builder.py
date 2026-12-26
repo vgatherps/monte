@@ -20,7 +20,7 @@ from monte.signal_sampling.sampling import (
     _sampling_env,
     _repo_root,
 )
-from monte.signals import Signal
+from monte.signals import Number, Signal
 
 from ._prefetch import _prefetch_viewer_market_data
 from ._server import SignalViewerServer, _viewer_timestamp
@@ -256,8 +256,11 @@ def _viewer_instruments(instrument: str | Sequence[str]) -> list[str]:
 def _viewer_output_signals(signals: Sequence[Signal]) -> list[Signal]:
     output_signals: dict[str, Signal] = {}
     for signal in signals:
+        if not isinstance(signal, Number):
+            raise TypeError(f"Viewer columns require a scalar Signal, got {signal.name}")
         for closure_signal in signal.closure():
-            output_signals.setdefault(closure_signal.id, closure_signal)
+            if isinstance(closure_signal, Number):
+                output_signals.setdefault(closure_signal.id, closure_signal)
     return list(output_signals.values())
 
 

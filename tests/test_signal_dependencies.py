@@ -6,6 +6,7 @@ from monte.signals import (
     Accumulator,
     Aggregate,
     BollingerBand,
+    BookDiff,
     BookField,
     Cond,
     Constant,
@@ -15,9 +16,12 @@ from monte.signals import (
     ImpliedApy,
     LinearCombination,
     Midpoint,
+    Number,
+    PassiveOFI,
     PreviousPacket,
     Signal,
     TimeClock,
+    TimeLag,
     TreeEnsemble,
     VolumeClockedEMA,
     WeightedEMA,
@@ -26,6 +30,29 @@ from monte.signals import (
 
 
 class SignalDependencyTests(unittest.TestCase):
+    def test_custom_values_do_not_become_numbers(self) -> None:
+        price = Midpoint("KURU2.MONUSDC")
+        diff = BookDiff(price.instrument)
+        self.assertIsInstance(PassiveOFI(diff) + price, Number)
+        for invalid in (
+            lambda: -diff,
+            lambda: 2 ** diff,
+            lambda: diff * 2,
+            lambda: price < diff,
+            lambda: Signal("Raw") + price,
+            lambda: price + Signal("Raw"),
+            lambda: Accumulator(price, price, diff),
+            lambda: EMA(diff, price, price),
+            lambda: Expression("s0", [diff]),
+            lambda: Hold(diff, price),
+            lambda: PreviousPacket(diff),
+            lambda: LinearCombination([1], [diff]),
+            lambda: TimeLag(diff, 1),
+            lambda: PassiveOFI(price),
+        ):
+            with self.subTest(line=invalid.__code__.co_firstlineno):
+                self.assertRaises(TypeError, invalid)
+
     def test_long_chain_does_not_recurse(self) -> None:
         price = Midpoint("KURU2.MONUSDC")
         chain = sum([price] * 2000)

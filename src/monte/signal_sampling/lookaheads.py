@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from monte.market_data.venue_names import canonicalize_payload
-from monte.signal_sampling._spec import JsonObject, find_instruments, json_value, lookahead_id
+from monte.signal_sampling._spec import JsonObject, find_instruments, json_value, lookahead_id, require_scalar
 from monte.signals import Signal
 
 
@@ -16,6 +16,8 @@ class Lookahead:
     params: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        for field, value in self.params.items():
+            require_scalar(field, value)
         object.__setattr__(self, "params", canonicalize_payload(dict(self.params)))
 
     @property

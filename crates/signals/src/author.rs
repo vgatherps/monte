@@ -1,6 +1,7 @@
 use crate::{BuildError, Calculation, SignalContext, SignalUpdate, SignalValue};
 pub use monte_config::SignalConfig;
 use monte_core::{InstrumentId, SignalId};
+use serde::Serialize;
 use std::any::{Any, TypeId};
 use std::cell::Cell;
 
@@ -112,7 +113,8 @@ pub struct Spec {
     default: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Kind { One, Optional, List, Now, Output }
 
 impl Spec {
@@ -122,6 +124,14 @@ impl Spec {
     pub const fn named(self, key: &'static str, default: bool) -> Self {
         assert!(self.is_output() || !default, "expected an output");
         Self { key, default, ..self }
+    }
+    fn describe(&self, named: bool) -> PortSchema {
+        let ty = match self.value {
+            Some(ty) => PortType::Custom(ty.name),
+            None if self.text => PortType::Scalar,
+            None => PortType::Number,
+        };
+        PortSchema { name: named.then_some(self.key), ty }
     }
     pub const fn is_output(&self) -> bool { matches!(self.kind, Kind::Output) }
     const fn width(&self) -> usize {
@@ -159,7 +169,7 @@ pub trait Io<'a>: Sized {
     type Slots: layout::Array;
     const PORTS: &'static [Spec];
     const OUTPUTS: &'static [Spec];
-    fn inputs() -> impl Iterator<Item = &'static Spec> {
+    fn inputs() -> impl Iterator<Item = &'static Spec> + Clone {
         Self::PORTS.iter().filter(|p| !matches!(p.kind, Kind::Now | Kind::Output))
     }
     fn view(call: &'a Call<'a>) -> Self;
@@ -236,6 +246,86 @@ impl<C: Calculation> Binding<C> {
         let outputs = self.outputs.iter().map(|&slot| (if slot == UNUSED { storage.visible } else { slot }) as u32);
         Slots::<C>::from_iter(outputs.chain(inputs))
     }
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PortType { Number, Scalar, #[serde(untagged)] Custom(&'static str) }
+
+#[derive(Clone, Serialize)]
+struct PortSchema {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<&'static str>,
+    #[serde(rename = "type")]
+    ty: PortType,
+}
+
+#[derive(Clone, Serialize)]
+struct InputSchema {
+    #[serde(flatten)]
+    port: PortSchema,
+    kind: Kind,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(untagged)]
+enum Outputs {
+    One(PortSchema),
+    Many {
+        key: &'static str,
+        choices: Vec<PortSchema>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        default: Option<&'static str>,
+    },
+}
+
+#[derive(Clone, Serialize)]
+pub struct SignalSchema {
+    name: &'static str,
+    doc: &'static str,
+    args: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    keyword_only: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    inputs: Vec<InputSchema>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    params: Vec<crate::params::ParamSchema>,
+    outputs: Outputs,
+}
+
+#[doc(hidden)]
+pub fn schema<C: Calculation, P: crate::params::Params>(
+    doc: &'static str, args: &[&'static str], keyword_only: &'static [&'static str],
+) -> SignalSchema {
+    let inputs: Vec<_> = Ports::<C>::inputs().map(|s| InputSchema {
+        port: s.describe(true), kind: s.kind,
+    }).collect();
+    let mut params = Vec::new();
+    P::describe(&mut params);
+    let ports = Ports::<C>::OUTPUTS;
+    let outputs = match crate::selector::<C>() {
+        None => Outputs::One(ports[0].describe(false)),
+        Some(key) => Outputs::Many {
+            key, choices: ports.iter().map(|s| s.describe(true)).collect(),
+            default: ports.iter().find(|s| s.default).map(|s| s.key),
+        },
+    };
+    let fields = Ports::<C>::inputs().map(|s| (s.key, matches!(s.kind, Kind::Optional)))
+        .chain(params.iter().map(|p| (p.name, p.default.is_some())))
+        .chain(crate::selector::<C>().map(|key| (key, ports.iter().any(|s| s.default))));
+    let mut seen = std::collections::BTreeSet::new();
+    for name in fields.clone().map(|(name, _)| name).chain(ports.iter().map(|s| s.key)) {
+        assert!(seen.insert(name), "{}: duplicate field {name:?}", C::NAME);
+        assert!(!matches!(name, "name" | "params" | "id" | "to_json" | "dependencies" | "closure"
+            | "readable_str" | "required_instruments" | "instruments" | "self" | "super" | "_defaults"
+            | "_instrument_fields"), "{}: field {name:?} is reserved by Signal", C::NAME);
+    }
+    let args = if args.is_empty() {
+        let mut positional: Vec<_> = fields.filter(|(name, _)| !keyword_only.contains(name)).collect();
+        positional.sort_by_key(|&(_, has_default)| has_default);
+        positional.into_iter().map(|(name, _)| name).collect()
+    } else { args.to_vec() };
+    SignalSchema { name: C::NAME, doc, args, keyword_only: keyword_only.to_vec(), inputs, params, outputs }
 }
 
 pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<(Binding<C>, usize), BuildError> {
@@ -378,7 +468,7 @@ impl Input<'_, f64> {
 }
 
 impl<'a, T: ValueKind> Port<'a> for Input<'a, T> {
-    const SPEC: Spec = Spec::new(Kind::One, T::TYPE);
+    const SPEC: Spec = Spec { text: T::TEXT, ..Spec::new(Kind::One, T::TYPE) };
     #[inline(always)]
     fn view(call: &'a Call<'a>, ordinal: usize) -> Self {
         let slot = Resolved { source: T::source(call), index: call.slots[ordinal] as usize };
@@ -387,7 +477,7 @@ impl<'a, T: ValueKind> Port<'a> for Input<'a, T> {
 }
 
 impl<'a, T: ValueKind> Port<'a> for Option<Input<'a, T>> {
-    const SPEC: Spec = Spec::new(Kind::Optional, T::TYPE);
+    const SPEC: Spec = Spec { text: T::TEXT, ..Spec::new(Kind::Optional, T::TYPE) };
     fn view(call: &'a Call<'a>, ordinal: usize) -> Self {
         let input = Input::view(call, ordinal);
         (input.slot.index < call.ctx.snapshots.len()).then_some(input)
@@ -400,7 +490,7 @@ pub struct Inputs<'a, T: ValueKind> {
 }
 
 impl<'a, T: ValueKind> Port<'a> for Inputs<'a, T> {
-    const SPEC: Spec = Spec::new(Kind::List, T::TYPE);
+    const SPEC: Spec = Spec { text: T::TEXT, ..Spec::new(Kind::List, T::TYPE) };
     fn view(call: &'a Call<'a>, ordinal: usize) -> Self {
         let start = call.slots[ordinal] as usize;
         let len = call.slots[ordinal + 1] as usize;
