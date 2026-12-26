@@ -82,6 +82,7 @@ instrument's order book.
 | [`PriceForNotional`](price-for-notional.md) | Average fill price (VWAP) to execute a target quote notional, with optional `max_depth_bps`. |
 | [`PriceForRestingQuantity`](price-for-resting-quantity.md) | Depth price inferred by walking opposite-side liquidity for the quantity resting on the inside levels. |
 | [`BookField`](book-field.md) | Price, quantity, or AMM curve range (`near_price`, `far_price`) at a zero-indexed aggregate book level, optionally excluding this strategy's own resting orders. |
+| [`BookDiff` and `PassiveOFI`](ofi-impulse.md) | Share one book comparison across order-flow imbalance outputs and powers. |
 | [`PassiveOFIImpulse`](passive-ofi-impulse.md) | Packet-local passive order-flow imbalance impulse (net near-touch book additions minus cancellations, optionally excluding same-packet trades). |
 
 ## Trade And Metadata Signals
@@ -204,7 +205,8 @@ Signals that read market data subscribe to the updates they need.
   [`Microprice`](microprice.md), [`PriceForSize`](price-for-size.md),
   [`PriceForNotional`](price-for-notional.md),
   [`PriceForRestingQuantity`](price-for-resting-quantity.md),
-  [`BookField`](book-field.md), [`PassiveOFIImpulse`](passive-ofi-impulse.md),
+  [`BookField`](book-field.md), [`BookDiff`](ofi-impulse.md),
+  [`PassiveOFIImpulse`](passive-ofi-impulse.md),
   [`TradeImpactImpulse`](trade-impact-impulse.md),
   [`BlockchainAttr`](blockchain-attr.md),
   [`MarketDataCounter`](market-data-counter.md). Book-update subscribers receive
@@ -212,7 +214,7 @@ Signals that read market data subscribe to the updates they need.
   [Market-Data Callbacks](../concepts/signal-callbacks.md#market-data-callbacks).
 - **Trade-update subscribers:** [`TradeAttrImpulse`](trade-attr-impulse.md),
   [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md),
-  [`TradeImpactImpulse`](trade-impact-impulse.md),
+  [`TradeImpactImpulse`](trade-impact-impulse.md), [`BookDiff`](ofi-impulse.md),
   [`PassiveOFIImpulse`](passive-ofi-impulse.md),
   [`MarketDataCounter`](market-data-counter.md).
 - **Scalar-update subscribers:** [`ExternalScalar`](external-scalar.md).
@@ -226,13 +228,14 @@ Signals that read market data subscribe to the updates they need.
   [`Hold`](hold.md), [`PreviousPacket`](previous-packet.md),
   [`TimeLag`](time-lag.md), [`Expression`](expression.md), [`EMA`](ema.md),
   [`WeightedEMA`](weighted-ema.md), [`VolumeClockedEMA`](volume-clocked-ema.md),
-  [`BollingerBand`](bollinger-band.md),
+  [`BollingerBand`](bollinger-band.md), [`PassiveOFI`](ofi-impulse.md),
   [`LinearCombination`](linear-combination.md),
   [`ImpliedApy`](implied-apy.md),
   [`TreeEnsemble`](tree-ensemble.md).
 - **`now_ns` subscribers:** [`Now`](now.md), [`TimeToExpiry`](time-to-expiry.md),
   [`TimeLag`](time-lag.md), and [`ImpliedApy`](implied-apy.md).
-- **Impulse Signals:** [`PassiveOFIImpulse`](passive-ofi-impulse.md),
+- **Impulse Signals:** [`PassiveOFI`](ofi-impulse.md),
+  [`PassiveOFIImpulse`](passive-ofi-impulse.md),
   [`TradeAttrImpulse`](trade-attr-impulse.md),
   [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md),
   [`TradeImpactImpulse`](trade-impact-impulse.md), and
