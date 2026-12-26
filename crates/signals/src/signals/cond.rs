@@ -15,104 +15,30 @@
 //! - Recomputes during after-packet cleanup when any dependency changes during
 //!   that phase.
 
-use monte_config::SignalConfig;
+#[cfg(test)]
 use monte_core::SignalId;
+use crate::prelude::*;
 
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    required_id, required_signal_id_param,
-};
+#[derive(Default)]
+pub(crate) struct CondSignal;
 
-#[derive(Clone, Debug)]
-struct CondSignal {
-    id: SignalId,
-    condition: Dependency,
-    signal_if_true: Dependency,
-    signal_if_false: Dependency,
-    dependencies: Vec<SignalId>,
-    value: SignalValue,
-    is_valid: bool,
+#[derive(Io)]
+pub(crate) struct CondIo<'a> {
+    condition: Input<'a, f64>,
+    signal_if_true: Input<'a, f64>,
+    signal_if_false: Input<'a, f64>,
+    result: Output<'a, f64>,
 }
 
-impl Signal for CondSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.condition.resolve(ctx);
-        self.signal_if_true.resolve(ctx);
-        self.signal_if_false.resolve(ctx);
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
+/// Select between two signals based on a condition signal.
+#[signal(name = "Cond")]
 impl CondSignal {
-    fn recompute(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let Some(condition) = ctx.valid_finite_number(&self.condition) else {
-            return self.set_number_and_validity(None);
-        };
-        let selected = if condition != 0.0 {
-            &self.signal_if_true
-        } else {
-            &self.signal_if_false
-        };
-        self.set_number_and_validity(ctx.valid_finite_number(selected))
+    #[on(change, cleanup)]
+    fn select(&mut self, io: CondIo<'_>) {
+        io.result.set_or_invalidate(io.condition.get().and_then(|condition| {
+            if condition != 0.0 { io.signal_if_true.get() } else { io.signal_if_false.get() }
+        }));
     }
-}
-
-impl MutableSignalState for CondSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_cond_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    let condition = required_signal_id_param(config, "condition")?;
-    let signal_if_true = required_signal_id_param(config, "signal_if_true")?;
-    let signal_if_false = required_signal_id_param(config, "signal_if_false")?;
-    let dependencies = vec![
-        condition.clone(),
-        signal_if_true.clone(),
-        signal_if_false.clone(),
-    ];
-
-    Ok(Box::new(CondSignal {
-        id: required_id(config)?,
-        condition: Dependency::new(condition),
-        signal_if_true: Dependency::new(signal_if_true),
-        signal_if_false: Dependency::new(signal_if_false),
-        dependencies,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
 }
 
 #[cfg(test)]

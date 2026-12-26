@@ -29,19 +29,12 @@
 //!   `f32` split threshold, matching XGBoost's split evaluation.
 //! - Emits `link(base_margin + sum(tree_leaf_values))` when finite.
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
+use crate::prelude::*;
 use serde_json::Value;
-
-use super::{PropagationGate, clock_active};
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    optional_bool_param, optional_f64_param, required_id, required_signal_id_array_param,
-};
 
 const LEAF_CHILD: u32 = u32::MAX;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Choice)]
 enum LinkFunction {
     Identity,
     Logistic,
@@ -49,21 +42,6 @@ enum LinkFunction {
 }
 
 impl LinkFunction {
-    fn parse(signal: &Option<SignalId>, raw: &str) -> Result<Self, BuildError> {
-        match raw {
-            "identity" => Ok(Self::Identity),
-            "logistic" => Ok(Self::Logistic),
-            "exp" => Ok(Self::Exp),
-            other => Err(BuildError::InvalidField {
-                signal: signal.clone(),
-                field: "link".to_owned(),
-                message: format!(
-                    "unsupported link function '{other}'; expected 'identity', 'logistic', or 'exp'"
-                ),
-            }),
-        }
-    }
-
     fn apply(self, margin: f64) -> f64 {
         match self {
             Self::Identity => margin,
@@ -97,83 +75,63 @@ impl TreeNode {
     }
 }
 
-#[derive(Clone, Debug)]
-struct TreeEnsembleSignal {
-    id: SignalId,
-    inputs: Vec<Dependency>,
-    clock: Option<Dependency>,
-    dependencies: Vec<SignalId>,
-    nodes: Vec<TreeNode>,
-    tree_roots: Vec<usize>,
+#[derive(Params)]
+pub(crate) struct TreeEnsembleSignal {
+    #[param(flatten)]
+    trees: Trees,
+    #[param(default = 0.0, to_float, omit_default)]
     base_margin: f64,
+    #[param(default = LinkFunction::Identity, omit_default)]
     link: LinkFunction,
+    #[param(default = false, omit_default)]
     allow_missing: bool,
-    feature_buf: Vec<Option<f32>>,
-    propagation: PropagationGate,
-    value: SignalValue,
-    is_valid: bool,
 }
 
-impl Signal for TreeEnsembleSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        for input in &mut self.inputs {
-            input.resolve(ctx);
-        }
-        if let Some(clock) = &mut self.clock {
-            clock.resolve(ctx);
-        }
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute_once_per_propagation(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute_once_per_propagation(ctx)
-    }
-
-    fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        // After-packet cleanup does not advance `propagation_id`, so recompute
-        // directly without the propagation guard.
-        self.recompute(ctx)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
+struct Trees {
+    nodes: Vec<TreeNode>,
+    roots: Vec<usize>,
+    features: Vec<Option<f32>>,
 }
 
+#[derive(Io)]
+pub(crate) struct TreeIo<'a> {
+    signals: Inputs<'a, f64>,
+    clock: Option<Input<'a, f64>>,
+    prediction: Output<'a, f64>,
+}
+
+/// Evaluate a tree ensemble over numeric signals.
+#[signal(name = "TreeEnsemble", params = Self, omit_default(clock),
+         args(signals, trees, base_margin, link, allow_missing, clock))]
 impl TreeEnsembleSignal {
-    fn recompute_once_per_propagation(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !self.propagation.enter(ctx) {
-            return SignalUpdate::none();
+    #[on(startup)]
+    fn start(&mut self, io: TreeIo<'_>) {
+        if io.clock.is_none() && (self.allow_missing || self.trees.features.is_empty()) {
+            io.prediction.set_or_invalidate(self.predict());
         }
-        self.recompute(ctx)
     }
 
-    fn evaluate_features(&self, features: &[Option<f32>]) -> Option<f64> {
+    #[on(change, cleanup)]
+    fn sample(&mut self, io: TreeIo<'_>) {
+        if io.clock.is_some_and(|clock| !clock.active()) { return; }
+        for (slot, input) in self.trees.features.iter_mut().zip(io.signals.iter()) {
+            if input.is_none() && !self.allow_missing { return io.prediction.invalidate(); }
+            *slot = input.map(|x| x as f32);
+        }
+        io.prediction.set_or_invalidate(self.predict());
+    }
+
+    fn predict(&self) -> Option<f64> {
         let mut margin = self.base_margin;
-        for &root in &self.tree_roots {
+        for &root in &self.trees.roots {
             let mut idx = root;
             loop {
-                let node = self.nodes[idx];
+                let node = self.trees.nodes[idx];
                 if node.is_leaf() {
                     margin += f64::from(node.value);
                     break;
                 }
-                let go_left = match features[node.feature_idx as usize] {
+                let go_left = match self.trees.features[node.feature_idx as usize] {
                     Some(x) => x < node.value,
                     None => node.default_left,
                 };
@@ -183,146 +141,46 @@ impl TreeEnsembleSignal {
         if !margin.is_finite() {
             return None;
         }
-        let output = self.link.apply(margin);
-        output.is_finite().then_some(output)
-    }
-
-    fn recompute(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if let Some(clock) = &self.clock {
-            if !clock_active(ctx, clock) {
-                return SignalUpdate::none();
-            }
-        }
-        for (slot, input) in self.feature_buf.iter_mut().zip(&self.inputs) {
-            match ctx.valid_finite_number(input) {
-                Some(value) => *slot = Some(value as f32),
-                None if self.allow_missing => *slot = None,
-                None => return self.set_number_and_validity(None),
-            }
-        }
-        let next = self.evaluate_features(&self.feature_buf);
-        self.set_number_and_validity(next)
+        Some(self.link.apply(margin))
     }
 }
 
-impl MutableSignalState for TreeEnsembleSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-fn invalid_field(config: &SignalConfig, field: &str, message: impl Into<String>) -> BuildError {
-    BuildError::InvalidField {
-        signal: config.id.clone(),
-        field: field.to_owned(),
-        message: message.into(),
-    }
+fn array<'a>(config: &SignalConfig, obj: &'a serde_json::Map<String, Value>, index: usize, key: &str,
+) -> Result<&'a [Value], BuildError> {
+    obj.get(key).and_then(Value::as_array).map(Vec::as_slice)
+        .ok_or_else(|| BuildError::invalid(config, &format!("trees[{index}].{key}"), "expected an array"))
 }
 
 fn parse_i64_array(
-    config: &SignalConfig,
-    obj: &serde_json::Map<String, Value>,
-    tree_idx: usize,
-    key: &str,
+    config: &SignalConfig, obj: &serde_json::Map<String, Value>, index: usize, key: &str,
 ) -> Result<Vec<i64>, BuildError> {
-    let field = format!("trees[{tree_idx}].{key}");
-    let Some(value) = obj.get(key) else {
-        return Err(BuildError::MissingField {
-            signal: config.id.clone(),
-            field,
-        });
-    };
-    let Some(items) = value.as_array() else {
-        return Err(invalid_field(config, &field, "expected an array of integers"));
-    };
-    items
-        .iter()
-        .map(|item| {
-            item.as_i64()
-                .ok_or_else(|| invalid_field(config, &field, "expected integer elements"))
-        })
-        .collect()
+    array(config, obj, index, key)?.iter().map(|item| {
+        item.as_i64().or_else(|| {
+            let n = item.as_f64()?;
+            (n >= i64::MIN as f64 && n < i64::MAX as f64 && n.fract() == 0.0).then_some(n as i64)
+        }).ok_or_else(|| BuildError::invalid(config, &format!("trees[{index}].{key}"), "expected integer elements"))
+    }).collect()
 }
 
 fn parse_f32_array(
-    config: &SignalConfig,
-    obj: &serde_json::Map<String, Value>,
-    tree_idx: usize,
-    key: &str,
+    config: &SignalConfig, obj: &serde_json::Map<String, Value>, index: usize, key: &str,
 ) -> Result<Vec<f32>, BuildError> {
-    let field = format!("trees[{tree_idx}].{key}");
-    let Some(value) = obj.get(key) else {
-        return Err(BuildError::MissingField {
-            signal: config.id.clone(),
-            field,
-        });
-    };
-    let Some(items) = value.as_array() else {
-        return Err(invalid_field(config, &field, "expected an array of numbers"));
-    };
-    items
-        .iter()
-        .map(|item| {
-            let num = item
-                .as_f64()
-                .ok_or_else(|| invalid_field(config, &field, "expected finite number elements"))?;
-            let val = num as f32;
-            if !val.is_finite() {
-                return Err(invalid_field(
-                    config,
-                    &field,
-                    "tree threshold/leaf value must be finite in f32",
-                ));
-            }
-            Ok(val)
-        })
-        .collect()
+    array(config, obj, index, key)?.iter().map(|item| {
+        item.as_f64().map(|v| v as f32).filter(|v| v.is_finite())
+            .ok_or_else(|| BuildError::invalid(config, &format!("trees[{index}].{key}"), "value must be finite in f32"))
+    }).collect()
 }
 
 fn parse_bool_array(
-    config: &SignalConfig,
-    obj: &serde_json::Map<String, Value>,
-    tree_idx: usize,
-    key: &str,
+    config: &SignalConfig, obj: &serde_json::Map<String, Value>, index: usize, key: &str,
 ) -> Result<Vec<bool>, BuildError> {
-    let field = format!("trees[{tree_idx}].{key}");
-    let Some(value) = obj.get(key) else {
-        return Err(BuildError::MissingField {
-            signal: config.id.clone(),
-            field,
-        });
-    };
-    let Some(items) = value.as_array() else {
-        return Err(invalid_field(config, &field, "expected an array of booleans"));
-    };
-    items
-        .iter()
-        .map(|item| {
-            if let Some(b) = item.as_bool() {
-                Ok(b)
-            } else if let Some(n) = item.as_u64() {
-                match n {
-                    0 => Ok(false),
-                    1 => Ok(true),
-                    _ => Err(invalid_field(
-                        config,
-                        &field,
-                        "expected boolean or 0/1 elements",
-                    )),
-                }
-            } else {
-                Err(invalid_field(
-                    config,
-                    &field,
-                    "expected boolean or 0/1 elements",
-                ))
-            }
-        })
-        .collect()
+    array(config, obj, index, key)?.iter().map(|item| {
+        item.as_bool().or_else(|| match item.as_f64()? {
+            0.0 => Some(false),
+            1.0 => Some(true),
+            _ => None,
+        }).ok_or_else(|| BuildError::invalid(config, &format!("trees[{index}].{key}"), "expected boolean or 0/1 elements"))
+    }).collect()
 }
 
 fn verify_tree_acyclic(
@@ -348,7 +206,7 @@ fn verify_tree_acyclic(
             match state[local_idx] {
                 2 => continue,
                 1 => {
-                    return Err(invalid_field(
+                    return Err(BuildError::invalid(
                         config,
                         &format!("trees[{tree_idx}]"),
                         "tree contains a cycle",
@@ -371,189 +229,101 @@ fn verify_tree_acyclic(
     Ok(())
 }
 
-pub(crate) fn build_tree_ensemble_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let id = required_id(config)?;
-    let mut dependencies = required_signal_id_array_param(config, "signals")?;
-    let base_margin = optional_f64_param(config, "base_margin")?.unwrap_or(0.0);
-    if !base_margin.is_finite() {
-        return Err(invalid_field(
-            config,
-            "base_margin",
-            "base_margin must be finite",
-        ));
-    }
-    let allow_missing = optional_bool_param(config, "allow_missing", false)?;
-    let link = match config.params.get("link") {
-        None => LinkFunction::Identity,
-        Some(value) => {
-            let Some(raw) = value.as_str() else {
-                return Err(invalid_field(config, "link", "expected a string"));
-            };
-            LinkFunction::parse(&config.id, raw)?
-        }
-    };
-
-    let Some(trees_value) = config.params.get("trees") else {
-        return Err(BuildError::MissingField {
-            signal: config.id.clone(),
-            field: "trees".to_owned(),
+impl crate::params::Params for Trees {
+    fn describe(fields: &mut Vec<crate::params::ParamSchema>) {
+        fields.push(crate::params::ParamSchema {
+            name: "trees", kind: crate::params::Kind::Trees,
+            default: None, nullable: false, rule: Default::default(),
         });
-    };
-    let Some(trees_array) = trees_value.as_array() else {
-        return Err(invalid_field(config, "trees", "expected an array of trees"));
-    };
+    }
 
-    let mut nodes = Vec::new();
-    let mut tree_roots = Vec::with_capacity(trees_array.len());
-    let num_features = dependencies.len();
+    fn parse(config: &SignalConfig) -> Result<Self, BuildError> {
+        let num_features = crate::required_array(config, "signals")?.len();
+        let trees_array = crate::required_array(config, "trees")?;
+        let mut nodes = Vec::new();
+        let mut tree_roots = Vec::with_capacity(trees_array.len());
 
-    for (tree_idx, tree_val) in trees_array.iter().enumerate() {
-        let Some(obj) = tree_val.as_object() else {
-            return Err(invalid_field(
-                config,
-                &format!("trees[{tree_idx}]"),
-                "expected a tree object",
-            ));
-        };
-        let split_indices = parse_i64_array(config, obj, tree_idx, "split_indices")?;
-        let split_conditions = parse_f32_array(config, obj, tree_idx, "split_conditions")?;
-        let left_children = parse_i64_array(config, obj, tree_idx, "left_children")?;
-        let right_children = parse_i64_array(config, obj, tree_idx, "right_children")?;
-        let default_left = parse_bool_array(config, obj, tree_idx, "default_left")?;
+        for (tree_idx, tree_val) in trees_array.iter().enumerate() {
+            let Some(obj) = tree_val.as_object() else {
+                return Err(BuildError::invalid(
+                    config,
+                    &format!("trees[{tree_idx}]"),
+                    "expected a tree object",
+                ));
+            };
+            let split_indices = parse_i64_array(config, obj, tree_idx, "split_indices")?;
+            let split_conditions = parse_f32_array(config, obj, tree_idx, "split_conditions")?;
+            let left_children = parse_i64_array(config, obj, tree_idx, "left_children")?;
+            let right_children = parse_i64_array(config, obj, tree_idx, "right_children")?;
+            let default_left = parse_bool_array(config, obj, tree_idx, "default_left")?;
 
-        let n_nodes = left_children.len();
-        if n_nodes == 0 {
-            return Err(invalid_field(
-                config,
-                &format!("trees[{tree_idx}]"),
-                "tree must contain at least one node",
-            ));
-        }
-        if split_indices.len() != n_nodes
-            || split_conditions.len() != n_nodes
-            || right_children.len() != n_nodes
-            || default_left.len() != n_nodes
-        {
-            return Err(invalid_field(
-                config,
-                &format!("trees[{tree_idx}]"),
-                "tree node arrays must have equal lengths",
-            ));
-        }
+            let n_nodes = left_children.len();
+            if n_nodes == 0 {
+                return Err(BuildError::invalid(
+                    config,
+                    &format!("trees[{tree_idx}]"),
+                    "tree must contain at least one node",
+                ));
+            }
+            if split_indices.len() != n_nodes
+                || split_conditions.len() != n_nodes
+                || right_children.len() != n_nodes
+                || default_left.len() != n_nodes
+            {
+                return Err(BuildError::invalid(
+                    config,
+                    &format!("trees[{tree_idx}]"),
+                    "tree node arrays must have equal lengths",
+                ));
+            }
 
-        let root = nodes.len();
-        if root.checked_add(n_nodes).is_none_or(|end| end >= LEAF_CHILD as usize) {
-            return Err(invalid_field(
-                config,
-                "trees",
-                "total node count exceeds maximum supported size",
-            ));
-        }
-        tree_roots.push(root);
+            let root = nodes.len();
+            if root.checked_add(n_nodes).is_none_or(|end| end >= LEAF_CHILD as usize) {
+                return Err(BuildError::invalid(
+                    config,
+                    "trees",
+                    "total node count exceeds maximum supported size",
+                ));
+            }
+            tree_roots.push(root);
 
-        for i in 0..n_nodes {
-            let left_raw = left_children[i];
-            let right_raw = right_children[i];
-            if left_raw == -1 && right_raw == -1 {
+            for i in 0..n_nodes {
+                let left_raw = left_children[i];
+                let right_raw = right_children[i];
+                if left_raw == -1 && right_raw == -1 {
+                    nodes.push(TreeNode {
+                        feature_idx: 0,
+                        left: LEAF_CHILD,
+                        right: LEAF_CHILD,
+                        default_left: false,
+                        value: split_conditions[i],
+                    });
+                    continue;
+                }
+                let child = |idx| usize::try_from(idx).ok().filter(|&j| j < n_nodes);
+                let (Some(left_local), Some(right_local)) = (child(left_raw), child(right_raw)) else {
+                    return Err(BuildError::invalid(config, &format!("trees[{tree_idx}]"),
+                        format!("node {i} has invalid child indices ({left_raw}, {right_raw}) for {n_nodes} nodes")));
+                };
+                let feature = split_indices[i];
+                let Some(feat_idx) = usize::try_from(feature).ok().filter(|&j| j < num_features) else {
+                    return Err(BuildError::invalid(config, &format!("trees[{tree_idx}].split_indices"),
+                        format!("node {i} split_index {feature} out of range for {num_features} signals")));
+                };
                 nodes.push(TreeNode {
-                    feature_idx: 0,
-                    left: LEAF_CHILD,
-                    right: LEAF_CHILD,
-                    default_left: false,
+                    feature_idx: feat_idx as u32,
+                    left: (root + left_local) as u32,
+                    right: (root + right_local) as u32,
+                    default_left: default_left[i],
                     value: split_conditions[i],
                 });
-                continue;
             }
-            let (Ok(left_local), Ok(right_local)) =
-                (usize::try_from(left_raw), usize::try_from(right_raw))
-            else {
-                return Err(invalid_field(
-                    config,
-                    &format!("trees[{tree_idx}]"),
-                    format!(
-                        "node {i} has invalid child indices ({left_raw}, {right_raw}) for {n_nodes} nodes"
-                    ),
-                ));
-            };
-            if left_local >= n_nodes || right_local >= n_nodes {
-                return Err(invalid_field(
-                    config,
-                    &format!("trees[{tree_idx}]"),
-                    format!(
-                        "node {i} has invalid child indices ({left_raw}, {right_raw}) for {n_nodes} nodes"
-                    ),
-                ));
-            }
-            let feat_raw = split_indices[i];
-            let Ok(feat_idx) = usize::try_from(feat_raw) else {
-                return Err(invalid_field(
-                    config,
-                    &format!("trees[{tree_idx}].split_indices"),
-                    format!(
-                        "node {i} split_index {feat_raw} out of range for {num_features} signals"
-                    ),
-                ));
-            };
-            if feat_idx >= num_features {
-                return Err(invalid_field(
-                    config,
-                    &format!("trees[{tree_idx}].split_indices"),
-                    format!(
-                        "node {i} split_index {feat_raw} out of range for {num_features} signals"
-                    ),
-                ));
-            }
-            nodes.push(TreeNode {
-                feature_idx: feat_idx as u32,
-                left: (root + left_local) as u32,
-                right: (root + right_local) as u32,
-                default_left: default_left[i],
-                value: split_conditions[i],
-            });
+
+            verify_tree_acyclic(config, tree_idx, &nodes, root, n_nodes)?;
         }
 
-        verify_tree_acyclic(config, tree_idx, &nodes, root, n_nodes)?;
+        Ok(Self { nodes, roots: tree_roots, features: vec![None; num_features] })
     }
-
-    let feature_buf = vec![None; num_features];
-    let inputs = dependencies.iter().cloned().map(Dependency::new).collect();
-    let clock = match config.params.get("clock") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(raw)) => {
-            let clock_id = SignalId::from(raw.as_str());
-            dependencies.push(clock_id.clone());
-            Some(Dependency::new(clock_id))
-        }
-        Some(_) => {
-            return Err(invalid_field(config, "clock", "must be a signal id string"));
-        }
-    };
-    let mut signal = TreeEnsembleSignal {
-        id,
-        inputs,
-        clock,
-        dependencies,
-        nodes,
-        tree_roots,
-        base_margin,
-        link,
-        allow_missing,
-        feature_buf,
-        propagation: PropagationGate::default(),
-        value: SignalValue::default(),
-        is_valid: false,
-    };
-
-    // Initialize immediately when ungated and there are no feature dependencies
-    // (constant ensemble) or when missing inputs are allowed.
-    if signal.clock.is_none() && (signal.inputs.is_empty() || signal.allow_missing) {
-        let initial = signal.evaluate_features(&signal.feature_buf);
-        signal.set_number_and_validity(initial);
-    }
-
-    Ok(Box::new(signal))
 }
 
 #[cfg(test)]
@@ -563,7 +333,7 @@ mod tests {
         apply_book, assert_notification, assert_signal_number_close, signal_config,
     };
     use crate::{SignalGraph, SignalRegistry};
-    use monte_core::Side;
+    use monte_core::{Side, SignalId};
     use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
     use serde_json::json;
 
@@ -987,7 +757,7 @@ mod tests {
         let registry = SignalRegistry::with_builtins();
         let x = signal_config("Constant:x", "Constant", vec![("value", json!(1.0))]);
 
-        let cases: Vec<(&str, Vec<(&str, Value)>, &str)> = vec![
+        let mut cases: Vec<(&str, Vec<(&str, Value)>, &str)> = vec![
             (
                 "TreeEnsemble:bad_feat",
                 vec![
@@ -1097,10 +867,15 @@ mod tests {
                     ("trees", json!([])),
                     ("link", json!("softmax")),
                 ],
-                "unsupported link",
+                "must be one of identity, logistic, exp",
             ),
         ];
 
+        for (children, error) in [(json!([1, -1]), "equal lengths"), (json!([3, -1, -1]), "invalid child indices")] {
+            let mut trees = json!([sample_two_tree_param()[1]]);
+            trees[0]["left_children"] = children;
+            cases.push(("TreeEnsemble:children", vec![("signals", json!(["Constant:x"])), ("trees", trees)], error));
+        }
         for (id, params, expected_substr) in cases {
             let err = SignalGraph::from_configs(
                 &[x.clone(), signal_config(id, "TreeEnsemble", params)],

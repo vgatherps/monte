@@ -10,6 +10,8 @@ from monte.signals import (
     BookDiff,
     Constant,
     Midpoint,
+    LinearCombination,
+    TreeEnsemble,
     Signal,
     PassiveOFI,
     TimeClock,
@@ -116,6 +118,21 @@ class SignalCodegenTests(unittest.TestCase):
                     {"name": "count", "type": "number"}, {"name": "diff", "type": "Changes"},
                 ]},
             }]})
+
+    def test_model_iterables_preserve_ids_without_accepting_mappings(self):
+        inputs = [Constant(1)]
+        tree = {"split_indices": [0], "split_conditions": [2.0], "left_children": [-1],
+                "right_children": [-1], "default_left": [False]}
+        self.assertEqual(LinearCombination(iter([2]), inputs).id, LinearCombination([2], inputs).id)
+        model = TreeEnsemble(inputs, iter([tree, tree]))
+        self.assertEqual(model.id, TreeEnsemble(inputs, [tree, tree]).id)
+        self.assertIn("trees=2", model.readable_str())
+        self.assertIn("weights=5", LinearCombination([2] * 5, inputs * 5).readable_str())
+        for invalid in ("", {}):
+            with self.assertRaises(ValueError):
+                LinearCombination(invalid, [])
+            with self.assertRaises(ValueError):
+                TreeEnsemble([], invalid)
 
     def test_choice_and_selector_types_list_the_allowed_values(self):
         for cls, field, allowed in (

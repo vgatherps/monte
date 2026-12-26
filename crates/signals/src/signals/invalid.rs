@@ -7,40 +7,21 @@
 //! - Has no dependencies or feed subscriptions.
 //! - Useful as a `Cond` branch when the selected output should become invalid.
 
-use monte_config::SignalConfig;
+#[cfg(test)]
 use monte_core::SignalId;
+use crate::prelude::*;
 
-use crate::{BuildError, Signal, SignalValue, required_id};
+#[derive(Default)]
+pub(crate) struct InvalidSignal;
 
-#[derive(Clone, Debug)]
-struct InvalidSignal {
-    id: SignalId,
-    value: SignalValue,
-}
+#[derive(Io)]
+pub(crate) struct InvalidIo<'a> { out: Output<'a, f64> }
 
-impl Signal for InvalidSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &[]
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        false
-    }
-}
-
-pub(crate) fn build_invalid_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    Ok(Box::new(InvalidSignal {
-        id: required_id(config)?,
-        value: SignalValue::default(),
-    }))
+/// An output that stays invalid.
+#[signal(name = "Invalid")]
+impl InvalidSignal {
+    #[on(startup)]
+    fn start(&mut self, io: InvalidIo<'_>) { io.out.invalidate(); }
 }
 
 #[cfg(test)]

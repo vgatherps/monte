@@ -14,154 +14,50 @@
 //!   `EMA(weight)`, then emits `numerator / denominator`.
 //! - A zero-weight sample leaves the output where it is.
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
+use super::ema_alpha;
+use crate::prelude::*;
 
-use super::{PropagationGate, clock_active, ema_alpha};
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    required_id, required_signal_id_param,
-};
+#[derive(Default)]
+pub(crate) struct WeightedEmaSignal { sums: Option<(f64, f64)> }
 
-#[derive(Clone, Debug)]
-struct WeightedEmaSignal {
-    id: SignalId,
-    input: Dependency,
-    weight: Dependency,
-    clock: Dependency,
-    length: Dependency,
-    dependencies: Vec<SignalId>,
-    propagation: PropagationGate,
-    numerator: f64,
-    denominator: f64,
-    value: SignalValue,
-    is_valid: bool,
+#[derive(Io)]
+pub(crate) struct WeightedEmaIo<'a> {
+    input: Input<'a, f64>,
+    weight: Input<'a, f64>,
+    clock: Input<'a, f64>,
+    length: Input<'a, f64>,
+    mean: Output<'a, f64>,
 }
 
-impl Signal for WeightedEmaSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.input.resolve(ctx);
-        self.weight.resolve(ctx);
-        self.clock.resolve(ctx);
-        self.length.resolve(ctx);
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_once_per_propagation(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_once_per_propagation(ctx)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
+/// Weighted exponential moving average over an input signal.
+#[signal(name = "WeightedEMA")]
 impl WeightedEmaSignal {
-    fn update_once_per_propagation(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !self.propagation.enter(ctx) {
-            return SignalUpdate::none();
-        }
-        self.update_if_clocked(ctx)
-    }
-
-    fn update_if_clocked(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !clock_active(ctx, &self.clock) {
-            return SignalUpdate::none();
-        }
-
-        let Some(input) = ctx.valid_finite_number(&self.input) else {
-            return self.set_number_and_validity(None);
-        };
-        let Some(weight) = ctx
-            .valid_finite_number(&self.weight)
-            .filter(|value| *value >= 0.0)
-        else {
-            return self.set_number_and_validity(None);
-        };
-        let Some(length) = ctx.valid_finite_number(&self.length) else {
-            return self.set_number_and_validity(None);
-        };
-
-        let (numerator, denominator) = if self.is_valid {
+    #[on(change, ignore_cleanup)]
+    fn sample(&mut self, io: WeightedEmaIo<'_>) {
+        if !io.clock.active() { return; }
+        let previous = self.sums.take();
+        let (Some(input), Some(weight), Some(length)) =
+            (io.input.get(), io.weight.get().filter(|w| *w >= 0.0), io.length.get())
+        else { return io.mean.invalidate() };
+        let (numerator, denominator) = if let Some((num, den)) = previous {
             let alpha = ema_alpha(length);
             let decay = 1.0 - alpha;
             if weight == 0.0 {
-                // Both sums shrink alike, so the average holds. Dividing them
-                // again would not hold it once they underflow.
-                self.numerator *= decay;
-                self.denominator *= decay;
-                return SignalUpdate::none();
+                // Hold the mean even if both sums underflow.
+                self.sums = Some((decay * num, decay * den));
+                return;
             }
-            (
-                alpha * input * weight + decay * self.numerator,
-                alpha * weight + decay * self.denominator,
-            )
+            (alpha * input * weight + decay * num, alpha * weight + decay * den)
         } else {
             (input * weight, weight)
         };
-
-        let next = numerator / denominator;
-        if !numerator.is_finite()
-            || !denominator.is_finite()
-            || denominator <= 0.0
-            || !next.is_finite()
-        {
-            return self.set_number_and_validity(None);
+        let mean = numerator / denominator;
+        if !mean.is_finite() || !denominator.is_finite() || denominator <= 0.0 {
+            return io.mean.invalidate();
         }
-
-        self.numerator = numerator;
-        self.denominator = denominator;
-        self.set_number_and_validity(Some(next))
+        self.sums = Some((numerator, denominator));
+        io.mean.set(mean);
     }
-}
-
-impl MutableSignalState for WeightedEmaSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_weighted_ema_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let input = required_signal_id_param(config, "input")?;
-    let weight = required_signal_id_param(config, "weight")?;
-    let clock = required_signal_id_param(config, "clock")?;
-    let length = required_signal_id_param(config, "length")?;
-    let dependencies = vec![input.clone(), weight.clone(), clock.clone(), length.clone()];
-
-    Ok(Box::new(WeightedEmaSignal {
-        id: required_id(config)?,
-        input: Dependency::new(input),
-        weight: Dependency::new(weight),
-        clock: Dependency::new(clock),
-        length: Dependency::new(length),
-        dependencies,
-        propagation: PropagationGate::default(),
-        numerator: 0.0,
-        denominator: 0.0,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
 }
 
 #[cfg(test)]

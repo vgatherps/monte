@@ -11,6 +11,7 @@ PARAMS = {
     "float": ("int | float", "number"),
     "int": ("int", "number"),
     "floats": ("Iterable[int | float]", "numbers"),
+    "trees": ("Iterable[Mapping[str, Any]]", "trees"),
     "bool": ("bool", "boolean"),
     "string": ("str", "string"),
     "instrument": ("str", "string"),
@@ -90,6 +91,9 @@ def _wrapper(signal, extension):
             omit.extend([f"        if params[{key!r}] == {defaults[key]!r}:",
                          f"            del params[{key!r}]"])
             getter = f"self.params.get({key!r}, {defaults[key]!r})"
+        if field.get("to_float"):
+            hint = hint.replace("int | float", "float")
+        hint = hint.replace("Iterable[", "list[")
         properties.extend(["", "    @property", f"    def {key}(self) -> {hint}:",
                            f"        return {getter}"])
     for choice in choices:

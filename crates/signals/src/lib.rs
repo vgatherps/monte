@@ -147,15 +147,15 @@ use signals::{
     AggressorTradeImpulse, BollingerBand, BookDiffSignal, PassiveOfi, PassiveOfiImpulse,
     TradePacketAccumulatorImpulse,
     AccumulatorSignal, TradeAttrImpulseSignal, build_aggregate_signal, build_blockchain_attr_signal,
-    build_book_field_signal, build_candle_field_signal, build_cond_signal, build_constant_signal,
+    build_book_field_signal, build_candle_field_signal, CondSignal, ConstantSignal,
     EmaSignal, ExpressionSignal, HoldSignal, ImpliedApy, build_external_scalar_signal,
-    build_invalid_signal, build_linear_combination_signal,
+    InvalidSignal, LinearCombinationSignal,
     build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
     build_now_signal, build_previous_packet_signal, build_price_for_notional_signal,
     build_price_for_resting_quantity_signal, build_price_for_size_signal, build_time_clock_signal,
     build_time_lag_signal, build_time_to_expiry_signal,
-    build_trade_impact_impulse_signal, build_tree_ensemble_signal,
-    build_volume_clocked_ema_signal, build_weighted_ema_signal,
+    build_trade_impact_impulse_signal, TreeEnsembleSignal,
+    VolumeClockedEmaSignal, WeightedEmaSignal,
 };
 pub use signals::{PropagationGate, time_clock_interval_ns};
 
@@ -463,15 +463,15 @@ impl SignalRegistry {
             "PriceForRestingQuantity",
             build_price_for_resting_quantity_signal,
         );
-        registry.register("LinearCombination", build_linear_combination_signal);
-        registry.register("Constant", build_constant_signal);
-        registry.register("Invalid", build_invalid_signal);
-        registry.register("Cond", build_cond_signal);
+        registry.register_signal::<LinearCombinationSignal>();
+        registry.register_signal::<ConstantSignal>();
+        registry.register_signal::<InvalidSignal>();
+        registry.register_signal::<CondSignal>();
         registry.register("TimeClock", build_time_clock_signal);
         registry.register_signal::<EmaSignal>();
-        registry.register("WeightedEMA", build_weighted_ema_signal);
+        registry.register_signal::<WeightedEmaSignal>();
         registry.register_signal::<BollingerBand>();
-        registry.register("VolumeClockedEMA", build_volume_clocked_ema_signal);
+        registry.register_signal::<VolumeClockedEmaSignal>();
         registry.register_signal::<ExpressionSignal>();
         registry.register_signal::<AccumulatorSignal>();
         registry.register("Aggregate", build_aggregate_signal);
@@ -491,7 +491,7 @@ impl SignalRegistry {
         registry.register("Now", build_now_signal);
         registry.register("TimeToExpiry", build_time_to_expiry_signal);
         registry.register_signal::<ImpliedApy>();
-        registry.register("TreeEnsemble", build_tree_ensemble_signal);
+        registry.register_signal::<TreeEnsembleSignal>();
         registry.register("TimeLag", build_time_lag_signal);
         registry.register("TradeImpactImpulse", build_trade_impact_impulse_signal);
         registry
