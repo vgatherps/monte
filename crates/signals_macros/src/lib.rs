@@ -3,50 +3,74 @@ use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
 use syn::ext::IdentExt;
 use syn::{
-    DeriveInput, Error, Expr, Ident, ImplItem, ItemImpl, LitStr, Result, Type,
+    Error, Expr, Ident, ImplItem, Item, ItemImpl, ItemStruct, LitStr, Result, Type,
     parenthesized, parse::Parser, parse_macro_input,
 };
 
-#[proc_macro_derive(Signal, attributes(input, output))]
-pub fn derive_signal(item: TokenStream) -> TokenStream {
-    ports(parse_macro_input!(item as DeriveInput))
-        .unwrap_or_else(Error::into_compile_error)
-        .into()
+#[proc_macro_attribute]
+pub fn signal(args: TokenStream, item: TokenStream) -> TokenStream {
+    let result = match parse_macro_input!(item as Item) {
+        Item::Struct(item) if args.is_empty() => ports(item),
+        Item::Impl(block) => expand(args, block),
+        item => Err(Error::new_spanned(item, "expected a signal struct or impl")),
+    };
+    result.unwrap_or_else(Error::into_compile_error).into()
 }
 
-fn ports(item: DeriveInput) -> Result<Tokens> {
+fn port(mut ty: Type) -> Result<Type> {
+    let Type::Path(path) = &mut ty else { return Err(Error::new_spanned(ty, "expected a port")) };
+    let last = path.path.segments.last_mut().unwrap();
+    match &mut last.arguments {
+        syn::PathArguments::AngleBracketed(args) => args.args.insert(0, syn::parse_quote!('a)),
+        args => *args = syn::PathArguments::AngleBracketed(syn::parse_quote!(<'a>)),
+    }
+    Ok(ty)
+}
+
+fn cfg(attrs: &[syn::Attribute]) -> Tokens {
+    let gates = attrs.iter().filter(|a| a.path().is_ident("cfg"));
+    quote!(#(#gates)*)
+}
+
+fn ports(item: ItemStruct) -> Result<Tokens> {
     let name = item.ident;
     let vis = item.vis;
-    let syn::Data::Struct(data) = item.data else {
-        return Err(Error::new_spanned(name, "expected a struct with named fields"));
-    };
-    let syn::Fields::Named(fields) = data.fields else {
+    let attrs = item.attrs;
+    let syn::Fields::Named(fields) = item.fields else {
         return Err(Error::new_spanned(name, "expected named fields"));
     };
     let mut inputs = Vec::new();
-    let mut input_types = Vec::new();
+    let mut readers = Vec::new();
     let mut outputs = Vec::new();
-    let mut output_types = Vec::new();
+    let mut output_cfg = Vec::new();
     let mut default_output = None;
     let mut specs = Vec::new();
     let mut state = Vec::new();
-    let mut state_types = Vec::new();
-    for field in fields.named {
-        let id = field.ident.unwrap();
-        let input = field.attrs.iter().any(|a| a.path().is_ident("input"));
+    let mut defaults = Vec::new();
+    let mut ports = Vec::new();
+    for mut field in fields.named {
+        let id = field.ident.as_ref().unwrap();
+        let gate = cfg(&field.attrs);
+        let ty = &field.ty;
+        let key = id.unraw().to_string();
+        let input = field.attrs.iter().find(|a| a.path().is_ident("input"));
         let mut attrs = field.attrs.iter().filter(|a| a.path().is_ident("output"));
         if let Some(attr) = attrs.next() {
             if let Some(duplicate) = attrs.next() {
                 return Err(Error::new_spanned(duplicate, "duplicate #[output]"));
             }
-            if input {
+            if input.is_some() {
                 return Err(Error::new_spanned(attr, "an input cannot be an output"));
             }
             let mut initial = None;
             if !matches!(attr.meta, syn::Meta::Path(_)) {
                 attr.parse_nested_meta(|meta| {
                     if meta.path.is_ident("default") {
-                        if default_output.replace(outputs.len()).is_some() {
+                        let default = quote! {
+                            #gate const DEFAULT_OUTPUT: ::core::option::Option<usize> =
+                                ::core::option::Option::Some(<[()]>::len(&[#(#output_cfg (),)*]));
+                        };
+                        if default_output.replace(default).is_some() {
                             return Err(meta.error("only one output can be the default"));
                         }
                         return Ok(());
@@ -65,94 +89,82 @@ fn ports(item: DeriveInput) -> Result<Tokens> {
                 Some(value) => quote!(::core::option::Option::Some(#value)),
                 None => quote!(::core::option::Option::None),
             };
-            let key = id.unraw().to_string();
-            let ty = field.ty;
-            specs.push(quote!(<#ty>::spec(#key, #initial)));
-            outputs.push(id);
-            output_types.push(ty);
-        } else if input {
-            inputs.push(id);
-            input_types.push(field.ty);
+            specs.push(quote!(#gate <#ty>::spec(#key, #initial)));
+            outputs.push(quote!(#gate #id: <#ty>::view(call, next(1))));
+            output_cfg.push(gate);
+        } else if let Some(attr) = input {
+            let spec = if matches!(attr.meta, syn::Meta::Path(_)) {
+                quote!(<#ty>::spec(#key))
+            } else if attr.parse_args::<Ident>()? == "optional" {
+                quote!(<#ty>::optional(#key))
+            } else {
+                return Err(Error::new_spanned(attr, "expected #[input] or #[input(optional)]"));
+            };
+            readers.push(quote!(#gate #spec));
+            inputs.push(quote!(#gate #id: <#ty>::view(call, next(#spec.width()))));
         } else {
-            state.push(id);
-            state_types.push(field.ty);
+            defaults.push(quote!(#gate #id: ::core::default::Default::default()));
+            state.push(field);
+            continue;
         }
+        field.attrs.retain(|a| !a.path().is_ident("input") && !a.path().is_ident("output"));
+        field.ty = port(field.ty)?;
+        ports.push(field);
     }
-    let publish = match outputs.as_slice() {
-        [] => return Err(Error::new_spanned(&name, "expected #[output]")),
-        [only] => quote!(p.lead(&mut self.#only)),
-        [first, rest @ ..] => quote! {
-            let mut lead = p.output(&mut self.#first);
-            #(lead.combine(p.output(&mut self.#rest));)*
-            lead
-        },
-    };
-    let default_output = default_output.map(|index| quote! {
-        const DEFAULT_OUTPUT: ::core::option::Option<usize> = ::core::option::Option::Some(#index);
-    });
-    let ordinals = (0..outputs.len()).collect::<Vec<_>>();
-    let keys = inputs.iter().map(|id| id.unraw().to_string()).collect::<Vec<_>>();
+    if outputs.is_empty() {
+        return Err(Error::new_spanned(&name, "expected #[output]"));
+    }
     let fields = format_ident!("{name}Fields");
     let init = format_ident!("__init_{name}");
     Ok(quote! {
-        #vis struct #fields { #(#state: #state_types,)* }
+        #[doc(hidden)]
+        #vis struct #fields { #(#state,)* }
 
-        // The derive knows the fields; the impl decides whether to call an initializer.
+        #(#attrs)*
+        #vis struct #name<'a> {
+            #(#ports,)*
+            __fields: &'a mut #fields,
+        }
+
+        impl ::core::ops::Deref for #name<'_> {
+            type Target = #fields;
+            fn deref(&self) -> &#fields { self.__fields }
+        }
+        impl ::core::ops::DerefMut for #name<'_> {
+            fn deref_mut(&mut self) -> &mut #fields { self.__fields }
+        }
+
+        impl<'a> #name<'a> {
+            #[inline(always)]
+            fn __view(fields: &'a mut #fields, call: &'a ::monte_signals::author::Call<'a>) -> Self {
+                let mut offset = 0;
+                let mut next = |width| { let start = offset; offset += width; start };
+                Self { #(#outputs,)* #(#inputs,)* __fields: fields }
+            }
+        }
         macro_rules! #init {
-            () => { #fields { #(#state: ::core::default::Default::default(),)* } };
+            () => { #fields { #(#defaults,)* } };
             ($init:path, $config:expr) => { $init($config)? };
         }
 
-        impl ::monte_signals::author::Ports for #name {
+        impl ::monte_signals::author::Ports for #name<'static> {
             type Fields = #fields;
-            const INPUTS: &'static [&'static str] = &[#(#keys),*];
+            type Slots = [u32; {
+                let mut n = Self::OUTPUTS.len();
+                let mut inputs = Self::INPUTS;
+                while let [first, rest @ ..] = inputs { n += first.width(); inputs = rest; }
+                n
+            }];
+            const INPUTS: &'static [::monte_signals::author::InputSpec] = &[#(#readers),*];
             const OUTPUTS: &'static [::monte_signals::author::OutputSpec] = &[#(#specs),*];
+            #[inline(always)]
+            fn for_each_output(mut visit: impl FnMut(usize)) {
+                let mut ordinal = 0usize..;
+                #(#output_cfg visit(ordinal.next().unwrap());)*
+            }
             #default_output
-
-            fn assemble(
-                config: &::monte_signals::author::SignalConfig,
-                fields: Self::Fields,
-            ) -> ::core::result::Result<Self, ::monte_signals::BuildError> {
-                ::core::result::Result::Ok(Self {
-                    #(#inputs: <#input_types as ::monte_signals::author::InputPort>::read(config, #keys)?,)*
-                    #(#outputs: <#output_types>::new(<Self as ::monte_signals::author::Ports>::OUTPUTS[#ordinals].initial),)*
-                    #(#state: fields.#state,)*
-                })
-            }
-
-            fn bind_outputs(&mut self, slots: &[usize]) {
-                #(self.#outputs.bind(slots[#ordinals]);)*
-            }
-
-            #[inline(always)]
-            fn wrote_output(&self) -> bool {
-                #(self.#outputs.written())||*
-            }
-
-            #[inline(always)]
-            fn publish(&mut self, p: &mut ::monte_signals::author::Publish<'_, '_>) -> ::monte_signals::SignalUpdate {
-                #publish
-            }
-
-            fn resolve(&mut self, ctx: &::monte_signals::SignalContext) {
-                #(::monte_signals::author::InputPort::resolve(&mut self.#inputs, ctx);)*
-            }
-
-            fn visit_inputs(&self, visit: &mut ::monte_signals::author::InputVisitor<'_>) {
-                #(::monte_signals::author::InputPort::visit(&self.#inputs, &mut |id| {
-                    visit(#keys, id, <#input_types as ::monte_signals::author::InputPort>::TYPE)
-                });)*
-            }
         }
     })
-}
-
-#[proc_macro_attribute]
-pub fn signal(args: TokenStream, item: TokenStream) -> TokenStream {
-    let block = parse_macro_input!(item as ItemImpl);
-    expand(args, block)
-        .unwrap_or_else(Error::into_compile_error)
-        .into()
 }
 
 #[derive(Default)]
@@ -181,11 +193,12 @@ impl Options {
 
 fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let options = Options::parse(args)?;
-    let ty = &block.self_ty;
-    let Type::Path(path) = &**ty else {
-        return Err(Error::new_spanned(ty, "expected a signal type"));
+    let Type::Path(path) = &*block.self_ty else {
+        return Err(Error::new_spanned(&block.self_ty, "expected a signal type"));
     };
-    let init_macro = format_ident!("__init_{}", path.path.segments.last().unwrap().ident);
+    let ty = &path.path.segments.last().unwrap().ident.clone();
+    block.self_ty = Box::new(syn::parse_quote!(#ty<'_>));
+    let init_macro = format_ident!("__init_{ty}");
     let name = options.name.ok_or_else(|| Error::new_spanned(ty, "expected name = \"...\""))?;
     let mut init = None;
     let mut declared = std::collections::BTreeSet::new();
@@ -241,7 +254,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                                 return Err(arg.error("unexpected subscription argument"));
                             }
                             feed_fields.push(quote! {
-                                #token: ::core::option::Option::<&::monte_signals::prelude::InstrumentId>::from(&self.#key) #filter,
+                                #token: ::core::option::Option::<&::monte_signals::prelude::InstrumentId>::from(&__fields.#key) #filter,
                             });
                         }
                         _ => return Err(meta.error("supported handlers: change, now, before_end_of_packet, after_packet, after_packet(updated), book(instrument), trade(instrument), market_data(instrument, FILTER); implement Signal for other events")),
@@ -264,12 +277,12 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                     "market_data" => Some(quote!(::monte_signals::prelude::MarketDataUpdate)),
                     _ => None,
                 };
-                let arg = event.as_ref().map(|_| quote!(, __event));
+                let arg = event.as_ref().map(|_| quote!(__event));
                 let event = event.map(|ty| quote!(, __event: &#ty));
                 handlers.push(quote! {
                     #[inline(always)]
-                    fn #entry(&mut self, io: ::monte_signals::author::Io<'_> #event) {
-                        Self::#id(self, io #arg)
+                    fn #entry(fields: &mut Self::Fields, call: &::monte_signals::author::Call<'_> #event) {
+                        #ty::__view(fields, call).#id(#arg)
                     }
                 });
             }
@@ -294,14 +307,14 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     };
     Ok(quote! {
         #block
-        impl ::monte_signals::Calculation for #ty {
+        impl ::monte_signals::Calculation for #ty<'static> {
             const NAME: &'static str = #name;
             const SELECTOR: &'static str = #selector;
             fn fields(__config: &::monte_signals::author::SignalConfig) -> ::core::result::Result<Self::Fields, ::monte_signals::BuildError> {
                 ::core::result::Result::Ok(#make)
             }
             const AFTER: ::monte_signals::author::AfterPacket = ::monte_signals::author::AfterPacket::#after;
-            fn subscriptions(&self) -> ::monte_signals::author::Subscriptions<'_> {
+            fn subscriptions(__fields: &Self::Fields) -> ::monte_signals::author::Subscriptions<'_> {
                 ::monte_signals::author::Subscriptions {
                     #(#feed_fields)*
                     before: #before,

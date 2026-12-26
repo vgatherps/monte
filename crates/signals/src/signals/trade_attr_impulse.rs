@@ -25,7 +25,7 @@ pub(crate) enum TradeAttrImpulseKind {
     SignedQuantity,
 }
 
-#[derive(Signal)]
+#[signal]
 pub(crate) struct TradeAttrImpulseSignal {
     #[output(initial = 0.0)]
     value: Output<f64>,
@@ -54,7 +54,7 @@ impl TradeAttrImpulseSignal {
     }
 
     #[on(trade(instrument))]
-    fn trade(&mut self, _: Io<'_>, event: &FeedTradeUpdate<'_>) {
+    fn trade(&mut self, event: &FeedTradeUpdate<'_>) {
         let side = side_sign(event.update.side);
         self.value.emit(match self.attr {
             TradeAttrImpulseKind::Side => side,
@@ -65,7 +65,7 @@ impl TradeAttrImpulseSignal {
     }
 
     #[on(after_packet(updated))]
-    fn reset(&mut self, _: Io<'_>) {
+    fn reset(&mut self) {
         self.value.set(0.0);
     }
 }

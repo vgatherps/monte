@@ -79,7 +79,7 @@ order, with one index per configured output:
 For each feed update, timer tick or timestamp change:
 
 1. Visit direct subscribers in graph order. A handler reads the current
-   outputs through `io` or `&SignalContext`. If several outputs share a
+   outputs through its input ports or `&SignalContext`. If several outputs share a
    calculation, its first node runs the handler once. Each changed output
    immediately notifies consumers and queues its own dependents.
 2. Visit pending dependents in graph order. A `change` handler runs once
@@ -180,7 +180,7 @@ Every callback follows the same topological-order rule; they differ only in
 | Resetting a one-shot impulse *after* consumers read the packet | `#[on(after_packet(updated))]` or `after_packet_subscribed()` (optionally `after_packet_only_when_updated()`) | Reset handler or `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse`, `AggressorTradeImpulse` |
 | Reflecting post-read cleanup resets | Input dependencies | `#[on(cleanup)]` or `on_after_packet_signal_changed` | `Expression`, `Cond`, `LinearCombination` |
 | Synthetic periodic timer ticks | `time_clock_interval_ns()` | `on_time_clock` and `on_time_clock_cleanup` | `TimeClock` |
-| Event timestamp whenever it advances | `#[on(now)]` or `now_subscribed()` | Read `io.now_ns()` in the handler or `ctx.now_ns()` in `on_now_changed` | `ImpliedApy`, `Now` |
+| Event timestamp whenever it advances | `#[on(now)]` or `now_subscribed()` | Use `#[input] now: Now` and read `self.now.ns()`, or `ctx.now_ns()` in `on_now_changed` | `ImpliedApy`, `Now` |
 | This strategy's own resting orders (live mode only) | `own_resting_order_subscriptions()` | `on_own_resting_orders_update`, reading `ctx.own_resting_orders(instrument)` | `Microprice`, `Midpoint`, and `BookField` with `exclude_own_orders` |
 
 ## Market-Data Callbacks

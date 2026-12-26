@@ -2,7 +2,7 @@ use crate::book_pricing::BookPricingCache;
 use crate::own_orders::{AdjustedBook, OwnRestingOrders};
 use monte_core::{InstrumentId, Side, SignalId};
 use monte_feed::Feed;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 /// Each signal's index in the graph, looked up on every cycle by the
@@ -20,12 +20,6 @@ pub enum SignalValue {
 }
 
 impl SignalValue {
-    pub(crate) fn restore_zero_sign(&mut self, negative: bool) {
-        if let Self::Number(x) = self && *x == 0.0 {
-            *x = if negative { -0.0 } else { 0.0 };
-        }
-    }
-
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Self::Number(value) => Some(*value),
@@ -33,6 +27,10 @@ impl SignalValue {
             Self::Text(_) => None,
         }
     }
+}
+
+impl From<f64> for SignalValue {
+    fn from(value: f64) -> Self { Self::Number(value) }
 }
 
 impl Default for SignalValue {
@@ -103,10 +101,10 @@ impl Dependency {
 #[derive(Debug)]
 pub struct SignalContext {
     pub(super) signal_indices: SignalIndices,
-    snapshots: Vec<SignalSnapshot>,
+    pub(crate) snapshots: Vec<SignalSnapshot>,
     // Dense numeric view for repeated dependency reads. NaN represents
     // invalid or nonnumeric values and never escapes to a valid output.
-    numeric: Vec<f64>,
+    pub(crate) numeric: Vec<Cell<f64>>,
     /// Timestamp of the event the graph is responding to: a market data
     /// packet, a time-clock event, or a signal sampling clock tick; never the
     /// wall clock. It holds one value from a packet's first update through its
@@ -146,7 +144,8 @@ impl SignalContext {
     pub(crate) fn new(signal_indices: SignalIndices, snapshots: Vec<SignalSnapshot>) -> Self {
         Self {
             signal_indices,
-            numeric: snapshots.iter().map(Self::numeric_value).collect(),
+            numeric: snapshots.iter().map(|s| Cell::new(Self::numeric_value(s)))
+                .chain([Cell::new(f64::NAN)]).collect(),
             snapshots,
             now_ns: 0,
             propagation_id: 0,
@@ -223,97 +222,11 @@ impl SignalContext {
             "valid signal snapshot at index {index} has non-finite value: {:?}",
             snapshot.value
         );
-        self.numeric[index] = Self::numeric_value(&snapshot);
+        self.numeric[index].set(Self::numeric_value(&snapshot));
         self.snapshots[index] = snapshot;
     }
 
-    #[inline(always)]
-    fn invalidate(&mut self, index: usize, negative_zero: bool) -> SignalUpdate {
-        let slot = &mut self.snapshots[index];
-        let update = SignalUpdate {
-            value_dirty: matches!(slot.value, SignalValue::Number(x) if x.is_nan()),
-            validity_changed: slot.is_valid,
-        };
-        if update.has_changes() {
-            slot.is_valid = false;
-            slot.value.restore_zero_sign(negative_zero);
-            self.numeric[index] = f64::NAN;
-        }
-        update
-    }
-
-    #[inline(always)]
-    pub(crate) fn apply_number(
-        &mut self,
-        index: usize,
-        action: crate::author::Write<f64>,
-        negative_zero: &mut bool,
-    ) -> SignalUpdate {
-        use crate::author::Write::*;
-        let emit = matches!(action, Emit(_));
-        let value = match action {
-            Keep => return SignalUpdate::none(),
-            Invalid => return self.invalidate(index, *negative_zero),
-            Set(value) | Emit(value) => value,
-        };
-        let slot = &mut self.snapshots[index];
-        let SignalValue::Number(old) = &mut slot.value else {
-            unreachable!("numeric output has a numeric slot")
-        };
-        // An equal zero keeps the published sign until the next invalidation.
-        if value == 0.0 {
-            *negative_zero = value.is_sign_negative();
-        }
-        let update = SignalUpdate {
-            value_dirty: emit || value != *old,
-            validity_changed: !slot.is_valid,
-        };
-        if update.has_changes() {
-            debug_assert!(value.is_finite());
-            *old = value;
-            slot.is_valid = true;
-            self.numeric[index] = value;
-        }
-        update
-    }
-
-    #[inline(always)]
-    pub(crate) fn apply(
-        &mut self,
-        index: usize,
-        action: crate::author::Write<SignalValue>,
-        negative_zero: &mut bool,
-    ) -> SignalUpdate {
-        use crate::author::Write::*;
-        let emit = matches!(action, Emit(_));
-        let value = match action {
-            Keep => return SignalUpdate::none(),
-            Invalid => return self.invalidate(index, *negative_zero),
-            Set(value) | Emit(value) => value,
-        };
-        let slot = &mut self.snapshots[index];
-        if let SignalValue::Number(x) = value && x == 0.0 {
-            *negative_zero = x.is_sign_negative();
-        }
-        let update = SignalUpdate {
-            value_dirty: emit || value != slot.value,
-            validity_changed: !slot.is_valid,
-        };
-        if update.has_changes() {
-            debug_assert!(!matches!(value, SignalValue::Number(x) if !x.is_finite()));
-            slot.value = value;
-            slot.is_valid = true;
-            self.numeric[index] = Self::numeric_value(slot);
-        }
-        update
-    }
-
-    pub(crate) fn set_custom_validity(&mut self, index: usize, valid: bool, value_dirty: bool) -> SignalUpdate {
-        let was_valid = std::mem::replace(&mut self.snapshots[index].is_valid, valid);
-        SignalUpdate { value_dirty, validity_changed: valid != was_valid }
-    }
-
-    fn numeric_value(snapshot: &SignalSnapshot) -> f64 {
+    pub(crate) fn numeric_value(snapshot: &SignalSnapshot) -> f64 {
         if snapshot.is_valid {
             snapshot.value.as_f64().unwrap_or(f64::NAN)
         } else {
@@ -323,7 +236,7 @@ impl SignalContext {
 
     #[inline]
     pub(crate) fn numeric_or_nan(&self, dependency: &Dependency) -> f64 {
-        self.numeric[dependency.index]
+        self.numeric[dependency.index].get()
     }
 
     pub fn snapshot(&self, id: &SignalId) -> Option<&SignalSnapshot> {

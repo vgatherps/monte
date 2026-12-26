@@ -75,14 +75,14 @@ refer to the same component graph.
 
 ## Rust Shape
 
-Start with `#[derive(Signal)]` on the struct and `#[signal]` on its impl.
+Put `#[signal]` on the struct and `#[signal(name = "...")]` on its impl.
 Input fields name config keys. Register the type with
 `registry.register_signal::<Double>();`.
 
 ```rust
 use monte_signals::prelude::*;
 
-#[derive(Signal)]
+#[signal]
 struct Double {
     #[input]
     input: Input<f64>,
@@ -93,8 +93,8 @@ struct Double {
 #[signal(name = "Double")]
 impl Double {
     #[on(change, cleanup)]
-    fn calculate(&mut self, io: Io<'_>) {
-        let value = self.input.get(io).map(|x| 2.0 * x).filter(|x| x.is_finite());
+    fn calculate(&mut self) {
+        let value = self.input.get().map(|x| 2.0 * x).filter(|x| x.is_finite());
         self.doubled.set_or_invalidate(value);
     }
 }
@@ -111,23 +111,27 @@ one method when they call for the same work, as in `Double`.
 | `book(instrument)` | After the feed applies a book update; takes `&FeedBookUpdate<'_>` | [BookDiff](../../crates/signals/src/signals/passive_ofi_impulse.rs) |
 | `trade(instrument)` | A normalized trade; takes `&FeedTradeUpdate<'_>` | [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs) |
 | `market_data(instrument, TRADES)` | Before the feed applies a matching raw update; takes `&MarketDataUpdate` | [AggressorTradeImpulse](../../crates/signals/src/signals/aggressor_trade_impulse.rs) |
-| `now` | The timestamp advances, before feed updates; read `io.now_ns()` | [ImpliedApy](../../crates/signals/src/signals/implied_apy.rs) |
+| `now` | The timestamp advances, before feed updates | [ImpliedApy](../../crates/signals/src/signals/implied_apy.rs) |
 | `before_end_of_packet` | Once per packet, with settled inputs, before consumers read | [Accumulator](../../crates/signals/src/signals/accumulator.rs) |
 | `after_packet(updated)` | After consumers read, if a handler wrote **any** output, even an equal or unrequested one | [TradePacketAccumulatorImpulse](../../crates/signals/src/signals/trade_packet_accumulator_impulse.rs) |
 | `after_packet` | After consumers read every packet, even if only private state changed | [PassiveOFI](../../crates/signals/src/signals/passive_ofi_impulse.rs) |
 
 Pair `change` with `cleanup` or `ignore_cleanup`. Cleanup writes do not
-schedule another `after_packet(updated)`. Feed handlers take their update
-after `io`. `instrument` names an `InstrumentId` field, or an
+schedule another `after_packet(updated)`. Feed handlers take the update
+after `&mut self`. `instrument` names an `InstrumentId` field, or an
 `Option<InstrumentId>` field for a conditional subscription (`None` skips
 it). `TRADES` names a `MarketDataUpdateFilter` constant. Borrow the update
 in the handler and publish only what another Signal reads.
 
-`set(x)` publishes a valid value if the value or validity changed.
-`invalidate()` retains the last value but marks it invalid.
-`set_or_invalidate` accepts an `Option`: `Some(x)` sets, `None` invalidates.
-Use `emit(x)` for impulses so repeated equal values still notify consumers.
-The last write in a handler wins. Skipping a write leaves the output alone.
+`set(x)` makes the output valid. An equal `set` on a valid output changes
+nothing. `emit(x)` always notifies, even for repeated equal values.
+`invalidate()` marks a valid output invalid but retains the value.
+`set_or_invalidate` sets `Some(x)` and invalidates on `None`.
+
+A write to an unrequested output counts for cleanup but stores nothing.
+Otherwise the last value stays, and every change counts: an `emit`
+followed by an equal `set` still notifies. When the handler returns, each
+changed output notifies its readers once.
 
 ## Sharing Computation Across Outputs
 
@@ -144,9 +148,8 @@ share a Signal instance. A duplicate selector gets a separate instance.
 The shared instance keeps only one entry's `init` result, so keep `init`
 independent of the selector and check `is_used()` in the handler instead.
 The handler runs once per instance and each changed output wakes its own
-dependents. Unrequested outputs discard writes. Use
-`self.upper.is_used()` to skip work, and only call `last(io)` on a configured
-output.
+dependents. Unrequested outputs store nothing. Use
+`self.upper.is_used()` to skip expensive work for them.
 
 Test each output alone and alongside its siblings on the same replay. Check
 that values and validity agree and that different keys and graphs have
@@ -162,13 +165,19 @@ fixed when the graph is built, such as `BollingerBand.output`. Validate static
 choices at construction and define what happens when a dynamic input becomes
 invalid or falls outside its allowed range.
 
-With `#[signal]`, mark each dependency `#[input]`. Use `Input<f64>` for a
-number, `Option<Input<f64>>` for a missing or nullable input, `Inputs<f64>`
-for a list, or `Input<SignalValue>` for a borrowed payload. `get(io)` returns
-`None` for an invalid input, and numeric reads also reject non-finite values.
-Use `get(io, index)` or `iter(io)` for a list. `Output<f64>::last(io)` reads
-the retained number, even when invalid. `#[output(initial = 0.0)]` starts
-valid at zero; `#[output]` starts invalid.
+Mark each dependency `#[input]`. Use `Input<f64>` for a number or
+`Input<SignalValue>` for a cloned value. `get()` returns `None` for an
+invalid input, and numeric reads also reject non-finite values. `active()`
+means the number is valid and nonzero. Lists of numbers (`Inputs<f64>`)
+and custom values (`Inputs<T>` for `T: CustomValue`) support `get(index)`
+and `iter()`. `#[output(initial = 0.0)]` starts valid at zero; `#[output]`
+starts invalid.
+
+Use `#[input(optional)] reset: Input<f64>` for a missing or nullable input.
+An unconnected input reads as invalid; `is_connected()` distinguishes the
+two cases. To read event time, declare `#[input] now: Now` and call
+`self.now.ns()`. Add `#[on(now)]` only if a new timestamp should trigger a
+calculation.
 
 Unmarked fields hold private state. They start with their `Default` values
 unless you supply `#[init]`. For a Signal named `MySignal`, the initializer
@@ -191,13 +200,16 @@ impl CustomValue for Touch {}
 // Producer field: #[output] touch: Output<Touch>
 self.touch.set(Touch { bid, ask });
 // Reader field: #[input] touch: Input<Touch>
-let touch: Option<&Touch> = self.touch.get(io);
+if let Some(touch) = self.touch.get() {
+    self.spread.set(touch.ask - touch.bid);
+}
 ```
 
-The type must be `'static`. Custom outputs start invalid and cannot specify
+`get()` returns `Option<&T>` for the duration of the call. The type must be
+`'static`. Custom outputs start invalid and cannot specify
 `initial`. An equal `set` keeps the stored value; `emit` replaces it and
 always notifies. The graph checks both ends of each connection at build
-time. Only an `Input<T>` of the same type can read the value. Outside the
+time. Only `Input<T>` and `Inputs<T>` of the same type can read it. Outside the
 graph, the snapshot contains the Rust type name as text and the output's
 validity. `SignalValue::as_f64()` returns `None`.
 

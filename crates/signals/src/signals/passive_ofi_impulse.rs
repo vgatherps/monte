@@ -996,29 +996,28 @@ fn parse_power(config: &SignalConfig) -> Result<f64, BuildError> {
     Ok(power)
 }
 
-type Outputs<'a> = [(OfiComponent, &'a mut Output<f64>); 7];
+type Outputs<'a> = [Output<'a, f64>; 7];
 
 macro_rules! outputs {
-    ($s:ident) => {{
-        use OfiComponent::*;
-        [
-            (Net, &mut $s.net), (Add, &mut $s.add), (Cancel, &mut $s.cancel),
-            (QueueAdd, &mut $s.queue_add), (QueueCancel, &mut $s.queue_cancel),
-            (RepriceAdd, &mut $s.reprice_add), (RepriceCancel, &mut $s.reprice_cancel),
-        ]
-    }};
+    ($s:ident) => {
+        [$s.net, $s.add, $s.cancel, $s.queue_add, $s.queue_cancel, $s.reprice_add, $s.reprice_cancel]
+    };
 }
 
+#[inline(always)]
 fn apply(sums: &mut [Accumulator; 7], outputs: Outputs<'_>, diff: &BookDiff) {
-    for (sum, (component, out)) in sums.iter_mut().zip(outputs) {
+    use OfiComponent::*;
+    let components = [Net, Add, Cancel, QueueAdd, QueueCancel, RepriceAdd, RepriceCancel];
+    for ((sum, out), component) in sums.iter_mut().zip(outputs).zip(components) {
         if out.is_used() && let Some(value) = sum.apply(diff, component) {
             out.set(value);
         }
     }
 }
 
+#[inline(always)]
 fn reset(sums: &mut [Accumulator; 7], outputs: Outputs<'_>, seeded: bool) {
-    for (sum, (_, out)) in sums.iter_mut().zip(outputs) {
+    for (sum, out) in sums.iter_mut().zip(outputs) {
         if out.is_used() {
             sum.packet_ofi = 0.0;
             sum.packet.clear();
@@ -1027,7 +1026,7 @@ fn reset(sums: &mut [Accumulator; 7], outputs: Outputs<'_>, seeded: bool) {
     }
 }
 
-#[derive(Signal)]
+#[signal]
 pub(crate) struct PassiveOfiImpulse {
     instrument: InstrumentId,
     trades: Option<InstrumentId>,
@@ -1065,35 +1064,40 @@ impl PassiveOfiImpulse {
     }
 
     #[on(book(instrument))]
-    fn book(&mut self, _: Io<'_>, event: &FeedBookUpdate<'_>) {
+    fn book(&mut self, event: &FeedBookUpdate<'_>) {
         self.step(event.feed, book_event(event, self.trades.is_some()));
     }
 
     #[on(trade(trades))]
-    fn trade(&mut self, _: Io<'_>, event: &FeedTradeUpdate<'_>) {
+    fn trade(&mut self, event: &FeedTradeUpdate<'_>) {
         self.step(event.feed, OfiEvent::Trade(&event.update));
     }
 
+    #[inline(always)]
     fn step(&mut self, feed: &Feed, event: OfiEvent<'_>) {
         self.book.match_trades = self.trades.is_some()
             && (self.net.is_used() || self.cancel.is_used()
                 || self.queue_cancel.is_used() || self.reprice_cancel.is_used());
         self.book.diff.transition = self.book.advance(feed, event);
-        if self.book.seeded {
-            apply(&mut self.sums, outputs!(self), &self.book.diff);
+        let outputs = outputs!(self);
+        let PassiveOfiImpulseFields { book, sums, .. } = &mut **self;
+        if book.seeded {
+            apply(sums, outputs, &book.diff);
         } else {
-            reset(&mut self.sums, outputs!(self), false);
+            reset(sums, outputs, false);
         }
     }
 
     // Both OFI signals can match a trade without writing an output.
     #[on(after_packet)]
-    fn after_packet(&mut self, _: Io<'_>) {
-        reset(&mut self.sums, outputs!(self), self.book.seeded);
+    fn after_packet(&mut self) {
+        let seeded = self.book.seeded;
+        let outputs = outputs!(self);
+        reset(&mut self.sums, outputs, seeded);
     }
 }
 
-#[derive(Signal)]
+#[signal]
 pub(crate) struct BookDiffSignal {
     instrument: InstrumentId,
     trades: Option<InstrumentId>,
@@ -1116,15 +1120,16 @@ impl BookDiffSignal {
     }
 
     #[on(book(instrument))]
-    fn book(&mut self, _: Io<'_>, event: &FeedBookUpdate<'_>) {
+    fn book(&mut self, event: &FeedBookUpdate<'_>) {
         self.step(event.feed, book_event(event, self.book.match_trades));
     }
 
     #[on(trade(trades))]
-    fn trade(&mut self, _: Io<'_>, event: &FeedTradeUpdate<'_>) {
+    fn trade(&mut self, event: &FeedTradeUpdate<'_>) {
         self.step(event.feed, OfiEvent::Trade(&event.update));
     }
 
+    #[inline(always)]
     fn step(&mut self, feed: &Feed, event: OfiEvent<'_>) {
         match self.book.advance(feed, event) {
             Transition::Invalid => self.diff.invalidate(),
@@ -1138,7 +1143,7 @@ impl BookDiffSignal {
     }
 }
 
-#[derive(Signal)]
+#[signal]
 pub(crate) struct PassiveOfi {
     #[input]
     diff: Input<BookDiff>,
@@ -1167,14 +1172,20 @@ impl PassiveOfi {
     }
 
     #[on(change, ignore_cleanup)]
-    fn change(&mut self, io: Io<'_>) {
-        let Some(diff) = self.diff.get(io) else { return self.reset(io) };
-        apply(&mut self.sums, outputs!(self), diff);
+    fn change(&mut self) {
+        let outputs = outputs!(self);
+        if let Some(diff) = self.diff.get() {
+            apply(&mut self.sums, outputs, diff);
+        } else {
+            reset(&mut self.sums, outputs, false);
+        }
     }
 
     #[on(after_packet)]
-    fn reset(&mut self, io: Io<'_>) {
-        reset(&mut self.sums, outputs!(self), self.diff.get(io).is_some());
+    fn reset(&mut self) {
+        let outputs = outputs!(self);
+        let seeded = self.diff.get().is_some();
+        reset(&mut self.sums, outputs, seeded);
     }
 }
 
@@ -1228,7 +1239,7 @@ mod tests {
 
     #[test]
     fn only_cancel_readers_need_removals() {
-        use crate::author::{Ports, UNUSED, build};
+        use crate::author::{Array, Storage, UNUSED, build};
 
         for (component, needed) in [("add", false), ("queue_cancel", true)] {
             let config = signal_config("ofi", "PassiveOFIImpulse", vec![
@@ -1236,10 +1247,18 @@ mod tests {
                 ("band_bps", json!(0)),
                 ("component", json!(component)),
             ]);
-            let (mut signal, output) = build::<PassiveOfiImpulse>(&config).unwrap();
-            let mut slots = [UNUSED; 7];
-            slots[output] = 0;
-            signal.bind_outputs(&slots);
+            let (mut binding, output) = build::<PassiveOfiImpulse>(&config).unwrap();
+            binding.outputs = vec![UNUSED; 7];
+            binding.outputs[output] = 0;
+            let mut storage = Storage::new(1);
+            let mut ctx = crate::SignalContext::new(Default::default(), vec![crate::SignalSnapshot {
+                value: crate::SignalValue::default(), is_valid: false,
+            }]);
+            let slots = binding.resolve(&ctx, &mut storage);
+            storage.finish(&mut ctx);
+            let flags = [const { std::cell::Cell::new(0) }; 7];
+            let call = storage.call(&ctx, slots.offsets(), &flags, 0);
+            let mut signal = PassiveOfiImpulse::__view(&mut binding.fields, &call);
             let mut feed = Feed::from_levels(
                 "EX.A",
                 vec![FeedBookLevel::aggregate(100., 5.)],

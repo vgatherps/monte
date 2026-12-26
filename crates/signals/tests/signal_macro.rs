@@ -1,9 +1,12 @@
+#![forbid(unsafe_code)]
+
 use monte_core::{Side, SignalId};
 use monte_feed::{Feed, FeedBookLevel, TradeUpdate};
 use monte_signals::{SignalGraph, prelude::*};
+use monte_signals::prelude::Inputs as Terms;
 use serde_json::json;
 
-#[derive(Signal)]
+#[signal]
 struct Pulse {
     #[output(initial = 0.0)]
     value: Output<f64>,
@@ -20,7 +23,7 @@ impl Pulse {
     }
 
     #[on(book(instrument))]
-    fn spread(&mut self, _: Io<'_>, event: &FeedBookUpdate<'_>) {
+    fn spread(&mut self, event: &FeedBookUpdate<'_>) {
         match (event.feed.best_bid(), event.feed.best_ask()) {
             (Some(bid), Some(ask)) if bid.price > 0.0 && ask.price >= bid.price => {
                 self.value.set((ask.price - bid.price) / (0.5 * (bid.price + ask.price)) * 10_000.0);
@@ -30,20 +33,23 @@ impl Pulse {
     }
 
     #[on(trade(instrument))]
-    fn fire(&mut self, _: Io<'_>, event: &FeedTradeUpdate<'_>) {
+    fn fire(&mut self, event: &FeedTradeUpdate<'_>) {
         self.value.emit(event.update.size);
     }
 
     #[on(after_packet(updated))]
-    fn reset(&mut self, _: Io<'_>) {
+    fn reset(&mut self) {
         self.value.set(0.0);
     }
 }
 
-#[derive(Signal)]
+#[signal]
 struct Total {
+    #[cfg(any())]
     #[input]
-    extra: Option<Input<f64>>,
+    optional_feature: Input<DisabledType>,
+    #[input(optional)]
+    extra: Input<f64>,
     #[input]
     terms: Inputs<f64>,
     #[output]
@@ -53,14 +59,14 @@ struct Total {
 #[signal(name = "Total")]
 impl Total {
     #[on(change, cleanup)]
-    fn total(&mut self, io: Io<'_>) {
-        let extra = self.extra.as_ref().and_then(|x| x.get(io)).unwrap_or(0.0);
-        let total = self.terms.iter(io).try_fold(extra, |sum, n| Some(sum + n?));
+    fn total(&mut self) {
+        let extra = self.extra.get().unwrap_or(0.0);
+        let total = self.terms.iter().try_fold(extra, |sum, n| Some(sum + n?));
         self.sum.set_or_invalidate(total);
     }
 
     #[on(after_packet)]
-    fn finish(&mut self, _: Io<'_>) {
+    fn finish(&mut self) {
         self.sum.set(-1.0);
     }
 }
@@ -94,7 +100,7 @@ fn outputs_publish_when_feed_subscriptions_come_from_another_graph() {
     let mut ids = notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>();
     ids.sort_unstable();
     assert_eq!(ids, ["a_touch", "double", "mid"]);
-    assert_eq!(graph.signal_value(&"double".into()), Some(SignalValue::Number(200.0)));
+    assert_eq!(graph.signal_value(&"double".into()), Some(200.0.into()));
     assert!(graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 2)).is_empty());
 
     // The same handler emits on every trade, including equal ones.
@@ -170,7 +176,7 @@ fn packet_changes_cross_both_signal_interfaces() {
     assert_eq!(value(&graph, "sum"), -1.0);
 }
 
-#[derive(Signal)]
+#[signal]
 struct Pair {
     instrument: InstrumentId,
     #[output]
@@ -187,14 +193,16 @@ impl Pair {
     }
 
     #[on(trade(instrument))]
-    fn trade(&mut self, _: Io<'_>, _: &FeedTradeUpdate<'_>) {
+    fn trade(&mut self, _: &FeedTradeUpdate<'_>) {
         self.second.set(0.0);
     }
 
     #[on(after_packet(updated))]
-    fn reset(&mut self, _: Io<'_>) {
-        self.first.emit(0.0);
+    fn reset(&mut self) {
+        self.first.invalidate();
+        self.first.set(0.0);
         self.second.emit(0.0);
+        self.second.set(0.0);
     }
 }
 
@@ -213,13 +221,15 @@ fn cleanup_follows_writes_and_notifies_all_outputs() {
         let mut graph = SignalGraph::from_configs(&configs[..n], &registry).unwrap();
         let mut feed = Feed::new("EX.A");
         graph.apply_feed_subscriptions(&mut feed);
-        let trade = TradeUpdate::new(1, Side::Buy, 101., 2.);
-        graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
-        let notes = graph.on_after_packet();
-        let mut ids = notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>();
-        ids.sort_unstable();
-        assert_eq!(ids, ["a", "b", "c"][..n]);
-        assert!(graph.on_after_packet().is_empty());
+        for ts in [1, 2] {
+            let trade = TradeUpdate::new(ts, Side::Buy, 101., 2.);
+            graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
+            let notes = graph.on_after_packet();
+            let mut ids = notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>();
+            ids.sort_unstable();
+            assert_eq!(ids, ["a", "b", "c"][..n]);
+            assert!(graph.on_after_packet().is_empty());
+        }
     }
 }
 
@@ -231,7 +241,7 @@ impl CustomValue for Touch {}
 struct Print(f64);
 impl CustomValue for Print {}
 
-#[derive(Signal)]
+#[signal]
 struct Quotes {
     instrument: InstrumentId,
     #[output(initial = 0.0)]
@@ -250,25 +260,25 @@ impl Quotes {
     }
 
     #[on(book(instrument))]
-    fn book(&mut self, _: Io<'_>, e: &FeedBookUpdate<'_>) {
+    fn book(&mut self, e: &FeedBookUpdate<'_>) {
         let touch = e.feed.best_bid().zip(e.feed.best_ask()).map(|(b, a)| Touch(b.price, a.price));
         self.mid.set_or_invalidate(touch.as_ref().map(|t| (t.0 + t.1) / 2.0));
         self.touch.set_or_invalidate(touch);
     }
 
     #[on(trade(instrument))]
-    fn trade(&mut self, _: Io<'_>, e: &FeedTradeUpdate<'_>) {
+    fn trade(&mut self, e: &FeedTradeUpdate<'_>) {
         self.price.set(Print(e.update.price));
         self.touch.emit(Touch(e.feed.best_bid().unwrap().price, e.feed.best_ask().unwrap().price));
     }
 }
 
-#[derive(Signal)]
+#[signal]
 struct Spread {
     #[input]
     touch: Input<Touch>,
     #[input]
-    others: Inputs<Touch>,
+    others: Terms<Touch>,
     #[input]
     mid: Input<f64>,
     #[output]
@@ -278,14 +288,16 @@ struct Spread {
 #[signal(name = "Spread")]
 impl Spread {
     #[on(change, cleanup)]
-    fn read(&mut self, io: Io<'_>) {
-        let touch = self.touch.get(io);
-        assert!(self.others.get(io, 0) == touch);
-        assert!(self.others.get(io, 1).is_none());
-        assert!(self.others.iter(io).eq([touch]));
+    fn read(&mut self) {
+        let touch = self.touch.get();
+        assert!(self.others.get(0) == touch);
+        assert!(self.others.get(1).is_none());
+        let mut others = self.others.iter();
+        assert!(others.next().unwrap() == touch);
+        assert!(others.next().is_none());
         match touch {
             Some(Touch(bid, ask)) => {
-                assert_eq!(self.mid.get(io), Some((bid + ask) / 2.0));
+                assert_eq!(self.mid.get(), Some((bid + ask) / 2.0));
                 self.spread.emit(ask - bid);
             }
             None => self.spread.invalidate(),

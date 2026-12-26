@@ -67,7 +67,7 @@ impl BandState {
     }
 }
 
-#[derive(Signal)]
+#[signal]
 pub(crate) struct BollingerBand {
     #[input]
     input: Input<f64>,
@@ -92,9 +92,9 @@ pub(crate) struct BollingerBand {
 #[signal(name = "BollingerBand")]
 impl BollingerBand {
     #[on(change)]
-    fn sample(&mut self, io: Io<'_>) {
-        if self.clock.active(io) {
-            self.state = match (self.input.get(io), self.length.get(io)) {
+    fn sample(&mut self) {
+        if self.clock.active() {
+            self.state = match (self.input.get(), self.length.get()) {
                 (Some(input), Some(length)) => Some(match self.state {
                     Some(previous) => previous.step(input, ema_alpha(length)),
                     None => BandState::new(input),
@@ -106,12 +106,12 @@ impl BollingerBand {
                 self.std_dev = state.variance.max(0.0).sqrt();
             }
         }
-        self.refresh(io);
+        self.refresh();
     }
 
     // Cleanup can reset num_std but must not take another sample.
     #[on(cleanup)]
-    fn refresh(&mut self, io: Io<'_>) {
+    fn refresh(&mut self) {
         let Some(state) = self.state else {
             self.middle.invalidate();
             self.upper.invalidate();
@@ -124,7 +124,7 @@ impl BollingerBand {
         if !self.needs_width() {
             return;
         }
-        let half = self.num_std.get(io).filter(|n| *n >= 0.0).map(|n| n * self.std_dev);
+        let half = self.num_std.get().filter(|n| *n >= 0.0).map(|n| n * self.std_dev);
         let finite = |x: f64| x.is_finite().then_some(x);
         self.upper.set_or_invalidate(half.and_then(|w| finite(mean + w)));
         self.lower.set_or_invalidate(half.and_then(|w| finite(mean - w)));

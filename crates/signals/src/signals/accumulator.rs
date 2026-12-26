@@ -20,22 +20,23 @@
 
 use crate::prelude::*;
 
-#[derive(Signal)]
+#[signal]
 pub(crate) struct AccumulatorSignal {
     #[input]
     input_signal: Input<f64>,
     #[input]
     snap_signal: Input<f64>,
-    #[input]
-    reset_signal: Option<Input<f64>>,
+    #[input(optional)]
+    reset_signal: Input<f64>,
     #[output(initial = 0.0)]
     sum: Output<f64>,
+    total: f64,
     invalid_as_zero: bool,
     has_accumulated: bool,
     corrupted: bool,
 }
 
-impl AccumulatorSignal {
+impl AccumulatorSignal<'_> {
     fn invalidate(&mut self) {
         if self.has_accumulated {
             self.corrupted = true;
@@ -50,17 +51,19 @@ impl AccumulatorSignal {
     fn init(config: &SignalConfig) -> Result<AccumulatorSignalFields, BuildError> {
         Ok(AccumulatorSignalFields {
             invalid_as_zero: optional_bool_param(config, "invalid_as_zero", true)?,
+            total: 0.0,
             has_accumulated: false,
             corrupted: false,
         })
     }
 
     #[on(before_end_of_packet)]
-    fn add(&mut self, io: Io<'_>) {
-        let read = |input: &Input<f64>| input.get(io).or(self.invalid_as_zero.then_some(0.0));
-        if let Some(reset) = &self.reset_signal {
-            let Some(reset) = read(reset) else { return self.invalidate() };
+    fn add(&mut self) {
+        let read = |input: &Input<f64>| input.get().or(self.invalid_as_zero.then_some(0.0));
+        if self.reset_signal.is_connected() {
+            let Some(reset) = read(&self.reset_signal) else { return self.invalidate() };
             if reset != 0.0 {
+                self.total = 0.0;
                 self.has_accumulated = false;
                 self.corrupted = false;
                 return self.sum.set(0.0);
@@ -70,17 +73,16 @@ impl AccumulatorSignal {
             return;
         }
         let Some(snap) = read(&self.snap_signal) else { return self.invalidate() };
-        let mut next = self.sum.last(io);
         if snap != 0.0 {
             let Some(input) = read(&self.input_signal) else { return self.invalidate() };
-            next += input;
-            if !next.is_finite() {
+            self.total += input;
+            if !self.total.is_finite() {
                 self.corrupted = true;
                 return self.sum.invalidate();
             }
             self.has_accumulated = true;
         }
-        self.sum.set(next);
+        self.sum.set(self.total);
     }
 }
 

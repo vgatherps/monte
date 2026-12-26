@@ -103,7 +103,7 @@ enum Token {
     Comma,
 }
 
-#[derive(Signal)]
+#[signal]
 pub(crate) struct ExpressionSignal {
     #[input]
     signals: Inputs<f64>,
@@ -113,25 +113,25 @@ pub(crate) struct ExpressionSignal {
 }
 
 impl Expr {
-    fn eval(&self, signals: &Inputs<f64>, io: Io<'_>) -> Option<f64> {
-        self.eval_raw(signals, io)
+    fn eval(&self, signals: &Inputs<f64>) -> Option<f64> {
+        self.eval_raw(signals)
             .filter(|value| value.is_finite())
     }
 
     #[inline(always)]
-    fn eval_raw(&self, signals: &Inputs<f64>, io: Io<'_>) -> Option<f64> {
+    fn eval_raw(&self, signals: &Inputs<f64>) -> Option<f64> {
         match self {
             Self::Number(value) => Some(*value),
-            Self::Var(index) => signals.get(io, *index),
-            Self::Neg(expr) => Some(-expr.eval(signals, io)?),
-            Self::Not(expr) => Some(if expr.eval(signals, io)? == 0.0 {
+            Self::Var(index) => signals.get(*index),
+            Self::Neg(expr) => Some(-expr.eval(signals)?),
+            Self::Not(expr) => Some(if expr.eval(signals)? == 0.0 {
                 1.0
             } else {
                 0.0
             }),
             Self::Binary { op, left, right } => {
-                let left = left.eval(signals, io)?;
-                let right = right.eval(signals, io)?;
+                let left = left.eval(signals)?;
+                let right = right.eval(signals)?;
                 Some(match op {
                     BinaryOp::Add => left + right,
                     BinaryOp::Sub => left - right,
@@ -140,8 +140,8 @@ impl Expr {
                 })
             }
             Self::Compare { op, left, right } => {
-                let left = left.eval(signals, io)?;
-                let right = right.eval(signals, io)?;
+                let left = left.eval(signals)?;
+                let right = right.eval(signals)?;
                 let result = match op {
                     CompareOp::Gt => left > right,
                     CompareOp::Gte => left >= right,
@@ -155,38 +155,38 @@ impl Expr {
             Self::Function { function, args } => match function {
                 Function::Min => args
                     .iter()
-                    .map(|arg| arg.eval(signals, io))
+                    .map(|arg| arg.eval(signals))
                     .try_fold(f64::INFINITY, |best, value| Some(best.min(value?))),
                 Function::Max => args
                     .iter()
-                    .map(|arg| arg.eval(signals, io))
+                    .map(|arg| arg.eval(signals))
                     .try_fold(f64::NEG_INFINITY, |best, value| Some(best.max(value?))),
-                Function::Exp => Some(libm::exp(args.first()?.eval(signals, io)?)),
-                Function::Abs => Some(args.first()?.eval(signals, io)?.abs()),
+                Function::Exp => Some(libm::exp(args.first()?.eval(signals)?)),
+                Function::Abs => Some(args.first()?.eval(signals)?.abs()),
                 Function::Clamp => Some(clamp_value(
-                    args.first()?.eval(signals, io)?,
-                    args.get(1)?.eval(signals, io)?,
-                    args.get(2)?.eval(signals, io)?,
+                    args.first()?.eval(signals)?,
+                    args.get(1)?.eval(signals)?,
+                    args.get(2)?.eval(signals)?,
                 )),
-                Function::Ln => Some(libm::log(args.first()?.eval(signals, io)?)),
-                Function::Sqrt => Some(args.first()?.eval(signals, io)?.sqrt()),
+                Function::Ln => Some(libm::log(args.first()?.eval(signals)?)),
+                Function::Sqrt => Some(args.first()?.eval(signals)?.sqrt()),
                 Function::Pow => Some(libm::pow(
-                    args.first()?.eval(signals, io)?,
-                    args.get(1)?.eval(signals, io)?,
+                    args.first()?.eval(signals)?,
+                    args.get(1)?.eval(signals)?,
                 )),
-                Function::Sign => Some(sign_value(args.first()?.eval(signals, io)?)),
+                Function::Sign => Some(sign_value(args.first()?.eval(signals)?)),
                 Function::If => {
-                    let condition = args.first()?.eval(signals, io)?;
+                    let condition = args.first()?.eval(signals)?;
                     if condition != 0.0 {
-                        args.get(1)?.eval(signals, io)
+                        args.get(1)?.eval(signals)
                     } else {
-                        args.get(2)?.eval(signals, io)
+                        args.get(2)?.eval(signals)
                     }
                 }
-                Function::Floor => Some(args.first()?.eval(signals, io)?.floor()),
+                Function::Floor => Some(args.first()?.eval(signals)?.floor()),
                 Function::Mod => {
-                    let a = args.first()?.eval(signals, io)?;
-                    let b = args.get(1)?.eval(signals, io)?;
+                    let a = args.first()?.eval(signals)?;
+                    let b = args.get(1)?.eval(signals)?;
                     if b == 0.0 {
                         None
                     } else {
@@ -256,8 +256,9 @@ impl ExpressionSignal {
     }
 
     #[on(change, cleanup)]
-    fn evaluate(&mut self, io: Io<'_>) {
-        self.result.set_or_invalidate(self.expression.eval(&self.signals, io));
+    fn evaluate(&mut self) {
+        let signals = self.signals;
+        self.result.set_or_invalidate(self.expression.eval(&signals));
     }
 }
 

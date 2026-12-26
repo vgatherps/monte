@@ -76,7 +76,7 @@ impl TradePacket {
     }
 }
 
-#[derive(Signal)]
+#[signal]
 pub(crate) struct TradePacketAccumulatorImpulse {
     instrument: InstrumentId,
     packet: TradePacket,
@@ -111,17 +111,18 @@ impl TradePacketAccumulatorImpulse {
     }
 
     #[on(trade(instrument))]
-    fn trade(&mut self, _: Io<'_>, event: &FeedTradeUpdate<'_>) {
+    fn trade(&mut self, event: &FeedTradeUpdate<'_>) {
         self.packet.update(event);
         self.publish_packet(event.update.price);
     }
 
     #[on(after_packet(updated))]
-    fn reset(&mut self, _: Io<'_>) {
+    fn reset(&mut self) {
         self.packet = TradePacket::default();
         self.publish_packet(0.0);
     }
 
+    #[inline(always)]
     fn publish_packet(&mut self, price: f64) {
         let p = &self.packet;
         self.count.set(p.trade_count as f64);

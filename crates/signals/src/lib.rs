@@ -37,33 +37,76 @@ pub mod author;
 ///
 /// ```compile_fail
 /// use monte_signals::prelude::*;
-/// #[derive(Signal)] struct Bad { #[input] input: Input<f64>, #[output] out: Output<f64> }
+/// #[signal] struct Bad { #[input] input: Input<f64>, #[output] out: Output<f64> }
 /// #[signal(name = "Bad")]
 /// impl Bad {
 ///     #[on(chagne, cleanup)]
-///     fn read(&mut self, io: Io<'_>) { self.out.set_or_invalidate(self.input.get(io)); }
+///     fn read(&mut self) { self.out.set_or_invalidate(self.input.get()); }
 /// }
 /// ```
 /// ```compile_fail
 /// use monte_signals::prelude::*;
-/// #[derive(Signal)] struct Bad { #[input] input: Input<f64>, #[output] out: Output<f64> }
+/// #[signal] struct Bad { #[input] input: Input<f64>, #[output] out: Output<f64> }
 /// #[signal(name = "Bad")]
 /// impl Bad {
 ///     #[on(change)]
-///     fn read(&mut self, io: Io<'_>) { self.out.set_or_invalidate(self.input.get(io)); }
+///     fn read(&mut self) { self.out.set_or_invalidate(self.input.get()); }
 /// }
 /// ```
 /// ```compile_fail
 /// use monte_signals::prelude::*;
-/// #[derive(Signal)] struct Bad { #[input] input: f64, #[output] out: Output<f64> }
+/// #[signal] struct Bad { #[input] input: f64, #[output] out: Output<f64> }
 /// #[signal(name = "Bad")]
 /// impl Bad {
 ///     #[on(change, cleanup)]
-///     fn read(&mut self, _: Io<'_>) { self.out.set(self.input); }
+///     fn read(&mut self) { self.out.set(self.input); }
+/// }
+/// ```
+/// ```
+/// use monte_signals::prelude::*;
+/// mod counter {
+///     use super::*;
+///     #[signal]
+///     /// Counts updates.
+///     pub struct Counter {
+///         #[cfg(any())]
+///         disabled: DisabledType,
+///         #[cfg(any())]
+///         #[output]
+///         unused: Output<DisabledType>,
+///         /// Current count.
+///         pub count: usize,
+///         #[output]
+///         pub out: Output<f64>,
+///     }
+///     #[signal(name = "Counter")]
+///     impl Counter {
+///         #[on(now)]
+///         fn publish(&mut self) { super::publish(self); }
+///     }
+/// }
+/// fn publish(c: &mut counter::Counter<'_>) { c.out.set(c.count as f64); }
+/// # fn main() {}
+/// ```
+/// ```compile_fail
+/// use monte_signals::author::ValueKind;
+/// ```
+/// ```compile_fail,E0521
+/// use monte_signals::prelude::*;
+/// use std::cell::Cell;
+/// #[signal] struct Bad { #[input] input: Input<f64>, #[output] out: Output<f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(change, ignore_cleanup)]
+///     fn swap(&mut self) {
+///         thread_local! { static PORT: Cell<Option<Input<'static, f64>>> = Cell::new(None); }
+///         let mut local = Some(self.input);
+///         PORT.with(|port| port.swap(Cell::from_mut(&mut local)));
+///     }
 /// }
 /// ```
 pub mod prelude {
-    pub use crate::author::{CustomValue, Input, Inputs, Io, Output, SignalConfig};
+    pub use crate::author::{CustomValue, Input, Inputs, Now, Output, SignalConfig};
     pub use crate::{
         BuildError, SignalRegistry, SignalValue, optional_bool_param, optional_f64_param,
         optional_usize_param, required_f64_array_param, required_f64_param,
@@ -72,7 +115,7 @@ pub mod prelude {
     };
     pub use monte_core::InstrumentId;
     pub use monte_feed::{FeedBookUpdate, FeedTradeUpdate, MarketDataUpdate};
-    pub use monte_signals_macros::{Signal, signal};
+    pub use monte_signals_macros::signal;
 }
 
 mod book_pricing;
@@ -362,17 +405,17 @@ pub trait Calculation: author::Ports + 'static {
     const SELECTOR: &'static str;
     fn fields(config: &SignalConfig) -> Result<Self::Fields, BuildError>;
     const AFTER: author::AfterPacket;
-    fn subscriptions(&self) -> author::Subscriptions<'_>;
+    fn subscriptions(fields: &Self::Fields) -> author::Subscriptions<'_>;
 
     // Even packet-only readers are scheduled to preserve propagation IDs.
-    fn on_change(&mut self, _: author::Io<'_>) {}
-    fn on_cleanup(&mut self, _: author::Io<'_>) {}
-    fn on_before_end_of_packet(&mut self, _: author::Io<'_>) {}
-    fn on_after_packet(&mut self, _: author::Io<'_>) {}
-    fn on_book(&mut self, _: author::Io<'_>, _: &FeedBookUpdate<'_>) {}
-    fn on_trade(&mut self, _: author::Io<'_>, _: &FeedTradeUpdate<'_>) {}
-    fn on_market_data(&mut self, _: author::Io<'_>, _: &MarketDataUpdate) {}
-    fn on_now(&mut self, _: author::Io<'_>) {}
+    fn on_change(_: &mut Self::Fields, _: &author::Call<'_>) {}
+    fn on_cleanup(_: &mut Self::Fields, _: &author::Call<'_>) {}
+    fn on_before_end_of_packet(_: &mut Self::Fields, _: &author::Call<'_>) {}
+    fn on_after_packet(_: &mut Self::Fields, _: &author::Call<'_>) {}
+    fn on_book(_: &mut Self::Fields, _: &author::Call<'_>, _: &FeedBookUpdate<'_>) {}
+    fn on_trade(_: &mut Self::Fields, _: &author::Call<'_>, _: &FeedTradeUpdate<'_>) {}
+    fn on_market_data(_: &mut Self::Fields, _: &author::Call<'_>, _: &MarketDataUpdate) {}
+    fn on_now(_: &mut Self::Fields, _: &author::Call<'_>) {}
 }
 
 fn selector<C: Calculation>() -> Option<&'static str> {
@@ -467,7 +510,7 @@ impl SignalRegistry {
     pub fn register_signal<C: Calculation>(&mut self) {
         if let Some(key) = selector::<C>() {
             assert!(
-                !C::INPUTS.contains(&key),
+                !C::INPUTS.iter().any(|input| input.key == key),
                 "{}: output selector {key:?} conflicts with an input of the same name",
                 C::NAME,
             );
@@ -552,7 +595,8 @@ pub struct SignalGraph {
     id: u64,
     nodes: nodes::Nodes,
     other_outputs: FxHashMap<usize, (usize, Mixed)>,
-    values: author::Values,
+    context: SignalContext,
+    storage: author::Storage,
     order: Vec<SignalId>,
     dependencies: BTreeMap<SignalId, Vec<SignalId>>,
     /// Signals that run `on_after_packet` on every packet (e.g. `PreviousPacket`).
@@ -712,8 +756,8 @@ impl SignalGraph {
 
         check_input_types(&definitions, &dependencies)?;
         let order = topological_order(&dependencies)?;
-        let mut values = Self::build_context(&definitions, &order, Self::build_signal_indices(&order));
-        let context = &mut values.ctx;
+        let mut context = Self::build_context(&definitions, &order, Self::build_signal_indices(&order));
+        let mut storage = author::Storage::new(order.len());
         let leads = bind_groups(&mut definitions, &order, &context.signal_indices);
         let dependents_by_index =
             Self::build_dependents_by_index(&dependencies, &context.signal_indices, &order, &definitions);
@@ -758,7 +802,7 @@ impl SignalGraph {
                 match definition {
                     Definition::Signal(mut signal) => {
                         let after_update = after_packet(signal.as_ref()) == author::AfterPacket::Updated;
-                        signal.resolve_dependencies(context);
+                        signal.resolve_dependencies(&context);
                         if signal.candle_instrument().is_some() {
                             candle_subscribers.push(index);
                         }
@@ -767,15 +811,17 @@ impl SignalGraph {
                         }
                         Box::new(SignalNode { signal, index, after_update, wake }) as Box<dyn Node>
                     }
-                    Definition::Calculation { calc, .. } => calc.bind(index, context, wake),
+                    Definition::Calculation { calc, .. } => calc.bind(index, &context, &mut storage, wake),
                 }
             })
             .collect();
+        storage.finish(&mut context);
         let mut runtime = Self {
             id: graph_id,
             notification_filter: None,
             nodes,
-            values,
+            context,
+            storage,
             order,
             dependencies,
             always_after_packet_subscribers,
@@ -817,15 +863,15 @@ impl SignalGraph {
     }
 
     pub fn signal_snapshot(&self, id: &SignalId) -> Option<SignalSnapshot> {
-        self.values.ctx.snapshot(id).cloned()
+        self.context.snapshot(id).cloned()
     }
 
     pub fn signal_index(&self, id: &SignalId) -> Option<usize> {
-        self.values.ctx.signal_index(id)
+        self.context.signal_index(id)
     }
 
     pub fn signal_snapshot_by_index(&self, index: usize) -> Option<&SignalSnapshot> {
-        self.values.ctx.snapshot_by_index(index)
+        self.context.snapshot_by_index(index)
     }
 
     pub fn signal_value(&self, id: &SignalId) -> Option<SignalValue> {
@@ -913,7 +959,7 @@ impl SignalGraph {
                 }
             }
             for dependency in &self.dependencies[signal_id] {
-                let dep_index = self.values.ctx.signal_indices[dependency];
+                let dep_index = self.context.signal_indices[dependency];
                 if !visited[dep_index] {
                     visited[dep_index] = true;
                     stack.push(dep_index);
@@ -941,7 +987,7 @@ impl SignalGraph {
     ) {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        self.values.ctx.prepare_book_update(event.feed);
+        self.context.prepare_book_update(event.feed);
         self.dispatch(Phase::Book(event), notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
@@ -965,7 +1011,7 @@ impl SignalGraph {
     ) {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        self.values.ctx.prepare_book_update(event.feed);
+        self.context.prepare_book_update(event.feed);
         self.dispatch(Phase::MultiBook(event), notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
@@ -1150,7 +1196,7 @@ impl SignalGraph {
     }
 
     pub fn now_ns(&self) -> u64 {
-        self.values.ctx.now_ns()
+        self.context.now_ns()
     }
 
     /// Advances `now_ns` to the timestamp of the event about to be applied.
@@ -1167,10 +1213,10 @@ impl SignalGraph {
         now_ns: u64,
         notifications: &mut Vec<SignalNotification>,
     ) {
-        if now_ns == self.values.ctx.now_ns() {
+        if now_ns == self.context.now_ns() {
             return;
         }
-        self.values.ctx.set_now_ns(now_ns);
+        self.context.set_now_ns(now_ns);
         if self.now_subscribers.is_empty() {
             return;
         }
@@ -1216,7 +1262,7 @@ impl SignalGraph {
             }),
             "set_own_resting_orders_without_notify requires every own_resting_order_subscriptions subscriber for {instrument} to also subscribe to book_update_subscriptions"
         );
-        self.values.ctx.set_own_resting_orders(instrument, orders)
+        self.context.set_own_resting_orders(instrument, orders)
     }
 
     /// Sets this strategy's orders the venue's book shows on `instrument`,
@@ -1228,7 +1274,7 @@ impl SignalGraph {
         instrument: &InstrumentId,
         orders: OwnRestingOrders,
     ) -> Vec<SignalNotification> {
-        if !self.values.ctx.set_own_resting_orders(instrument, orders) {
+        if !self.context.set_own_resting_orders(instrument, orders) {
             return Vec::new();
         }
         let mut notifications = Vec::new();
@@ -1386,8 +1432,7 @@ impl SignalGraph {
         definitions: &BTreeMap<SignalId, Definition<'_>>,
         order: &[SignalId],
         signal_indices: SignalIndices,
-    ) -> author::Values {
-        let mut custom = Vec::new();
+    ) -> SignalContext {
         let snapshots = order
             .iter()
             .map(|id| match &definitions[id] {
@@ -1395,17 +1440,14 @@ impl SignalGraph {
                 Definition::Calculation { calc, output, .. } => {
                     let spec = &calc.outputs()[*output];
                     let value = match spec.value {
-                        Some(ty) => {
-                            custom.resize_with(order.len(), || None);
-                            SignalValue::Text((ty.name)().into())
-                        }
+                        Some(ty) => SignalValue::Text((ty.name)().into()),
                         None => SignalValue::Number(spec.initial.unwrap_or(0.0)),
                     };
                     SignalSnapshot { value, is_valid: spec.initial.is_some() }
                 }
             })
             .collect();
-        author::Values { ctx: SignalContext::new(signal_indices, snapshots), custom }
+        SignalContext::new(signal_indices, snapshots)
     }
 }
 

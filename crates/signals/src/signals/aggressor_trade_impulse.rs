@@ -62,7 +62,7 @@ impl Aggressor {
     }
 }
 
-#[derive(Signal)]
+#[signal]
 pub(crate) struct AggressorTradeImpulse {
     instrument: InstrumentId,
     open: Aggressor,
@@ -101,12 +101,12 @@ impl AggressorTradeImpulse {
     }
 
     #[on(market_data(instrument, TRADES))]
-    fn print(&mut self, _: Io<'_>, update: &MarketDataUpdate) {
+    fn print(&mut self, update: &MarketDataUpdate) {
         // Include every output except side here so requesting it alone still builds the key.
-        let keyed = self.aggressor_key.is_used() || [
-            &self.count, &self.quantity, &self.signed_quantity, &self.average_price,
-            &self.notional, &self.buy_notional, &self.sell_notional, &self.min_price, &self.max_price,
-        ].into_iter().any(Output::is_used);
+        let keyed = self.aggressor_key.is_used() || self.count.is_used()
+            || self.quantity.is_used() || self.signed_quantity.is_used() || self.average_price.is_used()
+            || self.notional.is_used() || self.buy_notional.is_used() || self.sell_notional.is_used()
+            || self.min_price.is_used() || self.max_price.is_used();
         let Some(trade) = self.open.fold(update, keyed) else { return };
         let sign = side_sign(trade.side);
         self.side.emit(sign);
@@ -133,7 +133,7 @@ impl AggressorTradeImpulse {
     }
 
     #[on(after_packet(updated))]
-    fn reset(&mut self, _: Io<'_>) {
+    fn reset(&mut self) {
         self.count.set(0.0);
         self.quantity.set(0.0);
         self.signed_quantity.set(0.0);
@@ -347,6 +347,22 @@ mod tests {
         graph.on_market_data_update(&print);
         assert_signal_number_close(&graph, "fills", 2.0);
         assert_signal_number_close(&graph, "size", 6.0);
+    }
+
+    #[test]
+    #[cfg_attr(debug_assertions, should_panic(expected = "non-finite"))]
+    fn overflowing_average_is_invalidated_at_packet_end() {
+        let configs = [cfg("avg", "EX.A", "average_price")];
+        let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+        let print = MarketDataUpdate::public_trade_update(
+            "EX.A",
+            PublicTradeUpdate::TradeUpdate(TradeUpdate::new(1, Side::Buy, 1.0, 1e308)),
+        );
+        graph.on_market_data_update(&print);
+        graph.on_market_data_update(&print);
+        assert!(graph.is_valid(&"avg".into()));
+        graph.on_after_packet();
+        assert!(!graph.is_valid(&"avg".into()));
     }
 
     #[test]

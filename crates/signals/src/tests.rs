@@ -104,7 +104,7 @@ fn mixed_graph_matches_split_callbacks_across_filtered_packet_cutoffs() {
 }
 
 #[test]
-fn invalidation_publishes_the_retained_zero_sign() {
+fn equal_zero_keeps_the_published_sign_even_after_invalidation() {
     use serde_json::json;
 
     let configs = [
@@ -125,7 +125,7 @@ fn invalidation_publishes_the_retained_zero_sign() {
     apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]);
     let invalid = graph.signal_snapshot(&zero).unwrap();
     assert!(!invalid.is_valid);
-    assert_eq!(invalid.value.as_f64().unwrap().to_bits(), (-0.0f64).to_bits());
+    assert_eq!(invalid.value.as_f64().unwrap().to_bits(), 0.0f64.to_bits());
 }
 
 #[test]

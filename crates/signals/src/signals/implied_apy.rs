@@ -23,8 +23,10 @@
 use super::time_to_expiry::{NS_PER_YEAR, required_expiry_ns_param};
 use crate::prelude::*;
 
-#[derive(Signal)]
+#[signal]
 pub(crate) struct ImpliedApy {
+    #[input]
+    now: Now,
     #[input]
     input: Input<f64>,
     expiry_ns: u64,
@@ -44,16 +46,16 @@ impl ImpliedApy {
     }
 
     #[on(now, change, cleanup)]
-    fn recompute(&mut self, io: Io<'_>) {
-        self.value.set_or_invalidate(self.apy(io));
+    fn recompute(&mut self) {
+        self.value.set_or_invalidate(self.apy());
     }
 
-    fn apy(&self, io: Io<'_>) -> Option<f64> {
-        let now_ns = io.now_ns();
+    fn apy(&self) -> Option<f64> {
+        let now_ns = self.now.ns();
         if now_ns == 0 || now_ns >= self.expiry_ns {
             return None;
         }
-        let raw_price = self.input.get(io)?;
+        let raw_price = self.input.get()?;
         let pt_price = if self.is_yt_price {
             1.0 - raw_price
         } else {

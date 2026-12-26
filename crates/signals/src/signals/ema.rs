@@ -57,7 +57,7 @@ impl EmaState {
     }
 }
 
-#[derive(Signal)]
+#[signal]
 pub(crate) struct EmaSignal {
     #[input]
     input: Input<f64>,
@@ -73,12 +73,12 @@ pub(crate) struct EmaSignal {
 #[signal(name = "EMA")]
 impl EmaSignal {
     #[on(change, ignore_cleanup)]
-    fn sample(&mut self, io: Io<'_>) {
-        if !self.clock.active(io) {
+    fn sample(&mut self) {
+        if !self.clock.active() {
             return;
         }
 
-        self.state = match (self.input.get(io), self.length.get(io)) {
+        self.state = match (self.input.get(), self.length.get()) {
             (Some(input), Some(length)) => Some(match self.state {
                 Some(previous) => previous.step(input, ema_alpha(length)).0,
                 None => EmaState::new(input),

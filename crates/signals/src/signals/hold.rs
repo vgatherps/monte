@@ -16,7 +16,7 @@
 
 use crate::prelude::*;
 
-#[derive(Signal)]
+#[signal]
 pub(crate) struct HoldSignal {
     #[input]
     input_signal: Input<SignalValue>,
@@ -29,9 +29,9 @@ pub(crate) struct HoldSignal {
 #[signal(name = "Hold")]
 impl HoldSignal {
     #[on(change, cleanup)]
-    fn hold(&mut self, io: Io<'_>) {
-        if self.update_signal.active(io) {
-            self.held.set_or_invalidate(self.input_signal.get(io).cloned());
+    fn hold(&mut self) {
+        if self.update_signal.active() {
+            self.held.set_or_invalidate(self.input_signal.get());
         }
     }
 }
