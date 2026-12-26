@@ -8,44 +8,17 @@
 //! - Starts valid and remains valid.
 //! - Has no dependencies or feed subscriptions.
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
+use crate::prelude::*;
 
-use crate::{
-    BuildError, Signal, SignalContext, SignalUpdate, SignalValue, required_f64_param, required_id,
-};
+#[derive(Params)]
+pub(crate) struct ConstantSignal { value: f64 }
 
-#[derive(Clone, Debug)]
-struct ConstantSignal {
-    id: SignalId,
-    value: SignalValue,
-}
+#[derive(Io)]
+pub(crate) struct ConstantIo<'a> { out: Output<'a, f64> }
 
-impl Signal for ConstantSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &[]
-    }
-
-    fn on_signal_update(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        true
-    }
-}
-
-pub(crate) fn build_constant_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    Ok(Box::new(ConstantSignal {
-        id: required_id(config)?,
-        value: SignalValue::Number(required_f64_param(config, "value")?),
-    }))
+/// A fixed number.
+#[signal(name = "Constant", params = Self)]
+impl ConstantSignal {
+    #[on(startup)]
+    fn start(&mut self, io: ConstantIo<'_>) { io.out.set(self.value); }
 }

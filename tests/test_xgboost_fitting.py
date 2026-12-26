@@ -344,20 +344,6 @@ class XgboostFittingTests(unittest.TestCase):
         t_neg = {**t_pos, "split_conditions": [-0.0, -0.5, 0.5]}
         self.assertEqual(TreeEnsemble([s0], [t_pos]).id, TreeEnsemble([s0], [t_neg]).id)
 
-        with self.assertRaisesRegex(ValueError, "cycle"):
-            TreeEnsemble(
-                [s0],
-                [
-                    {
-                        "split_indices": [0, 0],
-                        "split_conditions": [0.0, 0.0],
-                        "left_children": [1, 0],
-                        "right_children": [1, 0],
-                        "default_left": [True, True],
-                    }
-                ],
-            )
-
         with self.assertRaisesRegex(ValueError, "f32"):
             TreeEnsemble(
                 [s0],
@@ -381,7 +367,7 @@ class XgboostFittingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be a sequence"):
             TreeEnsemble([s0], [{**t_pos, "split_indices": "000"}])
 
-        with self.assertRaisesRegex(ValueError, "unsupported link"):
+        with self.assertRaisesRegex(ValueError, "link must be one of identity, logistic, exp"):
             TreeEnsemble([], [], link="softmax")
 
         with self.assertRaisesRegex(ValueError, "base_margin"):

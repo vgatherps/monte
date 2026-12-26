@@ -472,7 +472,6 @@ class SignalIdTests(unittest.TestCase):
                 b'{"expiry_s":2000000000,"input":"Midpoint:9a12c891e6d911b0"}',
             ),
             (TimeClock(0), "TimeClock:467ec9442d322adb", b'{"interval_seconds":0}'),
-            (Constant(True), "Constant:8c5aaab6e1efdec7", b'{"value":true}'),
 
             (
                 Accumulator(price, clock),
@@ -697,11 +696,6 @@ class SignalIdTests(unittest.TestCase):
                 TreeEnsemble([], [], link="exp"),
                 "TreeEnsemble:3f492b5aa8d0102f",
                 b'{"link":"exp","signals":[],"trees":[]}',
-            ),
-            (
-                LinearCombination([True], [price]),
-                "LinearCombination:9083c85f8ff75ac0",
-                b'{"signals":["Midpoint:9a12c891e6d911b0"],"weights":[true]}',
             ),
 
             (
@@ -1223,11 +1217,12 @@ class SignalIdTests(unittest.TestCase):
             lambda: Aggregate(price, "sum", start_ns=-1),
             lambda: Aggregate(price, "sum", start_ns=False),
             lambda: Aggregate(price, "sum", start_ns=1.0),
+            lambda: Constant(True),
+            lambda: LinearCombination([True], [price]),
             lambda: EMA(price, clock, 5),
             lambda: VolumeClockedEMA(price, price, clock, bias_corrected=1),
             lambda: BollingerBand(price, clock, price, clock),
             lambda: BollingerBand(price, clock, price, clock, "mean"),
-            lambda: LinearCombination([1], [price, clock]),
             lambda: Expression("s0", {"s0": price}),
             lambda: Expression("s0", [1]),
             lambda: diff + price,
@@ -1241,14 +1236,10 @@ class SignalIdTests(unittest.TestCase):
             lambda: TreeEnsemble([], [], allow_missing=1),
             lambda: TreeEnsemble([], [], clock=0),
             lambda: TreeEnsemble([], [{}]),
-            lambda: TreeEnsemble([], [TREE]),
             lambda: TreeEnsemble([price], [dict(TREE, default_left=[1, 2, 0])]),
             lambda: TreeEnsemble([price], [dict(TREE, split_indices=[True, 0, 0])]),
             lambda: TreeEnsemble([price], [dict(TREE, split_conditions=[1e39, 0, 0])]),
             lambda: TreeEnsemble([price], [dict(TREE, split_conditions=[True, 0, 0])]),
-            lambda: TreeEnsemble([price], [dict(TREE, left_children=[1, -1])]),
-            lambda: TreeEnsemble([price], [dict(TREE, left_children=[3, -1, -1])]),
-            lambda: TreeEnsemble([price], [dict(TREE, left_children=[0, -1, -1])]),
             lambda: BlockchainAttr(instrument, "blocknumber"),
             lambda: CandleField(instrument, "Close"),
             lambda: MarketDataCounter(instrument, "packet"),

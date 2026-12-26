@@ -157,9 +157,9 @@ class SignalSamplingSpecTests(unittest.TestCase):
                     "EMA(input=Expression, clock=TimeClock(1.0s), length=10)",
                     "  input: Expression(s0+s1)",
                     "    s0: Midpoint(COINBASE.MONUSD)",
-                    "    s1: Constant(1.0)",
+                    "    s1: Constant(value=1.0)",
                     "  clock: TimeClock(1.0s)",
-                    "  length: Constant(10)",
+                    "  length: Constant(value=10)",
                 ]
             ),
         )
@@ -249,8 +249,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
                         "      +0.263568 * WeightedEMA("
                         "input=TradeAttrImpulse, "
                         "weight=TradeAttrImpulse, "
-                        "length=5, "
-                        "clock=Expression)"
+                        "clock=Expression, "
+                        "length=5)"
                     ),
                     "          input: TradeAttrImpulse(instrument=BINANCE.MONUSDTP, attr=price)",
                     "          weight: TradeAttrImpulse(instrument=BINANCE.MONUSDTP, attr=quantity)",
@@ -258,7 +258,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
                         "          clock: Expression(s0 != 0, "
                         "s0=TradeAttrImpulse(instrument=BINANCE.MONUSDTP, attr=quantity))"
                     ),
-                    "          length: Constant(5)",
+                    "          length: Constant(value=5)",
                     "      +0.143167 * Midpoint(BYBIT.MONUSDT)",
                     "      +0.057591 * Midpoint(BYBIT.MONUSDTP)",
                     (
@@ -275,8 +275,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
                         "      +0.042247 * WeightedEMA("
                         "input=TradeAttrImpulse, "
                         "weight=TradeAttrImpulse, "
-                        "length=5, "
-                        "clock=Expression)"
+                        "clock=Expression, "
+                        "length=5)"
                     ),
                     "          input: TradeAttrImpulse(instrument=COINBASE.MONUSD, attr=price)",
                     "          weight: TradeAttrImpulse(instrument=COINBASE.MONUSD, attr=quantity)",
@@ -284,7 +284,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
                         "          clock: Expression(s0 != 0, "
                         "s0=TradeAttrImpulse(instrument=COINBASE.MONUSD, attr=quantity))"
                     ),
-                    "          length: Constant(5)",
+                    "          length: Constant(value=5)",
                     "      -0.579204 * Midpoint(COINBASE.MONUSD)",
                     "    )",
                     ")",
@@ -320,7 +320,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
                         "notional=10000, metric=mean, "
                         "invalid_if_out_of_size=False)"
                     ),
-                    "      s1: Constant(2)",
+                    "      s1: Constant(value=2)",
                     (
                         "      s2: PriceForNotional(BINANCE.ETHUSDTP, "
                         "notional=10000, metric=mean, "

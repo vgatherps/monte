@@ -265,6 +265,8 @@ struct InputSchema {
     #[serde(flatten)]
     port: PortSchema,
     kind: Kind,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    omit_default: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -295,10 +297,10 @@ pub struct SignalSchema {
 
 #[doc(hidden)]
 pub fn schema<C: Calculation, P: crate::params::Params>(
-    doc: &'static str, args: &[&'static str], keyword_only: &'static [&'static str],
+    doc: &'static str, args: &[&'static str], keyword_only: &'static [&'static str], omit: &[&str],
 ) -> SignalSchema {
     let inputs: Vec<_> = Ports::<C>::inputs().map(|s| InputSchema {
-        port: s.describe(true), kind: s.kind,
+        port: s.describe(true), kind: s.kind, omit_default: omit.contains(&s.key),
     }).collect();
     let mut params = Vec::new();
     P::describe(&mut params);
