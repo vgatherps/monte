@@ -1575,6 +1575,7 @@ pub struct FeedBookUpdate<'a> {
     /// use `None` because only the feed state changed locally.
     pub update: Option<BookUpdate>,
     pub is_synthetic: bool,
+    pub is_snapshot: bool,
     /// The engine will dispatch the linked execution immediately after this update.
     pub is_trade_order: bool,
     pub timestamp: Timestamp,
@@ -1588,6 +1589,7 @@ impl<'a> FeedBookUpdate<'a> {
             update: Some(update),
             is_trade_order: false,
             is_synthetic: false,
+            is_snapshot: false,
             timestamp,
         }
     }
@@ -1598,6 +1600,7 @@ impl<'a> FeedBookUpdate<'a> {
             update: None,
             is_trade_order: false,
             is_synthetic: true,
+            is_snapshot: false,
             timestamp,
         }
     }
@@ -1638,6 +1641,7 @@ impl<'a> FeedMultiLevelBookUpdate<'a> {
             update: self.updates.last().cloned(),
             is_trade_order: false,
             is_synthetic: false,
+            is_snapshot: self.is_snapshot,
             timestamp: self.timestamp,
         }
     }

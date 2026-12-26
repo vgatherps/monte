@@ -109,12 +109,12 @@ one method when they call for the same work, as in `Double`.
 | `change` | Once per propagation pass when an input changes value or validity | [Expression](../../crates/signals/src/signals/expression.rs) |
 | `cleanup` | An input changes during packet cleanup | [BollingerBand](../../crates/signals/src/signals/bollinger_band.rs) recomputes without sampling again |
 | `change, ignore_cleanup` | Ignore input resets during cleanup | [EMA](../../crates/signals/src/signals/ema.rs) |
-| `book(instrument)` | After the feed applies a book update; takes `&FeedBookUpdate<'_>` | [Quotes](../../crates/signals/tests/signal_macro.rs) |
+| `book(instrument)` | After the feed applies a book update; takes `&FeedBookUpdate<'_>` | [BookDiff](../../crates/signals/src/signals/passive_ofi_impulse.rs) |
 | `trade(instrument)` | A normalized trade; takes `&FeedTradeUpdate<'_>` | [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs) |
 | `market_data(instrument, TRADES)` | Before the feed applies a matching raw update; takes `&MarketDataUpdate` | [AggressorTradeImpulse](../../crates/signals/src/signals/aggressor_trade_impulse.rs) |
 | `now` | The timestamp advances, before feed updates | [ImpliedApy](../../crates/signals/src/signals/implied_apy.rs) |
 | `before_end_of_packet` | Once per packet, with settled inputs, before consumers read | [Accumulator](../../crates/signals/src/signals/accumulator.rs) |
-| `after_packet` | After consumers read, if a handler ran since the last cleanup, even without a write | [Pulse](../../crates/signals/tests/signal_macro.rs) |
+| `after_packet` | After consumers read, if a handler ran since the last cleanup, even without a write | [PassiveOFI](../../crates/signals/src/signals/passive_ofi_impulse.rs) |
 
 Pair `change` with `cleanup` or `ignore_cleanup`. Cleanup does not schedule
 another `after_packet`. A handler that needs no inputs

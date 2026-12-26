@@ -38,17 +38,13 @@ removal at 100 gets weight ½.
 
 ## Requesting Multiple Outputs
 
-Within one `SignalGraph`, Signals that differ only in `component` or `power`
-share the previous book and compute the change once per feed event. For
-example, requesting `net`, `add`, and `cancel` together with the same settings
-requires one book comparison. Each output keeps its own trade matching state,
-packet total, and validity.
+Outputs with the same settings apart from `component` share one book
+comparison per update. Omitting `component` selects `net`. Each output keeps
+its own trade matching state, packet total, and validity. If only `add`,
+`queue_add`, or `reprice_add` are requested, the book skips tracking removals.
 
-Sharing requires the same `instrument`, `unit`, `passive_only`, and depth
-settings. With `levels` set, only the level count matters for depth. Otherwise
-the band width must match, and positive bands must also use the same
-`decay_bps`. If all requested components are `add`, `queue_add`, or
-`reprice_add`, the shared book skips tracking removals for trade matching.
+Each `power` has its own book. To compare the book once across several
+powers, use [BookDiff and PassiveOFI](ofi-impulse.md).
 
 ## Behavior And Validity
 
