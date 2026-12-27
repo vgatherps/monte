@@ -1,8 +1,8 @@
 # Now
 
-Emits the graph's `now_ns`—the timestamp in integer nanoseconds of the packet,
-time-clock event, or signal sampling `ClockSampler` tick currently being
-applied.
+Reads the timestamp of the current packet, time-clock event or signal sampling
+`ClockSampler` tick in integer nanoseconds. Rust handlers can read the same
+value directly with `io.now.ns()` on a `Now` field.
 
 - **Feed subscription:** none (updated by the runtime before each event)
 - **Impulse:** no

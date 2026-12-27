@@ -333,6 +333,16 @@ class Midpoint(Number):
         })
 
 
+class Now(Number):
+    'Timestamp of the current packet or clock event in integer nanoseconds.'
+
+    def __init__(
+        self,
+    ) -> None:
+        super().__init__('Now', {
+        })
+
+
 class OFIAdd(_Node):
     'Signed additions within the packet, without trade matching.'
     _defaults = {'power': 1}
@@ -563,6 +573,7 @@ __all__ = [
     'LinearCombination',
     'Microprice',
     'Midpoint',
+    'Now',
     'OFIAdd',
     'OFICancel',
     'OFINet',

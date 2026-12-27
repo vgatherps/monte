@@ -54,7 +54,7 @@ pub(crate) use linear_combination::LinearCombinationSignal;
 pub(crate) use market_data_counter::build_market_data_counter_signal;
 pub(crate) use microprice::MicropriceSignal;
 pub(crate) use midpoint::MidpointSignal;
-pub(crate) use now::build_now_signal;
+pub(crate) use now::NowSignal;
 pub(crate) use ofi::{BookDiffSignal, OfiAddSignal, OfiCancelSignal, OfiNetSignal};
 pub(crate) use previous_packet::PreviousPacketSignal;
 pub(crate) use price_for_notional::build_price_for_notional_signal;

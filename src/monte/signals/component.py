@@ -65,14 +65,6 @@ class Aggregate(Number):
 
 
 @dataclass(frozen=True)
-class Now(Number):
-    """Timestamp in integer nanoseconds of the packet or clock event being applied."""
-
-    def __init__(self) -> None:
-        super().__init__(name="Now")
-
-
-@dataclass(frozen=True)
 class TimeLag(Number):
     """Event-time lagged value of another numeric signal."""
 
@@ -107,6 +99,5 @@ class TimeLag(Number):
 
 __all__ = [
     "Aggregate",
-    "Now",
     "TimeLag",
 ]

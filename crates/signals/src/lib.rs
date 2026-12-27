@@ -159,7 +159,7 @@ use signals::{
     EmaSignal, ExpressionSignal, HoldSignal, ImpliedApySignal, ExternalScalarSignal,
     InvalidSignal, LinearCombinationSignal,
     build_market_data_counter_signal, MicropriceSignal, MidpointSignal,
-    build_now_signal, PreviousPacketSignal, build_price_for_notional_signal,
+    NowSignal, PreviousPacketSignal, build_price_for_notional_signal,
     build_price_for_resting_quantity_signal, build_price_for_size_signal, TimeClockSignal,
     build_time_lag_signal, build_time_to_expiry_signal,
     build_trade_impact_impulse_signal, TreeEnsembleSignal,
@@ -536,7 +536,7 @@ impl SignalRegistry {
         registry.register_signal::<TradePacketAccumulatorImpulseSignal>();
         registry.register_signal::<AggressorTradeImpulseSignal>();
         registry.register("MarketDataCounter", build_market_data_counter_signal);
-        registry.register("Now", build_now_signal);
+        registry.register_signal::<NowSignal>();
         registry.register("TimeToExpiry", build_time_to_expiry_signal);
         registry.register_signal::<ImpliedApySignal>();
         registry.register_signal::<TreeEnsembleSignal>();
