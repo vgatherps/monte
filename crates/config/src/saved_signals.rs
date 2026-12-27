@@ -40,7 +40,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let mut aliases = SignalAliases::default();
     let saved = signals.extract_if(.., |s| match s.signal_type.as_deref() {
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse") => s.params.contains_key("attr"),
-        Some("PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
+        Some("BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
             | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse") => true,
         Some("BollingerBand") => s.params.contains_key("output"),
         _ => false,
@@ -49,7 +49,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let mut nodes = HashMap::new();
     for s in signals.iter() {
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
-            && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "Candle" | "Blockchain" | "PricesForSize" | "PricesForNotional" | "PricesForRestingQuantity" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet")
+            && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" | "PricesForSize" | "PricesForNotional" | "PricesForRestingQuantity" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
         }
@@ -70,7 +70,23 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 node
             }).clone()
         };
-        let reference = if let Some(kind) = name.strip_prefix("PriceFor") {
+        let reference = if name == "BookField" {
+            let side = params.remove("side");
+            let Some(side @ ("bid" | "ask")) = side.as_ref().and_then(Value::as_str) else { return Err(invalid("side")) };
+            let field = params.remove("field");
+            let Some(Value::String(field)) = field else { return Err(invalid("field")) };
+            if params.get("level").and_then(Value::as_u64).ok_or_else(|| invalid("level"))? == 0 {
+                params.remove("level");
+            }
+            if params.get("exclude_own_orders") == Some(&Value::Bool(false)) { params.remove("exclude_own_orders"); }
+            let kind = match field.as_str() {
+                "price" | "quantity" => "BookLevel",
+                "near_price" | "far_price" if params.contains_key("exclude_own_orders") => return Err(invalid("exclude_own_orders")),
+                "near_price" | "far_price" => "BookCurve",
+                _ => return Err(invalid("field")),
+            };
+            format!("{}.{side}_{field}", share(kind, params))
+        } else if let Some(kind) = name.strip_prefix("PriceFor") {
             if kind == "RestingQuantity" {
                 if params.get("levels").and_then(Value::as_u64) == Some(1) { params.remove("levels"); }
             } else if params.get("invalid_if_out_of_size") == Some(&Value::Bool(true)) {

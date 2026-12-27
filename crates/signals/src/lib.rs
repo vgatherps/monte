@@ -155,7 +155,7 @@ use signals::{
     AggressorTradeImpulseSignal, BollingerBandSignal, BookDiffSignal, OfiAddSignal,
     OfiCancelSignal, OfiNetSignal, TradePacketAccumulatorImpulseSignal,
     AccumulatorSignal, TradeAttrImpulseSignal, build_aggregate_signal, BlockchainSignal,
-    build_book_field_signal, CandleSignal, CondSignal, ConstantSignal,
+    BookLevelSignal, BookCurveSignal, CandleSignal, CondSignal, ConstantSignal,
     EmaSignal, ExpressionSignal, HoldSignal, ImpliedApySignal, ExternalScalarSignal,
     InvalidSignal, LinearCombinationSignal,
     build_market_data_counter_signal, MicropriceSignal, MidpointSignal,
@@ -521,7 +521,8 @@ impl SignalRegistry {
         registry.register("Aggregate", build_aggregate_signal);
         registry.register_signal::<HoldSignal>();
         registry.register_signal::<PreviousPacketSignal>();
-        registry.register("BookField", build_book_field_signal);
+        registry.register_signal::<BookLevelSignal>();
+        registry.register_signal::<BookCurveSignal>();
         registry.register_signal::<CandleSignal>();
         registry.register_signal::<BookDiffSignal>();
         registry.register_signal::<OfiAddSignal>();

@@ -18,7 +18,9 @@ from monte.signals import (
     AggressorTradeImpulse,
     BlockchainAttr,
     BollingerBand,
+    BookCurve,
     BookField,
+    BookLevel,
     Cond,
     Constant,
     EMA,
@@ -183,7 +185,7 @@ class SignalSerializationTests(unittest.TestCase):
             "BollingerBand": BollingerBand(trade.price, TimeClock(1), 20, 2.0),
         }
         root = Path(__file__).parent / "fixtures/signal_configs"
-        for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr"]:
+        for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr", "BookField"]:
             with self.subTest(name=name):
                 saved = json.loads((root / f"{name}.json").read_text())
                 loaded = deserialize_signal_closure(saved["signals"])
@@ -193,6 +195,11 @@ class SignalSerializationTests(unittest.TestCase):
                     if name == "PassiveOFIImpulse":
                         params = {k: v for k, v in spec.items() if k not in ("id", "type")}
                         expected = PassiveOFIImpulse(**params)
+                    elif name == "BookField":
+                        output = f"{spec['side']}_{spec['field']}"
+                        book = BookCurve if spec["field"] in ("near_price", "far_price") else BookLevel
+                        expected = getattr(book(instrument), output)
+                        self.assertEqual(BookField(instrument, spec["side"], spec["field"]), expected)
                     elif name == "BlockchainAttr":
                         expected = BlockchainAttr(instrument, spec["attr"])
                     else:

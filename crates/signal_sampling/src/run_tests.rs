@@ -11,28 +11,20 @@ fn config(instruments: &[&str]) -> SignalSamplingConfig {
     let mut samplers =
         vec![json!({"id": "ClockSampler:second", "type": "ClockSampler", "interval_ms": 1000})];
     for (i, instrument) in instruments.iter().enumerate() {
-        for (side, field) in [
-            ("bid", "price"),
-            ("bid", "quantity"),
-            ("ask", "quantity"),
-            ("ask", "price"),
-        ] {
-            signals.push(
-                json!({"id": format!("BookField:{i}_{side}_{field}"), "type": "BookField",
-                "instrument": instrument, "side": side, "field": field, "level": 0}),
-            );
-        }
+        signals.push(json!({"id": format!("BookLevel:{i}"), "type": "BookLevel", "instrument": instrument}));
         let trade = format!("TradeAttrImpulse:{i}");
         signals.push(json!({"id": trade, "type": "TradeAttrImpulse", "instrument": instrument}));
         let trade = format!("{trade}.signed_quantity");
         signals.push(json!({"id": format!("Accumulator:{i}"), "type": "Accumulator", "input_signal": trade, "snap_signal": trade}));
         samplers.push(json!({"id": format!("TradeSampler:{i}"), "type": "TradeSampler", "instrument": instrument}));
-        lookaheads.push(json!({"id": format!("TimeLookahead:{i}"), "type": "TimeLookahead", "signal": format!("BookField:{i}_bid_price"), "seconds": 10}));
-        lookaheads.push(json!({"id": format!("TradeCountLookahead:{i}"), "type": "TradeCountLookahead", "signal": format!("BookField:{i}_bid_price"), "instrument": instrument, "length": 2}));
+        lookaheads.push(json!({"id": format!("TimeLookahead:{i}"), "type": "TimeLookahead", "signal": format!("BookLevel:{i}.bid_price"), "seconds": 10}));
+        lookaheads.push(json!({"id": format!("TradeCountLookahead:{i}"), "type": "TradeCountLookahead", "signal": format!("BookLevel:{i}.bid_price"), "instrument": instrument, "length": 2}));
     }
     let outputs: Vec<_> = signals.iter().flat_map(|signal| {
         let id = signal["id"].as_str().unwrap();
-        if signal["type"] == "TradeAttrImpulse" {
+        if signal["type"] == "BookLevel" {
+            ["bid_price", "bid_quantity", "ask_quantity", "ask_price"].map(|name| format!("{id}.{name}")).to_vec()
+        } else if signal["type"] == "TradeAttrImpulse" {
             vec![format!("{id}.signed_quantity"), format!("{id}.price")]
         } else {
             vec![id.to_owned()]
@@ -350,9 +342,8 @@ fn shared_sampling_matches_separate_runs_and_checks_clocks_before_writing() {
         json!({
             "start_ts": "2026-06-29T01:00:00Z", "end_ts": "2026-06-29T01:01:00Z",
             "feeds": [{"instrument": "COINBASE.MONUSD"}],
-            "signals": [{"id": "BookField:ask", "type": "BookField", "instrument": "COINBASE.MONUSD",
-                         "side": "ask", "field": "price", "level": 0}],
-            "output_signals": ["BookField:ask"],
+            "signals": [{"id": "top", "type": "BookLevel", "instrument": "COINBASE.MONUSD"}],
+            "output_signals": ["top.ask_price"],
             "samplers": [{"id": "ClockSampler:second", "type": "ClockSampler", "interval_ms": interval}]
         }).to_string()
     };

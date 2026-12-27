@@ -2578,19 +2578,11 @@ fn market_data_engine_processes_each_update_in_a_packet() {
 #[test]
 fn market_data_engine_cleans_supported_feed_books_on_trade_with_synthetic_book_cycle() {
     let instrument = InstrumentId::from("BINANCE.MONUSDTP");
-    let signal_id = SignalId::from("BookField:ask_quantity");
+    let signal_id = SignalId::from("top.ask_quantity");
     let configs = [SignalConfig {
-        id: Some(signal_id.clone()),
-        signal_type: Some("BookField".to_owned()),
-        params: Map::from_iter([
-            (
-                "instrument".to_owned(),
-                Value::String(instrument.to_string()),
-            ),
-            ("side".to_owned(), Value::String("ask".to_owned())),
-            ("field".to_owned(), Value::String("quantity".to_owned())),
-            ("level".to_owned(), Value::from(0)),
-        ]),
+        id: Some("top".into()),
+        signal_type: Some("BookLevel".to_owned()),
+        params: Map::from_iter([("instrument".to_owned(), Value::String(instrument.to_string()))]),
     }];
     let mut engine = MarketDataEngine::from_signal_configs(
         &configs,

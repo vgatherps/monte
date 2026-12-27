@@ -33,7 +33,7 @@ from monte.market_stats.hourly_volume import (
 )
 from monte.signals import (
     Aggregate,
-    BookField,
+    BookLevel,
     Expression,
     MarketDataCounter,
     PricesForNotional,
@@ -197,8 +197,8 @@ def market_stats_signals(
     basis points.
     """
     clock = TimeClock(sample_interval_ms / 1000)
-    bid = BookField(instrument, "bid", "price", 0)
-    ask = BookField(instrument, "ask", "price", 0)
+    top = BookLevel(instrument)
+    bid, ask = top.bid_price, top.ask_price
 
     def window(signal: Number, mode: str, sample_signal: Number | None = None) -> Aggregate:
         return Aggregate(signal, mode, sample_signal, start_ns=start_ns)

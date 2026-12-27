@@ -133,7 +133,7 @@ Every callback follows the same topological-order rule; they differ only in
 | What the Signal needs | Declare | Implement | Examples |
 | --- | --- | --- | --- |
 | Raw, venue-specific update payload *before* local `Feed` state updates | `#[on(market_data(instrument, MarketDataUpdateFilter::TRADES))]` or `market_data_update_subscriptions()` + `market_data_update_filter()` | Handler taking `&MarketDataUpdate` or `on_market_data_update` | `AggressorTradeImpulse` |
-| Normalized book state *after* local `Feed` updates | `#[on(book(instrument))]` or `book_update_subscriptions()` | Handler taking `&FeedBookUpdate` or `on_book_update`; direct implementations can override `on_multi_level_book_update` | `Midpoint`, `BookField` |
+| Normalized book state *after* local `Feed` updates | `#[on(book(instrument))]` or `book_update_subscriptions()` | Handler taking `&FeedBookUpdate` or `on_book_update`; direct implementations can override `on_multi_level_book_update` | `Midpoint`, `BookLevel`, `BookCurve` |
 | Normalized trade prints | `#[on(trade(instrument))]` or `trade_update_subscriptions()` | Handler taking `&FeedTradeUpdate` or `on_trade_update` | `TradeAttrImpulse`, trade counters |
 | Scalar feed values | `#[on(scalar(instrument))]` | Handler taking `&FeedScalarUpdate` | `ExternalScalar` |
 | Completed candles during [historical candle replay](../core-workflow/candle-replay.md) | `#[on(candle(instrument))]` | Handler taking `&Candle` | [`Candle`](../signals/candle-field.md) |

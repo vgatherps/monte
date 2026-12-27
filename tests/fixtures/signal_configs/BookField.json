@@ -1,0 +1,78 @@
+{
+  "signals": [
+    {
+      "id": "BookField:71ebb39133ed049c",
+      "type": "BookField",
+      "instrument": "COINBASE.MONUSD",
+      "side": "bid",
+      "field": "price",
+      "level": 0
+    },
+    {
+      "id": "BookField:54b7e6440fd4a7dd",
+      "type": "BookField",
+      "instrument": "COINBASE.MONUSD",
+      "side": "bid",
+      "field": "quantity",
+      "level": 0
+    },
+    {
+      "id": "BookField:1e14c4df20f15e30",
+      "type": "BookField",
+      "instrument": "COINBASE.MONUSD",
+      "side": "bid",
+      "field": "near_price",
+      "level": 0
+    },
+    {
+      "id": "BookField:fca288d829b4ca90",
+      "type": "BookField",
+      "instrument": "COINBASE.MONUSD",
+      "side": "bid",
+      "field": "far_price",
+      "level": 0
+    },
+    {
+      "id": "BookField:55b2e64e661c6e31",
+      "type": "BookField",
+      "instrument": "COINBASE.MONUSD",
+      "side": "ask",
+      "field": "price",
+      "level": 0
+    },
+    {
+      "id": "BookField:6ac5ee8905551bc3",
+      "type": "BookField",
+      "instrument": "COINBASE.MONUSD",
+      "side": "ask",
+      "field": "quantity",
+      "level": 0
+    },
+    {
+      "id": "BookField:7197d861ba2a213c",
+      "type": "BookField",
+      "instrument": "COINBASE.MONUSD",
+      "side": "ask",
+      "field": "near_price",
+      "level": 0
+    },
+    {
+      "id": "BookField:cf40a5293c9acd37",
+      "type": "BookField",
+      "instrument": "COINBASE.MONUSD",
+      "side": "ask",
+      "field": "far_price",
+      "level": 0
+    }
+  ],
+  "output_signals": [
+    "BookField:71ebb39133ed049c",
+    "BookField:54b7e6440fd4a7dd",
+    "BookField:1e14c4df20f15e30",
+    "BookField:fca288d829b4ca90",
+    "BookField:55b2e64e661c6e31",
+    "BookField:6ac5ee8905551bc3",
+    "BookField:7197d861ba2a213c",
+    "BookField:cf40a5293c9acd37"
+  ]
+}

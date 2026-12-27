@@ -51,11 +51,10 @@ proptest! {
             cfg("NumStd", "Constant", json!({ "value": 2.0 })),
             cfg("Mid", "Midpoint", json!({ "instrument": instr })),
             cfg("Micro", "Microprice", json!({ "instrument": instr, "exclude_own_orders": true })),
-            cfg("Bid", "BookField", json!({ "instrument": instr, "side": "bid", "field": "price", "level": 0 })),
-            cfg("Ask", "BookField", json!({ "instrument": instr, "side": "ask", "field": "price", "level": 0 })),
+            cfg("Top", "BookLevel", json!({"instrument": instr})),
             cfg("EmaMid", "EMA", json!({ "input": "Mid", "clock": "Clock", "length": "Len" })),
             // Can divide by zero whenever Bid == Ask!
-            cfg("SpreadRatio", "Expression", json!({ "expression": "s0 / (s2 - s1)", "signals": ["Mid", "Bid", "Ask"] })),
+            cfg("SpreadRatio", "Expression", json!({ "expression": "s0 / (s2 - s1)", "signals": ["Mid", "Top.bid_price", "Top.ask_price"] })),
             cfg("SafeCond", "Cond", json!({ "condition": "SpreadRatio", "signal_if_true": "EmaMid", "signal_if_false": "Micro" })),
             cfg("LinComb", "LinearCombination", json!({ "weights": [0.5, 0.5], "signals": ["Micro", "EmaMid"] })),
             cfg("BB", "BollingerBand", json!({ "input": "Mid", "clock": "Clock", "length": "Len", "num_std": "NumStd" })),

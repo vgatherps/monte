@@ -10,20 +10,15 @@ pub(crate) fn signal_column(signal: &SignalConfig, output: Option<&str>) -> Stri
     if let Some(name) = output {
         return match signal.signal_type.as_deref() {
             Some("Blockchain") => name.to_owned(),
+            Some("BookLevel" | "BookCurve") => {
+                let level = signal.params.get("level").and_then(JsonValue::as_u64).unwrap_or(0);
+                format!("best_{name}_{level}")
+            }
             Some("TradeAttrImpulse") => format!("trade_{name}"),
             Some("TradePacketAccumulatorImpulse") => format!("trade_packet_{name}"),
             _ => format!("{}.{name}", signal.id.as_ref().unwrap()),
         };
     }
-    if signal.signal_type.as_deref() == Some("BookField") {
-        let side = signal.params.get("side").and_then(JsonValue::as_str);
-        let field = signal.params.get("field").and_then(JsonValue::as_str);
-        let level = signal.params.get("level").and_then(JsonValue::as_u64);
-        if let (Some(side), Some(field), Some(level)) = (side, field, level) {
-            return format!("best_{side}_{field}_{level}");
-        }
-    }
-
     signal
         .id
         .as_ref()

@@ -90,7 +90,8 @@ instrument's order book.
 | [`PricesForSize`](price-for-size.md) | Average fill price (VWAP) to execute a target base quantity, with optional `max_depth_bps`. |
 | [`PricesForNotional`](price-for-notional.md) | Average fill price (VWAP) to execute a target quote notional, with optional `max_depth_bps`. |
 | [`PricesForRestingQuantity`](price-for-resting-quantity.md) | Depth price inferred by walking opposite-side liquidity for the quantity resting on the inside levels. |
-| [`BookField`](book-field.md) | Price, quantity, or AMM curve range (`near_price`, `far_price`) at a zero-indexed aggregate book level, optionally excluding this strategy's own resting orders. |
+| [`BookLevel`](book-field.md) | Price and quantity on both sides at one depth, optionally excluding this strategy's orders. |
+| [`BookCurve`](book-field.md) | Near and far prices on both sides at one AMM depth. |
 | [`BookDiff`, `OFIAdd`, `OFICancel`, `OFINet`](ofi.md) | Compare books once and sum signed additions, cancellations or net flow within a packet. |
 
 ## Trade And Metadata Signals
@@ -156,7 +157,7 @@ Start with the simplest object that can express the idea:
 | --- | --- |
 | Best executable reference price | [`Midpoint`](midpoint.md), [`PricesForNotional`](price-for-notional.md), [`PricesForSize`](price-for-size.md), or [`PricesForRestingQuantity`](price-for-resting-quantity.md) |
 | Reference price leaning toward the thinner side of the best level, optionally without our own orders | [`Microprice`](microprice.md) |
-| One book field for diagnostics or formulas | [`BookField`](book-field.md) |
+| One book field for diagnostics or formulas | [`BookLevel`](book-field.md) |
 | Trade-time impulse or recent trade price | [`TradeAttrImpulse`](trade-attr-impulse.md), [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md), [`Hold`](hold.md), [`EMA`](ema.md), [`WeightedEMA`](weighted-ema.md), or [`VolumeClockedEMA`](volume-clocked-ema.md) |
 | Fixed formula over existing values | [`Expression`](expression.md) |
 | Linear fitted fair value | [`LinearCombination`](linear-combination.md) |
@@ -192,11 +193,11 @@ signal sampling, and strategy simulation all see it. Patterns:
 Example spread-filtered midpoint:
 
 ```python
-from monte.signals import BookField, Cond, Expression, Invalid, Midpoint
+from monte.signals import BookLevel, Cond, Expression, Invalid, Midpoint
 
 instrument = "KURU2.MONUSDC"
-bid = BookField(instrument, side="bid", field="price")
-ask = BookField(instrument, side="ask", field="price")
+top = BookLevel(instrument)
+bid, ask = top.bid_price, top.ask_price
 # Relative spread (ask - bid) / midpoint <= 1%; wide spreads make midpoint unreliable.
 spread_ok = Expression("(s1 - s0) * 2 / (s1 + s0) <= 0.01", [bid, ask])
 fair_value = Cond(spread_ok, Midpoint(instrument), Invalid())
@@ -213,7 +214,7 @@ Signals that read market data subscribe to the updates they need.
   [`Microprice`](microprice.md), [`PricesForSize`](price-for-size.md),
   [`PricesForNotional`](price-for-notional.md),
   [`PricesForRestingQuantity`](price-for-resting-quantity.md),
-  [`BookField`](book-field.md), [OFI signals](ofi.md),
+  [`BookLevel`](book-field.md), [OFI signals](ofi.md),
   [`TradeImpactImpulse`](trade-impact-impulse.md),
   [`Blockchain`](blockchain-attr.md),
   [`MarketDataCounter`](market-data-counter.md). Book-update subscribers receive

@@ -107,6 +107,28 @@ class BollingerBand(_Node):
         })
 
 
+class BookCurve(_Node):
+    'AMM price ranges before fees at one book depth.'
+    _defaults = {'level': 0}
+
+    instrument = Param[str]()
+    level = Param[int]()
+    bid_near_price = Output(Number)
+    bid_far_price = Output(Number)
+    ask_near_price = Output(Number)
+    ask_far_price = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+        level: int = 0,
+    ) -> None:
+        super().__init__('BookCurve', {
+            'instrument': _params.string('instrument', instrument),
+            'level': _params.number('level', level, integer=True, min=0),
+        })
+
+
 class BookDiff(BookChange):
     'Compare successive books once for all OFI signals on this instrument.'
     _defaults = {'band_bps': 15, 'unit': 'notional', 'passive_only': True, 'decay_bps': None, 'levels': None}
@@ -134,6 +156,31 @@ class BookDiff(BookChange):
             'passive_only': _params.boolean('passive_only', passive_only),
             'decay_bps': None if decay_bps is None else _params.number('decay_bps', decay_bps, gt=0.0),
             'levels': None if levels is None else _params.number('levels', levels, integer=True, min=1.0),
+        })
+
+
+class BookLevel(_Node):
+    'Price and quantity on both sides at one depth, best first.'
+    _defaults = {'level': 0, 'exclude_own_orders': False}
+
+    instrument = Param[str]()
+    level = Param[int]()
+    exclude_own_orders = Param[bool]()
+    bid_price = Output(Number)
+    bid_quantity = Output(Number)
+    ask_price = Output(Number)
+    ask_quantity = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+        level: int = 0,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('BookLevel', {
+            'instrument': _params.string('instrument', instrument),
+            'level': _params.number('level', level, integer=True, min=0),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
         })
 
 
@@ -696,7 +743,9 @@ __all__ = [
     'AggressorTradeImpulse',
     'Blockchain',
     'BollingerBand',
+    'BookCurve',
     'BookDiff',
+    'BookLevel',
     'Candle',
     'Cond',
     'Constant',

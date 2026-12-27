@@ -2413,10 +2413,7 @@ mod packet_signal_notifications_tests {
 
     fn engine() -> MarketDataEngine {
         let signals: Vec<SignalConfig> = serde_json::from_value(json!([
-            {"id": "Bid", "type": "BookField", "instrument": BYBIT,
-             "side": "bid", "field": "price", "level": 0},
-            {"id": "AskQty", "type": "BookField", "instrument": BYBIT,
-             "side": "ask", "field": "quantity", "level": 0},
+            {"id": "Top", "type": "BookLevel", "instrument": BYBIT},
             {"id": "Pfn", "type": "PricesForNotional", "instrument": BYBIT,
              "target_notional": 50, "invalid_if_out_of_size": false},
         ]))

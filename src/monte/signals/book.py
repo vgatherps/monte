@@ -1,73 +1,36 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from .generated import BookDiff, OFIAdd, OFICancel, OFINet, PricesForNotional, PricesForRestingQuantity, PricesForSize
+from .generated import (
+    BookCurve,
+    BookDiff,
+    BookLevel,
+    OFIAdd,
+    OFICancel,
+    OFINet,
+    PricesForNotional,
+    PricesForRestingQuantity,
+    PricesForSize,
+)
 from .signal import Number
 
 
-@dataclass(frozen=True)
-class BookField(Number):
-    """Book field signal for a bid or ask price/quantity level.
-
-    With `exclude_own_orders`, a live strategy reads the level without its own
-    resting orders, as `Microprice` does.
-    """
-
-    _label_defaults = {"level": 0}
-
-    def __init__(
-        self,
-        instrument: str,
-        side: str,
-        field: str,
-        level: int = 0,
-        exclude_own_orders: bool = False,
-    ) -> None:
-        if side not in {"bid", "ask"}:
-            raise ValueError("side must be 'bid' or 'ask'")
-        # near_price and far_price read the AMM curve range a level drawn
-        # from a pool covers; other venues' levels have none.
-        if field not in {"price", "quantity", "near_price", "far_price"}:
-            raise ValueError(
-                "field must be 'price', 'quantity', 'near_price', or 'far_price'"
-            )
-        if level < 0:
-            raise ValueError("level must be non-negative")
-        if exclude_own_orders and field not in {"price", "quantity"}:
-            raise ValueError(
-                "exclude_own_orders applies to 'price' and 'quantity' only"
-            )
-        params: dict[str, object] = {
-            "instrument": instrument,
-            "side": side,
-            "field": field,
-            "level": level,
-        }
-        # Omitted when False so existing signal ids are unchanged.
+def BookField(
+    instrument: str,
+    side: str,
+    field: str,
+    level: int = 0,
+    exclude_own_orders: bool = False,
+) -> Number:
+    """Select a price or quantity from BookLevel or a range endpoint from BookCurve."""
+    if side not in ("bid", "ask"):
+        raise ValueError("side must be 'bid' or 'ask'")
+    if field in ("near_price", "far_price"):
         if exclude_own_orders:
-            params["exclude_own_orders"] = True
-        super().__init__(name="BookField", params=params)
-
-    @property
-    def instrument(self) -> str:
-        return str(self.params["instrument"])
-
-    @property
-    def side(self) -> str:
-        return str(self.params["side"])
-
-    @property
-    def field(self) -> str:
-        return str(self.params["field"])
-
-    @property
-    def level(self) -> int:
-        return int(self.params["level"])
-
-    @property
-    def exclude_own_orders(self) -> bool:
-        return bool(self.params.get("exclude_own_orders", False))
+            raise ValueError("exclude_own_orders applies to 'price' and 'quantity' only")
+        return getattr(BookCurve(instrument, level), f"{side}_{field}")
+    if field not in ("price", "quantity"):
+        raise ValueError("field must be 'price', 'quantity', 'near_price', or 'far_price'")
+    return getattr(BookLevel(instrument, level, exclude_own_orders), f"{side}_{field}")
 
 
 def _price(prices: PricesForSize | PricesForNotional | PricesForRestingQuantity, metric: str) -> Number:
@@ -130,5 +93,4 @@ def PassiveOFIImpulse(
 
 
 __all__ = [
-    "BookField",
 ]
