@@ -226,7 +226,7 @@ an initializer the state uses `Default`.
 
 Use `bool`, `String`, `InstrumentId`, `usize`, `f64`, `Vec<f64>`, or an enum
 with `#[derive(Choice)]`. `Option<T>` accepts null. Use `min` for an inclusive
-limit and `gt` for a strict one. Defaults must meet the same limits. The graph
+lower bound, `gt` for a strict lower bound and `lt` for a strict upper bound. Defaults must meet the same limits. The graph
 rejects unknown settings, including misspelled input names.
 
 ### Passing a Rust value

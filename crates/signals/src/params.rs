@@ -85,6 +85,8 @@ pub struct Rule {
     pub min: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lt: Option<f64>,
 }
 
 #[derive(Clone, Serialize)]
@@ -126,6 +128,9 @@ impl Rule {
         if let Some(n) = value.as_f64() {
             if let Some(min) = self.min && n < min {
                 return Err(format!("must be at least {min}"));
+            }
+            if let Some(lt) = self.lt && n >= lt {
+                return Err(format!("must be less than {lt}"));
             }
             if let Some(gt) = self.gt && n <= gt {
                 return Err(format!("must be greater than {gt}"));

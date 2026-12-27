@@ -11,6 +11,7 @@ def number(
     integer: bool = False,
     min: int | float | None = None,
     gt: int | float | None = None,
+    lt: int | float | None = None,
 ) -> int | float:
     if isinstance(value, bool) or not isinstance(value, int if integer else int | float):
         expected = "an integer" if integer else "a number"
@@ -22,6 +23,8 @@ def number(
             value = int(value)
     if min is not None and value < min:
         raise ValueError(f"{field} must be at least {min}")
+    if lt is not None and value >= lt:
+        raise ValueError(f"{field} must be less than {lt}")
     if gt is not None and value <= gt:
         raise ValueError(f"{field} must be greater than {gt}")
     return value

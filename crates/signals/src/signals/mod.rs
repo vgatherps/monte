@@ -62,7 +62,7 @@ pub(crate) use price_for_resting_quantity::build_price_for_resting_quantity_sign
 pub(crate) use price_for_size::build_price_for_size_signal;
 pub(crate) use time_clock::TimeClockSignal;
 pub(crate) use time_lag::build_time_lag_signal;
-pub(crate) use time_to_expiry::build_time_to_expiry_signal;
+pub(crate) use time_to_expiry::TimeToExpirySignal;
 pub(crate) use trade_attr_impulse::TradeAttrImpulseSignal;
 pub(crate) use trade_impact_impulse::build_trade_impact_impulse_signal;
 pub(crate) use trade_packet_accumulator_impulse::TradePacketAccumulatorImpulseSignal;

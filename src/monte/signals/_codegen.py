@@ -60,7 +60,7 @@ def _field(field):
             return hint, check
         raise ValueError(f"Unknown input kind: {field['kind']}")
 
-    _keys(field, "name", "type", "default", "nullable", "choices", "min", "gt")
+    _keys(field, "name", "type", "default", "nullable", "choices", "min", "gt", "lt")
     hint, check = PARAMS[kind]
     options = ""
     if kind == "int":
@@ -69,7 +69,7 @@ def _field(field):
     if kind == "choice":
         hint = "Literal[" + ", ".join(map(repr, field["choices"])) + "]"
         options = f", {tuple(field['choices'])!r}"
-    for key in ("min", "gt"):
+    for key in ("min", "gt", "lt"):
         if key in field:
             options += f", {key}={field[key]!r}"
     value = f"_params.{check}({name!r}, {name}{options})"

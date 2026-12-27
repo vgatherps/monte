@@ -435,6 +435,24 @@ class TimeClock(Number):
         })
 
 
+class TimeToExpiry(Number):
+    'Remaining time until a fixed UNIX expiry, in years or seconds.'
+    _defaults = {'unit': 'years'}
+
+    expiry_s = Param[int]()
+    unit = Param[Literal['years', 'seconds']]()
+
+    def __init__(
+        self,
+        expiry_s: int,
+        unit: Literal['years', 'seconds'] = 'years',
+    ) -> None:
+        super().__init__('TimeToExpiry', {
+            'expiry_s': _params.number('expiry_s', expiry_s, integer=True, min=0, gt=0.0, lt=18446744074.0),
+            'unit': _params.string('unit', unit, ('years', 'seconds')),
+        })
+
+
 class TradeAttrImpulse(_Node):
     'Emit the side, price, quantity and signed quantity of each trade.'
 
@@ -579,6 +597,7 @@ __all__ = [
     'OFINet',
     'PreviousPacket',
     'TimeClock',
+    'TimeToExpiry',
     'TradeAttrImpulse',
     'TradePacketAccumulatorImpulse',
     'TreeEnsemble',

@@ -7,7 +7,7 @@ import os
 import subprocess
 from typing import Any, Callable, TypeVar, overload
 
-from . import book, component, generated, market_update, rates, trade
+from . import book, component, generated, market_update, trade
 from .signal import Number, Signal, Text, _Node, require
 from monte._hashing import canonical_json_digest
 
@@ -16,7 +16,7 @@ _Constructor = Callable[..., _Node]
 _ConstructorT = TypeVar("_ConstructorT", bound=_Constructor)
 _BUILTINS: dict[str, _Constructor] = {
     name: getattr(module, name)
-    for module in (book, component, generated, market_update, rates, trade)
+    for module in (book, component, generated, market_update, trade)
     for name in module.__all__
 }
 _CUSTOM_SIGNAL_TYPES: dict[str, _Constructor] = {}

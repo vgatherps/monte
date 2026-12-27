@@ -24,13 +24,13 @@ pub fn params(item: ItemStruct) -> Result<TokenStream> {
                 } else if key.is_ident("default") {
                     let value: Expr = meta.value()?.parse()?;
                     default = quote!(Some(|| #value));
-                } else if key.is_ident("min") || key.is_ident("gt") {
+                } else if key.is_ident("min") || key.is_ident("gt") || key.is_ident("lt") {
                     let value: Expr = meta.value()?.parse()?;
                     rules.push(quote!(#key: Some({
                         const {
                             use ::monte_signals::params::{Kind, Param};
                             assert!(matches!(<#ty as Param>::KIND, Kind::Float | Kind::Int),
-                                "min and gt require a numeric setting");
+                                "min, gt and lt require a numeric setting");
                         }
                         (#value).into()
                     })));

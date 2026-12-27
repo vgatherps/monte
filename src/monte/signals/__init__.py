@@ -14,7 +14,6 @@ from .component import (
 from .market_update import BlockchainAttr, CandleField, MarketDataCounter
 from .generated import *
 from .generated import BookChange
-from .rates import TimeToExpiry
 from .serde import (
     SIGNAL_MODULES_ENV,
     deserialize_signal,
