@@ -632,10 +632,9 @@ pub(crate) fn parity_signals(instrument: &str) -> Vec<monte_config::SignalConfig
             "exclude_own_orders": true
         },
         {
-            "id": "MarketDataCounter:updates",
-            "type": "MarketDataCounter",
-            "instrument": instrument,
-            "mode": "updates"
+            "id": "MarketDataCounts:feed",
+            "type": "MarketDataCounts",
+            "instrument": instrument
         },
         {
             "id": "TradePacketAccumulatorImpulse:flow",

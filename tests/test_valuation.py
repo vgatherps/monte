@@ -29,7 +29,7 @@ from monte.signals import (
     Hold,
     Invalid,
     LinearCombination,
-    MarketDataCounter,
+    MarketDataCounts,
     Midpoint,
     PassiveOFIImpulse,
     PreviousPacket,
@@ -145,7 +145,7 @@ class SignalSerializationTests(unittest.TestCase):
             TradePacketAccumulatorImpulse("BINANCE.MONUSDTP").quantity,
             BlockchainAttr("KURU1.MONUSDC", "BlockNumber"),
             ExternalScalar("EXT_SYNTH.MONUSDC", "fair_value"),
-            MarketDataCounter("KURU1.MONUSDC", "packets"),
+            MarketDataCounts("KURU1.MONUSDC").packets,
             Invalid(),
             time_clock,
             PreviousPacket(trade_price),
@@ -180,6 +180,7 @@ class SignalSerializationTests(unittest.TestCase):
             "PriceForNotional": PricesForNotional(instrument, 100),
             "PriceForRestingQuantity": PricesForRestingQuantity(instrument, 100),
             "TradeAttrImpulse": trade,
+            "MarketDataCounter": MarketDataCounts(instrument),
             "TradePacketAccumulatorImpulse": TradePacketAccumulatorImpulse(instrument),
             "AggressorTradeImpulse": AggressorTradeImpulse(instrument),
             "BollingerBand": BollingerBand(trade.price, TimeClock(1), 20, 2.0),
@@ -203,7 +204,7 @@ class SignalSerializationTests(unittest.TestCase):
                     elif name == "BlockchainAttr":
                         expected = BlockchainAttr(instrument, spec["attr"])
                     else:
-                        expected = getattr(nodes[name], spec.get("attr") or spec.get("metric") or spec["output"])
+                        expected = getattr(nodes[name], spec.get("attr") or spec.get("metric") or spec.get("mode") or spec["output"])
                     self.assertEqual(loaded[ref].id, expected.id)
                     self.assertEqual(loaded[ref].to_json(), expected.to_json())
                 if name in nodes or name == "BlockchainAttr":

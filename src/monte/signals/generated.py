@@ -362,6 +362,22 @@ class LinearCombination(Number):
         })
 
 
+class MarketDataCounts(_Node):
+    'Count source book and trade updates and the packets that carried them.'
+
+    instrument = Param[str]()
+    packets = Output(Number)
+    updates = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('MarketDataCounts', {
+            'instrument': _params.string('instrument', instrument),
+        })
+
+
 class Microprice(Number):
     'Best-level quantity-weighted midpoint for one instrument.'
     _defaults = {'exclude_own_orders': False}
@@ -756,6 +772,7 @@ __all__ = [
     'ImpliedApy',
     'Invalid',
     'LinearCombination',
+    'MarketDataCounts',
     'Microprice',
     'Midpoint',
     'Now',

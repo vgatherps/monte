@@ -28,6 +28,6 @@ The older `BlockchainAttr(instrument, attr)` call still works with
 
 ## Related Signals
 
-- [`MarketDataCounter`](market-data-counter.md): counts packets or updates for
+- [`MarketDataCounts`](market-data-counter.md): counts packets and updates for
   an instrument.
 - [`Now`](now.md): timestamp of the packet or clock event being applied.

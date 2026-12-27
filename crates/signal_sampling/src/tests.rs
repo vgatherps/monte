@@ -56,6 +56,9 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
     let aggressor = [packet.as_slice(), &["side", "aggressor_key"]].concat();
     let trade = json!({"id":"trade","type":"TradeAttrImpulse","instrument":INSTRUMENT});
     for (name, signals, outputs) in [
+        ("MarketDataCounter", json!([
+            {"id":"counts","type":"MarketDataCounts","instrument":INSTRUMENT}
+        ]), vec!["packets","updates"]),
         ("TradeAttrImpulse", json!([trade]), vec!["side","price","quantity","signed_quantity"]),
         ("TradePacketAccumulatorImpulse", json!([
             {"id":"trade","type":"TradePacketAccumulatorImpulse","instrument":INSTRUMENT}
@@ -78,7 +81,12 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
     ] {
         let path = format!("{}/../../tests/fixtures/signal_configs/{name}.json", env!("CARGO_MANIFEST_DIR"));
         let saved = SignalSamplingConfig::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let prefix = match name { "BollingerBand" => "band.", "PassiveOFIImpulse" => "", _ => "trade." };
+        let prefix = match name {
+            "BollingerBand" => "band.",
+            "MarketDataCounter" => "counts.",
+            "PassiveOFIImpulse" => "",
+            _ => "trade.",
+        };
         let current: SignalSamplingConfig = serde_json::from_value(json!({
             "signals": signals,
             "output_signals": outputs.iter().map(|key| format!("{prefix}{key}")).collect::<Vec<_>>()

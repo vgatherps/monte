@@ -217,7 +217,7 @@ from monte.signal_sampling import (
 
 `SignalLookahead` checks its condition near the end of each packet, before
 after-packet impulse cleanup, and again after pre-reset end-of-packet
-propagation. So clocks such as `MarketDataCounter(..., "packets")` can drive
+propagation. So clocks such as `MarketDataCounts(...).packets` can drive
 it for non-impulse observation Signals, and so can clocks advanced in the
 pre-reset end-of-packet phase, such as `Accumulator`.
 
@@ -281,7 +281,7 @@ Common output Signals, from `monte.signals` (grouped under
   `signed_quantity`.
 - `TradePacketAccumulatorImpulse`: packet-local trade attributes aggregated
   before after-packet cleanup.
-- `MarketDataCounter`: cumulative packet or update counts.
+- `MarketDataCounts`: cumulative packet and update counts.
 
 ## Output
 

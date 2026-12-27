@@ -20,7 +20,7 @@ from monte.signals import (
     Aggregate,
     BookField,
     Expression,
-    MarketDataCounter,
+    MarketDataCounts,
     TimeClock,
     TradeAttrImpulse,
     TradePacketAccumulatorImpulse,
@@ -48,8 +48,9 @@ clock = TimeClock(10)
 midpoint = Expression("(s0+s1)/2", [bid, ask])
 spread = Expression("(s1-s0)/((s1+s0)/2)", [bid, ask])
 packet = TradePacketAccumulatorImpulse(INSTRUMENT)
-packets = MarketDataCounter(INSTRUMENT, "packets")
-updates = MarketDataCounter(INSTRUMENT, "updates")
+counts = MarketDataCounts(INSTRUMENT)
+packets = counts.packets
+updates = counts.updates
 
 
 def window(input_signal, mode, sample_signal=None):

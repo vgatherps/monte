@@ -279,7 +279,7 @@ mod tests {
     use serde_json::Value;
 
     const PRICE: &str = "packet.min_price";
-    const COUNTER: &str = "MarketDataCounter:packets";
+    const COUNTER: &str = "counts.packets";
     const CLOCK: &str = "TimeClock:1s";
     const SECOND: u64 = 1_000_000_000;
 
@@ -306,14 +306,7 @@ mod tests {
                     ("instrument", Value::String("EX.A".to_owned())),
                 ],
             ),
-            signal_config(
-                COUNTER,
-                "MarketDataCounter",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("mode", Value::String("packets".to_owned())),
-                ],
-            ),
+            signal_config("counts", "MarketDataCounts", vec![("instrument", "EX.A".into())]),
             signal_config(
                 CLOCK,
                 "TimeClock",

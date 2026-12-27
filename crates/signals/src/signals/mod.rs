@@ -50,7 +50,7 @@ pub(crate) use hold::HoldSignal;
 pub(crate) use implied_apy::ImpliedApySignal;
 pub(crate) use invalid::InvalidSignal;
 pub(crate) use linear_combination::LinearCombinationSignal;
-pub(crate) use market_data_counter::build_market_data_counter_signal;
+pub(crate) use market_data_counter::MarketDataCountsSignal;
 pub(crate) use microprice::MicropriceSignal;
 pub(crate) use midpoint::MidpointSignal;
 pub(crate) use now::NowSignal;

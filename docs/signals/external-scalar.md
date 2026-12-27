@@ -111,7 +111,7 @@ replay and cannot be combined with `archive_channel`.
 
 - [`Blockchain`](blockchain-attr.md): exposes on-chain metadata carried by a
   feed.
-- [`MarketDataCounter`](market-data-counter.md): counts packets or updates for
+- [`MarketDataCounts`](market-data-counter.md): counts packets and updates for
   an instrument.
 - [`Cond`](cond.md): gates a Signal on validity or regime conditions.
 - [`Expression`](expression.md): combines `ExternalScalar` with book or trade

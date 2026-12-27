@@ -13,7 +13,7 @@ from monte.signal_sampling import (
     SignalSamplingSpec,
     TradeSampler,
 )
-from monte.signals import BookField, MarketDataCounter, PriceForNotional, TradeAttrImpulse
+from monte.signals import BookField, MarketDataCounts, PriceForNotional, TradeAttrImpulse
 from tests.signal_sampling_fixture import assert_matches_fixture
 
 REPO = Path(__file__).resolve().parents[1]
@@ -40,7 +40,7 @@ def _sample_instrument(
 ) -> tuple[str, dict[str, str]]:
     bid_10k = PriceForNotional(instrument, 10_000.0, metric="bid")
     ask_10k = PriceForNotional(instrument, 10_000.0, metric="ask")
-    packets = MarketDataCounter(instrument, "packets")
+    packets = MarketDataCounts(instrument).packets
     signals = [
         BookField(instrument, "bid", "price", 0),
         BookField(instrument, "bid", "quantity", 0),

@@ -357,7 +357,7 @@ const config = withMermaid({
               { text: "Candle", link: "/signals/candle-field" },
               { text: "Blockchain", link: "/signals/blockchain-attr" },
               { text: "ExternalScalar", link: "/signals/external-scalar" },
-              { text: "MarketDataCounter", link: "/signals/market-data-counter" },
+              { text: "MarketDataCounts", link: "/signals/market-data-counter" },
             ],
           },
           {

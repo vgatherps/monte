@@ -158,7 +158,7 @@ use signals::{
     BookLevelSignal, BookCurveSignal, CandleSignal, CondSignal, ConstantSignal,
     EmaSignal, ExpressionSignal, HoldSignal, ImpliedApySignal, ExternalScalarSignal,
     InvalidSignal, LinearCombinationSignal,
-    build_market_data_counter_signal, MicropriceSignal, MidpointSignal,
+    MarketDataCountsSignal, MicropriceSignal, MidpointSignal,
     NowSignal, PreviousPacketSignal, PricesForNotionalSignal,
     PricesForRestingQuantitySignal, PricesForSizeSignal, TimeClockSignal,
     TimeLagSignal, TimeToExpirySignal,
@@ -533,7 +533,7 @@ impl SignalRegistry {
         registry.register_signal::<TradeAttrImpulseSignal>();
         registry.register_signal::<TradePacketAccumulatorImpulseSignal>();
         registry.register_signal::<AggressorTradeImpulseSignal>();
-        registry.register("MarketDataCounter", build_market_data_counter_signal);
+        registry.register_signal::<MarketDataCountsSignal>();
         registry.register_signal::<NowSignal>();
         registry.register_signal::<TimeToExpirySignal>();
         registry.register_signal::<ImpliedApySignal>();

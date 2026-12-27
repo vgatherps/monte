@@ -107,7 +107,7 @@ Signals that expose trades, completed candles, chain metadata, or packet/update 
 | [`Candle`](candle-field.md) | Open, high, low, close or base volume in historical candle replay. |
 | [`Blockchain`](blockchain-attr.md) | Chain metadata carried by an on-chain feed (`block_number`, `transaction_index`, `log_index`, `transaction_hash`). |
 | [`ExternalScalar`](external-scalar.md) | Keyed numeric scalar carried on an instrument's feed via `ScalarUpdate` events, with explicit invalidation. |
-| [`MarketDataCounter`](market-data-counter.md) | Cumulative count of subscribed packets or book/trade updates for an instrument. |
+| [`MarketDataCounts`](market-data-counter.md) | Cumulative counts of packets and source book and trade updates for one instrument. |
 
 ## Time And State Signals
 
@@ -217,14 +217,14 @@ Signals that read market data subscribe to the updates they need.
   [`BookLevel`](book-field.md), [OFI signals](ofi.md),
   [`TradeImpactImpulse`](trade-impact-impulse.md),
   [`Blockchain`](blockchain-attr.md),
-  [`MarketDataCounter`](market-data-counter.md). Book-update subscribers receive
+  [`MarketDataCounts`](market-data-counter.md). Book-update subscribers receive
   both single-level and multi-level book callbacks; see
   [Market-Data Callbacks](../concepts/signal-callbacks.md#market-data-callbacks).
 - **Trade-update subscribers:** [`TradeAttrImpulse`](trade-attr-impulse.md),
   [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md),
   [`TradeImpactImpulse`](trade-impact-impulse.md),
   [OFI signals](ofi.md),
-  [`MarketDataCounter`](market-data-counter.md).
+  [`MarketDataCounts`](market-data-counter.md).
 - **Scalar-update subscribers:** [`ExternalScalar`](external-scalar.md).
 - **Direct `MarketDataUpdate` subscribers:**
   [`AggressorTradeImpulse`](aggressor-trade-impulse.md) (reads raw trade

@@ -35,7 +35,7 @@ from monte.signals import (
     Aggregate,
     BookLevel,
     Expression,
-    MarketDataCounter,
+    MarketDataCounts,
     PricesForNotional,
     Number,
     TimeClock,
@@ -204,6 +204,7 @@ def market_stats_signals(
         return Aggregate(signal, mode, sample_signal, start_ns=start_ns)
 
     packet = TradePacketAccumulatorImpulse(instrument)
+    counts = MarketDataCounts(instrument)
 
     def spread_bps(bid_signal: Number, ask_signal: Number) -> Aggregate:
         return window(Expression(SPREAD_BPS_EXPRESSION, [bid_signal, ask_signal]), "mean", clock)
@@ -222,8 +223,8 @@ def market_stats_signals(
         "start_price": window(Expression(MIDPOINT_EXPRESSION, [bid, ask]), "first", clock),
         "min_trade_price": window(packet.min_price, "min"),
         "max_trade_price": window(packet.max_price, "max"),
-        "packet_count": window(MarketDataCounter(instrument, "packets"), "delta"),
-        "update_count": window(MarketDataCounter(instrument, "updates"), "delta"),
+        "packet_count": window(counts.packets, "delta"),
+        "update_count": window(counts.updates, "delta"),
     }
     assert tuple(signals) == STAT_NAMES
     return signals

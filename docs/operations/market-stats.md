@@ -252,7 +252,7 @@ Signals:
 | `min_trade_price`, `max_trade_price` | `min` / `max` of packet `min_price` / `max_price` |
 | `avg_bbo_spread_bps`, `spread_bps_<notional>` | `mean` of BBO spread and `PriceForNotional` spreads on a 60s `TimeClock` (`--sample-interval-ms`) |
 | `start_price` | `first` BBO midpoint on that clock |
-| `packet_count`, `update_count` | `delta` of `MarketDataCounter` `packets` and `updates` |
+| `packet_count`, `update_count` | `delta` of `MarketDataCounts` outputs `packets` and `updates` |
 
 - Replay starts 15 minutes before the hour (`--warmup-seconds`) to seed the
   book; `Aggregate`s count only from the hour's start.

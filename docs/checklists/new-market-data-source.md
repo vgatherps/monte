@@ -273,7 +273,7 @@ at the same observation phase, allowing for tick and lot precision.
   samples using the same metric, increasing size cannot raise the bid
   execution price or lower the ask execution price. Verify invalidation or
   clamping on insufficient depth and check for stale outputs on missing data.
-- Check `MarketDataCounter` packet and update counts against replay, including
+- Check `MarketDataCounts` packet and update counts against replay, including
   resets and synthetic events.
 
 Follow [fixture review](../core-workflow/testing.md#reviewing-a-fixture-diff).

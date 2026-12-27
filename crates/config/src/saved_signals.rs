@@ -41,7 +41,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let saved = signals.extract_if(.., |s| match s.signal_type.as_deref() {
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse") => s.params.contains_key("attr"),
         Some("BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
-            | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse") => true,
+            | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter") => true,
         Some("BollingerBand") => s.params.contains_key("output"),
         _ => false,
     }).collect::<Vec<_>>();
@@ -49,7 +49,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let mut nodes = HashMap::new();
     for s in signals.iter() {
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
-            && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" | "PricesForSize" | "PricesForNotional" | "PricesForRestingQuantity" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet")
+            && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" | "PricesForSize" | "PricesForNotional" | "PricesForRestingQuantity" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet" | "MarketDataCounts")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
         }
@@ -112,10 +112,16 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             let node = share(ty, Map::from_iter([("diff".into(), diff.to_string().into()), ("power".into(), power)]));
             format!("{node}{output}")
         } else {
-            let key = match name { "BollingerBand" => "output", "CandleField" => "field", _ => "attr" };
+            let key = match name {
+                "BollingerBand" => "output",
+                "CandleField" => "field",
+                "MarketDataCounter" => "mode",
+                _ => "attr",
+            };
             let Some(Value::String(output)) = params.remove(key) else { return Err(invalid(key)) };
             let (ty, output) = match name {
                 "CandleField" => ("Candle", output.as_str()),
+                "MarketDataCounter" => ("MarketDataCounts", output.as_str()),
                 "BlockchainAttr" => ("Blockchain", match output.as_str() {
                     "BlockNumber" => "block_number",
                     "TransactionIndex" => "transaction_index",

@@ -43,6 +43,7 @@ from monte.signals import (
     Invalid,
     LinearCombination,
     MarketDataCounter,
+    MarketDataCounts,
     Midpoint,
     PriceForNotional,
     PriceForRestingQuantity,
@@ -405,8 +406,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
             ),
             (
                 MarketDataCounter("KURU1.MONUSDC", "packets"),
-                "MarketDataCounter",
-                {"instrument": "KURU1.MONUSDC", "mode": "packets"},
+                "MarketDataCounts",
+                {"instrument": "KURU1.MONUSDC"},
                 [],
                 {"KURU1.MONUSDC"},
             ),
@@ -480,7 +481,6 @@ class SignalSamplingSpecTests(unittest.TestCase):
             (partial(PricesForNotional, cb, 1000, False), "invalid_if_out_of_size", False),
             (partial(PricesForRestingQuantity, cb, 25), "levels", 1),
             (partial(PricesForRestingQuantity, cb, 25), "max_size", None),
-            (partial(MarketDataCounter, kuru, "updates"), "mode", "updates"),
         ]
 
         for construct, attr, expected in cases:
@@ -1915,7 +1915,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
         sqty = TradeAttrImpulse(instrument).signed_quantity
         px = TradeAttrImpulse(instrument).price
         mid = Midpoint(instrument)
-        packet_count = MarketDataCounter(instrument, "packets")
+        packet_count = MarketDataCounts(instrument).packets
         threshold = Constant(2)
         signals = [bp, bq, aq, ap, sqty, px, mid, packet_count, threshold]
         fixture_stem = "binance_perp_monusdt_lookahead_2026-06-23_090000_090500"
@@ -2051,7 +2051,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
         trade_price = TradeAttrImpulse(instrument).price
         packet_qty = TradePacketAccumulatorImpulse(instrument).quantity
         cumulative_qty = Accumulator(packet_qty, packet_qty)
-        packet_count = MarketDataCounter(instrument, "packets")
+        packet_count = MarketDataCounts(instrument).packets
         mid = Midpoint(instrument)
         threshold = Constant(target_volume)
         volume_lookahead = VolumeLookahead(

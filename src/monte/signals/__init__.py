@@ -46,6 +46,7 @@ __all__ = [
     "JsonObject",
     "LinearCombination",
     "MarketDataCounter",
+    "MarketDataCounts",
     "Microprice",
     "Midpoint",
     "Now",
