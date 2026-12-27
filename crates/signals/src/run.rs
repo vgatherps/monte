@@ -1,13 +1,16 @@
 use super::*;
+use author::{Array, Binding, Slots, Storage};
 use pending::Reasons;
 
 impl SignalGraph {
     pub(super) fn dispatch(&mut self, phase: Phase<'_>, notes: &mut Vec<SignalNotification>) {
         use Phase::*;
+        self.context.fired.fill(0);
         let nodes = &mut self.nodes;
         let mut run = Run {
             phase,
             context: &mut self.context,
+            storage: &mut self.storage,
             pending: &mut self.pending,
             reasons: &mut self.reasons,
             dirty: &mut self.dirty_after_packet,
@@ -162,6 +165,7 @@ impl Node for () {
 pub(super) struct Run<'a> {
     phase: Phase<'a>,
     context: &'a mut SignalContext,
+    storage: &'a mut Storage,
     pending: &'a mut PendingSignals,
     reasons: &'a mut [Reasons],
     dirty: &'a mut PendingSignals,
@@ -180,8 +184,21 @@ impl Run<'_> {
         if !self.context.snapshot_by_index(index).unwrap().is_valid {
             return 0;
         }
+        self.context.fired[index / 64] |= 1 << (index % 64);
         let both = SignalUpdate { value_dirty: true, validity_changed: true };
         wake.wake(self, both)
+    }
+
+    #[inline(always)]
+    fn refresh(&mut self, index: usize, spec: &author::Spec, bits: u8, _phase: Option<ContextRefreshPhase>) -> SignalUpdate {
+        #[cfg(feature = "profiling")]
+        let start = profile_start(self.profile.enabled());
+        let update = self.storage.finish_output(self.context, index, spec, bits);
+        #[cfg(feature = "profiling")]
+        if update.has_changes() {
+            self.record_refresh(_phase, start);
+        }
+        update
     }
 
     #[inline(always)]
@@ -194,6 +211,8 @@ impl Run<'_> {
     ) -> u64 {
         #[cfg(feature = "profiling")]
         let start = profile_start(self.profile.enabled());
+        if matches!(self.phase, Phase::Startup) { return self.startup(index, wake); }
+        self.context.fired[index / 64] |= 1 << (index % 64);
         if self.filter.is_none_or(|filter| filter.selected[index]) {
             self.notes.push(SignalNotification {
                 id: self.order[index].clone(),
@@ -295,6 +314,142 @@ impl Wake for Mixed {
             }
         }
         self.local.all
+    }
+}
+
+struct Local(u64);
+struct One {
+    local: u64,
+    word: usize,
+    mask: u64,
+}
+struct Many {
+    local: u64,
+    remote: Box<[(usize, u64)]>,
+}
+
+impl Wake for Local {
+    fn wake(&self, _: &mut Run<'_>, _: SignalUpdate) -> u64 {
+        self.0
+    }
+}
+
+impl Wake for One {
+    fn wake(&self, run: &mut Run<'_>, _: SignalUpdate) -> u64 {
+        run.pending.insert_mask(self.word, self.mask);
+        self.local
+    }
+}
+
+impl Wake for Many {
+    fn wake(&self, run: &mut Run<'_>, _: SignalUpdate) -> u64 {
+        for &(word, mask) in &self.remote {
+            run.pending.insert_mask(word, mask);
+        }
+        self.local
+    }
+}
+
+struct CalculationNode<C: Calculation, W> {
+    signal: C,
+    slots: Slots<C>,
+    index: usize,
+    wake: W,
+}
+
+pub(super) trait Bind {
+    fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>);
+    fn subscriptions(&self) -> author::Subscriptions;
+    fn bind(self: Box<Self>, index: usize, ctx: &SignalContext, storage: &mut Storage, wake: Mixed) -> Box<dyn Node>;
+}
+
+impl<C: Calculation> Bind for Binding<C> {
+    fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>) {
+        self.visit(visit);
+    }
+    fn subscriptions(&self) -> author::Subscriptions {
+        self.signal.subscriptions()
+    }
+    fn bind(
+        self: Box<Self>,
+        index: usize,
+        ctx: &SignalContext,
+        storage: &mut Storage,
+        wake: Mixed,
+    ) -> Box<dyn Node> {
+        let slots = self.resolve(index, ctx, storage);
+        let signal = self.signal;
+        let local = wake.local.all;
+        if wake.local.split != 0 || wake.remote.iter().any(|edge| edge.split != 0) {
+            return calculation_node::<C, _>(signal, slots, index, wake);
+        }
+        match &*wake.remote {
+            [] => calculation_node::<C, _>(signal, slots, index, Local(local)),
+            [edge] => calculation_node::<C, _>(signal, slots, index, One {
+                local,
+                word: edge.word,
+                mask: edge.all,
+            }),
+            edges => {
+                let remote = edges.iter().map(|edge| (edge.word, edge.all)).collect();
+                calculation_node::<C, _>(signal, slots, index, Many { local, remote })
+            }
+        }
+    }
+}
+
+fn calculation_node<C: Calculation, W: Wake + 'static>(
+    signal: C,
+    slots: Slots<C>,
+    index: usize,
+    wake: W,
+) -> Box<dyn Node> {
+    Box::new(CalculationNode::<C, _> { signal, slots, index, wake })
+}
+
+impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
+    fn call(&mut self, run: &mut Run<'_>) -> u64 {
+        #[cfg(feature = "profiling")]
+        let start = profile_start(run.profile.enabled());
+        let slots = self.slots.offsets();
+        let flags = Slots::<C>::flags();
+        let flags = flags.as_ref();
+        let call = run.storage.call(run.context, slots, flags, self.index);
+        let signal = &mut self.signal;
+        let ran = match run.phase {
+            Phase::Change => signal.on_change(&call),
+            Phase::Cleanup => signal.on_cleanup(&call),
+            Phase::BeforeEndOfPacket => signal.on_before_end_of_packet(&call),
+            Phase::AfterPacket => signal.on_after_packet(&call),
+            Phase::Startup => signal.on_startup(&call),
+            _ => return 0,
+        };
+        let phase = match run.phase {
+            Phase::Change => Some(ContextRefreshPhase::DependencyValue),
+            _ => run.phase.feed_kind().map(|_| ContextRefreshPhase::Feed),
+        };
+        #[cfg(feature = "profiling")]
+        run.record_callback(self.index, phase, start);
+        let mut local = 0;
+        #[cfg(feature = "profiling")]
+        let mut changed = false;
+        let bits = flags[0].get();
+        if bits != 0 {
+            let update = run.refresh(self.index, &Ports::<C>::OUTPUTS[0], bits, phase);
+            if update.has_changes() {
+                local = run.publish(self.index, update, &self.wake, phase);
+                #[cfg(feature = "profiling")]
+                { changed = true; }
+            }
+        }
+        if C::AFTER && ran && !run.phase.is_cleanup() {
+            run.dirty.insert(self.index);
+        }
+        #[cfg(feature = "profiling")]
+        if !changed && run.profile.enabled() && matches!(run.phase, Phase::Change | Phase::Cleanup) {
+            run.profile.context_refresh_skipped += 1;
+        }
+        local
     }
 }
 

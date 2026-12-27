@@ -101,6 +101,7 @@ pub struct SignalContext {
     // Dense numeric view for repeated dependency reads. NaN represents
     // invalid or nonnumeric values and never escapes to a valid output.
     pub(crate) numeric: Vec<Cell<f64>>,
+    pub(crate) fired: Vec<u64>,
     /// Timestamp of the event the graph is responding to: a market data
     /// packet, a time-clock event, or a signal sampling clock tick; never the
     /// wall clock. It holds one value from a packet's first update through its
@@ -124,8 +125,9 @@ impl SignalContext {
     pub(crate) fn new(signal_indices: SignalIndices, snapshots: Vec<SignalSnapshot>) -> Self {
         Self {
             signal_indices,
+            fired: vec![0; snapshots.len().div_ceil(64)],
             numeric: snapshots.iter().map(|s| Cell::new(Self::numeric_value(s)))
-                .collect(),
+                .chain([Cell::new(f64::NAN)]).collect(),
             snapshots,
             now_ns: 0,
             propagation_id: 0,
