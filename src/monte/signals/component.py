@@ -64,40 +64,4 @@ class Aggregate(Number):
         return self.params["start_ns"]
 
 
-@dataclass(frozen=True)
-class TimeLag(Number):
-    """Event-time lagged value of another numeric signal."""
-
-    _inputs = ("input",)
-
-    def __init__(
-        self,
-        input: Number | float,
-        lag_seconds: int | float,
-    ) -> None:
-        input = _input("input", input, Number)
-        if (
-            not isinstance(lag_seconds, int | float)
-            or isinstance(lag_seconds, bool)
-            # Rust rounds positive half-nanoseconds up before converting to u64.
-            or not 0.5 <= lag_seconds * 1_000_000_000 < 2**64
-        ):
-            raise ValueError("lag_seconds must round to a positive u64 nanosecond duration")
-        super().__init__(
-            name="TimeLag",
-            params={"input": input, "lag_seconds": float(lag_seconds)},
-        )
-
-    @property
-    def input(self) -> Number:
-        return self.params["input"]
-
-    @property
-    def lag_seconds(self) -> float:
-        return float(self.params["lag_seconds"])
-
-
-__all__ = [
-    "Aggregate",
-    "TimeLag",
-]
+__all__ = ["Aggregate"]

@@ -2,7 +2,7 @@ use crate::prelude::*;
 
 #[derive(Params)]
 struct Interval {
-    #[param(gt = 0)]
+    #[param(min = 0.5e-9, lt = u64::MAX as f64 / 1e9)]
     interval_seconds: f64,
 }
 
@@ -19,12 +19,8 @@ pub(crate) struct ClockIo<'a> {
 #[signal(name = "TimeClock")]
 impl TimeClockSignal {
     #[init]
-    fn init(params: Interval, config: &SignalConfig) -> Result<Self, BuildError> {
-        let ns = (params.interval_seconds * 1_000_000_000.0).round();
-        if !(1.0..u64::MAX as f64).contains(&ns) {
-            return Err(BuildError::invalid(config, "interval_seconds", "must map to a positive u64 nanosecond interval"));
-        }
-        Ok(Self { interval_ns: ns as u64 })
+    fn init(params: Interval) -> Result<Self, BuildError> {
+        Ok(Self { interval_ns: (params.interval_seconds * 1e9).round() as u64 })
     }
 
     #[on(clock(interval_ns))]

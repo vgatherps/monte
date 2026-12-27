@@ -161,7 +161,7 @@ use signals::{
     build_market_data_counter_signal, MicropriceSignal, MidpointSignal,
     NowSignal, PreviousPacketSignal, build_price_for_notional_signal,
     build_price_for_resting_quantity_signal, build_price_for_size_signal, TimeClockSignal,
-    build_time_lag_signal, TimeToExpirySignal,
+    TimeLagSignal, TimeToExpirySignal,
     build_trade_impact_impulse_signal, TreeEnsembleSignal,
     VolumeClockedEmaSignal, WeightedEmaSignal,
 };
@@ -540,7 +540,7 @@ impl SignalRegistry {
         registry.register_signal::<TimeToExpirySignal>();
         registry.register_signal::<ImpliedApySignal>();
         registry.register_signal::<TreeEnsembleSignal>();
-        registry.register("TimeLag", build_time_lag_signal);
+        registry.register_signal::<TimeLagSignal>();
         registry.register("TradeImpactImpulse", build_trade_impact_impulse_signal);
         registry
     }

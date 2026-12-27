@@ -431,7 +431,25 @@ class TimeClock(Number):
         interval_seconds: int | float,
     ) -> None:
         super().__init__('TimeClock', {
-            'interval_seconds': _params.number('interval_seconds', interval_seconds, gt=0.0),
+            'interval_seconds': _params.number('interval_seconds', interval_seconds, min=5e-10, lt=18446744073.709553),
+        })
+
+
+class TimeLag(Number):
+    'Read the most recent observation at or before the lagged timestamp.'
+    _inputs = ('input',)
+
+    input = Param[Number]()
+    lag_seconds = Param[int | float]()
+
+    def __init__(
+        self,
+        input: Number | float,
+        lag_seconds: int | float,
+    ) -> None:
+        super().__init__('TimeLag', {
+            'input': _input('input', input, Number),
+            'lag_seconds': _params.number('lag_seconds', lag_seconds, min=5e-10, lt=18446744073.709553),
         })
 
 
@@ -597,6 +615,7 @@ __all__ = [
     'OFINet',
     'PreviousPacket',
     'TimeClock',
+    'TimeLag',
     'TimeToExpiry',
     'TradeAttrImpulse',
     'TradePacketAccumulatorImpulse',

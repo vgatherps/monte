@@ -7,10 +7,7 @@ from .book import (
     PriceForRestingQuantity,
     PriceForSize,
 )
-from .component import (
-    Aggregate,
-    TimeLag,
-)
+from .component import Aggregate
 from .market_update import BlockchainAttr, CandleField, MarketDataCounter
 from .generated import *
 from .generated import BookChange
