@@ -104,7 +104,7 @@ Signals that expose trades, completed candles, chain metadata, or packet/update 
 | [`AggressorTradeImpulse`](aggressor-trade-impulse.md) | Running-mode aggressor trade impulse combining multi-fill sweeps by venue aggressor key (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`, `side`, `aggressor_key`). |
 | [`TradeImpactImpulse`](trade-impact-impulse.md) | Packet-local non-linear trade impact impulse (`signed_power_notional` or pre-mid `impact_bps` with configurable notional `power`). |
 | [`Candle`](candle-field.md) | Open, high, low, close or base volume in historical candle replay. |
-| [`BlockchainAttr`](blockchain-attr.md) | Chain metadata carried by an on-chain feed (`BlockNumber`, `TransactionIndex`, `LogIndex`, `TransactionHash`). |
+| [`Blockchain`](blockchain-attr.md) | Chain metadata carried by an on-chain feed (`block_number`, `transaction_index`, `log_index`, `transaction_hash`). |
 | [`ExternalScalar`](external-scalar.md) | Keyed numeric scalar carried on an instrument's feed via `ScalarUpdate` events, with explicit invalidation. |
 | [`MarketDataCounter`](market-data-counter.md) | Cumulative count of subscribed packets or book/trade updates for an instrument. |
 
@@ -215,7 +215,7 @@ Signals that read market data subscribe to the updates they need.
   [`PriceForRestingQuantity`](price-for-resting-quantity.md),
   [`BookField`](book-field.md), [OFI signals](ofi.md),
   [`TradeImpactImpulse`](trade-impact-impulse.md),
-  [`BlockchainAttr`](blockchain-attr.md),
+  [`Blockchain`](blockchain-attr.md),
   [`MarketDataCounter`](market-data-counter.md). Book-update subscribers receive
   both single-level and multi-level book callbacks; see
   [Market-Data Callbacks](../concepts/signal-callbacks.md#market-data-callbacks).

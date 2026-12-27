@@ -36,7 +36,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let mut aliases = SignalAliases::default();
     let saved = signals.extract_if(.., |s| match s.signal_type.as_deref() {
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse") => s.params.contains_key("attr"),
-        Some("CandleField" | "PassiveOFIImpulse") => true,
+        Some("CandleField" | "BlockchainAttr" | "PassiveOFIImpulse") => true,
         Some("BollingerBand") => s.params.contains_key("output"),
         _ => false,
     }).collect::<Vec<_>>();
@@ -44,7 +44,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let mut nodes = HashMap::new();
     for s in signals.iter_mut() {
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
-            && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "Candle" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet")
+            && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "Candle" | "Blockchain" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet")
         {
             omit_defaults(ty, &mut s.params);
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
@@ -86,7 +86,17 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         } else {
             let key = match name { "BollingerBand" => "output", "CandleField" => "field", _ => "attr" };
             let Some(Value::String(output)) = params.remove(key) else { return Err(invalid(key)) };
-            let ty = if name == "CandleField" { "Candle" } else { name };
+            let (ty, output) = match name {
+                "CandleField" => ("Candle", output.as_str()),
+                "BlockchainAttr" => ("Blockchain", match output.as_str() {
+                    "BlockNumber" => "block_number",
+                    "TransactionIndex" => "transaction_index",
+                    "LogIndex" => "log_index",
+                    "TransactionHash" => "transaction_hash",
+                    _ => return Err(invalid(key)),
+                }),
+                _ => (name, output.as_str()),
+            };
             format!("{}.{output}", share(ty, params))
         };
         aliases.0.insert(id.to_string(), reference.into());

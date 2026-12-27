@@ -25,6 +25,7 @@ from .trade import TradeImpactImpulse
 __all__ = [
     "Accumulator",
     "Aggregate",
+    "Blockchain",
     "BlockchainAttr",
     "BollingerBand",
     "BookChange",

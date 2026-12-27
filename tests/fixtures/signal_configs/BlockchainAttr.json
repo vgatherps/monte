@@ -1,0 +1,34 @@
+{
+  "signals": [
+    {
+      "id": "BlockchainAttr:e660f2ff65330f0f",
+      "type": "BlockchainAttr",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "BlockNumber"
+    },
+    {
+      "id": "BlockchainAttr:bbda404d731d66b6",
+      "type": "BlockchainAttr",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "TransactionIndex"
+    },
+    {
+      "id": "BlockchainAttr:6c88ae41e844aef8",
+      "type": "BlockchainAttr",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "LogIndex"
+    },
+    {
+      "id": "BlockchainAttr:39cc6d3ea04032bd",
+      "type": "BlockchainAttr",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "TransactionHash"
+    }
+  ],
+  "output_signals": [
+    "BlockchainAttr:e660f2ff65330f0f",
+    "BlockchainAttr:bbda404d731d66b6",
+    "BlockchainAttr:6c88ae41e844aef8",
+    "BlockchainAttr:39cc6d3ea04032bd"
+  ]
+}

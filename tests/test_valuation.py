@@ -177,7 +177,7 @@ class SignalSerializationTests(unittest.TestCase):
             "BollingerBand": BollingerBand(trade.price, TimeClock(1), 20, 2.0),
         }
         root = Path(__file__).parent / "fixtures/signal_configs"
-        for name in [*nodes, "PassiveOFIImpulse"]:
+        for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr"]:
             with self.subTest(name=name):
                 saved = json.loads((root / f"{name}.json").read_text())
                 loaded = deserialize_signal_closure(saved["signals"])
@@ -187,11 +187,13 @@ class SignalSerializationTests(unittest.TestCase):
                     if name == "PassiveOFIImpulse":
                         params = {k: v for k, v in spec.items() if k not in ("id", "type")}
                         expected = PassiveOFIImpulse(**params)
+                    elif name == "BlockchainAttr":
+                        expected = BlockchainAttr(instrument, spec["attr"])
                     else:
                         expected = getattr(nodes[name], spec.get("attr") or spec["output"])
                     self.assertEqual(loaded[ref].id, expected.id)
                     self.assertEqual(loaded[ref].to_json(), expected.to_json())
-                if name in nodes:
+                if name in nodes or name == "BlockchainAttr":
                     self.assertEqual(len({id(loaded[r]._node) for r in saved["output_signals"]}), 1)
 
                 # Replay the original file in Rust and the closure reserialized by Python.

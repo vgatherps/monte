@@ -3,8 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, overload
 
-from . import _params
-from .generated import Candle
+from .generated import Blockchain, Candle
 from .signal import Number, Text
 
 
@@ -20,9 +19,13 @@ def BlockchainAttr(
 
 def BlockchainAttr(instrument: str, attr: str) -> Number | Text:
     """Market-update signal exposing blockchain metadata for one instrument."""
-    _params.string("attr", attr, ("BlockNumber", "TransactionIndex", "LogIndex", "TransactionHash"))
-    kind = Text if attr == "TransactionHash" else Number
-    return kind("BlockchainAttr", {"instrument": _params.string("instrument", instrument), "attr": attr})
+    chain = Blockchain(instrument)
+    match attr:
+        case "BlockNumber": return chain.block_number
+        case "TransactionIndex": return chain.transaction_index
+        case "LogIndex": return chain.log_index
+        case "TransactionHash": return chain.transaction_hash
+        case _: raise ValueError(f"unsupported blockchain attr {attr!r}")
 
 
 def CandleField(instrument: str, field: str) -> Number:
@@ -30,6 +33,7 @@ def CandleField(instrument: str, field: str) -> Number:
     if field not in Candle._outputs:
         raise ValueError(f"unsupported candle field {field!r}")
     return getattr(Candle(instrument), field)
+
 
 @dataclass(frozen=True)
 class MarketDataCounter(Number):
@@ -53,6 +57,5 @@ class MarketDataCounter(Number):
 
 
 __all__ = [
-    "BlockchainAttr",
     "MarketDataCounter",
 ]

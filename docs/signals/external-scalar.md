@@ -109,7 +109,7 @@ replay and cannot be combined with `archive_channel`.
 
 ## Related Signals
 
-- [`BlockchainAttr`](blockchain-attr.md): exposes on-chain metadata carried by a
+- [`Blockchain`](blockchain-attr.md): exposes on-chain metadata carried by a
   feed.
 - [`MarketDataCounter`](market-data-counter.md): counts packets or updates for
   an instrument.

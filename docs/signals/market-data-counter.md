@@ -46,5 +46,5 @@ window_packets = Aggregate(packet_count, mode="delta", start_ns=start_ns)
 
 - [`Aggregate`](aggregate.md): `mode="delta"` turns a running
   `MarketDataCounter` into a per-window count.
-- [`BlockchainAttr`](blockchain-attr.md): on-chain block and transaction
+- [`Blockchain`](blockchain-attr.md): on-chain block and transaction
   metadata.

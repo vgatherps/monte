@@ -275,7 +275,7 @@ Common output Signals, from `monte.signals` (grouped under
 [`src/monte/signals/`](../../src/monte/signals)):
 
 - `BookField`: `price` or `quantity` of a bid or ask book level.
-- `BlockchainAttr`: on-chain venue metadata such as block number, transaction
+- `Blockchain`: on-chain venue metadata such as block number, transaction
   index, log index, and transaction hash.
 - `TradeAttrImpulse`: trade `side`, `price`, `quantity`, and
   `signed_quantity`.

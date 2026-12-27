@@ -1,37 +1,30 @@
-# BlockchainAttr
+# Blockchain
 
-Exposes blockchain metadata carried by an on-chain instrument's feed.
+`Blockchain(instrument)` reads blockchain metadata from book updates for one
+instrument. It has four outputs:
 
-- **Feed subscription:** book updates for `instrument`
-- **Impulse:** no
+| Output | Type | Meaning |
+| --- | --- | --- |
+| `block_number` | integer | Block containing the update |
+| `transaction_index` | integer | Transaction position in that block |
+| `log_index` | integer | Log position in that block |
+| `transaction_hash` | text | Hash of the transaction |
 
-## Parameters
-
-| Parameter | Type | Default | Constraints |
-| --- | --- | --- | --- |
-| `instrument` | `str` | required | Canonical instrument ID |
-| `attr` | `str` | required | `"BlockNumber"`, `"TransactionIndex"`, `"LogIndex"`, or `"TransactionHash"` |
-
-## Behavior And Validity
-
-- Subscribes to book updates for `instrument` and emits the selected blockchain
-  attribute carried by the feed:
-  - `BlockNumber`: block number (integer).
-  - `TransactionIndex`: transaction index within the block (integer).
-  - `LogIndex`: log index within the block (integer).
-  - `TransactionHash`: transaction hash (text).
-- Starts invalid until a book update carrying the requested attribute arrives.
-- **Invalid when:** the feed does not currently have that attribute (for
-  example, on off-chain venues or before on-chain metadata is present).
+Each output starts invalid and stays invalid whenever the feed lacks that
+attribute. The outputs hold their values between book updates.
 
 ## Python Usage
 
 ```python
-from monte.signals import BlockchainAttr
+from monte.signals import Blockchain
 
-block_num = BlockchainAttr("KURU2.MONUSDC", attr="BlockNumber")
-tx_hash = BlockchainAttr("KURU2.MONUSDC", attr="TransactionHash")
+chain = Blockchain("KURU2.MONUSDC")
+block_num = chain.block_number
+tx_hash = chain.transaction_hash
 ```
+
+The older `BlockchainAttr(instrument, attr)` call still works with
+`"BlockNumber"`, `"TransactionIndex"`, `"LogIndex"` and `"TransactionHash"`.
 
 ## Related Signals
 

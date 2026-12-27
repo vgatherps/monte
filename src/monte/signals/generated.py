@@ -61,6 +61,24 @@ class AggressorTradeImpulse(_Node):
         })
 
 
+class Blockchain(_Node):
+    'Blockchain metadata on the latest book update for an instrument.'
+
+    instrument = Param[str]()
+    block_number = Output(Number)
+    transaction_index = Output(Number)
+    log_index = Output(Number)
+    transaction_hash = Output(Text)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('Blockchain', {
+            'instrument': _params.string('instrument', instrument),
+        })
+
+
 class BollingerBand(_Node):
     'Compute exponentially weighted Bollinger bands.'
     _inputs = ('input', 'clock', 'length', 'num_std')
@@ -595,6 +613,7 @@ class WeightedEMA(Number):
 __all__ = [
     'Accumulator',
     'AggressorTradeImpulse',
+    'Blockchain',
     'BollingerBand',
     'BookDiff',
     'Candle',
