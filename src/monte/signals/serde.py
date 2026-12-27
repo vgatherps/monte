@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 import importlib
 import json
 import os
@@ -43,15 +43,7 @@ def deserialize_signal_closure(
     constructors = registered_signal_types()
     originals = specs = _index_specs(signal_specs)
     aliases: dict[str, str] = {}
-    if any(
-        spec["type"] in (
-            "PassiveOFIImpulse", "CandleField", "BlockchainAttr", "MarketDataCounter", "TradeImpactImpulse", "Aggregate",
-            "BookField", "PriceForSize", "PriceForNotional", "PriceForRestingQuantity",
-        )
-        or (spec["type"] == "BollingerBand" and "output" in spec)
-        or (spec["type"] in ("TradeAttrImpulse", "TradePacketAccumulatorImpulse", "AggressorTradeImpulse") and "attr" in spec)
-        for spec in specs.values()
-    ):
+    if _needs_upgrade(specs.values()):
         for node_id, spec in originals.items():
             if _stored_id(spec) != node_id:
                 raise ValueError(f"deserialized {spec['type']} id mismatch: {node_id}")
@@ -104,6 +96,18 @@ def deserialize_signal_closure(
         ref: _signal_ref(aliases[ref], build) if ref in aliases else build(ref)
         for ref in originals
     }
+
+
+def _needs_upgrade(specs: Iterable[Mapping[str, Any]]) -> bool:
+    return any(
+        spec.get("type") in (
+            "PassiveOFIImpulse", "CandleField", "BlockchainAttr", "MarketDataCounter", "TradeImpactImpulse", "Aggregate",
+            "BookField", "PriceForSize", "PriceForNotional", "PriceForRestingQuantity",
+        )
+        or (spec.get("type") == "BollingerBand" and "output" in spec)
+        or (spec.get("type") in ("TradeAttrImpulse", "TradePacketAccumulatorImpulse", "AggressorTradeImpulse") and "attr" in spec)
+        for spec in specs
+    )
 
 
 def _upgrade_signals(specs: list[Mapping[str, Any]]) -> dict[str, Any]:

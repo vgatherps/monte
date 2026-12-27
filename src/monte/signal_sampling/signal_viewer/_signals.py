@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from monte.signals import Signal, registered_signal_types
+from monte.signals.serde import _needs_upgrade, _upgrade_signals
 
 from ._types import JsonObject
 
@@ -55,19 +56,28 @@ def _signal_trees_from_specs(
     *,
     labels: Mapping[str, str] | None = None,
 ) -> list[JsonObject]:
+    aliases: dict[str, str] = {}
+    if _needs_upgrade(signal_specs):
+        upgraded = _upgrade_signals(list(signal_specs))
+        signal_specs = upgraded["signals"]
+        aliases = upgraded["aliases"]
     by_id = _signal_specs_by_id(signal_specs)
-    label_by_id = dict(labels or {})
-    return [
-        _signal_tree_from_spec(root_id, by_id, label_by_id, set())
-        for root_id in root_ids
-        if root_id.partition(".")[0] in by_id
-    ]
+    label_by_id = labels or {}
+    # A saved trace records the old ids, even though the edges now use named outputs.
+    trace_ids = {ref: old for old, ref in aliases.items() if ref not in label_by_id}
+    trees = []
+    for root_id in root_ids:
+        ref = aliases.get(root_id, root_id)
+        if ref.partition(".")[0] in by_id:
+            trees.append(_signal_tree_from_spec(ref, by_id, label_by_id, trace_ids, set()))
+    return trees
 
 
 def _signal_tree_from_spec(
     signal_id: str,
     signal_specs_by_id: Mapping[str, Mapping[str, Any]],
     labels: Mapping[str, str],
+    trace_ids: Mapping[str, str],
     seen: set[str],
 ) -> JsonObject:
     node_id, dot, output = signal_id.partition(".")
@@ -81,14 +91,16 @@ def _signal_tree_from_spec(
             dependency_id,
             signal_specs_by_id,
             labels,
+            trace_ids,
             next_seen,
         )
         child["role"] = role
         children.append(child)
 
+    trace_id = trace_ids.get(signal_id, signal_id)
     return {
-        "id": signal_id,
-        "label": labels.get(signal_id) or _signal_spec_label(spec) + dot + output,
+        "id": trace_id,
+        "label": labels.get(trace_id) or _signal_spec_label(spec) + dot + output,
         "children": children,
     }
 

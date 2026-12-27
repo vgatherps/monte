@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from monte._cargo import SIGNAL_SAMPLING_BINARY_ENV
+from monte.signals.serde import deserialize_signal_closure
 from monte.signal_sampling.signal_viewer_sim import (
     DEFAULT_CACHE_ROOT,
     _is_fill_row,
@@ -40,7 +41,9 @@ class SignalViewerSimTests(unittest.TestCase):
         self.assertEqual(request.start, 1_796_396_400_000_000_000)
         self.assertEqual(request.end, 1_796_397_299_000_000_000)
         strategy = json.loads((self.SIM_RUN / "strategy.json").read_text())
-        self.assertEqual(request.signal.id, strategy["actors"][0]["valuation"])
+        # The file uses old signal types, so its ids change when it is converted.
+        signals = deserialize_signal_closure(strategy["signals"])
+        self.assertEqual(request.signal, signals[strategy["actors"][0]["valuation"]])
         self.assertEqual(request.traded_instrument, "KURU2.MONUSDC")
         self.assertEqual(
             request.viewer_instruments,
