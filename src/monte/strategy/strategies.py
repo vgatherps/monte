@@ -8,13 +8,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from monte._config import serialize_feed_settings, validate_feed_settings
 from monte.market_data.venue_names import canonical_instrument_id, canonicalize_payload
-from monte.signals import Signal
+from monte.signals import Number, Signal
+from monte.signals.signal import require
 
 from .actors import Actor
 from .projectors import GlobalPositionProjector
 
 JsonObject = dict[str, Any]
-PnlMarkSignal = Signal | str | Mapping[str, Signal | str]
+PnlMarkSignal = Number | str | Mapping[str, Number | str]
 
 _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 _LOCAL_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$")
@@ -94,6 +95,12 @@ class Strategy:
     trading_hours: TradingHours | None = None
 
     def __post_init__(self) -> None:
+        mark = self.pnl_mark_signal
+        if isinstance(mark, Mapping):
+            for instrument, value in mark.items():
+                require(f"pnl_mark_signal[{instrument!r}]", value, (Number, str))
+        elif mark is not None:
+            require("pnl_mark_signal", mark, (Number, str))
         if self.feed_settings is not None:
             validate_feed_settings(self.feed_settings)
 

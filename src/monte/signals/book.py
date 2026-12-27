@@ -3,11 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import isfinite
 
-from .signal import Signal
+from .signal import Number
 
 
 @dataclass(frozen=True)
-class Midpoint(Signal):
+class Midpoint(Number):
     """Best-bid/best-ask midpoint signal for one instrument.
 
     With `exclude_own_orders`, a live strategy reads the best prices without
@@ -31,7 +31,7 @@ class Midpoint(Signal):
 
 
 @dataclass(frozen=True)
-class Microprice(Signal):
+class Microprice(Number):
     """Best-level quantity-weighted midpoint for one instrument.
 
     Emits `(bid * ask_quantity + ask * bid_quantity) / (bid_quantity +
@@ -56,7 +56,7 @@ class Microprice(Signal):
 
 
 @dataclass(frozen=True)
-class BookField(Signal):
+class BookField(Number):
     """Book field signal for a bid or ask price/quantity level.
 
     With `exclude_own_orders`, a live strategy reads the level without its own
@@ -135,7 +135,7 @@ def _validated_depth_bps(max_depth_bps: int | float) -> int | float:
 
 
 @dataclass(frozen=True)
-class PriceForSize(Signal):
+class PriceForSize(Number):
     """Book-derived price required to execute a target base quantity."""
 
     _defaults = {"metric": "mean", "invalid_if_out_of_size": True}
@@ -185,7 +185,7 @@ class PriceForSize(Signal):
 
 
 @dataclass(frozen=True)
-class PriceForNotional(Signal):
+class PriceForNotional(Number):
     """Book-derived price required to execute a target quote notional."""
 
     _defaults = {"metric": "mean", "invalid_if_out_of_size": True}
@@ -235,7 +235,7 @@ class PriceForNotional(Signal):
 
 
 @dataclass(frozen=True)
-class PriceForRestingQuantity(Signal):
+class PriceForRestingQuantity(Number):
     """Book-derived price inferred from resting quantity across book levels."""
 
     _defaults = {"metric": "mean", "levels": 1}
@@ -300,7 +300,7 @@ class PriceForRestingQuantity(Signal):
 
 
 @dataclass(frozen=True)
-class PassiveOFIImpulse(Signal):
+class PassiveOFIImpulse(Number):
     """Packet-level impulse measuring passive (non-trade) order flow imbalance."""
 
     _VALID_COMPONENTS = frozenset({

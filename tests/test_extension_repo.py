@@ -22,7 +22,7 @@ from monte.signal_sampling.sampling import _sampling_command
 from monte.signals import (
     Midpoint,
     SIGNAL_MODULES_ENV,
-    Signal,
+    Number,
     deserialize_signal,
     register_signal_type,
     registered_signal_types,
@@ -50,7 +50,7 @@ class CustomSignalRegistrationTests(unittest.TestCase):
     def test_register_and_deserialize_custom_signal(self) -> None:
         @register_signal_type
         @dataclass(frozen=True)
-        class TestSpreadBps(Signal):
+        class TestSpreadBps(Number):
             def __init__(self, instrument: str, scale: float = 1.0) -> None:
                 super().__init__(
                     name="TestSpreadBps",
@@ -70,7 +70,7 @@ class CustomSignalRegistrationTests(unittest.TestCase):
     def test_register_with_explicit_type_name_and_conflict_checks(self) -> None:
         @register_signal_type(type_name="RenamedCustomSignal")
         @dataclass(frozen=True)
-        class InternalName(Signal):
+        class InternalName(Number):
             def __init__(self, instrument: str) -> None:
                 super().__init__(
                     name="RenamedCustomSignal",
@@ -83,7 +83,7 @@ class CustomSignalRegistrationTests(unittest.TestCase):
         )
 
         @dataclass(frozen=True)
-        class Conflicting(Signal):
+        class Conflicting(Number):
             def __init__(self, instrument: str) -> None:
                 super().__init__(
                     name="RenamedCustomSignal",

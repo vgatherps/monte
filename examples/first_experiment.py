@@ -38,7 +38,7 @@ from monte.signals import (
     Microprice,
     Midpoint,
     PriceForSize,
-    Signal,
+    Number,
 )
 from monte.strategy import (
     Quoter,
@@ -61,7 +61,7 @@ REFS = ["COINBASE.MONUSD", "BINANCE.MONUSDTP", "BYBIT.MONUSDTP", "BYBIT.MONUSDT"
 EDGES_BPS = (2.0, 4.0, 6.0, 8.0)
 
 
-def build_valuations() -> dict[str, Signal]:
+def build_valuations() -> dict[str, Number]:
     """Build four candidate fair-value Signals to compare side by side."""
     local_midpoint = Midpoint(TRADED)
 
@@ -106,8 +106,8 @@ def build_valuations() -> dict[str, Signal]:
 
 
 def make_strategy(
-    valuation: Signal,
-    pnl_mark: Signal,
+    valuation: Number,
+    pnl_mark: Number,
     edge_bps: float = 4.0,
     skew_entry: float = 0.0,
     skew_exit: float = 0.0,

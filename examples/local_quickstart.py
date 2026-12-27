@@ -45,7 +45,7 @@ from monte.signals import (
     LinearCombination,
     Midpoint,
     PriceForSize,
-    Signal,
+    Number,
 )
 from monte.strategy import (
     Quoter,
@@ -78,10 +78,10 @@ DEPTH_QUANTITIES = (25_000, 100_000)
 LOOKAHEAD_SECONDS = 2.0
 
 
-def build_candidate_signals() -> tuple[Signal, OrderedDict[str, Signal]]:
+def build_candidate_signals() -> tuple[Number, OrderedDict[str, Number]]:
     """Build the target midpoint and candidate price-centered reference signals."""
     target_midpoint = Midpoint(TARGET_INSTRUMENT)
-    candidates: OrderedDict[str, Signal] = OrderedDict()
+    candidates: OrderedDict[str, Number] = OrderedDict()
 
     for venue_key, instrument in REFERENCE_INSTRUMENTS.items():
         if instrument != TARGET_INSTRUMENT:
@@ -95,8 +95,8 @@ def build_candidate_signals() -> tuple[Signal, OrderedDict[str, Signal]]:
 
 
 def run_sampling(
-    target_midpoint: Signal,
-    candidates: OrderedDict[str, Signal],
+    target_midpoint: Number,
+    candidates: OrderedDict[str, Number],
     sample_csv: Path,
 ) -> tuple[TimeLookahead, float]:
     """Run the Rust `signal_sampling` binary over the 15-minute training window."""
@@ -202,10 +202,10 @@ def fit_nnls_stdlib(
 
 def fit_valuation_from_csv(
     sample_csv: Path,
-    target_midpoint: Signal,
-    candidates: OrderedDict[str, Signal],
+    target_midpoint: Number,
+    candidates: OrderedDict[str, Number],
     lookahead: TimeLookahead,
-) -> tuple[Signal, dict[str, float], int, float, float]:
+) -> tuple[Number, dict[str, float], int, float, float]:
     """Load the sample table, fit NNLS weights, and build the valuation Signal."""
     feature_names = list(candidates.keys())
     feature_ids = [candidates[name].id for name in feature_names]
@@ -245,7 +245,7 @@ def fit_valuation_from_csv(
     #                    = (1 - sum_i w_i) * target_midpoint + sum_i w_i * signal_i
     learned: dict[str, float] = {}
     comb_weights: list[float] = []
-    comb_signals: list[Signal] = []
+    comb_signals: list[Number] = []
     weight_sum = 0.0
     for name, weight in zip(feature_names, weights):
         if weight > 1e-9:
@@ -263,7 +263,7 @@ def fit_valuation_from_csv(
     return valuation, learned, len(y_values), r2, rmse_bps
 
 
-def build_strategy(valuation: Signal, pnl_mark: Signal) -> Strategy:
+def build_strategy(valuation: Number, pnl_mark: Number) -> Strategy:
     """Build a quoting strategy on KURU2.MONUSDC using the given valuation."""
     return Strategy(
         actors=[

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .signal import Signal
+from .signal import Number
 
 _VALID_EXPIRY_UNITS = frozenset({"years", "seconds"})
 
@@ -19,7 +19,7 @@ def _validated_expiry_s(expiry_s: int) -> int:
 
 
 @dataclass(frozen=True)
-class TimeToExpiry(Signal):
+class TimeToExpiry(Number):
     """Remaining time until a fixed UNIX expiry timestamp (`years` or `seconds`)."""
 
     def __init__(self, expiry_s: int, unit: str = "years") -> None:

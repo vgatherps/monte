@@ -18,11 +18,12 @@ from monte.signal_sampling._spec import (
     JsonObject,
     json_value as _json_value,
     lookahead_id as _lookahead_id,
+    require_reference,
     sampler_id as _sampler_id,
 )
 from monte.signal_sampling.lookaheads import Lookahead
 from monte.signal_sampling.samplers import Sampler
-from monte.signals import Signal
+from monte.signals import Number, Signal, Text
 from monte._cargo import (
     SIGNAL_SAMPLING_BINARY_ENV,
     cargo_manifest_path,
@@ -116,7 +117,7 @@ def _signal_ref(signal: Any) -> str:
 class SignalSamplingSpec:
     signals: Sequence[Any]
     samplers: Sequence[Any]
-    output_signals: Sequence[Any]
+    output_signals: Sequence[Number | Text | str | Mapping[str, Any]]
     lookaheads: Sequence[Any] = field(default_factory=tuple)
     init_ts: int | str | None = None
     start_ts: int | str | None = None
@@ -135,7 +136,7 @@ class SignalSamplingSpec:
         self,
         signals: Sequence[Any],
         samplers: Sequence[Any],
-        output_signals: Sequence[Any],
+        output_signals: Sequence[Number | Text | str | Mapping[str, Any]],
         lookaheads: Sequence[Any] = (),
         init_ts: int | str | None = None,
         start_ts: int | str | None = None,
@@ -163,6 +164,8 @@ class SignalSamplingSpec:
         self.__post_init__()
 
     def __post_init__(self) -> None:
+        for signal in self.output_signals:
+            require_reference("output_signals", signal, (Number, Text))
         if self.name is not None:
             _validate_sampling_name(self.name, "SignalSamplingSpec.name")
         if self.feed_settings is not None:

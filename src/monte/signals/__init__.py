@@ -27,7 +27,7 @@ from .serde import (
     registered_signal_types,
     unregister_signal_type,
 )
-from .signal import JsonObject, Signal
+from .signal import JsonObject, Number, Signal, Text
 from .trade import TradeImpactImpulse
 
 __all__ = [
@@ -51,6 +51,7 @@ __all__ = [
     "Microprice",
     "Midpoint",
     "Now",
+    "Number",
     "PassiveOFIImpulse",
     "PriceForNotional",
     "PriceForRestingQuantity",
@@ -58,6 +59,7 @@ __all__ = [
     "PreviousPacket",
     "SIGNAL_MODULES_ENV",
     "Signal",
+    "Text",
     "TimeClock",
     "TimeLag",
     "TimeToExpiry",

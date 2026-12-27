@@ -6,7 +6,8 @@ import math
 from pathlib import Path
 from typing import Any
 
-from monte.signals import Signal, TreeEnsemble
+from monte.signals import Number, TreeEnsemble
+from monte.signals.signal import require
 
 _IDENTITY_OBJECTIVES = frozenset(
     {
@@ -168,11 +169,11 @@ def _slice_trees_for_iterations(
 
 
 def _resolve_feature_signals(
-    feature_signals: Sequence[Signal] | Mapping[str, Signal],
+    feature_signals: Sequence[Number] | Mapping[str, Number],
     feature_names: Sequence[str],
     num_feature: int,
     used_indices: Sequence[int],
-) -> list[Signal]:
+) -> list[Number]:
     for idx in used_indices:
         if idx < 0:
             raise ValueError(f"XGBoost model contains negative feature index: {idx}")
@@ -207,25 +208,22 @@ def _resolve_feature_signals(
             )
         resolved = [signal_list[idx] for idx in used_indices]
     else:
-        raise TypeError("feature_signals must be a sequence of Signals or a name->Signal mapping")
+        raise TypeError("feature_signals must be a sequence of Signals or a name->Number mapping")
 
-    for sig in resolved:
-        if not isinstance(sig, Signal):
-            raise TypeError(
-                f"feature_signals entries must be Signal instances, got {type(sig).__name__}"
-            )
+    for i, sig in zip(used_indices, resolved):
+        require(f"feature_signals[{i}]", sig, Number)
     return resolved
 
 
 def xgboost_to_signal(
     model: Any,
-    feature_signals: Sequence[Signal] | Mapping[str, Signal],
+    feature_signals: Sequence[Number] | Mapping[str, Number],
     *,
     allow_missing: bool = False,
     prune_unused_features: bool = True,
     output_margin: bool = False,
     iteration_range: tuple[int, int] | None = None,
-    clock: Signal | None = None,
+    clock: Number | None = None,
 ) -> TreeEnsemble:
     """Convert a fitted XGBoost model into a runtime `TreeEnsemble` Signal.
 
@@ -236,8 +234,8 @@ def xgboost_to_signal(
         `XGBClassifier`), parsed XGBoost JSON dict, JSON `str`/`bytes`, or
         `Path` to an exported `.json` model file.
     feature_signals:
-        Either an ordered sequence of `Signal` objects matching the model's
-        feature columns `0..N-1`, or a `dict[str, Signal]` keyed by the
+        Either an ordered sequence of `Number` objects matching the model's
+        feature columns `0..N-1`, or a `dict[str, Number]` keyed by the
         model's feature names (matching `learner.feature_names`, or `f0`, `f1`,
         ... when unnamed).
     allow_missing:
@@ -392,6 +390,8 @@ def xgboost_to_signal(
                 remapped_splits.append(index_remap[tree["split_indices"][idx]])
         tree["split_indices"] = remapped_splits
 
+    if clock is not None:
+        require("clock", clock, Number)
     return TreeEnsemble(
         signals=resolved_signals,
         trees=parsed_trees,

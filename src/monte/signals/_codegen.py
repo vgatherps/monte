@@ -6,7 +6,7 @@ import json
 from keyword import iskeyword
 import sys
 
-from .signal import Signal
+from .signal import Number
 
 
 # Positional calls predate the schema's inputs-before-settings order.
@@ -48,7 +48,7 @@ def _keys(data, *allowed):
 
 
 def _base(kind):
-    return {"number": "Signal", "text": "Signal"}.get(kind, _name(kind))
+    return {"number": "Number", "text": "Text"}.get(kind, _name(kind))
 
 
 def _field(field):
@@ -56,8 +56,8 @@ def _field(field):
     if "kind" in field:
         _keys(field, "name", "type", "kind")
         base = _base(kind)
-        hint = base
-        check = f"require({name!r}, {name}, {base})"
+        hint = "Number | float" if kind == "number" else base
+        check = f"_input({name!r}, {name}, {base})"
         if field["kind"] == "list":
             return f"Sequence[{hint}]", f"_signal_list({name!r}, {name}, {base})"
         if field["kind"] == "optional":
@@ -94,7 +94,7 @@ def _wrapper(signal, extension):
     else:
         _keys(output, "type")
     fields = [*signal.get("inputs", ()), *signal.get("params", ())]
-    used = {"id", "type", "name", "params", "self", "require", "super", *dir(Signal)}
+    used = {"id", "type", "name", "params", "self", "super", *dir(Number)}
     for field in fields:
         key = _name(field["name"])
         if key in used:
@@ -126,14 +126,25 @@ def _wrapper(signal, extension):
         default = f" = {defaults[key]!r}" if key in defaults else ""
         arguments.append(f"        {key}: {hint}{default},")
         params.append(f"            {key!r}: {value},")
-        hint = hint.replace("Iterable[", "Sequence[")
+        hint = hint.replace("Iterable[", "Sequence[").replace("Number | float", "Number")
         properties.append(f"    {key} = Param[{hint}]()")
 
     yield ""
     yield ""
     if extension:
         yield "@register_signal_type"
-    base = _base(choices[0]["type"] if choices else output["type"])
+    types = {choice["name"]: _base(choice["type"]) for choice in choices}
+    if len(set(types.values())) > 1:
+        yield f"def {name}("
+        yield from (arg[4:] for arg in arguments)
+        yield f") -> {' | '.join(dict.fromkeys(types.values()))}:"
+        yield "    params = {"
+        yield from (line[4:] for line in params)
+        yield "    }"
+        mapping = ", ".join(f"{key!r}: {kind}" for key, kind in types.items())
+        yield f"    return {{{mapping}}}[{selector}]({name!r}, params)"
+        return
+    base = next(iter(types.values())) if types else _base(output["type"])
     yield f"class {name}({base}):"
     if signal.get("doc"):
         yield f"    {signal['doc']!r}"
@@ -190,7 +201,7 @@ def generate(schema, module=None):
         ("typing", ["Any", "Literal"]),
         ("monte.signals", ["_params", "register_signal_type"]),
         ("monte.signals.generated", shared),
-        ("monte.signals.signal", ["Number", "Param", "Signal", "Text", "require", "_signal_list"]),
+        ("monte.signals.signal", ["Number", "Param", "Signal", "Text", "_input", "_signal_list"]),
     ):
         imports = ", ".join(name for name in names if name in used)
         if imports:

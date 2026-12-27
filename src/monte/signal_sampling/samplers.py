@@ -4,8 +4,8 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from monte.market_data.venue_names import canonicalize_payload
-from monte.signal_sampling._spec import JsonObject, find_instruments, json_value, sampler_id
-from monte.signals import Constant, Signal
+from monte.signal_sampling._spec import JsonObject, find_instruments, json_value, require_reference, sampler_id
+from monte.signals import Constant, Number, Signal
 
 
 @dataclass(frozen=True)
@@ -154,8 +154,8 @@ class EOPSignalSampler(Sampler):
 
     def __init__(
         self,
-        input_signal: Signal | Mapping[str, Any],
-        threshold: Signal | Mapping[str, Any] | int | float,
+        input_signal: Number | Mapping[str, Any],
+        threshold: Number | Mapping[str, Any] | int | float,
         mode: str,
     ) -> None:
         if mode not in {"absolute", "relative"}:
@@ -165,6 +165,8 @@ class EOPSignalSampler(Sampler):
             if isinstance(threshold, int | float) and not isinstance(threshold, bool)
             else threshold
         )
+        require_reference("input_signal", input_signal, Number)
+        require_reference("threshold", threshold_signal, Number)
         super().__init__(
             type="EOPSignalSampler",
             params={
@@ -175,11 +177,11 @@ class EOPSignalSampler(Sampler):
         )
 
     @property
-    def input_signal(self) -> Signal | Mapping[str, Any]:
+    def input_signal(self) -> Number | Mapping[str, Any]:
         return self.params["input_signal"]
 
     @property
-    def threshold(self) -> Signal | Mapping[str, Any]:
+    def threshold(self) -> Number | Mapping[str, Any]:
         return self.params["threshold"]
 
     @property
@@ -196,6 +198,7 @@ class ImpulseSampler(Sampler):
     """Sampling rows whenever an input signal produces an impulse."""
 
     def __init__(self, input_signal: Signal | Mapping[str, Any]) -> None:
+        require_reference("input_signal", input_signal, Signal)
         super().__init__(
             type="ImpulseSampler",
             params={"input_signal": input_signal},

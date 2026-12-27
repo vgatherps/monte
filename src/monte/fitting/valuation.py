@@ -5,17 +5,19 @@ import json
 from pathlib import Path
 from typing import Any
 
-from monte.signals import Signal, deserialize_signal
+from monte.signals import Number, deserialize_signal
+from monte.signals.signal import require
 
 JsonObject = dict[str, Any]
 
 
 def signal_to_dict(
-    signal: Signal,
+    signal: Number,
     *,
     metadata: Mapping[str, Any] | None = None,
 ) -> JsonObject:
     """Serialize a Signal and its dependency closure to a JSON object."""
+    require("signal", signal, Number)
     payload: JsonObject = {
         "valuation_id": signal.id,
         "signals": [dependency.to_json() for dependency in signal.closure()],
@@ -27,11 +29,11 @@ def signal_to_dict(
 
 def save_signal(
     path: str | Path,
-    signal: Signal,
+    signal: Number,
     *,
     metadata: Mapping[str, Any] | None = None,
     indent: int | None = 2,
-) -> Signal:
+) -> Number:
     """Save a Signal and return the same Signal object."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -42,7 +44,7 @@ def save_signal(
     return signal
 
 
-def load_signal(path: str | Path, *, actor_index: int = 0) -> Signal:
+def load_signal(path: str | Path, *, actor_index: int = 0) -> Number:
     """Load a Signal from a saved signal closure or compatible strategy JSON."""
     path = Path(path)
     with path.open(encoding="utf-8") as handle:
@@ -56,7 +58,7 @@ def signal_from_dict(
     payload: Mapping[str, Any],
     *,
     actor_index: int = 0,
-) -> Signal:
+) -> Number:
     """Deserialize a Signal from a saved signal closure or strategy JSON object."""
     artifact = _json_clone(dict(payload))
     if isinstance(artifact.get("strategy"), Mapping):
@@ -101,7 +103,7 @@ def signal_from_dict(
     if valuation_id not in {str(signal["id"]) for signal in signals}:
         raise ValueError(f"signal JSON is missing root signal spec: {valuation_id}")
 
-    return deserialize_signal(valuation_id, signals)
+    return require("valuation", deserialize_signal(valuation_id, signals), Number)
 
 
 def _normalize_signal_specs(value: Any) -> list[JsonObject]:

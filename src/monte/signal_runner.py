@@ -20,7 +20,8 @@ from monte._cargo import (
     prebuilt_binary_override,
 )
 from monte.market_data.venue_names import canonical_instrument_id, canonicalize_payload
-from monte.signals import Signal, deserialize_signal_closure
+from monte.signals import Number, Signal, Text, deserialize_signal_closure
+from monte.signals.signal import require
 
 JsonObject = dict[str, Any]
 
@@ -209,16 +210,13 @@ class SignalOutput:
     """One named signal output streamed by `monte_signal_runner`."""
 
     name: str
-    signal: Signal
+    signal: Number | Text
     min_publish_interval_ms: int | None = None
     min_delta: float | None = None
 
     def __post_init__(self) -> None:
         _validate_subject_token(self.name, "SignalOutput.name")
-        if not isinstance(self.signal, Signal):
-            raise TypeError(
-                f"SignalOutput.signal must be a Signal instance; got {type(self.signal).__name__}"
-            )
+        require("SignalOutput.signal", self.signal, Number if self.min_delta is not None else (Number, Text))
         if self.min_publish_interval_ms is not None:
             if (
                 isinstance(self.min_publish_interval_ms, bool)
@@ -348,11 +346,7 @@ class SignalRunnerConfig:
 
         extra_signals = tuple(self.signals)
         for signal in extra_signals:
-            if not isinstance(signal, Signal):
-                raise TypeError(
-                    "SignalRunnerConfig.signals entries must be Signal instances; "
-                    f"got {type(signal).__name__}"
-                )
+            require("SignalRunnerConfig.signals", signal, Signal)
         object.__setattr__(self, "signals", extra_signals)
 
         if self.onchain_blocks not in _ONCHAIN_BLOCKS:
@@ -553,7 +547,7 @@ class SignalRunnerConfig:
             name = entry.get("name")
             if not isinstance(name, str):
                 raise ValueError(f"output name must be a string; got {name!r}")
-            signal = signals_by_id[signal_id]
+            signal = require("SignalOutput.signal", signals_by_id[signal_id], (Number, Text))
             output_signal_ids.update(dep.id for dep in signal.closure())
             outputs.append(
                 SignalOutput(

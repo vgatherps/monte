@@ -7,7 +7,7 @@ import re
 from typing import Any, Callable, TypeVar, overload
 
 from . import book, component, generated, market_update, rates, trade
-from .signal import JsonObject, Signal, require
+from .signal import JsonObject, Number, Signal, Text, require
 from monte._hashing import canonical_json_digest
 
 SIGNAL_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:[0-9a-f]{16}$")
@@ -150,7 +150,7 @@ def register_signal_type(
 
     def decorator(cls: _ConstructorT) -> _ConstructorT:
         if not callable(cls) or (
-            isinstance(cls, type) and (not issubclass(cls, Signal) or cls is Signal)
+            isinstance(cls, type) and (not issubclass(cls, Signal) or cls in (Signal, Number, Text))
         ):
             raise TypeError(f"{cls!r} must be a signal constructor")
         resolved_name = str(

@@ -67,7 +67,7 @@ class TimeLagSignalSamplingTests(unittest.TestCase):
                 TimeLag(Midpoint(INSTRUMENT), seconds)
 
     def test_time_lag_requires_signal_input(self):
-        with self.assertRaisesRegex(TypeError, "input must be a Signal"):
+        with self.assertRaisesRegex(TypeError, "input must be a Number"):
             TimeLag(Midpoint(INSTRUMENT).to_json(), 1.0)
 
     def test_packet_history(self):

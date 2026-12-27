@@ -1,44 +1,31 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal, overload
 
-from .signal import Signal
+from . import _params
+from .signal import Number, Text
 
 
-@dataclass(frozen=True)
-class BlockchainAttr(Signal):
+@overload
+def BlockchainAttr(instrument: str, attr: Literal["TransactionHash"]) -> Text: ...
+
+
+@overload
+def BlockchainAttr(
+    instrument: str, attr: Literal["BlockNumber", "TransactionIndex", "LogIndex"]
+) -> Number: ...
+
+
+def BlockchainAttr(instrument: str, attr: str) -> Number | Text:
     """Market-update signal exposing blockchain metadata for one instrument."""
-
-    def __init__(self, instrument: str, attr: str) -> None:
-        if attr not in {
-            "BlockNumber",
-            "TransactionIndex",
-            "LogIndex",
-            "TransactionHash",
-        }:
-            raise ValueError(
-                "attr must be 'BlockNumber', 'TransactionIndex', 'LogIndex', or 'TransactionHash'"
-            )
-        super().__init__(
-            name="BlockchainAttr",
-            params={"instrument": instrument, "attr": attr},
-        )
-
-    @property
-    def instrument(self) -> str:
-        return str(self.params["instrument"])
-
-    @property
-    def attr(self) -> str:
-        return str(self.params["attr"])
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return {self.instrument}
+    _params.string("attr", attr, ("BlockNumber", "TransactionIndex", "LogIndex", "TransactionHash"))
+    kind = Text if attr == "TransactionHash" else Number
+    return kind("BlockchainAttr", {"instrument": _params.string("instrument", instrument), "attr": attr})
 
 
 @dataclass(frozen=True)
-class CandleField(Signal):
+class CandleField(Number):
     """A field of the latest completed candle in historical candle replay."""
 
     def __init__(self, instrument: str, field: str) -> None:
@@ -56,7 +43,7 @@ class CandleField(Signal):
 
 
 @dataclass(frozen=True)
-class MarketDataCounter(Signal):
+class MarketDataCounter(Number):
     """Signal counting packets or updates observed for one instrument."""
 
     def __init__(self, instrument: str, mode: str) -> None:
@@ -75,13 +62,9 @@ class MarketDataCounter(Signal):
     def mode(self) -> str:
         return str(self.params["mode"])
 
-    @property
-    def required_instruments(self) -> set[str]:
-        return {self.instrument}
-
 
 @dataclass(frozen=True)
-class ExternalScalar(Signal):
+class ExternalScalar(Number):
     """Signal reading a keyed numeric scalar from an instrument's market-data feed."""
 
     def __init__(self, instrument: str, key: str) -> None:
@@ -101,10 +84,6 @@ class ExternalScalar(Signal):
     @property
     def key(self) -> str:
         return str(self.params["key"])
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return {self.instrument}
 
 
 __all__ = [

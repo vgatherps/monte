@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Callable, ClassVar, Generic, Iterator, Mapping, NoReturn, Sequence, TypeVar, overload
 
 from monte.market_data.venue_names import canonical_instrument_id, canonicalize_payload
@@ -19,6 +20,17 @@ def _json_value(value: Any) -> Any:
     return value
 
 
+def _freeze(value: Any) -> Any:
+    # canonicalize_payload has already copied each dict, so freeze it in place.
+    if isinstance(value, dict):
+        for key, item in value.items():
+            value[key] = _freeze(item)
+        return MappingProxyType(value)
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        return tuple(_freeze(item) for item in value)
+    return value
+
+
 @dataclass(frozen=True)
 class Signal:
     """One output of a signal graph."""
@@ -34,87 +46,17 @@ class Signal:
         for key in self._instrument_fields:
             if isinstance(params.get(key), str):
                 params[key] = canonical_instrument_id(params[key])
-        object.__setattr__(self, "params", params)
+        object.__setattr__(self, "params", _freeze(params))
 
-    def __add__(self, other: object) -> object:
-        return self._binary_expression("s0+s1", other)
+    def __getstate__(self) -> dict[str, Any]:
+        # Mapping proxies cannot be pickled. Copy back to plain dictionaries.
+        return {**vars(self), "params": canonicalize_payload(self.params)}
 
-    def __radd__(self, other: object) -> object:
-        return self._reverse_binary_expression("s0+s1", other)
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state, params=_freeze(state["params"]))
 
-    def __sub__(self, other: object) -> object:
-        return self._binary_expression("s0-s1", other)
-
-    def __rsub__(self, other: object) -> object:
-        return self._reverse_binary_expression("s0-s1", other)
-
-    def __mul__(self, other: object) -> object:
-        return self._binary_expression("s0*s1", other)
-
-    def __rmul__(self, other: object) -> object:
-        return self._reverse_binary_expression("s0*s1", other)
-
-    def __truediv__(self, other: object) -> object:
-        return self._binary_expression("s0/s1", other)
-
-    def __rtruediv__(self, other: object) -> object:
-        return self._reverse_binary_expression("s0/s1", other)
-
-    def __pow__(self, other: object, modulo: object | None = None) -> object:
-        if modulo is not None:
-            return NotImplemented
-        return self._binary_expression("pow(s0,s1)", other)
-
-    def __rpow__(self, other: object) -> object:
-        return self._reverse_binary_expression("pow(s0,s1)", other)
-
-    def __neg__(self) -> "Signal":
-        from .generated import Expression
-
-        return Expression("-s0", [self])
-
-    def __abs__(self) -> "Signal":
-        from .generated import Expression
-
-        return Expression("abs(s0)", [self])
-
-    def __lt__(self, other: object) -> object:
-        return self._binary_expression("s0<s1", other)
-
-    def __le__(self, other: object) -> object:
-        return self._binary_expression("s0<=s1", other)
-
-    def __gt__(self, other: object) -> object:
-        return self._binary_expression("s0>s1", other)
-
-    def __ge__(self, other: object) -> object:
-        return self._binary_expression("s0>=s1", other)
-
-    def _binary_expression(self, expression: str, other: object) -> object:
-        other_signal = self._coerce_operand(other)
-        if other_signal is None:
-            return NotImplemented
-        from .generated import Expression
-
-        return Expression(expression, [self, other_signal])
-
-    def _reverse_binary_expression(self, expression: str, other: object) -> object:
-        other_signal = self._coerce_operand(other)
-        if other_signal is None:
-            return NotImplemented
-        from .generated import Expression
-
-        return Expression(expression, [other_signal, self])
-
-    @staticmethod
-    def _coerce_operand(value: object) -> "Signal | None":
-        if isinstance(value, Signal):
-            return value
-        if isinstance(value, int | float) and not isinstance(value, bool):
-            from .generated import Constant
-
-            return Constant(value)
-        return None
+    def __bool__(self) -> NoReturn:
+        raise TypeError("a Signal has no value while the graph is built; use Cond")
 
     @property
     def id(self) -> str:
@@ -197,6 +139,76 @@ class Signal:
         return self.required_instruments
 
 
+class Number(Signal):
+    """Signal with a numeric output. Operators build Expression nodes."""
+
+    def __add__(self, other: Number | float) -> Number:
+        return _binary("s0+s1", self, other)
+
+    def __radd__(self, other: Number | float) -> Number:
+        return _binary("s0+s1", other, self)
+
+    def __sub__(self, other: Number | float) -> Number:
+        return _binary("s0-s1", self, other)
+
+    def __rsub__(self, other: Number | float) -> Number:
+        return _binary("s0-s1", other, self)
+
+    def __mul__(self, other: Number | float) -> Number:
+        return _binary("s0*s1", self, other)
+
+    def __rmul__(self, other: Number | float) -> Number:
+        return _binary("s0*s1", other, self)
+
+    def __truediv__(self, other: Number | float) -> Number:
+        return _binary("s0/s1", self, other)
+
+    def __rtruediv__(self, other: Number | float) -> Number:
+        return _binary("s0/s1", other, self)
+
+    def __pow__(self, other: Number | float, modulo: object | None = None) -> Number:
+        if modulo is not None:
+            return NotImplemented
+        return _binary("pow(s0,s1)", self, other)
+
+    def __rpow__(self, other: Number | float) -> Number:
+        return _binary("pow(s0,s1)", other, self)
+
+    def __lt__(self, other: Number | float) -> Number:
+        return _binary("s0<s1", self, other)
+
+    def __le__(self, other: Number | float) -> Number:
+        return _binary("s0<=s1", self, other)
+
+    def __gt__(self, other: Number | float) -> Number:
+        return _binary("s0>s1", self, other)
+
+    def __ge__(self, other: Number | float) -> Number:
+        return _binary("s0>=s1", self, other)
+
+    def __neg__(self) -> Number:
+        from .generated import Expression
+
+        return Expression("-s0", [self])
+
+    def __abs__(self) -> Number:
+        from .generated import Expression
+
+        return Expression("abs(s0)", [self])
+
+
+def _binary(expression: str, left: Number | float, right: Number | float) -> Number:
+    from .generated import Expression
+
+    if not isinstance(left, (Signal, int, float)) or not isinstance(right, (Signal, int, float)):
+        return NotImplemented
+    return Expression(expression, [left, right])
+
+
+class Text(Signal):
+    """A text output, such as a transaction hash."""
+
+
 _V = TypeVar("_V")
 
 
@@ -233,10 +245,18 @@ def require(field: str, value: object, expected: type[_T] | tuple[type[_T], ...]
     raise TypeError(f"{field} must be a {want}, got {actual}")
 
 
-def _signal_list(field: str, values: Sequence[_T], expected: type[_T]) -> list[_T]:
+def _input(field: str, value: object, expected: type[_T]) -> _T:
+    if expected is Number and isinstance(value, int | float) and not isinstance(value, bool):
+        from .generated import Constant
+
+        value = Constant(value)
+    return require(field, value, expected)
+
+
+def _signal_list(field: str, values: Sequence[object], expected: type[_T]) -> tuple[_T, ...]:
     if isinstance(values, Mapping | str | bytes | bytearray):
         raise TypeError(f"{field} must be a sequence of Signals")
-    return [require(f"{field}[{i}]", value, expected) for i, value in enumerate(values)]
+    return tuple(_input(f"{field}[{i}]", value, expected) for i, value in enumerate(values))
 
 
 def _postorder(
@@ -295,4 +315,4 @@ def _collect_instruments(
             _collect_instruments(item, instruments, memo)
 
 
-__all__ = ["JsonObject", "Param", "Signal"]
+__all__ = ["JsonObject", "Number", "Param", "Signal", "Text"]

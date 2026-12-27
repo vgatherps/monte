@@ -3,11 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 
-from .signal import Signal
+from .signal import Number
 
 
 @dataclass(frozen=True)
-class TradeImpactImpulse(Signal):
+class TradeImpactImpulse(Number):
     """Packet-level non-linear trade impact impulse (concave/sweep-weighted or impact_bps)."""
 
     _defaults = {"metric": "signed_power_notional", "power": 0.5}

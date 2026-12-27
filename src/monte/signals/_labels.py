@@ -9,7 +9,7 @@ def _ref(value: Any) -> str:
         if value.name == "Constant":
             return str(value.params["value"])
         return value.name
-    if isinstance(value, list | tuple):
+    if isinstance(value, tuple):
         return "[" + ", ".join(_ref(item) for item in value) + "]"
     if isinstance(value, Mapping):
         return "{" + ", ".join(f"{key}: {_ref(item)}" for key, item in value.items()) + "}"
@@ -21,7 +21,7 @@ def _label(signal: Signal) -> str:
         return f"Expression({signal.params['expression']})"
     defaults = signal._defaults
     params = ", ".join(
-        f"{key}={len(value) if isinstance(value, list | tuple) and (key == 'trees' or len(value) > 4) else _ref(value)}"
+        f"{key}={len(value) if isinstance(value, tuple) and (key == 'trees' or len(value) > 4) else _ref(value)}"
         for key, value in signal.params.items() if key not in defaults or value != defaults[key]
     )
     return f"{signal.name}({params})"
@@ -67,6 +67,6 @@ def _dependencies(value: Any, role: str = "") -> Iterator[tuple[str, Signal]]:
         for key, item in value.items():
             name = str(key).removesuffix("_signal").removeprefix("signal_if_")
             yield from _dependencies(item, f"{role}.{name}" if role else name)
-    elif isinstance(value, list | tuple):
+    elif isinstance(value, tuple):
         for index, item in enumerate(value):
             yield from _dependencies(item, f"{role}[{index}]" if role else f"s{index}")

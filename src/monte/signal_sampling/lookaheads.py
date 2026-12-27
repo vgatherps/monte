@@ -4,8 +4,8 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from monte.market_data.venue_names import canonicalize_payload
-from monte.signal_sampling._spec import JsonObject, find_instruments, json_value, lookahead_id
-from monte.signals import Signal
+from monte.signal_sampling._spec import JsonObject, find_instruments, json_value, lookahead_id, require_reference
+from monte.signals import Number, Text
 
 
 @dataclass(frozen=True)
@@ -16,6 +16,11 @@ class Lookahead:
     params: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        for field, value in self.params.items():
+            if field in ("signal", "observation_signal"):
+                require_reference(field, value, (Number, Text))
+            elif field in ("clock_signal", "threshold_signal"):
+                require_reference(field, value, Number)
         object.__setattr__(self, "params", canonicalize_payload(dict(self.params)))
 
     @property
@@ -39,7 +44,7 @@ class Lookahead:
 
 @dataclass(frozen=True)
 class TimeLookahead(Lookahead):
-    def __init__(self, signal: Signal | Mapping[str, Any], seconds: int | float) -> None:
+    def __init__(self, signal: Number | Text | Mapping[str, Any], seconds: int | float) -> None:
         if isinstance(seconds, bool) or seconds <= 0:
             raise ValueError("seconds must be positive")
         super().__init__(
@@ -48,7 +53,7 @@ class TimeLookahead(Lookahead):
         )
 
     @property
-    def signal(self) -> Signal | Mapping[str, Any]:
+    def signal(self) -> Number | Text | Mapping[str, Any]:
         return self.params["signal"]
 
     @property
@@ -66,7 +71,7 @@ class _InstrumentLengthLookahead(Lookahead):
     def __init__(
         self,
         lookahead_type: str,
-        signal: Signal | Mapping[str, Any],
+        signal: Number | Text | Mapping[str, Any],
         instrument: str,
         length: int,
     ) -> None:
@@ -81,7 +86,7 @@ class _InstrumentLengthLookahead(Lookahead):
         )
 
     @property
-    def signal(self) -> Signal | Mapping[str, Any]:
+    def signal(self) -> Number | Text | Mapping[str, Any]:
         return self.params["signal"]
 
     @property
@@ -101,7 +106,7 @@ class _InstrumentLengthLookahead(Lookahead):
 class TradeCountLookahead(_InstrumentLengthLookahead):
     def __init__(
         self,
-        signal: Signal | Mapping[str, Any],
+        signal: Number | Text | Mapping[str, Any],
         instrument: str,
         length: int,
     ) -> None:
@@ -112,7 +117,7 @@ class TradeCountLookahead(_InstrumentLengthLookahead):
 class BBOPriceChangeLookahead(_InstrumentLengthLookahead):
     def __init__(
         self,
-        signal: Signal | Mapping[str, Any],
+        signal: Number | Text | Mapping[str, Any],
         instrument: str,
         length: int,
     ) -> None:
@@ -123,7 +128,7 @@ class BBOPriceChangeLookahead(_InstrumentLengthLookahead):
 class BBOQuantityChangeLookahead(_InstrumentLengthLookahead):
     def __init__(
         self,
-        signal: Signal | Mapping[str, Any],
+        signal: Number | Text | Mapping[str, Any],
         instrument: str,
         length: int,
     ) -> None:
@@ -134,7 +139,7 @@ class BBOQuantityChangeLookahead(_InstrumentLengthLookahead):
 class VolumeLookahead(Lookahead):
     def __init__(
         self,
-        signal: Signal | Mapping[str, Any],
+        signal: Number | Text | Mapping[str, Any],
         instrument: str,
         volume: int | float,
     ) -> None:
@@ -146,7 +151,7 @@ class VolumeLookahead(Lookahead):
         )
 
     @property
-    def signal(self) -> Signal | Mapping[str, Any]:
+    def signal(self) -> Number | Text | Mapping[str, Any]:
         return self.params["signal"]
 
     @property
@@ -166,9 +171,9 @@ class VolumeLookahead(Lookahead):
 class SignalLookahead(Lookahead):
     def __init__(
         self,
-        observation_signal: Signal | Mapping[str, Any],
-        clock_signal: Signal | Mapping[str, Any],
-        threshold_signal: Signal | Mapping[str, Any],
+        observation_signal: Number | Text | Mapping[str, Any],
+        clock_signal: Number | Mapping[str, Any],
+        threshold_signal: Number | Mapping[str, Any],
     ) -> None:
         super().__init__(
             type="SignalLookahead",
@@ -180,13 +185,13 @@ class SignalLookahead(Lookahead):
         )
 
     @property
-    def observation_signal(self) -> Signal | Mapping[str, Any]:
+    def observation_signal(self) -> Number | Text | Mapping[str, Any]:
         return self.params["observation_signal"]
 
     @property
-    def clock_signal(self) -> Signal | Mapping[str, Any]:
+    def clock_signal(self) -> Number | Mapping[str, Any]:
         return self.params["clock_signal"]
 
     @property
-    def threshold_signal(self) -> Signal | Mapping[str, Any]:
+    def threshold_signal(self) -> Number | Mapping[str, Any]:
         return self.params["threshold_signal"]

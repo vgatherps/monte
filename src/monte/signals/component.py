@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .signal import Signal, require
+from .signal import Number, _input
 
 
 AGGREGATE_MODES = ("sum", "delta", "min", "max", "mean", "first", "last", "count")
 
 
 @dataclass(frozen=True)
-class Aggregate(Signal):
+class Aggregate(Number):
     """Aggregate an input's samples over a run, from ``start_ns`` on.
 
     Samples at every end of packet, or each time ``sample_signal`` turns
@@ -22,14 +22,14 @@ class Aggregate(Signal):
 
     def __init__(
         self,
-        input_signal: Signal,
+        input_signal: Number | float,
         mode: str,
-        sample_signal: Signal | None = None,
+        sample_signal: Number | float | None = None,
         start_ns: int | None = None,
     ) -> None:
-        require("input_signal", input_signal, Signal)
+        input_signal = _input("input_signal", input_signal, Number)
         if sample_signal is not None:
-            require("sample_signal", sample_signal, Signal)
+            sample_signal = _input("sample_signal", sample_signal, Number)
         if mode not in AGGREGATE_MODES:
             raise ValueError("mode must be one of " + ", ".join(AGGREGATE_MODES))
         if start_ns is not None and (
@@ -47,7 +47,7 @@ class Aggregate(Signal):
         )
 
     @property
-    def input_signal(self) -> Signal:
+    def input_signal(self) -> Number:
         return self.params["input_signal"]
 
     @property
@@ -55,7 +55,7 @@ class Aggregate(Signal):
         return str(self.params["mode"])
 
     @property
-    def sample_signal(self) -> Signal | None:
+    def sample_signal(self) -> Number | None:
         return self.params["sample_signal"]
 
     @property
@@ -64,23 +64,24 @@ class Aggregate(Signal):
 
 
 @dataclass(frozen=True)
-class PreviousPacket(Signal):
+class PreviousPacket(Number):
     """Emit the input signal's value from the previous packet."""
 
-    def __init__(self, input_signal: Signal) -> None:
-        require("input_signal", input_signal, Signal)
+
+    def __init__(self, input_signal: Number | float) -> None:
+        input_signal = _input("input_signal", input_signal, Number)
         super().__init__(
             name="PreviousPacket",
             params={"input_signal": input_signal},
         )
 
     @property
-    def input_signal(self) -> Signal:
+    def input_signal(self) -> Number:
         return self.params["input_signal"]
 
 
 @dataclass(frozen=True)
-class TimeClock(Signal):
+class TimeClock(Number):
     """Time-based clock signal that ticks at a fixed second interval."""
 
     def __init__(self, interval_seconds: int | float) -> None:
@@ -95,7 +96,7 @@ class TimeClock(Signal):
 
 
 @dataclass(frozen=True)
-class Now(Signal):
+class Now(Number):
     """Timestamp in integer nanoseconds of the packet or clock event being applied."""
 
     def __init__(self) -> None:
@@ -103,15 +104,16 @@ class Now(Signal):
 
 
 @dataclass(frozen=True)
-class TimeLag(Signal):
+class TimeLag(Number):
     """Event-time lagged value of another numeric signal."""
+
 
     def __init__(
         self,
-        input: Signal,
+        input: Number | float,
         lag_seconds: int | float,
     ) -> None:
-        require("input", input, Signal)
+        input = _input("input", input, Number)
         if (
             not isinstance(lag_seconds, int | float)
             or isinstance(lag_seconds, bool)
@@ -125,7 +127,7 @@ class TimeLag(Signal):
         )
 
     @property
-    def input(self) -> Signal:
+    def input(self) -> Number:
         return self.params["input"]
 
     @property

@@ -37,7 +37,7 @@ from monte.signals import (
     Expression,
     MarketDataCounter,
     PriceForNotional,
-    Signal,
+    Number,
     TimeClock,
     TradePacketAccumulatorImpulse,
 )
@@ -200,13 +200,13 @@ def market_stats_signals(
     bid = BookField(instrument, "bid", "price", 0)
     ask = BookField(instrument, "ask", "price", 0)
 
-    def window(signal: Signal, mode: str, sample_signal: Signal | None = None) -> Aggregate:
+    def window(signal: Number, mode: str, sample_signal: Number | None = None) -> Aggregate:
         return Aggregate(signal, mode, sample_signal, start_ns=start_ns)
 
     def packet(attr: str) -> TradePacketAccumulatorImpulse:
         return TradePacketAccumulatorImpulse(instrument, attr)
 
-    def spread_bps(bid_signal: Signal, ask_signal: Signal) -> Aggregate:
+    def spread_bps(bid_signal: Number, ask_signal: Number) -> Aggregate:
         return window(Expression(SPREAD_BPS_EXPRESSION, [bid_signal, ask_signal]), "mean", clock)
 
     signals = {
@@ -419,7 +419,7 @@ def hourly_row(
     instrument: str,
     day: date,
     hour: int,
-    signals: Mapping[str, Signal],
+    signals: Mapping[str, Number],
 ) -> HourlyMarketStatsRow:
     """The statistics in an hour's single `EndSampler` row."""
     with Path(path).open(newline="", encoding="utf-8") as handle:

@@ -117,16 +117,16 @@ The generator skips built-in Signals and registers your classes with
 settings change.
 
 For an older Signal without a schema, put its wrapper in a separate module.
-Inherit from `Signal` for a scalar output.
+Inherit from `Number` for a numeric output or `Text` for text.
 
 ```python
 from dataclasses import dataclass
-from monte.signals import Signal, register_signal_type
+from monte.signals import Number, register_signal_type
 
 
 @register_signal_type
 @dataclass(frozen=True)
-class LegacySignal(Signal):
+class LegacySignal(Number):
     def __init__(self, instrument: str, window_s: float) -> None:
         super().__init__(
             name="LegacySignal",

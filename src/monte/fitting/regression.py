@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from monte.fit_signals import FitSignal
-from monte.signals import Constant, LinearCombination, Signal
+from monte.signals import Constant, LinearCombination, Number
+from monte.signals.signal import require
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,7 @@ class RegressionFeatureData:
 
     dataframe: Any
     feature_specs: OrderedDict[str, RegressionFeatureSpec]
-    feature_signals: dict[str, Signal]
+    feature_signals: dict[str, Number]
     feature_columns: list[str]
     feature_stats: Any
 
@@ -142,15 +143,17 @@ def build_regression_features(
     signal_columns: Sequence[str],
     target_cols: Sequence[str],
     target_source_col: str,
-    signals_by_label: Mapping[str, Signal],
+    signals_by_label: Mapping[str, Number],
     fit_signals_by_label: Mapping[str, FitSignal],
 ) -> RegressionFeatureData:
     """Build regression inputs and feature metadata from a labeled sample table frame."""
     import pandas as pd
 
+    for label, signal in signals_by_label.items():
+        require(f"signals_by_label[{label!r}]", signal, Number)
     regression_base_df = model_df[["timestamp", "datetime_utc", *target_cols]].copy()
     feature_specs: OrderedDict[str, RegressionFeatureSpec] = OrderedDict()
-    feature_signals: dict[str, Signal] = {}
+    feature_signals: dict[str, Number] = {}
 
     for source_col in signal_columns:
         fit_signal = fit_signals_by_label[source_col]
@@ -337,8 +340,8 @@ def fitted_delta_signal(
     *,
     feature_columns: Sequence[str],
     feature_specs: Mapping[str, RegressionFeatureSpec],
-    signals_by_label: Mapping[str, Signal],
-) -> Signal:
+    signals_by_label: Mapping[str, Number],
+) -> Number:
     """Convert fit weights into a flattened signal, aggregating repeated subtractions."""
     source_signal_weights: OrderedDict[str, float] = OrderedDict()
     subtracted_signal_weights: OrderedDict[str, float] = OrderedDict()
@@ -375,7 +378,7 @@ def fitted_delta_signal(
     for signal_label, weight in [*source_signal_weights.items(), *subtracted_signal_weights.items()]:
         if weight == 0.0:
             continue
-        signals.append(signals_by_label[signal_label])
+        signals.append(require(f"signals_by_label[{signal_label!r}]", signals_by_label[signal_label], Number))
         weights.append(weight)
 
     if not weights:

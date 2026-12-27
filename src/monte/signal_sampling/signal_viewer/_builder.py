@@ -20,7 +20,8 @@ from monte.signal_sampling.sampling import (
     _sampling_env,
     _repo_root,
 )
-from monte.signals import Signal
+from monte.signals import Number, Text
+from monte.signals.signal import require
 
 from ._prefetch import _prefetch_viewer_market_data
 from ._server import SignalViewerServer, _viewer_timestamp
@@ -31,7 +32,7 @@ DEFAULT_TRADED_BOOK_DEPTH = 20
 
 def build_signal_viewer(
     instrument: str | Sequence[str],
-    signals: Sequence[Signal],
+    signals: Sequence[Number | Text],
     starttime: int | str | datetime,
     endtime: int | str | datetime,
     *,
@@ -168,7 +169,7 @@ def build_signal_viewer(
 def build_viewer_trace(
     *,
     spec_payload: dict[str, Any],
-    signals: Sequence[Signal],
+    signals: Sequence[Number | Text],
     viewer_instruments: Sequence[str],
     traded_instruments: Sequence[str],
     default_book_depth: int,
@@ -253,11 +254,13 @@ def _viewer_instruments(instrument: str | Sequence[str]) -> list[str]:
     return [canonical_instrument_id(item) for item in instruments]
 
 
-def _viewer_output_signals(signals: Sequence[Signal]) -> list[Signal]:
-    output_signals: dict[str, Signal] = {}
+def _viewer_output_signals(signals: Sequence[Number | Text]) -> list[Number | Text]:
+    output_signals: dict[str, Number | Text] = {}
     for signal in signals:
+        require("Viewer columns", signal, (Number, Text))
         for closure_signal in signal.closure():
-            output_signals.setdefault(closure_signal.id, closure_signal)
+            if isinstance(closure_signal, (Number, Text)):
+                output_signals.setdefault(closure_signal.id, closure_signal)
     return list(output_signals.values())
 
 
@@ -339,7 +342,7 @@ def _csv_instruments(path: Path) -> set[str]:
         }
 
 
-def _viewer_title(viewer_instruments: Sequence[str], signals: Sequence[Signal]) -> str:
+def _viewer_title(viewer_instruments: Sequence[str], signals: Sequence[Number | Text]) -> str:
     instruments = ", ".join(viewer_instruments)
     signal_labels = ", ".join(signal.readable_str() for signal in signals)
     return f"Signal viewer: {instruments} {signal_labels}"

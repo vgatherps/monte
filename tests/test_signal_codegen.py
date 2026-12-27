@@ -11,7 +11,9 @@ from monte.signals import (
     Midpoint,
     LinearCombination,
     TreeEnsemble,
+    Number,
     Signal,
+    Text,
     TimeClock,
     generated,
     deserialize_signal,
@@ -68,9 +70,10 @@ class SignalCodegenTests(unittest.TestCase):
         self.assertEqual(changes.left, "KURU1.MONUSDC")
         self.assertEqual(changes.required_instruments, {"KURU1.MONUSDC", "EX.B"})
         self.assertIsInstance(changes, Signal)
+        self.assertNotIsInstance(changes, Number)
         counted = namespace["CountChanges"](changes, 2, (1, 2.5))
-        self.assertIsInstance(counted, Signal)
-        self.assertEqual(counted.weights, [1, 2.5])
+        self.assertIsInstance(counted, Number)
+        self.assertEqual(counted.weights, (1, 2.5))
         specs = [signal.to_json() for signal in counted.closure()]
         self.assertEqual(deserialize_signal(counted.id, specs), counted)
         self.assertIs(registered_signal_types()["Midpoint"], Midpoint)
@@ -87,6 +90,19 @@ class SignalCodegenTests(unittest.TestCase):
                 generate({"custom_types": [], "signals": [{
                     "name": "Scale", "params": [{"type": "float", **field}], "outputs": {"type": "number"},
                 }]})
+
+    def test_mixed_extension_round_trips_both_outputs(self):
+        source = generate({"custom_types": [], "signals": [{
+            "name": "Mixed", "outputs": {"key": "output", "choices": [
+                {"name": "count", "type": "number"}, {"name": "key", "type": "text"},
+            ]},
+        }]}, module="mixed")
+        self.addCleanup(unregister_signal_type, "Mixed")
+        namespace = {"__name__": __name__}
+        exec(source, namespace)
+        for output, expected in (("count", Number), ("key", Text)):
+            value = namespace["Mixed"](output)
+            self.assertIsInstance(deserialize_signal(value.id, [value.to_json()]), expected)
 
     def test_model_iterables_preserve_ids_without_accepting_mappings(self):
         inputs = [Constant(1)]
