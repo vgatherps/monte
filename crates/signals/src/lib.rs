@@ -37,7 +37,7 @@ mod profile;
 mod run;
 mod signals;
 
-use run::{Legacy, Node, Phase};
+use run::{Edge, SignalNode, Mixed, Node, Phase};
 
 use context::SignalIndices;
 pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, SignalValue};
@@ -436,10 +436,10 @@ pub struct NotificationFilter {
 pub struct SignalGraph {
     notification_filter: Option<NotificationFilter>,
     id: u64,
-    signals: Vec<Box<dyn Node>>,
+    nodes: Vec<Box<dyn Node>>,
     context: SignalContext,
     order: Vec<SignalId>,
-    signal_indices: SignalIndices,
+    dependencies: BTreeMap<SignalId, Vec<SignalId>>,
     /// Signals that run `on_after_packet` on every packet (e.g. `PreviousPacket`).
     always_after_packet_subscribers: Vec<usize>,
     /// Update-only subscribers that published a change or requested cleanup.
@@ -500,7 +500,7 @@ impl SignalGraph {
 
         for (id, deps) in &dependencies {
             for dependency in deps {
-                if !signals.contains_key(dependency) {
+                if !dependencies.contains_key(dependency) {
                     return Err(BuildError::UnknownDependency {
                         signal: id.clone(),
                         dependency: dependency.clone(),
@@ -510,62 +510,47 @@ impl SignalGraph {
         }
 
         let order = topological_order(&dependencies)?;
-        let signal_indices = Self::build_signal_indices(&order);
+        let mut context = Self::build_context(&signals, &order, Self::build_signal_indices(&order));
         let dependents_by_index =
-            Self::build_dependents_by_index(&dependencies, &signal_indices, &order);
-        let (always_after_packet_subscribers, after_packet_on_update) =
-            Self::build_after_packet_subscribers(&signals, &order);
-        let before_end_of_packet_subscribers =
-            Self::build_before_end_of_packet_subscribers(&signals, &order);
-        let time_clock_subscribers = Self::build_time_clock_subscribers(&signals, &order);
-        let now_subscribers = Self::build_now_subscribers(&signals, &order);
-        let own_resting_order_subscribers =
-            Self::build_own_resting_order_subscribers(&signals, &order);
+            Self::build_dependents_by_index(&dependencies, &context.signal_indices, &order);
+        let subscribers = |subscribed: fn(&dyn Signal) -> bool| {
+            order.iter().enumerate().filter_map(|(i, id)| subscribed(signals[id].as_ref()).then_some(i)).collect()
+        };
+        let always_after_packet_subscribers = subscribers(|s| s.after_packet_subscribed() && !s.after_packet_only_when_updated());
+        let before_end_of_packet_subscribers = subscribers(|s| s.before_end_of_packet_subscribed());
+        let now_subscribers = subscribers(|s| s.now_subscribed());
+        let time_clock_subscribers = subscribers(|s| s.time_clock_interval_ns().is_some());
+        let own_resting_order_subscribers = subscribers(|s| !s.own_resting_order_subscriptions().is_empty());
         let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &signals, &order);
         let (market_data_update_mask, market_data_update_subscribers) =
             Self::build_market_data_update_subscribers(&signals, &order);
-        let mut context = Self::build_context(&signals, &order, &signal_indices);
-        let mut signals = Self::build_ordered_signals(signals, &order);
-        for signal in &mut signals {
-            signal.resolve_dependencies(&context);
-            for instrument in signal.own_resting_order_subscriptions() {
-                context
-                    .adjusted_books
-                    .entry(instrument.clone())
-                    .or_default()
-                    .request(signal.adjusted_depth());
-            }
-        }
-        let candle_subscribers = signals
-            .iter()
-            .enumerate()
-            .filter_map(|(index, signal)| signal.candle_instrument().map(|_| index))
-            .collect();
         let reasons = vec![pending::Reasons::default(); order.len().div_ceil(64)];
-        let signals = signals
-            .into_iter()
+        let mut candle_subscribers = Vec::new();
+        let nodes = order
+            .iter()
             .zip(dependents_by_index)
             .enumerate()
-            .map(|(index, (signal, masks))| {
-                let mut masks = masks.into_iter().peekable();
-                let local = masks.next_if(|(word, _)| *word == index / 64)
-                    .map_or(0, |(_, mask)| mask);
-                Box::new(Legacy {
-                    signal,
-                    index,
-                    after_update: after_packet_on_update[index],
-                    local,
-                    remote: masks.collect(),
-                }) as Box<dyn Node>
+            .map(|(index, (id, edges))| {
+                let wake = Mixed::new(index, edges);
+                let mut signal = signals.remove(id).expect("topological id exists");
+                let after_update = signal.after_packet_subscribed() && signal.after_packet_only_when_updated();
+                signal.resolve_dependencies(&context);
+                if signal.candle_instrument().is_some() {
+                    candle_subscribers.push(index);
+                }
+                for instrument in signal.own_resting_order_subscriptions() {
+                    context.adjusted_books.entry(instrument.clone()).or_default().request(signal.adjusted_depth());
+                }
+                Box::new(SignalNode { signal, index, after_update, wake }) as Box<dyn Node>
             })
             .collect();
         let mut runtime = Self {
             id: graph_id,
             notification_filter: None,
-            signals,
+            nodes,
             context,
             order,
-            signal_indices,
+            dependencies,
             always_after_packet_subscribers,
             dirty_after_packet: PendingSignals::default(),
             before_end_of_packet_subscribers,
@@ -670,28 +655,33 @@ impl SignalGraph {
             .collect()
     }
 
+    fn raw_instruments(&self, index: usize) -> impl Iterator<Item = &InstrumentId> {
+        self.market_data_update_subscribers.iter().filter_map(move |(instrument, subs)| {
+            subs.by_kind.iter().any(|list| list.binary_search(&index).is_ok()).then_some(instrument)
+        })
+    }
+
     /// Instruments that `id` or any of its transitive signal dependencies
     /// subscribe to for feed updates.
     pub fn required_instruments_for(&self, id: &SignalId) -> BTreeSet<InstrumentId> {
         let mut instruments = BTreeSet::new();
-        let Some(root_index) = self.signal_indices.get(id).copied() else {
+        let Some(root_index) = self.signal_index(id) else {
             return instruments;
         };
-        let mut visited = vec![false; self.signals.len()];
+        let mut visited = vec![false; self.nodes.len()];
         let mut stack = vec![root_index];
         visited[root_index] = true;
         while let Some(index) = stack.pop() {
             let signal_id = &self.order[index];
-            instruments.extend(self.signals[index].signal().market_data_update_subscriptions().iter().cloned());
+            instruments.extend(self.raw_instruments(index).cloned());
             for (instrument, subs) in &self.feed_subscriptions {
                 if subs.contains_subscriber(signal_id) {
                     instruments.insert(instrument.clone());
                 }
             }
-            for dependency in self.signals[index].signal().dependencies() {
-                if let Some(&dep_index) = self.signal_indices.get(dependency)
-                    && !visited[dep_index]
-                {
+            for dependency in &self.dependencies[signal_id] {
+                let dep_index = self.context.signal_indices[dependency];
+                if !visited[dep_index] {
                     visited[dep_index] = true;
                     stack.push(dep_index);
                 }
@@ -905,7 +895,7 @@ impl SignalGraph {
     fn finish_packet(&mut self, reset_clocks: bool, notifications: &mut Vec<SignalNotification>) {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        let phase = if reset_clocks { Phase::CandleCleanup } else { Phase::After };
+        let phase = if reset_clocks { Phase::CandleCleanup } else { Phase::AfterPacket };
         self.dispatch(phase, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
@@ -923,7 +913,7 @@ impl SignalGraph {
         if self.before_end_of_packet_subscribers.is_empty() {
             return;
         }
-        self.dispatch(Phase::Before, notifications);
+        self.dispatch(Phase::BeforeEndOfPacket, notifications);
     }
 
     pub fn now_ns(&self) -> u64 {
@@ -960,7 +950,9 @@ impl SignalGraph {
         let mut instruments = self
             .own_resting_order_subscribers
             .iter()
-            .flat_map(|index| self.signals[*index].signal().own_resting_order_subscriptions())
+            .flat_map(|index| {
+                self.nodes[*index].signal().unwrap().own_resting_order_subscriptions()
+            })
             .cloned()
             .collect::<Vec<_>>();
         instruments.sort();
@@ -985,7 +977,7 @@ impl SignalGraph {
     ) -> bool {
         debug_assert!(
             self.own_resting_order_subscribers.iter().all(|index| {
-                let signal = self.signals[*index].signal();
+                let signal = self.nodes[*index].signal().unwrap();
                 !signal.own_resting_order_subscriptions().contains(instrument)
                     || signal.book_update_subscriptions().contains(instrument)
             }),
@@ -1039,108 +1031,29 @@ impl SignalGraph {
         dependencies: &BTreeMap<SignalId, Vec<SignalId>>,
         signal_indices: &SignalIndices,
         order: &[SignalId],
-    ) -> Vec<Vec<(usize, u64)>> {
-        let mut by_source = vec![Vec::<(usize, u64)>::new(); order.len()];
+    ) -> Vec<Vec<Edge>> {
+        let mut by_source = (0..order.len())
+            .map(|_| Vec::<Edge>::new())
+            .collect::<Vec<_>>();
         // Visiting dependents in order keeps each word together. Repeated edges
         // set the same bit, so they schedule just one callback.
         for (index, id) in order.iter().enumerate() {
             let word = index / 64;
             let bit = 1u64 << (index % 64);
+            let split = bit;
             for dependency in &dependencies[id] {
                 let masks = &mut by_source[signal_indices[dependency]];
-                if let Some((last, mask)) = masks.last_mut()
-                    && *last == word
+                if let Some(last) = masks.last_mut()
+                    && last.word == word
                 {
-                    *mask |= bit;
+                    last.all |= bit;
+                    last.split |= split;
                 } else {
-                    masks.push((word, bit));
+                    masks.push(Edge { word, all: bit, split });
                 }
             }
         }
         by_source
-    }
-
-    fn build_after_packet_subscribers(
-        signals: &BTreeMap<SignalId, Box<dyn Signal>>,
-        order: &[SignalId],
-    ) -> (Vec<usize>, Vec<bool>) {
-        let mut always = Vec::new();
-        let mut on_update = vec![false; order.len()];
-        for (index, id) in order.iter().enumerate() {
-            if let Some(signal) = signals.get(id)
-                && signal.after_packet_subscribed()
-            {
-                if signal.after_packet_only_when_updated() {
-                    on_update[index] = true;
-                } else {
-                    always.push(index);
-                }
-            }
-        }
-        (always, on_update)
-    }
-
-    fn build_before_end_of_packet_subscribers(
-        signals: &BTreeMap<SignalId, Box<dyn Signal>>,
-        order: &[SignalId],
-    ) -> Vec<usize> {
-        order
-            .iter()
-            .enumerate()
-            .filter_map(|(index, id)| {
-                signals
-                    .get(id)
-                    .is_some_and(|signal| signal.before_end_of_packet_subscribed())
-                    .then_some(index)
-            })
-            .collect()
-    }
-
-    fn build_time_clock_subscribers(
-        signals: &BTreeMap<SignalId, Box<dyn Signal>>,
-        order: &[SignalId],
-    ) -> Vec<usize> {
-        order
-            .iter()
-            .enumerate()
-            .filter_map(|(index, id)| {
-                signals
-                    .get(id)
-                    .is_some_and(|signal| signal.time_clock_interval_ns().is_some())
-                    .then_some(index)
-            })
-            .collect()
-    }
-    fn build_now_subscribers(
-        signals: &BTreeMap<SignalId, Box<dyn Signal>>,
-        order: &[SignalId],
-    ) -> Vec<usize> {
-        order
-            .iter()
-            .enumerate()
-            .filter_map(|(index, id)| {
-                signals
-                    .get(id)
-                    .is_some_and(|signal| signal.now_subscribed())
-                    .then_some(index)
-            })
-            .collect()
-    }
-
-    fn build_own_resting_order_subscribers(
-        signals: &BTreeMap<SignalId, Box<dyn Signal>>,
-        order: &[SignalId],
-    ) -> Vec<usize> {
-        order
-            .iter()
-            .enumerate()
-            .filter_map(|(index, id)| {
-                signals
-                    .get(id)
-                    .is_some_and(|signal| !signal.own_resting_order_subscriptions().is_empty())
-                    .then_some(index)
-            })
-            .collect()
     }
 
     fn build_feed_subscriptions(
@@ -1215,25 +1128,14 @@ impl SignalGraph {
     fn build_context(
         signals: &BTreeMap<SignalId, Box<dyn Signal>>,
         order: &[SignalId],
-        signal_indices: &SignalIndices,
+        signal_indices: SignalIndices,
     ) -> SignalContext {
         let snapshots = order
             .iter()
             .map(|id| signals.get(id).expect("topological id exists").snapshot())
             .collect();
-        SignalContext::new(signal_indices.clone(), snapshots)
+        SignalContext::new(signal_indices, snapshots)
     }
-
-    fn build_ordered_signals(
-        mut signals: BTreeMap<SignalId, Box<dyn Signal>>,
-        order: &[SignalId],
-    ) -> Vec<Box<dyn Signal>> {
-        order
-            .iter()
-            .map(|id| signals.remove(id).expect("topological id exists"))
-            .collect()
-    }
-
 }
 
 #[derive(Clone, Debug, PartialEq)]
