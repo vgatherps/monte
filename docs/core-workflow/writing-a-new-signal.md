@@ -114,7 +114,7 @@ one method when they call for the same work, as in `Double`.
 | `candle(instrument)` | At candle close in historical replay; takes `&Candle` | [Candle](../../crates/signals/src/signals/candle_field.rs) |
 | `clock(interval_ns)` | Each tick of this positive `u64` nanosecond interval | [TimeClock](../../crates/signals/src/signals/time_clock.rs) |
 | `trade(instrument)` | A normalized trade; takes `&FeedTradeUpdate<'_>` | [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs) |
-| `market_data(instrument, TRADES)` | Before the feed applies a matching raw update; takes `&MarketDataUpdate` | [AggressorTradeImpulse](../../crates/signals/src/signals/aggressor_trade_impulse.rs) |
+| `market_data(instrument, MarketDataUpdateFilter::TRADES)` | Before the feed applies a matching raw update; takes `&MarketDataUpdate` | [AggressorTradeImpulse](../../crates/signals/src/signals/aggressor_trade_impulse.rs) |
 | `now` | The timestamp advances, before feed updates | [ImpliedApy](../../crates/signals/src/signals/implied_apy.rs) |
 | `before_end_of_packet` | Once per packet, with settled inputs, before consumers read | [Accumulator](../../crates/signals/src/signals/accumulator.rs) |
 | `after_packet` | After consumers read, if a handler ran since the last cleanup, even without a write | [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs) |
@@ -132,10 +132,11 @@ captures the final value and publishes it in `after_packet`.
 Cleanup does not schedule
 another `after_packet`. A handler that needs no inputs
 or outputs can omit `io`. Feed handlers take the update last.
-`instrument` names an `InstrumentId` field, or an
-`Option<InstrumentId>` field for a conditional subscription (`None` skips
-it). `TRADES` names a `MarketDataUpdateFilter` constant. Borrow the update
-in the handler and publish only what another Signal reads.
+Use an `InstrumentId` field for one instrument, `Option<InstrumentId>` to
+skip a subscription when the field is `None`, or `Vec<InstrumentId>` to
+listen to several instruments with the same handler. `market_data` takes
+any `MarketDataUpdateFilter` expression, for example
+`MarketDataUpdateFilter::TRADES.union(MarketDataUpdateFilter::LEVEL)`.
 
 `set(x)` makes the output valid. `invalidate()` marks it invalid and keeps
 the value from before the call. Both `set` and `emit` invalidate non-finite

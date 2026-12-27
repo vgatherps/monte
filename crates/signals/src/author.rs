@@ -542,6 +542,20 @@ impl Now<'_> {
 }
 
 #[doc(hidden)]
+pub trait Instruments {
+    fn instruments(&self) -> &[InstrumentId];
+}
+impl Instruments for InstrumentId {
+    fn instruments(&self) -> &[InstrumentId] { std::slice::from_ref(self) }
+}
+impl Instruments for Option<InstrumentId> {
+    fn instruments(&self) -> &[InstrumentId] { self.as_slice() }
+}
+impl Instruments for Vec<InstrumentId> {
+    fn instruments(&self) -> &[InstrumentId] { self }
+}
+
+#[doc(hidden)]
 #[derive(Default)]
 pub struct Subscriptions<'a> {
     pub book: &'a [InstrumentId],

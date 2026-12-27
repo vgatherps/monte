@@ -166,11 +166,11 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                         let arg;
                         parenthesized!(arg in meta.input);
                         let key: Ident = arg.parse()?;
-                        let ids = quote!(::core::option::Option::<&::monte_signals::prelude::InstrumentId>::from(&self.#key).map_or(&[][..], ::core::slice::from_ref));
+                        let ids = quote!(::monte_signals::author::Instruments::instruments(&self.#key));
                         if kind == "market_data" {
                             arg.parse::<syn::Token![,]>()?;
-                            let filter: Ident = arg.parse()?;
-                            feed_fields.push(quote!(market_data: Some((#ids, ::monte_signals::MarketDataUpdateFilter::#filter)),));
+                            let filter: Expr = arg.parse()?;
+                            feed_fields.push(quote!(market_data: Some((#ids, #filter)),));
                         } else if kind == "own_orders" {
                             arg.parse::<syn::Token![,]>()?;
                             let depth: Expr = arg.parse()?;

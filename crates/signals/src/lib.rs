@@ -116,7 +116,7 @@ pub mod params;
 pub mod prelude {
     pub use crate::author::{Input, Inputs, Now, Number, Output, OwnOrders, SignalConfig, Value};
     pub use crate::{
-        BuildError, SignalRegistry, SignalValue, optional_bool_param, optional_f64_param,
+        BuildError, MarketDataUpdateFilter, SignalRegistry, SignalValue, optional_bool_param, optional_f64_param,
         optional_usize_param, required_f64_array_param, required_f64_param,
         required_signal_id_array_param, required_signal_id_param, required_string_param,
         required_usize_param,

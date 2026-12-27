@@ -86,7 +86,7 @@ impl AggressorTradeImpulseSignal {
         })
     }
 
-    #[on(market_data(instrument, TRADES))]
+    #[on(market_data(instrument, MarketDataUpdateFilter::TRADES))]
     fn print(&mut self, io: AggressorIo<'_>, update: &MarketDataUpdate) {
         let Some(trade) = self.open.fold(update) else { return };
         let sign = side_sign(trade.side);
