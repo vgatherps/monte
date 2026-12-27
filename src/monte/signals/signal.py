@@ -111,7 +111,7 @@ class Signal:
         if isinstance(value, Signal):
             return value
         if isinstance(value, int | float) and not isinstance(value, bool):
-            from .component import Constant
+            from .generated import Constant
 
             return Constant(value)
         return None

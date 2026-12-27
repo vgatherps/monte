@@ -83,34 +83,6 @@ class PreviousPacket(Signal):
 
 
 @dataclass(frozen=True)
-class Constant(Signal):
-    """Numeric constant signal used inside signal graphs."""
-
-    def __init__(self, value: int | float) -> None:
-        super().__init__(name="Constant", params={"value": value})
-
-    @property
-    def value(self) -> int | float:
-        return self.params["value"]
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return set()
-
-
-@dataclass(frozen=True)
-class Invalid(Signal):
-    """Signal that is always invalid."""
-
-    def __init__(self) -> None:
-        super().__init__(name="Invalid")
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return set()
-
-
-@dataclass(frozen=True)
 class TimeClock(Signal):
     """Time-based clock signal that ticks at a fixed second interval."""
 
@@ -139,41 +111,6 @@ class Now(Signal):
     @property
     def required_instruments(self) -> set[str]:
         return set()
-
-
-@dataclass(frozen=True)
-class Cond(Signal):
-    """Select between two signals based on a condition signal."""
-
-    def __init__(
-        self,
-        condition: Signal,
-        signal_if_true: Signal,
-        signal_if_false: Signal,
-    ) -> None:
-        require("condition", condition, Signal)
-        require("signal_if_true", signal_if_true, Signal)
-        require("signal_if_false", signal_if_false, Signal)
-        super().__init__(
-            name="Cond",
-            params={
-                "condition": condition,
-                "signal_if_true": signal_if_true,
-                "signal_if_false": signal_if_false,
-            },
-        )
-
-    @property
-    def condition(self) -> Signal:
-        return self.params["condition"]
-
-    @property
-    def signal_if_true(self) -> Signal:
-        return self.params["signal_if_true"]
-
-    @property
-    def signal_if_false(self) -> Signal:
-        return self.params["signal_if_false"]
 
 
 @dataclass(frozen=True)
@@ -264,32 +201,6 @@ class VolumeClockedEMA(Signal):
     @property
     def bias_corrected(self) -> bool:
         return bool(self.params.get("bias_corrected", False))
-
-
-@dataclass(frozen=True)
-class LinearCombination(Signal):
-    """Weighted sum of child signals."""
-
-    def __init__(
-        self,
-        weights: Sequence[int | float],
-        signals: Sequence[Signal],
-    ) -> None:
-        signal_list = _signal_list("signals", signals, Signal)
-        if len(weights) != len(signal_list):
-            raise ValueError("weights and signals must have the same length")
-        super().__init__(
-            name="LinearCombination",
-            params={"weights": list(weights), "signals": signal_list},
-        )
-
-    @property
-    def weights(self) -> list[int | float]:
-        return self.params["weights"]
-
-    @property
-    def signals(self) -> list[Signal]:
-        return self.params["signals"]
 
 
 _VALID_TREE_ENSEMBLE_LINKS = frozenset({"identity", "logistic", "exp"})
@@ -537,10 +448,6 @@ class TimeLag(Signal):
 
 __all__ = [
     "Aggregate",
-    "Cond",
-    "Constant",
-    "Invalid",
-    "LinearCombination",
     "Now",
     "PreviousPacket",
     "TimeClock",

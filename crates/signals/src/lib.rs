@@ -147,9 +147,9 @@ use signals::{
     AggressorTradeImpulseSignal, BollingerBandSignal, PassiveOfiFactory,
     TradePacketAccumulatorImpulseSignal,
     AccumulatorSignal, TradeAttrImpulseSignal, build_aggregate_signal, build_blockchain_attr_signal,
-    build_book_field_signal, build_candle_field_signal, build_cond_signal, build_constant_signal,
+    build_book_field_signal, build_candle_field_signal, CondSignal, ConstantSignal,
     EmaSignal, ExpressionSignal, HoldSignal, ImpliedApySignal, build_external_scalar_signal,
-    build_invalid_signal, build_linear_combination_signal,
+    InvalidSignal, LinearCombinationSignal,
     build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
     build_now_signal, build_previous_packet_signal, build_price_for_notional_signal,
     build_price_for_resting_quantity_signal, build_price_for_size_signal, build_time_clock_signal,
@@ -462,10 +462,10 @@ impl SignalRegistry {
             "PriceForRestingQuantity",
             build_price_for_resting_quantity_signal,
         );
-        registry.register("LinearCombination", build_linear_combination_signal);
-        registry.register("Constant", build_constant_signal);
-        registry.register("Invalid", build_invalid_signal);
-        registry.register("Cond", build_cond_signal);
+        registry.register_signal::<LinearCombinationSignal>();
+        registry.register_signal::<ConstantSignal>();
+        registry.register_signal::<InvalidSignal>();
+        registry.register_signal::<CondSignal>();
         registry.register("TimeClock", build_time_clock_signal);
         registry.register_signal::<EmaSignal>();
         registry.register("WeightedEMA", build_weighted_ema_signal);
