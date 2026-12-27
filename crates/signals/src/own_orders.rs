@@ -18,7 +18,9 @@ const SAME_PRICE_RELATIVE_TOLERANCE: f64 = 1e-9;
 /// are all ours is treated as empty.
 const KEPT_LEVELS: usize = 16;
 
-#[derive(Clone, Copy)]
+// A batch also reaches single-level readers; a single update does not reach
+// batch-only readers. Keep the strongest delivery seen in this packet.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Delivery { All, AfterSingle, AfterMulti }
 
 #[derive(Default)]
@@ -186,12 +188,22 @@ impl CachedSide {
 pub(crate) struct AdjustedBook {
     bid: CachedSide,
     ask: CachedSide,
+    readers: std::collections::BTreeMap<u32, [usize; 2]>,
 }
 
 impl AdjustedBook {
-    pub(crate) fn request(&mut self, [bids, asks]: [usize; 2]) {
+    // A reader's first output slot identifies it, even when several readers
+    // share the same cached levels or one names the instrument twice.
+    pub(crate) fn request(&mut self, slot: u32, [bids, asks]: [usize; 2]) -> bool {
         self.bid.depth = self.bid.depth.max(bids);
         self.ask.depth = self.ask.depth.max(asks);
+        self.readers.insert(slot, [bids, asks]).is_none()
+    }
+
+    pub(crate) fn reader_level(&self, slot: u32, side: Side, index: usize) -> Option<AdjustedLevel> {
+        let depth = self.readers.get(&slot)?[usize::from(side == Side::Sell)];
+        if index >= depth { return None; }
+        self.level(side, index)
     }
 
     pub(crate) fn capture(&mut self, feed: &monte_feed::Feed, own: Option<&OwnRestingOrders>) {

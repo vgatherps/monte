@@ -511,10 +511,10 @@ impl<'a, T: ValueKind> Inputs<'a, T> {
 }
 
 #[derive(Clone, Copy)]
-pub struct OwnOrders<'a>(&'a SignalContext);
+pub struct OwnOrders<'a>(&'a SignalContext, u32);
 impl<'a> Port<'a> for OwnOrders<'a> {
     const SPEC: Spec = Spec::new(Kind::Context, ValueType::Number);
-    fn view(call: &'a Call<'a>, _: usize) -> Self { Self(call.ctx) }
+    fn view(call: &'a Call<'a>, _: usize) -> Self { Self(call.ctx, call.slots[0]) }
 }
 impl<'a> OwnOrders<'a> {
     pub fn get(self, instrument: &InstrumentId) -> Option<&'a crate::OwnRestingOrders> {
@@ -527,7 +527,7 @@ impl<'a> OwnOrders<'a> {
 
     /// The level after removing our resting orders, best first on each side.
     pub fn level(self, instrument: &InstrumentId, side: monte_core::Side, index: usize) -> Option<crate::AdjustedLevel> {
-        self.0.adjusted_books.get(instrument)?.level(side, index)
+        self.0.adjusted_books.get(instrument)?.reader_level(self.1, side, index)
     }
 }
 

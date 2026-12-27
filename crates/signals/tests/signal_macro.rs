@@ -7,42 +7,63 @@ use monte_signals::prelude::Inputs as Terms;
 use serde_json::json;
 
 #[test]
-fn staged_orders_and_the_new_book_reach_an_orders_only_reader_together() {
+fn staged_orders_reach_each_reader_once_with_the_packet_final_book() {
     #[derive(Params)]
-    struct Reader { instrument: InstrumentId }
+    struct Settings { instrument: InstrumentId, depth: usize }
+    struct Reader { instruments: Vec<InstrumentId>, depth: usize }
     #[derive(Io)]
     struct Read<'a> {
         orders: OwnOrders<'a>,
         own: Output<'a, f64>,
-        external_bid: Output<'a, f64>,
+        bid: Output<'a, f64>,
+        next: Output<'a, f64>,
     }
-    #[signal(name = "Reader", params = Self)]
+    #[signal(name = "Reader")]
     impl Reader {
-        #[on(own_orders(instrument, [1, 0]))]
+        #[init]
+        fn init(params: Settings) -> Result<Self, BuildError> {
+            Ok(Self { instruments: vec![params.instrument; 2], depth: params.depth })
+        }
+        #[on(own_orders(instruments, [self.depth, 0]))]
         fn read(&mut self, io: Read<'_>, instrument: &InstrumentId) {
-            let ours = io.orders.get(instrument).unwrap();
-            io.own.emit(ours.quantity_at(Side::Buy, 101.));
-            io.external_bid.emit_or_invalidate(io.orders.level(instrument, Side::Buy, 0).map(|x| x.price));
+            let qty = io.orders.get(instrument).map_or(0., |orders| orders.quantity_at(Side::Buy, 101.));
+            let price = |i| io.orders.level(instrument, Side::Buy, i).map(|x| x.price);
+            io.own.emit(qty);
+            io.bid.emit_or_invalidate(price(0));
+            io.next.emit_or_invalidate(price(1));
         }
     }
     let mut registry = SignalRegistry::new();
     registry.register_signal::<Reader>();
-    let config = serde_json::from_value(json!({"type":"Reader", "id":"r", "instrument":"EX.A"})).unwrap();
-    let mut graph = SignalGraph::from_configs(&[config], &registry).unwrap();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"type":"Reader", "id":"top", "instrument":"EX.A", "depth":1},
+        {"type":"Reader", "id":"both", "instrument":"EX.A", "depth":2}
+    ])).unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
     let id = InstrumentId::from("EX.A");
-    let book = |bid| Feed::from_levels(id.clone(), vec![FeedBookLevel::aggregate(bid, 2.)], vec![]);
-    let orders = |qty| monte_signals::OwnRestingOrders::from_orders([(Side::Buy, 101., qty)]);
-    graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&book(99.), 1));
-    graph.set_own_resting_orders_without_notify(&id, orders(1.));
-    assert!(!graph.is_valid(&"r.own".into()));
-    graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&book(101.), 2));
-    assert_eq!(graph.signal_value(&"r.own".into()), Some(SignalValue::Number(1.)));
-    assert_eq!(graph.signal_value(&"r.external_bid".into()), Some(SignalValue::Number(101.)));
-    assert!(graph.on_before_end_of_packet().is_empty());
-    graph.set_own_resting_orders_without_notify(&id, orders(2.));
+    let book = |prices: &[f64]| Feed::from_levels(id.clone(),
+        prices.iter().map(|&p| FeedBookLevel::aggregate(p, 2.)).collect::<Vec<_>>(), vec![]);
+    let initial = book(&[101., 100., 99.]);
+    graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&initial, 1));
+    let ours = monte_signals::OwnRestingOrders::from_orders([(Side::Buy, 101., 2.)]);
+    graph.set_own_resting_orders_without_notify(&id, ours);
     graph.on_before_end_of_packet();
-    assert_eq!(graph.signal_value(&"r.own".into()), Some(SignalValue::Number(2.)));
-    assert!(!graph.is_valid(&"r.external_bid".into()));
+    assert_eq!(graph.signal_value(&"top.own".into()), Some(2.0.into()));
+    assert_eq!(graph.signal_value(&"top.bid".into()), Some(100.0.into()));
+    assert!(!graph.is_valid(&"top.next".into()));
+
+    graph.set_own_resting_orders_without_notify(&id, Default::default());
+    for prices in [&[101., 100., 98.][..], &[100., 98.]] {
+        let feed = book(prices);
+        let update = FeedMultiLevelBookUpdate::snapshot(&feed, 2);
+        assert!(graph.on_multi_level_book_update(&update).is_empty());
+    }
+    let changed = graph.on_before_end_of_packet();
+    assert_eq!(changed.iter().filter(|n| n.id.as_str() == "top.own").count(), 1);
+    assert_eq!(graph.signal_value(&"top.own".into()), Some(0.0.into()));
+    assert_eq!(graph.signal_value(&"top.bid".into()), Some(100.0.into()));
+    assert!(!graph.is_valid(&"top.next".into()));
+    assert_eq!(graph.signal_value(&"both.next".into()), Some(98.0.into()));
 }
 
 #[test]

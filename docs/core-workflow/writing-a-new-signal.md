@@ -190,10 +190,11 @@ Add `#[on(now)]` only if a new timestamp should trigger a calculation.
 Use `orders: OwnOrders<'a>` to read this strategy's resting orders with
 `io.orders.get(instrument)`. The two depths in `own_orders` tell the graph
 how many bid and ask levels to keep after removing those orders. Read them
-with `io.orders.level(instrument, side, index)`, best first. A depth expression
-of `None` skips the subscription. When a packet changes the book too, the
-book handler sees the new orders. Signals without a matching book handler
-get the order change just after the book update.
+with `io.orders.level(instrument, side, index)`, best first. An index outside
+the declared depth returns `None`. A depth expression of `None` skips the
+subscription. When a packet changes the book too, book handlers see the new
+orders. Other subscribers receive one order change after all the packet's
+book updates and before `before_end_of_packet`.
 
 ### Static settings
 

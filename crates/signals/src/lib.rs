@@ -659,7 +659,7 @@ pub struct SignalGraph {
     now_subscribers: Vec<usize>,
     candle_subscribers: Vec<usize>,
     own_resting_order_subscribers: BTreeMap<InstrumentId, own_orders::Subscribers>,
-    staged_orders: Vec<InstrumentId>,
+    staged_orders: Vec<(InstrumentId, own_orders::Delivery)>,
     feed_subscriptions: BTreeMap<InstrumentId, FeedSubscriptions>,
     /// Union of [`MarketDataUpdateFilter`] bits across all subscribers in the
     /// graph, enabling an O(1) bitmask skip before any map lookup.
@@ -825,7 +825,8 @@ impl SignalGraph {
                 let subs = definition.subscriptions();
                 if let Some((instruments, depth)) = subs.own_orders {
                     for instrument in instruments {
-                        context.adjusted_books.entry(instrument.clone()).or_default().request(depth);
+                        let book = context.adjusted_books.entry(instrument.clone()).or_default();
+                        if !book.request(next_slot as u32, depth) { continue; }
                         own_resting_order_subscribers.entry(instrument.clone())
                             .or_insert_with(own_orders::Subscribers::default)
                             .add(index, subs.book.contains(instrument), subs.single_book);
@@ -1073,7 +1074,7 @@ impl SignalGraph {
         let start = self.profile.enabled().then(Instant::now);
         self.context.prepare_book_update(event.feed);
         self.dispatch(Phase::Book(event), notifications);
-        self.finish_staged(event.feed.instrument(), false, notifications);
+        self.record_book_delivery(event.feed.instrument(), own_orders::Delivery::AfterSingle);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_book_update(start.elapsed());
@@ -1098,7 +1099,7 @@ impl SignalGraph {
         let start = self.profile.enabled().then(Instant::now);
         self.context.prepare_book_update(event.feed);
         self.dispatch(Phase::MultiBook(event), notifications);
-        self.finish_staged(event.feed.instrument(), true, notifications);
+        self.record_book_delivery(event.feed.instrument(), own_orders::Delivery::AfterMulti);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_book_update(start.elapsed());
@@ -1270,8 +1271,10 @@ impl SignalGraph {
     }
 
     pub fn on_before_end_of_packet_into(&mut self, notifications: &mut Vec<SignalNotification>) {
-        while let Some(instrument) = self.staged_orders.pop() {
-            self.dispatch(Phase::OwnOrders(&instrument, own_orders::Delivery::All), notifications);
+        while let Some((instrument, delivery)) = self.staged_orders.pop() {
+            if self.own_resting_order_subscribers.get(&instrument).is_some_and(|s| !s.targets(delivery).is_empty()) {
+                self.dispatch(Phase::OwnOrders(&instrument, delivery), notifications);
+            }
         }
         if self.before_end_of_packet_subscribers.is_empty() {
             return;
@@ -1319,27 +1322,25 @@ impl SignalGraph {
     /// signals recompute once against the new book instead of propagating
     /// against the stale book and then a second time on the packet.
     ///
-    /// Subscribers that do not handle that book event run just after it.
-    /// If no book event arrives, notify everyone before packet finalization.
+    /// Notify readers not reached by a book update once the packet has applied
+    /// all its book changes, before running packet-final handlers.
     pub fn set_own_resting_orders_without_notify(
         &mut self,
         instrument: &InstrumentId,
         orders: OwnRestingOrders,
     ) -> bool {
         if !self.context.set_own_resting_orders(instrument, orders) { return false; }
-        if !self.staged_orders.contains(instrument) {
-            self.staged_orders.push(instrument.clone());
+        if let Some((_, delivery)) = self.staged_orders.iter_mut().find(|(id, _)| id == instrument) {
+            *delivery = own_orders::Delivery::All;
+        } else {
+            self.staged_orders.push((instrument.clone(), own_orders::Delivery::All));
         }
         true
     }
 
-    fn finish_staged(&mut self, instrument: &InstrumentId, multi: bool, notes: &mut Vec<SignalNotification>) {
-        if self.staged_orders.is_empty() { return; }
-        let Some(pos) = self.staged_orders.iter().position(|id| id == instrument) else { return };
-        self.staged_orders.swap_remove(pos);
-        let delivery = if multi { own_orders::Delivery::AfterMulti } else { own_orders::Delivery::AfterSingle };
-        if self.own_resting_order_subscribers.get(instrument).is_some_and(|s| !s.targets(delivery).is_empty()) {
-            self.dispatch(Phase::OwnOrders(instrument, delivery), notes);
+    fn record_book_delivery(&mut self, instrument: &InstrumentId, event: own_orders::Delivery) {
+        if let Some((_, delivery)) = self.staged_orders.iter_mut().find(|(id, _)| id == instrument) {
+            *delivery = (*delivery).max(event);
         }
     }
 
