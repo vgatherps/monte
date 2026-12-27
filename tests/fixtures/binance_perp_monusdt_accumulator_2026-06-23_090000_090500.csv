@@ -1,4 +1,4 @@
-timestamp,TradeSampler:0734cd47299922aa,EOPSignalSampler:acbf1273f3efad72,best_bid_price_0,best_bid_quantity_0,best_ask_quantity_0,best_ask_price_0,trade_signed_quantity,trade_price,trade_packet_signed_quantity,Accumulator:a4898fb19fbc0b3e
+timestamp,TradeSampler:0734cd47299922aa,EOPSignalSampler:c45ba780fd58d9ec,best_bid_price_0,best_bid_quantity_0,best_ask_quantity_0,best_ask_price_0,trade_signed_quantity,trade_price,trade_packet_signed_quantity,Accumulator:567de6403b2bda93
 1782205200244808812,0,1,0.01989,193017,39213,0.0199,0,0,0,0
 1782205200955394846,1,0,0.01989,193017,38937,0.0199,276,0.0199,276,0
 1782205200955394846,0,1,0.01989,193017,38937,0.0199,276,0.0199,276,276

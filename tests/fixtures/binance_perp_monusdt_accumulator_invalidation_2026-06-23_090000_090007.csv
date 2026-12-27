@@ -1,4 +1,4 @@
-timestamp,ClockSampler:7903fea9891e304e,TimeClock:1980eeb3d9637145,Accumulator:04203ec6620f9e22,Cond:f29506e11bda5655,Expression:577f16ce7ed19e68,Accumulator:06ed023724e380bf,Accumulator:68484800d32a8d9a,Accumulator:4f778792caf409ed,Accumulator:572a70504ee4016e,Accumulator:3ed013acc07854ea,Accumulator:9abbbecbb03c39c0,Accumulator:52769f168b40c717,Accumulator:91c7f65f15bd28fc,best_bid_price_0
+timestamp,ClockSampler:7903fea9891e304e,TimeClock:1980eeb3d9637145,Accumulator:175ca57e123584e1,Cond:30cd5b28f4f43551,Expression:0cb02d986e410b86,Accumulator:9d4ca26abc29afce,Accumulator:22539db6c82981b6,Accumulator:6fbc6d1249042762,Accumulator:67657f920ddd81f5,Accumulator:b0e28c9ed10f066c,Accumulator:57d5ad8cc70991f7,Accumulator:a0f698b608c987b5,Accumulator:d5f7ec9ee3c75a25,best_bid_price_0
 1782205200500000000,1,0,10,10,0,100,100,100,100,10,10,100,100,0.01989
 1782205201000000000,1,1,11,10,0,110,110,110,110,11,11,110,110,0.01989
 1782205201500000000,1,0,11,10,0,110,110,110,110,11,11,110,110,0.01989
