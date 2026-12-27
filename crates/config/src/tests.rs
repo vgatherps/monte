@@ -1391,6 +1391,21 @@ fn rejects_invalid_signal_sampling_configs() {
     let mut failures = Vec::new();
     for (case, overrides, expected) in [
         (
+            "rejects_bare_signal_id",
+            json!({"signals":[{"id":"mid","type":"Midpoint","instrument":"EX.A"}]}),
+            Validation("signals[0].id: signal id must have the form SignalName:identifier"),
+        ),
+        (
+            "rejects_output_reference_as_signal_id",
+            json!({"signals":[{"id":"Candle:x.close","type":"Candle","instrument":"EX.A"}]}),
+            Validation("signals[0].id: signal id must have the form SignalName:identifier"),
+        ),
+        (
+            "rejects_mismatched_signal_family",
+            json!({"signals":[{"id":"Midpoint:x","type":"Constant","value":2}]}),
+            Validation("signals[0].id: signal id family Midpoint does not match type Constant"),
+        ),
+        (
             "rejects_event_clock_lookahead_without_instrument",
             json!({
                 "samplers": [{"id": "ClockSampler:1s", "type": "ClockSampler", "interval_ms": 1000}],

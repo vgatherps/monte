@@ -347,8 +347,8 @@ fn shared_sampling_matches_separate_runs_and_checks_clocks_before_writing() {
         json!({
             "start_ts": "2026-06-29T01:00:00Z", "end_ts": "2026-06-29T01:01:00Z",
             "feeds": [{"instrument": "COINBASE.MONUSD"}],
-            "signals": [{"id": "top", "type": "BookLevel", "instrument": "COINBASE.MONUSD"}],
-            "output_signals": ["top.ask_price"],
+            "signals": [{"id": "BookLevel:top", "type": "BookLevel", "instrument": "COINBASE.MONUSD"}],
+            "output_signals": ["BookLevel:top.ask_price"],
             "samplers": [{"id": "ClockSampler:second", "type": "ClockSampler", "interval_ms": interval}]
         }).to_string()
     };

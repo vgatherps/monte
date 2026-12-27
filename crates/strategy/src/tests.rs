@@ -4030,14 +4030,14 @@ fn engine_uses_strategy_pnl_mark_signal() {
     for (i, field) in [(0, "valuation"), (1, "pnl_mark_signal")] {
         let mut raw: Value = serde_json::from_str(json).unwrap();
         raw["signals"][i]["type"] = "AggressorTradeImpulse".into();
-        raw["signals"][i]["id"] = "trade".into();
-        if i == 0 { raw["actors"][0][field] = "trade.aggressor_key".into(); }
-        else { raw[field] = "trade.aggressor_key".into(); }
+        raw["signals"][i]["id"] = "AggressorTradeImpulse:trade".into();
+        if i == 0 { raw["actors"][0][field] = "AggressorTradeImpulse:trade.aggressor_key".into(); }
+        else { raw[field] = "AggressorTradeImpulse:trade.aggressor_key".into(); }
         let config = StrategyConfig::from_json(&raw.to_string()).unwrap();
         let error = StrategyEngine::from_config(
             &config, &RuntimeBuildOptions::new(0.01), &SignalRegistry::with_builtins(),
         ).err().unwrap().to_string();
-        assert!(error.contains(field) && error.contains("trade.aggressor_key outputs text"), "{error}");
+        assert!(error.contains(field) && error.contains("AggressorTradeImpulse:trade.aggressor_key outputs text"), "{error}");
     }
 }
 

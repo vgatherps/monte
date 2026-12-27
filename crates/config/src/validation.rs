@@ -86,6 +86,21 @@ pub(crate) fn validate_signals(
             continue;
         };
 
+        if !is_valid_component_id(id.as_str()) {
+            errors.push(ValidationError::new(
+                format!("{path}.id"),
+                "signal id must have the form SignalName:identifier",
+            ));
+        } else if let Some(ty) = &signal.signal_type
+            && let Some((family, _)) = id.as_str().split_once(':')
+            && family != ty
+        {
+            errors.push(ValidationError::new(
+                format!("{path}.id"),
+                format!("signal id family {family} does not match type {ty}"),
+            ));
+        }
+
         if !ids.insert(id) {
             errors.push(ValidationError::new(
                 format!("{path}.id"),

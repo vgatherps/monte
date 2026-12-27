@@ -669,9 +669,11 @@ fn book_sampler_samples_price_for_resting_quantity_signals() {
     );
     finish_packet_sampling(100, &mut market_data, &mut signal_sampling);
 
+    let l2 = config.signals[0].id.as_ref().unwrap();
+    let l1 = config.signals[1].id.as_ref().unwrap();
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,BookSampler:any,PricesForRestingQuantity:bid_l2.bid,PricesForRestingQuantity:bid_l2.ask,PricesForRestingQuantity:bid_l2.mean,PricesForRestingQuantity:ask_l1.ask\n100,1,8.625,10.75,9.6875,10.6\n"
+        format!("timestamp,BookSampler:any,{l2}.bid,{l2}.ask,{l2}.mean,{l1}.ask\n100,1,8.625,10.75,9.6875,10.6\n")
     );
 }
 
@@ -694,7 +696,7 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
           ],
           "signals": [
             {
-              "id": "top",
+              "id": "BookLevel:top",
               "type": "BookLevel",
               "instrument": "KURU1.MONUSDC"
             },
@@ -704,7 +706,7 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
               "instrument": "KURU1.MONUSDC"
             }
           ],
-          "output_signals": ["top.bid_quantity", "TradeAttrImpulse:a.signed_quantity"],
+          "output_signals": ["BookLevel:top.bid_quantity", "TradeAttrImpulse:a.signed_quantity"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
@@ -774,12 +776,12 @@ fn book_samplers_on_a_trade_that_removes_stale_orders() {
           ],
           "signals": [
             {
-              "id": "top",
+              "id": "BookLevel:top",
               "type": "BookLevel",
               "instrument": "KURU1.MONUSDC"
             }
           ],
-          "output_signals": ["top.bid_price"],
+          "output_signals": ["BookLevel:top.bid_price"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
