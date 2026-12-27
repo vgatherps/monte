@@ -123,8 +123,9 @@ impl BollingerBandSignal {
             return;
         };
         let mean = state.ema.mean();
+        let needs_width = io.needs_width();
         io.middle.set(mean);
-        if !io.needs_width() {
+        if !needs_width {
             return;
         }
         let half = io.num_std.get().filter(|n| *n >= 0.0).map(|n| n * self.std_dev);

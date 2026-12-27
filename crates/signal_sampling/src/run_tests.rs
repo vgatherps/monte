@@ -94,6 +94,15 @@ fn chunks_preserve_books_signals_clocks_and_lookaheads_across_feeds() {
 }
 
 #[test]
+fn unknown_lookahead_observations_fail_before_replay() {
+    let mut spec = config(&["KURU1.MONUSDC"]);
+    spec.lookaheads[0].params.insert("signal".into(), "trade.missing".into());
+    let error = HistoricalSignalSamplingRun::new(spec, Some(fixture_root()))
+        .err().expect("a missing observation must not produce blank cells");
+    assert!(error.to_string().contains("unknown signal trade.missing"), "{error}");
+}
+
+#[test]
 fn chunked_read_errors_propagate_even_after_streaming_output() {
     let mut run =
         HistoricalSignalSamplingRun::new(config(&["KURU1.MONUSDC"]), Some(fixture_root())).unwrap();

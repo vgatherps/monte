@@ -13,7 +13,7 @@ use monte_engine::{
 };
 use monte_feed::Feed;
 use monte_signals::SignalNotification;
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 #[cfg(feature = "profiling")]
 use std::time::Instant;
 use std::{
@@ -228,17 +228,14 @@ pub(crate) struct SignalSamplingProcess {
     packet_bbo_price_change_instruments: BTreeSet<InstrumentId>,
     packet_bbo_quantity_change_instruments: BTreeSet<InstrumentId>,
     packet_dirty_signals: BTreeSet<SignalId>,
-    signal_ids: Vec<SignalId>,
-    signal_indices: Option<Vec<usize>>,
+    signal_indices: Vec<usize>,
     /// The longest CSV row buffer so far, to size the next row's string.
     csv_row_capacity: usize,
     /// One per output Signal, in `signal_indices` order.
     cell_caches: Vec<CellCache>,
     cached_signals: String,
     cached_numbers: bool,
-    /// Each lookahead's Signal index, `None` if the graph lacks it, and its
-    /// cell cache, in `lookaheads` order.
-    lookahead_signal_indices: Vec<Option<usize>>,
+    lookahead_signal_indices: Vec<usize>,
     lookahead_cell_caches: Vec<CellCache>,
     columns: Vec<String>,
     rows: VecDeque<SampleRow>,
@@ -521,6 +518,7 @@ impl SignalLookaheadState {
 impl SignalSamplingProcess {
     pub(crate) fn new(
         config: &SignalSamplingConfig,
+        engine: &MarketDataEngine,
         start_ns: Timestamp,
         end_ns: Timestamp,
     ) -> Result<Self> {
@@ -533,18 +531,10 @@ impl SignalSamplingProcess {
             bail!("signal sampling requires at least one sampler");
         }
 
-        let signals_by_id = config
-            .signals
-            .iter()
-            .map(|signal| {
-                let id = signal
-                    .id
-                    .clone()
-                    .ok_or_else(|| anyhow!("validated signal missing id"))?;
-                Ok((id, signal))
-            })
-            .collect::<Result<std::collections::BTreeMap<_, _>>>()?;
-        let signal_ids = config.output_signals.clone();
+        for sampler in &samplers { sampler.check_inputs(engine)?; }
+        let signals_by_id = config.signals.iter()
+            .filter_map(|signal| signal.id.as_ref().map(|id| (id, signal)))
+            .collect::<BTreeMap<_, _>>();
         let lookaheads = config
             .lookaheads
             .iter()
@@ -571,12 +561,15 @@ impl SignalSamplingProcess {
             .any(|lookahead| lookahead.kind() == LookaheadKind::Signal);
         let mut columns = vec!["timestamp".to_owned()];
         columns.extend(samplers.iter().map(|sampler| sampler.id.clone()));
-        for id in &signal_ids {
-            let signal = signals_by_id
-                .get(id)
-                .ok_or_else(|| anyhow!("output signal {id} is not defined"))?;
-            columns.push(signal_column(signal));
+        let graph = &engine.signal_graph;
+        let mut signal_indices = Vec::with_capacity(config.output_signals.len());
+        for id in &config.output_signals {
+            let slot = graph.require_column(id, "output_signals")?;
+            columns.push(signal_column(signals_by_id[id]));
+            signal_indices.push(slot);
         }
+        let lookahead_signal_indices = lookaheads.iter()
+            .map(|lookahead| lookahead.resolve(engine)).collect::<Result<Vec<_>>>()?;
         columns.extend(lookaheads.iter().map(|lookahead| lookahead.id.clone()));
 
         let sampler_count = samplers.len();
@@ -601,14 +594,13 @@ impl SignalSamplingProcess {
             packet_bbo_price_change_instruments: BTreeSet::new(),
             packet_bbo_quantity_change_instruments: BTreeSet::new(),
             packet_dirty_signals: BTreeSet::new(),
-            signal_ids,
-            signal_indices: None,
+            cell_caches: signal_indices.iter().map(|_| CellCache::default()).collect(),
+            signal_indices,
             csv_row_capacity: 0,
             cached_signals: String::new(),
             cached_numbers: false,
-            cell_caches: Vec::new(),
-            lookahead_signal_indices: Vec::new(),
-            lookahead_cell_caches: Vec::new(),
+            lookahead_cell_caches: lookahead_signal_indices.iter().map(|_| CellCache::default()).collect(),
+            lookahead_signal_indices,
             columns,
             rows: VecDeque::new(),
             spare_rows: Vec::new(),
@@ -633,35 +625,6 @@ impl SignalSamplingProcess {
             .iter()
             .filter_map(SamplerNode::notification_signal)
             .chain(self.lookaheads.iter().filter_map(LookaheadNode::notification_signal))
-    }
-
-    pub(crate) fn resolve_signal_indices(&mut self, engine: &MarketDataEngine) -> Result<()> {
-        let signal_indices = self
-            .signal_ids
-            .iter()
-            .map(|id| {
-                engine
-                    .signal_index(id)
-                    .ok_or_else(|| anyhow!("output signal {id} is not defined"))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        self.cell_caches = signal_indices
-            .iter()
-            .map(|_| CellCache::default())
-            .collect();
-        // A lookahead of a Signal the graph lacks writes blank cells.
-        self.lookahead_signal_indices = self
-            .lookaheads
-            .iter()
-            .map(|lookahead| engine.signal_index(lookahead.signal()))
-            .collect();
-        self.lookahead_cell_caches = self
-            .lookaheads
-            .iter()
-            .map(|_| CellCache::default())
-            .collect();
-        self.signal_indices = Some(signal_indices);
-        Ok(())
     }
 
     /// `cycle_bbos` holds the BBO each of `cycles` left, in the same order.
@@ -1068,10 +1031,9 @@ impl SignalSamplingProcess {
         let column = &mut row.lookahead_values[lookahead_index];
         debug_assert_eq!(*column, 0..0);
         let start = row.csv_buffer.len();
-        if let Some(index) = self.lookahead_signal_indices[lookahead_index] {
-            self.lookahead_cell_caches[lookahead_index]
-                .write(&mut row.csv_buffer, engine.signal_snapshot_by_index(index));
-        }
+        let index = self.lookahead_signal_indices[lookahead_index];
+        self.lookahead_cell_caches[lookahead_index]
+            .write(&mut row.csv_buffer, engine.signal_snapshot_by_index(index));
         *column = start..row.csv_buffer.len();
         self.csv_row_capacity = self.csv_row_capacity.max(row.csv_buffer.len());
         row.pending_lookaheads -= 1;
@@ -1117,14 +1079,7 @@ impl SignalSamplingProcess {
         }
         #[cfg(feature = "profiling")]
         let signal_start = self.profile.enabled().then(Instant::now);
-        if self.signal_indices.is_none() {
-            self.resolve_signal_indices(engine)
-                .expect("output signals are validated at startup");
-        }
-        let signal_indices = self
-            .signal_indices
-            .as_ref()
-            .expect("output signal indices are resolved");
+        let signal_indices = &self.signal_indices;
         // Clock rows often repeat every numeric cell. Require an exact
         // match, including validity and the sign of zero. Event samples
         // change frequently, so write them once and invalidate the group.

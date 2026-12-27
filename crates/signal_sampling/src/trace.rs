@@ -189,6 +189,13 @@ impl HistoricalSignalTraceRun {
         )?;
         let mut market_data =
             MarketDataEngine::from_signal_configs(&config.signals, instruments.clone(), registry)?;
+        for id in &signal_ids { market_data.signal_graph.require_column(id, "output_signals")?; }
+        for sampler in &config.samplers {
+            crate::samplers::SamplerNode::from_config(sampler)?.check_inputs(&market_data)?;
+        }
+        for lookahead in &config.lookaheads {
+            crate::lookaheads::LookaheadNode::from_config(lookahead)?.resolve(&market_data)?;
+        }
         market_data.apply_feed_settings(&config.feed_settings);
         let replay = HistoricalReplayRun::new(
             HistoricalMarketDataReader::new(market_data_root)?

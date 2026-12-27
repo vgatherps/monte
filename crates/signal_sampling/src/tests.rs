@@ -79,7 +79,7 @@ fn trade_sampler_snapshots_signals_at_packet_end_by_default() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 1000).unwrap();
 
     apply_packet_to_sampling(
         MarketDataPacket::new(vec![
@@ -135,7 +135,7 @@ fn trade_sampler_intra_packet_snapshots_signals_at_callback_time() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 1000).unwrap();
 
     apply_packet_to_sampling(
         MarketDataPacket::new(vec![
@@ -195,7 +195,7 @@ fn impulse_sampler_coalesces_with_trade_sampler_rows() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 1000).unwrap();
 
     apply_packet_to_sampling(
         MarketDataPacket::trade_update("KURU1.MONUSDC", TradeUpdate::new(100, Side::Buy, 1.0, 7.0)),
@@ -246,7 +246,7 @@ fn trade_sampler_can_sample_once_at_end_of_packet_by_default() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 1000).unwrap();
 
     apply_packet_to_sampling(
         MarketDataPacket::new(vec![
@@ -412,7 +412,7 @@ fn book_sampler_snapshots_signals_at_packet_end_by_default() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 1000).unwrap();
 
     apply_packet_to_sampling(
         MarketDataPacket::new(vec![
@@ -471,7 +471,7 @@ fn book_sampler_intra_packet_snapshots_signals_at_callback_time() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 1000).unwrap();
 
     apply_packet_to_sampling(
         MarketDataPacket::new(vec![
@@ -559,7 +559,7 @@ fn book_sampler_samples_price_for_resting_quantity_signals() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 1000).unwrap();
 
     apply_packet_to_sampling(
         MarketDataPacket::book_snapshot(BookSnapshot::new(
@@ -631,7 +631,7 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 1000).unwrap();
 
     apply_packet_to_sampling(
         MarketDataPacket::new(vec![MarketDataUpdate::kuru_trade_order(
@@ -709,7 +709,7 @@ fn book_samplers_on_a_trade_that_removes_stale_orders() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 1000).unwrap();
 
     apply_packet_to_sampling(
         MarketDataPacket::new(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
@@ -802,7 +802,7 @@ fn clock_sampler_injects_rows_at_absolute_intervals() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 3_000_000_000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 3_000_000_000).unwrap();
 
     run_sampling_packets_with_event_loop(
         &config,
@@ -850,7 +850,7 @@ fn clock_sampler_injects_rows_when_no_packets_arrive() {
     )
     .unwrap();
     let mut signal_sampling =
-        SignalSamplingProcess::new(&config, 500_000_000, 3_000_000_000).unwrap();
+        SignalSamplingProcess::new(&config, &market_data, 500_000_000, 3_000_000_000).unwrap();
 
     run_sampling_packets_with_event_loop(
         &config,
@@ -902,7 +902,7 @@ fn time_clock_drives_signals_on_clock_rows() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 3_000_000_000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 3_000_000_000).unwrap();
 
     run_sampling_packets_with_event_loop(
         &config,
@@ -951,7 +951,7 @@ fn time_clock_ticks_run_packet_end_signals_before_sampling() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 3_000_000_000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 3_000_000_000).unwrap();
 
     run_sampling_packets_with_event_loop(
         &config,
@@ -1007,7 +1007,7 @@ fn eop_sampling(mode: &str, sampler_id: &str) -> (MarketDataEngine, SignalSampli
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let signal_sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
+    let signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 1000).unwrap();
     (market_data, signal_sampling)
 }
 
@@ -1095,7 +1095,7 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 100, 1000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 100, 1000).unwrap();
 
     for (timestamp_ns, size) in [(50, 100.0), (100, 7.0), (900, 3.0)] {
         apply_packet_to_sampling(
@@ -1194,7 +1194,7 @@ fn volume_lookahead_handles_multiple_thresholds_non_positive_qty_and_rebasing() 
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 10000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 10000).unwrap();
 
     // Row 0 at ts=100 opens both VolumeLookahead:small (1.0) and VolumeLookahead:large (1e7).
     // Trade at ts=200 (size=5e6) fulfills VolumeLookahead:small (1.0) with price=20.0 and triggers
@@ -1284,7 +1284,7 @@ fn signal_lookahead_min_heap_handles_out_of_order_and_equal_targets_with_streami
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 10000).unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 10000).unwrap();
 
     // Row 0 (ts=100): price=10.0, qty=10.0 -> target=20.0.
     // Row 1 (ts=200): price=12.0, qty=3.0  -> target=15.0 (earlier target than Row 0).

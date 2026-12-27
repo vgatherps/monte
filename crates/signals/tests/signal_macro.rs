@@ -225,10 +225,8 @@ impl Pair {
 
     #[on(after_packet)]
     fn reset(&mut self, io: PairIo<'_>) {
-        io.first.invalidate();
         io.first.set(0.0);
         io.second.emit(0.0);
-        io.second.set(0.0);
     }
 }
 
@@ -261,54 +259,16 @@ fn cleanup_runs_even_when_the_handler_skips_every_write() {
     }
 }
 
-#[test]
-fn only_the_final_write_changes_the_snapshot() {
-    #[derive(Default)]
-    struct Writes;
-
-    #[derive(Io)]
-    struct WritesIo<'a> {
-        initial: Output<'a, f64>,
-        number: Output<'a, f64>,
-        value: Output<'a, Number>,
-    }
-
-    #[signal(name = "Writes")]
-    impl Writes {
-        #[on(before_end_of_packet)]
-        fn write(&mut self, io: WritesIo<'_>) {
-            io.initial.set(9.0);
-            io.initial.invalidate();
-            io.number.set(7.0);
-            io.number.set(1.0);
-            io.value.set(Number::Float(42.0));
-            io.value.emit(Number::Float(f64::INFINITY));
-        }
-    }
-
-    let mut registry = SignalRegistry::with_builtins();
-    registry.register_signal::<Writes>();
-    let configs: Vec<_> = ["initial", "number", "value"].map(|key| serde_json::from_value(
-        json!({"type":"Writes", "id":key, "output":key})
-    ).unwrap()).into();
-    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
-    let notes = graph.on_before_end_of_packet();
-    assert_eq!(notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["number"]);
-    assert!(graph.on_before_end_of_packet().is_empty());
-    for id in ["initial", "value"] {
-        let snapshot = graph.signal_snapshot(&id.into()).unwrap();
-        assert!(!snapshot.is_valid);
-        assert_eq!(snapshot.value, SignalValue::Number(0.0));
-    }
+#[derive(PartialEq)]
+struct Touch(f64, f64);
+impl Value for Touch {
+    const NAME: &'static str = "Touch";
+    const COLUMN: Option<fn(&Self) -> SignalValue> = Some(|t| SignalValue::Number(t.1 - t.0));
 }
 
 #[derive(PartialEq)]
-struct Touch(f64, f64);
-impl CustomValue for Touch { const NAME: &'static str = "Touch"; }
-
-#[derive(PartialEq)]
 struct Print(f64);
-impl CustomValue for Print { const NAME: &'static str = "Print"; }
+impl Value for Print { const NAME: &'static str = "Print"; }
 
 struct Quotes { instrument: InstrumentId }
 
@@ -399,7 +359,7 @@ fn custom_values_flow_between_signals() {
     assert_eq!(graph.signal_value(&"spread".into()), Some(SignalValue::Number(2.0)));
     let snapshot = graph.signal_snapshot(&touch).unwrap();
     assert!(snapshot.is_valid);
-    assert_eq!(snapshot.value, SignalValue::Text(Touch::NAME.into()));
+    assert_eq!(snapshot.value, SignalValue::Number(2.0));
     assert!(graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 2)).is_empty());
     let trade = TradeUpdate::new(3, Side::Buy, 101.0, 1.0);
     let notes = graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
@@ -411,49 +371,6 @@ fn custom_values_flow_between_signals() {
     assert!(!graph.is_valid(&"spread".into()));
     graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 5));
     assert!(graph.is_valid(&"spread".into()));
-}
-
-#[test]
-fn undone_custom_writes_release_their_values() {
-    use std::rc::Rc;
-
-    #[derive(PartialEq)]
-    struct Token(Option<Rc<()>>);
-    impl CustomValue for Token { const NAME: &'static str = "Token"; }
-    #[derive(Default)]
-    struct Owner { marker: Rc<()>, pass: usize }
-    #[derive(Io)]
-    struct OwnerIo<'a> { token: Output<'a, Token>, held: Output<'a, f64> }
-    #[signal(name = "Owner")]
-    impl Owner {
-        #[on(startup)]
-        fn start(&mut self, io: OwnerIo<'_>) { io.token.set(Token(None)); }
-
-        #[on(before_end_of_packet)]
-        fn write(&mut self, io: OwnerIo<'_>) {
-            io.held.set(Rc::strong_count(&self.marker) as f64);
-            self.pass += 1;
-            if self.pass == 1 {
-                io.token.set(Token(Some(self.marker.clone())));
-                io.token.set(Token(None));
-            } else {
-                io.token.emit(Token(Some(self.marker.clone())));
-                io.token.invalidate();
-            }
-        }
-    }
-    let mut registry = SignalRegistry::new();
-    registry.register_signal::<Owner>();
-    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
-        {"id":"token", "type":"Owner", "output":"token"},
-        {"id":"held", "type":"Owner", "output":"held"}
-    ])).unwrap();
-    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
-    for valid in [true, false, false] {
-        graph.on_before_end_of_packet();
-        assert_eq!(graph.is_valid(&"token".into()), valid);
-        assert_eq!(graph.signal_value(&"held".into()), Some(1.0.into()));
-    }
 }
 
 #[test]
@@ -534,7 +451,7 @@ fn a_default_must_satisfy_its_own_limits() {
 #[should_panic(expected = "different custom types share the name")]
 fn distinct_custom_types_need_distinct_names() {
     struct Other;
-    impl CustomValue for Other { const NAME: &'static str = Touch::NAME; }
+    impl Value for Other { const NAME: &'static str = Touch::NAME; }
     #[derive(Io)]
     struct OtherIo<'a> { out: Output<'a, Other> }
     #[derive(Default)]
@@ -565,7 +482,7 @@ fn value_types_are_checked_when_the_graph_is_built() {
     let old = json!({"type":"PreviousPacket", "id":"dst", "input_signal":"src"});
     let touch = Touch::NAME;
     let price = Print::NAME;
-    let number = "a number or text";
+    let number = "number";
     for (output, reader, key, expected, actual) in [
         ("touch", total.clone(), "terms", number, touch),
         ("mid", spread.clone(), "touch", touch, number),
@@ -578,7 +495,8 @@ fn value_types_are_checked_when_the_graph_is_built() {
         ));
     }
     let text = json!({"type":"AggressorTradeImpulse", "id":"src", "instrument":"EX.A", "attr":"aggressor_key"});
-    build(text, total).unwrap();
+    let err = build(text, total).unwrap_err();
+    assert_eq!(err.to_string(), "signal dst invalid field terms: needs number, but src outputs text");
 
     let configs: Vec<SignalConfig> = serde_json::from_value(json!([
         quote("touch"),

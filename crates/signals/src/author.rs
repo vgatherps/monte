@@ -5,15 +5,30 @@ use serde::Serialize;
 use std::any::{Any, TypeId};
 use std::cell::Cell;
 
-/// Opt a Rust type into `Input<T>` and `Output<T>`.
-pub trait CustomValue: 'static { const NAME: &'static str; }
+/// A named value can leave the graph only if it has a column representation.
+pub trait Value: 'static {
+    const NAME: &'static str;
+    const COLUMN: Option<fn(&Self) -> SignalValue> = None;
+}
+
+#[derive(Clone, Copy)]
+pub enum ValueType {
+    Number,
+    Text,
+    Named(&'static NamedType),
+}
 
 #[doc(hidden)]
-#[derive(Clone, Copy)]
-pub struct ValueType {
+pub struct NamedType {
     pub(crate) id: TypeId,
     pub(crate) name: &'static str,
-    commit: fn(&mut dyn Any, bool) -> bool,
+    pub(crate) column: Option<fn(&dyn Any) -> SignalValue>,
+}
+
+impl ValueType {
+    pub(crate) fn name(self) -> &'static str {
+        match self { Self::Number => "number", Self::Text => "text", Self::Named(ty) => ty.name }
+    }
 }
 
 impl ValueKind for f64 {
@@ -33,12 +48,12 @@ impl ValueKind for f64 {
         // SAFETY: the checked ordinal selects a graph-owned, resolved offset.
         unsafe { call.numbers.get_unchecked(index) }
     }
-    const TYPE: Option<ValueType> = None;
+    const TYPE: ValueType = ValueType::Number;
     #[inline(always)]
     fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
         if !self.is_finite() { return out.invalidate(); }
         let cell = out.cell.unwrap();
-        if equal.is_some() && cell.get() == self && out.flags.get() == 0 { return; }
+        if equal.is_some() && cell.get() == self { return; }
         cell.set(self);
         out.flags.set(if equal.is_some() { VALID } else { VALID | EMITTED });
     }
@@ -49,7 +64,7 @@ impl ValueKind for f64 {
 pub enum Number { Float(f64), Integer(i128) }
 
 impl ValueKind for Number {
-    type Cell = Cell<Value>;
+    type Cell = Cell<Stored>;
     type Read<'a> = Self;
     type Source<'a> = &'a SignalContext;
     fn source<'a>(call: &'a Call<'a>) -> Self::Source<'a> { call.ctx }
@@ -62,7 +77,7 @@ impl ValueKind for Number {
         }
     }
     fn cell<'a>(call: &'a Call<'a>, ordinal: usize) -> &'a Self::Cell { call.extra(ordinal) }
-    const TYPE: Option<ValueType> = None;
+    const TYPE: ValueType = ValueType::Number;
     fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
         let value = match self {
             Self::Float(n) if !n.is_finite() => return out.invalidate(),
@@ -74,7 +89,7 @@ impl ValueKind for Number {
 }
 
 impl ValueKind for String {
-    type Cell = Cell<Value>;
+    type Cell = Cell<Stored>;
     type Read<'a> = &'a str;
     type Source<'a> = &'a SignalContext;
     fn source<'a>(call: &'a Call<'a>) -> Self::Source<'a> { call.ctx }
@@ -83,14 +98,13 @@ impl ValueKind for String {
         match &snapshot.value { SignalValue::Text(text) => Some(text), _ => None }
     }
     fn cell<'a>(call: &'a Call<'a>, ordinal: usize) -> &'a Self::Cell { call.extra(ordinal) }
-    const TEXT: bool = true;
-    const TYPE: Option<ValueType> = None;
+    const TYPE: ValueType = ValueType::Text;
     fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
         store_column(out, SignalValue::Text(self), equal.is_none());
     }
 }
 
-fn store_column<T: ValueKind<Cell = Cell<Value>>>(out: Output<'_, T>, value: SignalValue, emit: bool) {
+fn store_column<T: ValueKind<Cell = Cell<Stored>>>(out: Output<'_, T>, value: SignalValue, emit: bool) {
     let cell = out.cell.unwrap();
     let mut data = cell.take().unwrap_or_else(|| Box::<SignalValue>::default());
     *data.downcast_mut::<SignalValue>().unwrap() = value;
@@ -98,40 +112,35 @@ fn store_column<T: ValueKind<Cell = Cell<Value>>>(out: Output<'_, T>, value: Sig
     out.flags.set(VALID | COLUMN | if emit { EMITTED } else { 0 });
 }
 
-// Keep the published value until the handler returns. A later write can undo a set.
-struct Versions<T> { current: Option<T>, next: Option<T> }
-
-impl<T: CustomValue> ValueKind for T {
-    type Cell = Cell<Value>;
+impl<T: Value> ValueKind for T {
+    type Cell = Cell<Stored>;
     type Read<'a> = &'a T;
     type Source<'a> = &'a Call<'a>;
     fn source<'a>(call: &'a Call<'a>) -> Self::Source<'a> { call }
     fn read(input: Resolved<'_, Self>) -> Option<&T> {
         input.source.ctx.snapshot_by_index(input.index).filter(|s| s.is_valid)?;
-        input.source.inputs.get(input.index)?.as_ref()?.downcast_ref::<Versions<T>>()?.current.as_ref()
+        input.source.inputs.get(input.index)?.as_ref()?.downcast_ref::<T>()
     }
     fn cell<'a>(call: &'a Call<'a>, ordinal: usize) -> &'a Self::Cell { call.extra(ordinal) }
-    const TYPE: Option<ValueType> = Some(ValueType {
+    const TYPE: ValueType = ValueType::Named(&NamedType {
         id: TypeId::of::<T>(), name: T::NAME,
-        commit: |data, valid| {
-            let v = data.downcast_mut::<Versions<T>>().unwrap();
-            let Some(next) = v.next.take() else { return false };
-            if valid { v.current = Some(next); }
-            valid
-        },
+        column: if T::COLUMN.is_some() {
+            Some(|data| T::COLUMN.unwrap()(data.downcast_ref::<T>().unwrap()))
+        } else { None },
     });
     #[inline(always)]
     fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
         let cell = out.cell.unwrap();
-        let mut data = cell.take().unwrap_or_else(|| Box::new(Versions::<T> { current: None, next: None }));
-        let v = data.downcast_mut::<Versions<T>>().unwrap();
-        if equal.is_some_and(|eq| v.current.as_ref().is_some_and(|old| eq(old, &self))) {
-            v.next = None;
+        let mut changed = true;
+        if let Some(mut data) = cell.take() {
+            let old = data.downcast_mut::<T>().unwrap();
+            changed = !equal.is_some_and(|eq| eq(old, &self));
+            if changed { *old = self; }
+            cell.set(Some(data));
         } else {
-            v.next = Some(self);
+            cell.set(Some(Box::new(self)));
         }
-        cell.set(Some(data));
-        out.flags.set(if equal.is_some() { VALID } else { VALID | EMITTED });
+        out.flags.set(if changed { VALID | EMITTED } else { VALID });
     }
 }
 
@@ -139,9 +148,8 @@ impl<T: CustomValue> ValueKind for T {
 #[derive(Clone, Copy)]
 pub struct Spec {
     pub(crate) key: &'static str,
-    pub(crate) value: Option<ValueType>,
+    pub(crate) value: ValueType,
     kind: Kind,
-    text: bool,
     default: bool,
 }
 
@@ -150,20 +158,15 @@ pub struct Spec {
 enum Kind { One, Optional, List, Now, Output }
 
 impl Spec {
-    const fn new(kind: Kind, value: Option<ValueType>) -> Self {
-        Self { key: "", value, kind, text: false, default: false }
+    const fn new(kind: Kind, value: ValueType) -> Self {
+        Self { key: "", value, kind, default: false }
     }
     pub const fn named(self, key: &'static str, default: bool) -> Self {
         assert!(self.is_output() || !default, "expected an output");
         Self { key, default, ..self }
     }
     fn describe(&self, named: bool) -> PortSchema {
-        let ty = match self.value {
-            Some(ty) => PortType::Custom(ty.name),
-            None if self.text => PortType::Text,
-            None => PortType::Number,
-        };
-        PortSchema { name: named.then_some(self.key), ty }
+        PortSchema { name: named.then_some(self.key), ty: self.value.name() }
     }
     pub const fn is_output(&self) -> bool { matches!(self.kind, Kind::Output) }
     const fn width(&self) -> usize {
@@ -222,8 +225,7 @@ mod layout {
         fn source<'a>(call: &'a Call<'a>) -> Self::Source<'a>;
         fn read(input: Resolved<'_, Self>) -> Option<Self::Read<'_>>;
         fn cell<'a>(call: &'a Call<'a>, ordinal: usize) -> &'a Self::Cell;
-        const TEXT: bool = false;
-        const TYPE: Option<ValueType>;
+        const TYPE: ValueType;
         fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>);
     }
 
@@ -247,7 +249,7 @@ mod layout {
 pub(crate) use layout::Array;
 use layout::ValueKind;
 
-pub(crate) type InputVisitor<'a> = dyn FnMut(&str, &SignalId, Option<ValueType>) + 'a;
+pub(crate) type InputVisitor<'a> = dyn FnMut(&str, &SignalId, ValueType) + 'a;
 pub(crate) const UNUSED: usize = usize::MAX;
 
 pub(crate) struct Binding<C: Calculation> {
@@ -280,16 +282,12 @@ impl<C: Calculation> Binding<C> {
     }
 }
 
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum PortType { Number, Text, #[serde(untagged)] Custom(&'static str) }
-
 #[derive(Clone, Serialize)]
 struct PortSchema {
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<&'static str>,
     #[serde(rename = "type")]
-    ty: PortType,
+    ty: &'static str,
 }
 
 #[derive(Clone, Serialize)]
@@ -394,11 +392,11 @@ const VALID: u8 = 1;
 const EMITTED: u8 = 2;
 const INVALID: u8 = 4;
 const COLUMN: u8 = 8;
-type Value = Option<Box<dyn Any>>;
+type Stored = Option<Box<dyn Any>>;
 
 pub(crate) struct Storage {
     visible: usize,
-    values: Vec<Value>,
+    values: Vec<Stored>,
     lists: Vec<u32>,
 }
 
@@ -432,9 +430,9 @@ impl Storage {
         let mut update = SignalUpdate { validity_changed: snapshot.is_valid != valid,
             value_dirty: valid && bits & EMITTED != 0 };
         snapshot.is_valid = valid;
-        if let Some(custom) = spec.value {
-            if let Some(data) = self.values[index].as_deref_mut() {
-                update.value_dirty = (custom.commit)(data, valid);
+        if let ValueType::Named(custom) = spec.value {
+            if update.value_dirty && let Some(column) = custom.column {
+                snapshot.value = column(self.values[index].as_deref().unwrap());
             }
         } else if !valid {
             n.set(f64::NAN);
@@ -458,8 +456,8 @@ pub struct Call<'a> {
     slots: &'a [u32],
     flags: &'a [Cell<u8>],
     lists: &'a [u32],
-    inputs: &'a [Value],
-    outputs: &'a [Cell<Value>],
+    inputs: &'a [Stored],
+    outputs: &'a [Cell<Stored>],
 }
 
 impl<'a> Call<'a> {
@@ -470,7 +468,7 @@ impl<'a> Call<'a> {
         *cursor += T::SPEC.width();
         T::view(self, start)
     }
-    fn extra(&self, ordinal: usize) -> &Cell<Value> {
+    fn extra(&self, ordinal: usize) -> &Cell<Stored> {
         &self.outputs[self.slots[ordinal] as usize - self.inputs.len()]
     }
 }
@@ -501,7 +499,7 @@ impl Input<'_, f64> {
 }
 
 impl<'a, T: ValueKind> Port<'a> for Input<'a, T> {
-    const SPEC: Spec = Spec { text: T::TEXT, ..Spec::new(Kind::One, T::TYPE) };
+    const SPEC: Spec = Spec::new(Kind::One, T::TYPE);
     #[inline(always)]
     fn view(call: &'a Call<'a>, ordinal: usize) -> Self {
         let slot = Resolved { source: T::source(call), index: call.slots[ordinal] as usize };
@@ -510,7 +508,7 @@ impl<'a, T: ValueKind> Port<'a> for Input<'a, T> {
 }
 
 impl<'a, T: ValueKind> Port<'a> for Option<Input<'a, T>> {
-    const SPEC: Spec = Spec { text: T::TEXT, ..Spec::new(Kind::Optional, T::TYPE) };
+    const SPEC: Spec = Spec::new(Kind::Optional, T::TYPE);
     fn view(call: &'a Call<'a>, ordinal: usize) -> Self {
         let input = Input::view(call, ordinal);
         (input.slot.index < call.ctx.snapshots.len()).then_some(input)
@@ -523,7 +521,7 @@ pub struct Inputs<'a, T: ValueKind> {
 }
 
 impl<'a, T: ValueKind> Port<'a> for Inputs<'a, T> {
-    const SPEC: Spec = Spec { text: T::TEXT, ..Spec::new(Kind::List, T::TYPE) };
+    const SPEC: Spec = Spec::new(Kind::List, T::TYPE);
     fn view(call: &'a Call<'a>, ordinal: usize) -> Self {
         let start = call.slots[ordinal] as usize;
         let len = call.slots[ordinal + 1] as usize;
@@ -548,7 +546,7 @@ impl<'a, T: ValueKind> Inputs<'a, T> {
 #[derive(Clone, Copy)]
 pub struct Now<'a>(&'a SignalContext);
 impl<'a> Port<'a> for Now<'a> {
-    const SPEC: Spec = Spec::new(Kind::Now, None);
+    const SPEC: Spec = Spec::new(Kind::Now, ValueType::Number);
     fn view(call: &'a Call<'a>, _: usize) -> Self { Self(call.ctx) }
 }
 impl Now<'_> {
@@ -580,10 +578,9 @@ macro_rules! copy_port {
 copy_port!(Resolved);
 copy_port!(Input);
 copy_port!(Inputs);
-copy_port!(Output);
 
 impl<'a, T: ValueKind> Port<'a> for Output<'a, T> {
-    const SPEC: Spec = Spec { text: T::TEXT, ..Spec::new(Kind::Output, T::TYPE) };
+    const SPEC: Spec = Spec::new(Kind::Output, T::TYPE);
     #[inline(always)]
     fn view(call: &'a Call<'a>, ordinal: usize) -> Self {
         let index = call.slots[ordinal] as usize;
@@ -596,14 +593,14 @@ impl<T: ValueKind> Output<'_, T> {
     pub fn is_used(&self) -> bool { self.cell.is_some() }
     #[inline(always)]
     pub fn set(self, value: T) where T: PartialEq {
-        if self.is_used() { value.store(self, (self.flags.get() & EMITTED == 0).then_some(T::eq)); }
+        if self.is_used() { value.store(self, Some(T::eq)); }
     }
     #[inline(always)]
     pub fn emit(self, value: T) {
         if self.is_used() { value.store(self, None); }
     }
     pub fn invalidate(self) {
-        if self.is_used() { self.flags.set((self.flags.get() & EMITTED) | INVALID); }
+        if self.is_used() { self.flags.set(INVALID); }
     }
     pub fn set_or_invalidate(self, value: Option<T>) where T: PartialEq {
         match value { Some(value) => self.set(value), None => self.invalidate() }

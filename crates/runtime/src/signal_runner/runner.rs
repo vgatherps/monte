@@ -113,12 +113,11 @@ impl SignalRunner {
 
         let mut outputs = Vec::with_capacity(config.outputs.len());
         for output in &config.outputs {
-            let signal_index = market_data.signal_index(&output.signal_id).ok_or_else(|| {
-                SignalRunnerError::Usage(format!(
-                    "output {} references unknown signal {}",
-                    output.name, output.signal_id
-                ))
-            })?;
+            let signal_index = if output.min_delta.is_some() {
+                market_data.signal_graph.require_number(&output.signal_id, "signal_id")?
+            } else {
+                market_data.signal_graph.require_column(&output.signal_id, "signal_id")?
+            };
             let required_feeds = market_data
                 .signal_graph
                 .required_instruments_for(&output.signal_id)

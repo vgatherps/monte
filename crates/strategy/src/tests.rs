@@ -3971,8 +3971,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
 
 #[test]
 fn engine_uses_strategy_pnl_mark_signal() {
-    let config = StrategyConfig::from_json(
-        r#"
+    let json = r#"
         {
           "actors": [
             {
@@ -4020,10 +4019,8 @@ fn engine_uses_strategy_pnl_mark_signal() {
             "pnl_mark_resume_delay_seconds": 0
           }
         }
-        "#,
-    )
-    .unwrap();
-
+        "#;
+    let config = StrategyConfig::from_json(json).unwrap();
     let strategy_pnl_engine = StrategyEngine::from_config(
         &config,
         &RuntimeBuildOptions::new(0.01),
@@ -4038,6 +4035,20 @@ fn engine_uses_strategy_pnl_mark_signal() {
             .values()
             .all(|signal| signal == &SignalId::from("Midpoint:pnl"))
     );
+
+    for (i, field) in [(0, "valuation"), (1, "pnl_mark_signal")] {
+        let mut raw: Value = serde_json::from_str(json).unwrap();
+        raw["signals"][i]["type"] = "AggressorTradeImpulse".into();
+        raw["signals"][i]["id"] = "AggressorTradeImpulse:key".into();
+        raw["signals"][i]["attr"] = "aggressor_key".into();
+        if i == 0 { raw["actors"][0][field] = "AggressorTradeImpulse:key".into(); }
+        else { raw[field] = "AggressorTradeImpulse:key".into(); }
+        let config = StrategyConfig::from_json(&raw.to_string()).unwrap();
+        let error = StrategyEngine::from_config(
+            &config, &RuntimeBuildOptions::new(0.01), &SignalRegistry::with_builtins(),
+        ).err().unwrap().to_string();
+        assert!(error.contains(field) && error.contains("AggressorTradeImpulse:key outputs text"), "{error}");
+    }
 }
 
 #[test]

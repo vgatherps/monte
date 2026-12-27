@@ -370,12 +370,16 @@ impl StrategyEngine {
         if pnl_mark_signals.is_empty() {
             return Err(StrategyEngineBuildError::MissingPnlMarkSignal);
         }
+        for valuation in strategy.actors().iter().flat_map(ActorSlot::valuations) {
+            market_data.signal_graph.require_number(valuation, "valuation")?;
+        }
         for signal_id in pnl_mark_signals.values() {
             if market_data.signal_snapshot(signal_id).is_none() {
                 return Err(StrategyEngineBuildError::UnknownPnlMarkSignal(
                     signal_id.clone(),
                 ));
             }
+            market_data.signal_graph.require_number(signal_id, "pnl_mark_signal")?;
         }
 
         let feed_indices =

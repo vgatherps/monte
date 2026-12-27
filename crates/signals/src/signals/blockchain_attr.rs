@@ -41,6 +41,13 @@ struct BlockchainAttrSignal {
 }
 
 impl Signal for BlockchainAttrSignal {
+    fn value_type(&self) -> crate::ValueType {
+        match self.attr {
+            BlockchainAttrKind::TransactionHash => crate::ValueType::Text,
+            _ => crate::ValueType::Number,
+        }
+    }
+
     fn id(&self) -> &SignalId {
         &self.id
     }

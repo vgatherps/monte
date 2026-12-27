@@ -67,8 +67,7 @@ impl HistoricalSignalSamplingRun {
         market_data.apply_feed_settings(&config.feed_settings);
         #[cfg(feature = "profiling")]
         market_data.set_profiling_enabled(profiling_enabled);
-        let mut signal_sampling = SignalSamplingProcess::new(&config, start_ns, end_ns)?;
-        signal_sampling.resolve_signal_indices(&market_data)?;
+        let signal_sampling = SignalSamplingProcess::new(&config, &market_data, start_ns, end_ns)?;
         let graph = &mut market_data.signal_graph;
         let filter = graph.notification_filter(signal_sampling.notification_signals());
         graph.swap_notification_filter(&mut Some(filter));

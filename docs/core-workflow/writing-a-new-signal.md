@@ -130,9 +130,9 @@ the value from before the call. Both `set` and `emit` invalidate non-finite
 numbers. `set_or_invalidate` and `emit_or_invalidate` take an `Option` and
 invalidate on `None`.
 
-When the handler returns, each output notifies its readers once if its value
-or validity changed. `set(b); set(original)` sends no notification. An `emit`
-notifies even for an equal value, provided the output ends the call valid.
+A write consumes the output. Decide what to publish before calling `set`,
+`emit` or `invalidate`. Readers run if the value or validity changed, or
+if `emit` published a valid value again.
 
 ## Sharing Computation Across Outputs
 
@@ -219,12 +219,13 @@ limit and `gt` for a strict one. Defaults must meet the same limits. The graph
 rejects unknown settings, including misspelled input names.
 
 ### Passing a Rust value
+
 Two `#[signal]` Signals can share a value without copying it:
 
 ```rust
 #[derive(PartialEq)]
 struct Touch { bid: f64, ask: f64 }
-impl CustomValue for Touch { const NAME: &'static str = "Touch"; }
+impl Value for Touch { const NAME: &'static str = "Touch"; }
 
 // Producer field: touch: Output<'a, Touch>
 io.touch.set(Touch { bid, ask });
@@ -236,8 +237,9 @@ io.spread.set_or_invalidate(io.touch.get().map(|t| t.ask - t.bid));
 `'static`. Choose a stable `NAME` for diagnostics and the generated Python type.
 `set` needs `PartialEq`; `emit` does not. The graph checks the types at
 build time. Only `Input<'a, T>` and `Inputs<'a, T>` of the same type can
-read the value. Outside the graph, the snapshot contains the Rust type
-name and the output's validity. `SignalValue::as_f64()` returns `None`.
+read the value. To use it in sampling or the runner, define
+`const COLUMN: Option<fn(&Self) -> SignalValue>` on `Value`. A column
+representation does not make the port a number or text.
 
 ## Implementing Signal directly
 

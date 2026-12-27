@@ -91,6 +91,13 @@ pub mod params;
 /// ```compile_fail
 /// use monte_signals::author::ValueKind;
 /// ```
+/// ```compile_fail,E0382
+/// use monte_signals::prelude::*;
+/// fn reset(out: Output<'_, f64>) {
+///     out.set(0.0);
+///     out.invalidate();
+/// }
+/// ```
 /// ```compile_fail,E0521
 /// use monte_signals::prelude::*;
 /// use std::cell::Cell;
@@ -107,7 +114,7 @@ pub mod params;
 /// }
 /// ```
 pub mod prelude {
-    pub use crate::author::{CustomValue, Input, Inputs, Now, Number, Output, SignalConfig};
+    pub use crate::author::{Input, Inputs, Now, Number, Output, SignalConfig, Value};
     pub use crate::{
         BuildError, SignalRegistry, SignalValue, optional_bool_param, optional_f64_param,
         optional_usize_param, required_f64_array_param, required_f64_param,
@@ -131,6 +138,7 @@ mod signals;
 
 use run::{Bind, Edge, SignalNode, Mixed, Node, Phase};
 
+pub use author::ValueType;
 use author::{Io, Ports};
 use context::SignalIndices;
 pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, SignalValue};
@@ -144,8 +152,7 @@ pub use profile::{
     write_indented_profile_counter_line, write_profile_counter_line,
 };
 use signals::{
-    AggressorTradeImpulseSignal, BollingerBandSignal, PassiveOfiFactory,
-    TradePacketAccumulatorImpulseSignal,
+    AggressorTradeImpulseSignal, BollingerBandSignal, PassiveOfiFactory, TradePacketAccumulatorImpulseSignal,
     AccumulatorSignal, TradeAttrImpulseSignal, build_aggregate_signal, build_blockchain_attr_signal,
     build_book_field_signal, build_candle_field_signal, CondSignal, ConstantSignal,
     EmaSignal, ExpressionSignal, HoldSignal, ImpliedApySignal, build_external_scalar_signal,
@@ -211,6 +218,9 @@ impl MarketDataUpdateFilter {
 }
 
 pub trait Signal {
+    /// Signals that publish text must override this and return `ValueType::Text`.
+    fn value_type(&self) -> ValueType { ValueType::Number }
+
     fn id(&self) -> &SignalId;
     fn dependencies(&self) -> &[SignalId];
 
@@ -434,6 +444,15 @@ enum Definition<'a> {
     },
 }
 
+impl Definition<'_> {
+    fn value_type(&self) -> ValueType {
+        match self {
+            Self::Signal(s) => s.value_type(),
+            Self::Calculation { calc, output, .. } => calc.outputs()[*output].value,
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Constructor {
     Single(SignalConstructor),
@@ -501,7 +520,8 @@ impl SignalRegistry {
 
     pub fn register_signal<C: Calculation>(&mut self) {
         let schema = C::schema();
-        for ty in Ports::<C>::PORTS.iter().filter_map(|p| p.value) {
+        for port in Ports::<C>::PORTS {
+            let ValueType::Named(ty) = port.value else { continue };
             assert!(!matches!(ty.name, "number" | "text"), "reserved value type {:?}", ty.name);
             assert_eq!(*self.custom_types.entry(ty.name).or_insert(ty.id), ty.id,
                 "different custom types share the name {:?}", ty.name);
@@ -605,6 +625,7 @@ pub struct SignalGraph {
     other_outputs: FxHashMap<usize, (usize, Mixed)>,
     context: SignalContext,
     storage: author::Storage,
+    value_types: Vec<ValueType>,
     order: Vec<SignalId>,
     dependencies: BTreeMap<SignalId, Vec<SignalId>>,
     /// Signals that run `on_after_packet` on every packet (e.g. `PreviousPacket`).
@@ -638,22 +659,19 @@ fn check_input_types(
     definitions: &BTreeMap<SignalId, Definition<'_>>,
     dependencies: &BTreeMap<SignalId, Vec<SignalId>>,
 ) -> Result<(), BuildError> {
-    let name = |ty: Option<author::ValueType>| ty.map_or("a number or text", |t| t.name);
     for (id, deps) in dependencies {
         let mut error = None;
-        let mut check = |key: &str, dep: &SignalId, expected: Option<author::ValueType>| {
+        let mut check = |key: &str, dep: &SignalId, expected: ValueType| {
             if error.is_some() {
                 return;
             }
-            let actual = match &definitions[dep] {
-                Definition::Calculation { calc, output, .. } => calc.outputs()[*output].value,
-                Definition::Signal(_) => None,
-            };
-            if actual.map(|t| t.id) != expected.map(|t| t.id) {
+            let actual = definitions[dep].value_type();
+            // The registry gives each Rust type a unique name.
+            if actual.name() != expected.name() {
                 error = Some(BuildError::InvalidField {
                     signal: Some(id.clone()),
                     field: key.into(),
-                    message: format!("needs {}, but {dep} outputs {}", name(expected), name(actual)),
+                    message: format!("needs {}, but {dep} outputs {}", expected.name(), actual.name()),
                 });
             }
         };
@@ -661,7 +679,7 @@ fn check_input_types(
             calc.visit_inputs(&mut check);
         } else {
             for dep in deps {
-                check(dep.as_str(), dep, None);
+                check(dep.as_str(), dep, ValueType::Number);
             }
         }
         if let Some(error) = error {
@@ -766,6 +784,7 @@ impl SignalGraph {
         let order = topological_order(&dependencies)?;
         let mut context = Self::build_context(&definitions, &order, Self::build_signal_indices(&order));
         let mut storage = author::Storage::new(order.len());
+        let value_types = order.iter().map(|id| definitions[id].value_type()).collect();
         let leads = bind_groups(&mut definitions, &order, &context.signal_indices);
         let dependents_by_index =
             Self::build_dependents_by_index(&dependencies, &context.signal_indices, &order, &definitions);
@@ -828,6 +847,7 @@ impl SignalGraph {
             nodes,
             context,
             storage,
+            value_types,
             order,
             dependencies,
             always_after_packet_subscribers,
@@ -866,6 +886,31 @@ impl SignalGraph {
         let enabled = self.profile.enabled();
         self.profile = SignalGraphProfile::default();
         self.profile.set_enabled(enabled);
+    }
+
+    pub fn require_column(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
+        let index = self.signal_index(id).ok_or_else(|| BuildError::InvalidField {
+            signal: Some(id.clone()), field: field.into(), message: format!("unknown signal {id}"),
+        })?;
+        if let ValueType::Named(ty) = self.value_types[index] && ty.column.is_none() {
+            return Err(BuildError::InvalidField {
+                signal: Some(id.clone()), field: field.into(),
+                message: format!("{} has no column representation", ty.name),
+            });
+        }
+        Ok(index)
+    }
+
+    pub fn require_number(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
+        let index = self.require_column(id, field)?;
+        let ty = self.value_types[index];
+        if !matches!(ty, ValueType::Number) {
+            return Err(BuildError::InvalidField {
+                signal: Some(id.clone()), field: field.into(),
+                message: format!("needs number, but {id} outputs {}", ty.name()),
+            });
+        }
+        Ok(index)
     }
 
     pub fn signal_snapshot(&self, id: &SignalId) -> Option<SignalSnapshot> {
@@ -1439,8 +1484,8 @@ impl SignalGraph {
                 Definition::Calculation { calc, output, .. } => {
                     let spec = &calc.outputs()[*output];
                     let value = match spec.value {
-                        Some(ty) => SignalValue::Text(ty.name.into()),
-                        None => SignalValue::default(),
+                        ValueType::Named(ty) => SignalValue::Text(ty.name.into()),
+                        _ => SignalValue::default(),
                     };
                     SignalSnapshot { value, is_valid: false }
                 }
