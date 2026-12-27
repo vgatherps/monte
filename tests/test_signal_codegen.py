@@ -114,6 +114,21 @@ class SignalCodegenTests(unittest.TestCase):
                         "outputs": [{"name": "out", "type": "number"}],
                     }]})
 
+    def test_fields_cannot_hide_names_used_by_class_descriptors(self):
+        for name in ("Param", "Output", "Sequence", "float", "int", "Changes"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, f"conflicting field '{name}'"):
+                generate({"custom_types": ["Changes"], "signals": [{
+                    "name": "Example",
+                    "params": [{"name": name, "type": "int"}, {"name": "weights", "type": "floats"}],
+                    "outputs": [{"name": "changes", "type": "Changes"}, {"name": "size", "type": "number"}],
+                }]})
+        with self.assertRaisesRegex(ValueError, "conflicting field 'Text'"):
+            generate({"custom_types": [], "signals": [{
+                "name": "Mixed", "outputs": [
+                    {"name": "Text", "type": "number"}, {"name": "key", "type": "text"},
+                ],
+            }]})
+
     def test_mixed_extension_round_trips_both_outputs(self):
         source = generate({"custom_types": [], "signals": [{
             "name": "Mixed", "outputs": [

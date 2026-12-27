@@ -91,6 +91,11 @@ def _default(field):
     return value
 
 
+def _references(source):
+    return {node.id for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
+
+
 def _wrapper(signal, extension):
     _keys(signal, "name", "doc", "inputs", "params", "outputs")
     name = _name(signal["name"])
@@ -104,7 +109,8 @@ def _wrapper(signal, extension):
     used = {"id", "type", "name", "params", "self", "super", *dir(Number)}
     # Input checks pass the expected class by name inside __init__.
     used.update(_base(field["type"]) for field in inputs)
-    for field in fields + (outputs if len(outputs) > 1 else []):
+    attributes = fields + (outputs if len(outputs) > 1 else [])
+    for field in attributes:
         key = _name(field["name"])
         if key in used:
             raise ValueError(f"{name}: conflicting field {key!r}")
@@ -140,6 +146,11 @@ def _wrapper(signal, extension):
     if len(outputs) > 1:
         for output in outputs:
             properties.append(f"    {output['name']} = Output({_base(output['type'])})")
+    # Class-body assignments can hide names that later descriptors need.
+    references = _references("\n".join(prop.lstrip() for prop in properties))
+    for field in attributes:
+        if field["name"] in references:
+            raise ValueError(f"{name}: conflicting field {field['name']!r}")
     instruments = tuple(
         key for key, field in by_name.items()
         if field["type"] == "instruments" or (field["type"] == "instrument" and (key != "instrument" or key in defaults))
@@ -171,7 +182,7 @@ def generate(schema, module=None):
         header += f" --module {module}"
 
     wrappers = [line for signal in signals for line in _wrapper(signal, module)]
-    used = {node.id for node in ast.walk(ast.parse("\n".join(wrappers))) if isinstance(node, ast.Name)}
+    used = _references("\n".join(wrappers))
     custom = []
     shared = []
     for kind in schema["custom_types"]:
