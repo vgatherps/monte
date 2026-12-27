@@ -6,6 +6,7 @@ use monte_signals::{SignalGraph, prelude::*};
 use monte_signals::prelude::Inputs as Terms;
 use serde_json::json;
 
+#[derive(Params)]
 struct Pulse { instrument: InstrumentId }
 
 #[derive(Io)]
@@ -13,15 +14,8 @@ struct PulseIo<'a> {
     value: Output<'a, f64>,
 }
 
-#[signal(name = "Pulse")]
+#[signal(name = "Pulse", params = Self)]
 impl Pulse {
-    #[init]
-    fn init(config: &SignalConfig) -> Result<Self, BuildError> {
-        Ok(Self {
-            instrument: required_string_param(config, "instrument")?.into(),
-        })
-    }
-
     #[on(book(instrument))]
     fn spread(&mut self, io: PulseIo<'_>, event: &FeedBookUpdate<'_>) {
         match (event.feed.best_bid(), event.feed.best_ask()) {
@@ -115,16 +109,12 @@ fn outputs_publish_when_feed_subscriptions_come_from_another_graph() {
 
 #[test]
 fn event_handlers_read_the_current_event_through_a_computed_input() {
+    #[derive(Params)]
     struct ReadTrade { instrument: InstrumentId }
     #[derive(Io)]
     struct ReadTradeIo<'a> { doubled: Input<'a, f64>, observed: Output<'a, f64> }
-    #[signal(name = "ReadTrade")]
+    #[signal(name = "ReadTrade", params = Self)]
     impl ReadTrade {
-        #[init]
-        fn init(config: &SignalConfig) -> Result<Self, BuildError> {
-            Ok(Self { instrument: required_string_param(config, "instrument")?.into() })
-        }
-
         #[on(trade(instrument))]
         fn trade(&mut self, io: ReadTradeIo<'_>, _: &FeedTradeUpdate<'_>) {
             io.observed.set_or_invalidate(io.doubled.get());
@@ -221,7 +211,7 @@ struct PairIo<'a> {
 #[signal(name = "Pair")]
 impl Pair {
     #[init]
-    fn init(_: &SignalConfig) -> Result<Self, BuildError> {
+    fn init() -> Result<Self, BuildError> {
         Ok(Self { instrument: "EX.A".into() })
     }
 
@@ -280,7 +270,7 @@ fn only_the_final_write_changes_the_snapshot() {
     struct WritesIo<'a> {
         initial: Output<'a, f64>,
         number: Output<'a, f64>,
-        value: Output<'a, SignalValue>,
+        value: Output<'a, Number>,
     }
 
     #[signal(name = "Writes")]
@@ -291,8 +281,8 @@ fn only_the_final_write_changes_the_snapshot() {
             io.initial.invalidate();
             io.number.set(7.0);
             io.number.set(1.0);
-            io.value.set(42.0.into());
-            io.value.emit(SignalValue::Number(f64::INFINITY));
+            io.value.set(Number::Float(42.0));
+            io.value.emit(Number::Float(f64::INFINITY));
         }
     }
 
@@ -332,7 +322,7 @@ struct QuotesIo<'a> {
 #[signal(name = "Quotes")]
 impl Quotes {
     #[init]
-    fn init(_: &SignalConfig) -> Result<Self, BuildError> {
+    fn init() -> Result<Self, BuildError> {
         Ok(Self { instrument: "EX.A".into() })
     }
 
@@ -473,7 +463,7 @@ fn fired_ignores_stale_inputs_even_when_notifications_are_filtered() {
     #[derive(Io)]
     struct TapeIo<'a> {
         seed: Input<'a, f64>,
-        clock: Input<'a, SignalValue>,
+        clock: Input<'a, f64>,
         touch: Input<'a, Touch>,
         last: Output<'a, f64>,
     }
@@ -482,7 +472,7 @@ fn fired_ignores_stale_inputs_even_when_notifications_are_filtered() {
         #[on(change, ignore_cleanup)]
         fn record(&mut self, io: TapeIo<'_>) {
             let price = io.touch.fired().map(|t| t.0)
-                .or_else(|| io.clock.fired()?.as_f64())
+                .or_else(|| io.clock.fired())
                 .or_else(|| io.seed.fired());
             io.last.emit_or_invalidate(price);
         }
@@ -519,6 +509,28 @@ fn fired_ignores_stale_inputs_even_when_notifications_are_filtered() {
 }
 
 #[test]
+fn unknown_settings_are_refused() {
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"type":"ImpliedApy", "id":"flow", "expiry_s":1, "powr":3}
+    ])).unwrap();
+    let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
+    assert_eq!(error.to_string(), "signal flow invalid field powr: unknown setting");
+}
+
+#[test]
+#[should_panic(expected = "scale: default must be greater than 0")]
+fn a_default_must_satisfy_its_own_limits() {
+    #[derive(Params)]
+    struct Scale { #[param(default = 0.0, gt = 0)] scale: f64 }
+    #[signal(name = "Scale", params = Self)]
+    impl Scale {
+        #[on(startup)]
+        fn start(&mut self, io: PulseIo<'_>) { io.value.set(self.scale); }
+    }
+    SignalRegistry::new().register_signal::<Scale>();
+}
+
+#[test]
 #[should_panic(expected = "different custom types share the name")]
 fn distinct_custom_types_need_distinct_names() {
     struct Other;
@@ -550,7 +562,7 @@ fn value_types_are_checked_when_the_graph_is_built() {
     let quote = |output: &str| json!({"type":"Quotes", "id":"src", "output":output});
     let spread = json!({"type":"Spread", "id":"dst", "touch":"src", "others":[], "mid":"src"});
     let total = json!({"type":"Total", "id":"dst", "terms":["src"]});
-    let old = json!({"type":"LinearCombination", "id":"dst", "signals":["src"], "weights":[1]});
+    let old = json!({"type":"PreviousPacket", "id":"dst", "input_signal":"src"});
     let touch = Touch::NAME;
     let price = Print::NAME;
     let number = "a number or text";

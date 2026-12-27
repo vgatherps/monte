@@ -76,10 +76,13 @@ impl TradePacket {
     }
 }
 
-pub(crate) struct TradePacketAccumulatorImpulse {
+pub(crate) struct TradePacketAccumulatorImpulseSignal {
     instrument: InstrumentId,
     packet: TradePacket,
 }
+
+#[derive(Params)]
+struct TradeParams { instrument: InstrumentId }
 
 #[derive(Io)]
 pub(crate) struct PacketIo<'a> {
@@ -96,11 +99,11 @@ pub(crate) struct PacketIo<'a> {
 
 /// Aggregate trades within each packet.
 #[signal(name = "TradePacketAccumulatorImpulse", output = "attr")]
-impl TradePacketAccumulatorImpulse {
+impl TradePacketAccumulatorImpulseSignal {
     #[init]
-    fn init(config: &SignalConfig) -> Result<Self, BuildError> {
+    fn init(params: TradeParams) -> Result<Self, BuildError> {
         Ok(Self {
-            instrument: required_string_param(config, "instrument")?.into(),
+            instrument: params.instrument,
             packet: TradePacket::default(),
         })
     }

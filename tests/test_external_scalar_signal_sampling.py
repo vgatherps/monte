@@ -110,7 +110,7 @@ class ExternalScalarSignalTests(unittest.TestCase):
         self.assertEqual(fair.instrument, INSTRUMENT)
         self.assertEqual(fair.key, "fair_value")
         self.assertEqual(fair.required_instruments, {INSTRUMENT})
-        self.assertEqual(fair.readable_str(), f"ExternalScalar({INSTRUMENT}, fair_value)")
+        self.assertEqual(fair.readable_str(), f"ExternalScalar(instrument={INSTRUMENT}, key=fair_value)")
         self.assertEqual(fair.id, same.id)
         self.assertTrue(fair.id.startswith("ExternalScalar:"))
         self.assertNotEqual(fair.id, other_key.id)

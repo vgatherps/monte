@@ -3,19 +3,24 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import importlib
 import os
-import pkgutil
 import re
 from typing import Any, Callable, TypeVar, overload
 
-from .signal import JsonObject, Signal
+from . import book, component, generated, market_update, rates, trade
+from .signal import JsonObject, Signal, require
 from monte._hashing import canonical_json_digest
 
 SIGNAL_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:[0-9a-f]{16}$")
 SIGNAL_MODULES_ENV = "MONTE_SIGNAL_MODULES"
-_SIGNAL_TYPES: dict[str, type[Signal]] | None = None
-_CUSTOM_SIGNAL_TYPES: dict[str, type[Signal]] = {}
+_Constructor = Callable[..., Signal]
+_ConstructorT = TypeVar("_ConstructorT", bound=_Constructor)
+_BUILTINS: dict[str, _Constructor] = {
+    name: getattr(module, name)
+    for module in (book, component, generated, market_update, rates, trade)
+    for name in module.__all__
+}
+_CUSTOM_SIGNAL_TYPES: dict[str, _Constructor] = {}
 _IMPORTED_SIGNAL_MODULES: set[str] = set()
-_SignalT = TypeVar("_SignalT", bound=Signal)
 
 
 def deserialize_signal_closure(
@@ -118,10 +123,10 @@ def _resolve_signal_refs(value: Any, build: Callable[[str], Signal]) -> Any:
 
 @overload
 def register_signal_type(
-    signal_type: type[_SignalT],
+    signal_type: _ConstructorT,
     *,
     type_name: str | None = None,
-) -> type[_SignalT]: ...
+) -> _ConstructorT: ...
 
 
 @overload
@@ -129,28 +134,29 @@ def register_signal_type(
     signal_type: None = None,
     *,
     type_name: str | None = None,
-) -> Callable[[type[_SignalT]], type[_SignalT]]: ...
+) -> Callable[[_ConstructorT], _ConstructorT]: ...
 
 
 def register_signal_type(
-    signal_type: type[_SignalT] | None = None,
+    signal_type: _ConstructorT | None = None,
     *,
     type_name: str | None = None,
-) -> type[_SignalT] | Callable[[type[_SignalT]], type[_SignalT]]:
-    """Register an external `Signal` subclass for config deserialization.
+) -> _ConstructorT | Callable[[_ConstructorT], _ConstructorT]:
+    """Register an external signal constructor for config deserialization.
 
     Usable as ``@register_signal_type``, ``@register_signal_type(type_name="...")``,
     or ``register_signal_type(MySignal)``.
     """
 
-    def decorator(cls: type[_SignalT]) -> type[_SignalT]:
-        if not isinstance(cls, type) or not issubclass(cls, Signal) or cls is Signal:
-            raise TypeError(f"{cls!r} must be a Signal subclass")
+    def decorator(cls: _ConstructorT) -> _ConstructorT:
+        if not callable(cls) or (
+            isinstance(cls, type) and (not issubclass(cls, Signal) or cls is Signal)
+        ):
+            raise TypeError(f"{cls!r} must be a signal constructor")
         resolved_name = str(
             type_name if type_name is not None else getattr(cls, "signal_type", cls.__name__)
         )
-        builtins = _builtin_signal_types()
-        existing = builtins.get(resolved_name) or _CUSTOM_SIGNAL_TYPES.get(resolved_name)
+        existing = _BUILTINS.get(resolved_name) or _CUSTOM_SIGNAL_TYPES.get(resolved_name)
         if existing is not None and existing is not cls:
             raise ValueError(
                 f"duplicate signal type {resolved_name!r}: "
@@ -170,53 +176,21 @@ def unregister_signal_type(type_name: str) -> None:
     _CUSTOM_SIGNAL_TYPES.pop(type_name, None)
 
 
-def registered_signal_types() -> dict[str, type[Signal]]:
+def registered_signal_types() -> dict[str, _Constructor]:
     """Return a copy of all built-in and registered custom signal types."""
-    return dict(_signal_types())
+    _import_env_signal_modules()
+    return {**_BUILTINS, **_CUSTOM_SIGNAL_TYPES}
 
 
 def _construct_signal(type_name: str, params: Mapping[str, Any]) -> Signal:
-    signal_type = _signal_types().get(type_name)
+    _import_env_signal_modules()
+    signal_type = _BUILTINS.get(type_name) or _CUSTOM_SIGNAL_TYPES.get(type_name)
     if signal_type is None:
         raise ValueError(f"unknown signal type {type_name!r}")
     try:
-        return signal_type(**dict(params))
+        return require(type_name, signal_type(**params), Signal)
     except TypeError as exc:
         raise ValueError(f"{type_name} signal has invalid params: {exc}") from exc
-
-
-def _signal_types() -> dict[str, type[Signal]]:
-    _import_env_signal_modules()
-    builtins = _builtin_signal_types()
-    if not _CUSTOM_SIGNAL_TYPES:
-        return builtins
-    merged = dict(builtins)
-    merged.update(_CUSTOM_SIGNAL_TYPES)
-    return merged
-
-
-def _builtin_signal_types() -> dict[str, type[Signal]]:
-    global _SIGNAL_TYPES
-    if _SIGNAL_TYPES is None:
-        _import_signal_modules()
-        package_prefix = f"{__package__}."
-        signal_types: dict[str, type[Signal]] = {}
-        for signal_type in _signal_subclasses(Signal):
-            if not signal_type.__module__.startswith(package_prefix):
-                continue
-            type_name = str(
-                getattr(signal_type, "signal_type", signal_type.__name__)
-            )
-            previous = signal_types.get(type_name)
-            if previous is not None and previous is not signal_type:
-                raise ValueError(
-                    f"duplicate signal type {type_name!r}: "
-                    f"{previous.__module__}.{previous.__name__} and "
-                    f"{signal_type.__module__}.{signal_type.__name__}"
-                )
-            signal_types[type_name] = signal_type
-        _SIGNAL_TYPES = signal_types
-    return _SIGNAL_TYPES
 
 
 def _import_env_signal_modules() -> None:
@@ -229,26 +203,6 @@ def _import_env_signal_modules() -> None:
             continue
         importlib.import_module(module_name)
         _IMPORTED_SIGNAL_MODULES.add(module_name)
-
-
-def _import_signal_modules() -> None:
-    package_name = __package__
-    if not package_name:
-        return
-    package = importlib.import_module(package_name)
-    for module in pkgutil.walk_packages(package.__path__, f"{package_name}."):
-        module_name = module.name.rsplit(".", 1)[-1]
-        if module_name in {"serde", "signal"} or module_name.startswith("_"):
-            continue
-        importlib.import_module(module.name)
-
-
-def _signal_subclasses(signal_type: type[Signal]) -> list[type[Signal]]:
-    subclasses = []
-    for subclass in signal_type.__subclasses__():
-        subclasses.append(subclass)
-        subclasses.extend(_signal_subclasses(subclass))
-    return subclasses
 
 
 __all__ = [

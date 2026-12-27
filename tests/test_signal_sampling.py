@@ -117,18 +117,18 @@ class SignalSamplingSpecTests(unittest.TestCase):
 
         self.assertEqual(
             signal.readable_str(),
-            "EMA(input=Expression, length=10, clock=TimeClock(1.0s))",
+            "EMA(input=Expression, clock=TimeClock, length=10)",
         )
         self.assertEqual(
             signal.readable_str(expand=True),
             "\n".join(
                 [
-                    "EMA(input=Expression, length=10, clock=TimeClock(1.0s))",
+                    "EMA(input=Expression, clock=TimeClock, length=10)",
                     "  input: Expression(s0+s1)",
-                    "    s0: Midpoint(COINBASE.MONUSD)",
-                    "    s1: Constant(1.0)",
-                    "  clock: TimeClock(1.0s)",
-                    "  length: Constant(10)",
+                    "    s0: Midpoint(instrument=COINBASE.MONUSD)",
+                    "    s1: Constant(value=1.0)",
+                    "  clock: TimeClock(interval_seconds=1.0)",
+                    "  length: Constant(value=10)",
                 ]
             ),
         )
@@ -139,7 +139,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
 
         self.assertEqual(
             signal.readable_str(expand=True),
-            "Expression(s0 != 0, s0=TradeAttrImpulse(KURU1.MONUSDC, quantity))",
+            "Expression(s0 != 0, s0=TradeAttrImpulse(instrument=KURU1.MONUSDC, attr=quantity))",
         )
 
     def test_single_input_expression_readable_str_keeps_nested_child_expanded(
@@ -156,8 +156,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
             "\n".join(
                 [
                     "Expression(s0 != 0)",
-                    "  s0: PreviousPacket(input=TradeAttrImpulse)",
-                    "    input: TradeAttrImpulse(KURU1.MONUSDC, quantity)",
+                    "  s0: PreviousPacket(input_signal=TradeAttrImpulse)",
+                    "    input: TradeAttrImpulse(instrument=KURU1.MONUSDC, attr=quantity)",
                 ]
             ),
         )
@@ -212,49 +212,49 @@ class SignalSamplingSpecTests(unittest.TestCase):
             "\n".join(
                 [
                     "Expression(",
-                    "  Midpoint(COINBASE.MONUSD)",
+                    "  Midpoint(instrument=COINBASE.MONUSD)",
                     "  + LinearCombination(",
                     (
                         "      +0.263568 * WeightedEMA("
                         "input=TradeAttrImpulse, "
                         "weight=TradeAttrImpulse, "
-                        "length=5, "
-                        "clock=Expression)"
+                        "clock=Expression, "
+                        "length=5)"
                     ),
-                    "          input: TradeAttrImpulse(BINANCE.MONUSDTP, price)",
-                    "          weight: TradeAttrImpulse(BINANCE.MONUSDTP, quantity)",
+                    "          input: TradeAttrImpulse(instrument=BINANCE.MONUSDTP, attr=price)",
+                    "          weight: TradeAttrImpulse(instrument=BINANCE.MONUSDTP, attr=quantity)",
                     (
                         "          clock: Expression(s0 != 0, "
-                        "s0=TradeAttrImpulse(BINANCE.MONUSDTP, quantity))"
+                        "s0=TradeAttrImpulse(instrument=BINANCE.MONUSDTP, attr=quantity))"
                     ),
-                    "          length: Constant(5)",
-                    "      +0.143167 * Midpoint(BYBIT.MONUSDT)",
-                    "      +0.057591 * Midpoint(BYBIT.MONUSDTP)",
+                    "          length: Constant(value=5)",
+                    "      +0.143167 * Midpoint(instrument=BYBIT.MONUSDT)",
+                    "      +0.057591 * Midpoint(instrument=BYBIT.MONUSDTP)",
                     (
                         "      +0.065553 * "
-                        "PriceForNotional(COINBASE.MONUSD, notional=10000, "
-                        "metric=mean, invalid_if_out_of_size=False)"
+                        "PriceForNotional(instrument=COINBASE.MONUSD, target_notional=10000, "
+                        "invalid_if_out_of_size=False)"
                     ),
                     (
                         "      +0.007078 * "
-                        "PriceForNotional(COINBASE.MONUSD, notional=250000, "
-                        "metric=mean, invalid_if_out_of_size=False)"
+                        "PriceForNotional(instrument=COINBASE.MONUSD, target_notional=250000, "
+                        "invalid_if_out_of_size=False)"
                     ),
                     (
                         "      +0.042247 * WeightedEMA("
                         "input=TradeAttrImpulse, "
                         "weight=TradeAttrImpulse, "
-                        "length=5, "
-                        "clock=Expression)"
+                        "clock=Expression, "
+                        "length=5)"
                     ),
-                    "          input: TradeAttrImpulse(COINBASE.MONUSD, price)",
-                    "          weight: TradeAttrImpulse(COINBASE.MONUSD, quantity)",
+                    "          input: TradeAttrImpulse(instrument=COINBASE.MONUSD, attr=price)",
+                    "          weight: TradeAttrImpulse(instrument=COINBASE.MONUSD, attr=quantity)",
                     (
                         "          clock: Expression(s0 != 0, "
-                        "s0=TradeAttrImpulse(COINBASE.MONUSD, quantity))"
+                        "s0=TradeAttrImpulse(instrument=COINBASE.MONUSD, attr=quantity))"
                     ),
-                    "          length: Constant(5)",
-                    "      -0.579204 * Midpoint(COINBASE.MONUSD)",
+                    "          length: Constant(value=5)",
+                    "      -0.579204 * Midpoint(instrument=COINBASE.MONUSD)",
                     "    )",
                     ")",
                 ]
@@ -285,20 +285,20 @@ class SignalSamplingSpecTests(unittest.TestCase):
                     "LinearCombination(",
                     "  +0.5 * Expression(s0 + s1 * (s2 - s3))",
                     (
-                        "      s0: PriceForNotional(COINBASE.ETHUSD, "
-                        "notional=10000, metric=mean, "
+                        "      s0: PriceForNotional(instrument=COINBASE.ETHUSD, "
+                        "target_notional=10000, "
                         "invalid_if_out_of_size=False)"
                     ),
-                    "      s1: Constant(2)",
+                    "      s1: Constant(value=2)",
                     (
-                        "      s2: PriceForNotional(BINANCE.ETHUSDTP, "
-                        "notional=10000, metric=mean, "
+                        "      s2: PriceForNotional(instrument=BINANCE.ETHUSDTP, "
+                        "target_notional=10000, "
                         "invalid_if_out_of_size=False)"
                     ),
-                    "      s3: PreviousPacket(input=PriceForNotional)",
+                    "      s3: PreviousPacket(input_signal=PriceForNotional)",
                     (
-                        "        input: PriceForNotional(BINANCE.ETHUSDTP, "
-                        "notional=10000, metric=mean, "
+                        "        input: PriceForNotional(instrument=BINANCE.ETHUSDTP, "
+                        "target_notional=10000, "
                         "invalid_if_out_of_size=False)"
                     ),
                     ")",
@@ -546,7 +546,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
         strict = Accumulator(clock, clock, invalid_as_zero=False)
         self.assertFalse(strict.invalid_as_zero)
         self.assertNotEqual(default.id, strict.id)
-        with self.assertRaisesRegex(TypeError, "invalid_as_zero"):
+        with self.assertRaisesRegex(ValueError, "invalid_as_zero"):
             Accumulator(clock, clock, invalid_as_zero="false")
 
     def test_bollinger_band_id_depends_on_output(self) -> None:

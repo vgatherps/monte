@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 
 from .signal import Signal
 
@@ -28,14 +29,6 @@ class Midpoint(Signal):
     def exclude_own_orders(self) -> bool:
         return bool(self.params.get("exclude_own_orders", False))
 
-    def _readable_str(self) -> str:
-        suffix = ", exclude_own_orders" if self.exclude_own_orders else ""
-        return f"Midpoint({self.instrument}{suffix})"
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return {self.instrument}
-
 
 @dataclass(frozen=True)
 class Microprice(Signal):
@@ -61,14 +54,6 @@ class Microprice(Signal):
     def exclude_own_orders(self) -> bool:
         return bool(self.params.get("exclude_own_orders", False))
 
-    def _readable_str(self) -> str:
-        suffix = ", exclude_own_orders" if self.exclude_own_orders else ""
-        return f"Microprice({self.instrument}{suffix})"
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return {self.instrument}
-
 
 @dataclass(frozen=True)
 class BookField(Signal):
@@ -77,6 +62,8 @@ class BookField(Signal):
     With `exclude_own_orders`, a live strategy reads the level without its own
     resting orders, as `Microprice` does.
     """
+
+    _defaults = {"level": 0}
 
     def __init__(
         self,
@@ -131,25 +118,15 @@ class BookField(Signal):
     def exclude_own_orders(self) -> bool:
         return bool(self.params.get("exclude_own_orders", False))
 
-    def _readable_str(self) -> str:
-        suffix = ", exclude_own_orders" if self.exclude_own_orders else ""
-        return (
-            "BookField("
-            f"{self.instrument}, {self.side}.{self.field}[{self.level}]{suffix}"
-            ")"
-        )
 
-    @property
-    def required_instruments(self) -> set[str]:
-        return {self.instrument}
+def _finite_number(value: object) -> bool:
+    return (isinstance(value, int) and not isinstance(value, bool)) or (
+        isinstance(value, float) and isfinite(value)
+    )
 
 
 def _validated_depth_bps(max_depth_bps: int | float) -> int | float:
-    if (
-        not isinstance(max_depth_bps, int | float)
-        or isinstance(max_depth_bps, bool)
-        or max_depth_bps < 0
-    ):
+    if not _finite_number(max_depth_bps) or max_depth_bps < 0:
         raise ValueError("max_depth_bps must be a non-negative number")
     # 100.0 and 100 are the same limit, so give them the same signal id.
     if isinstance(max_depth_bps, float) and max_depth_bps.is_integer():
@@ -160,6 +137,8 @@ def _validated_depth_bps(max_depth_bps: int | float) -> int | float:
 @dataclass(frozen=True)
 class PriceForSize(Signal):
     """Book-derived price required to execute a target base quantity."""
+
+    _defaults = {"metric": "mean", "invalid_if_out_of_size": True}
 
     def __init__(
         self,
@@ -204,32 +183,12 @@ class PriceForSize(Signal):
     def max_depth_bps(self) -> int | float | None:
         return self.params.get("max_depth_bps")
 
-    def _readable_str(self) -> str:
-        suffix = "" if self.invalid_if_out_of_size else ", invalid_if_out_of_size=False"
-        if self.max_depth_bps is not None:
-            suffix += f", max_depth_bps={self.max_depth_bps}"
-        return (
-            "PriceForSize("
-            f"{self.instrument}, qty={self.target_qty}, metric={self.metric}{suffix}"
-            ")"
-        )
-
-    def _compact_readable_str(self) -> str:
-        parts = [self.instrument, f"qty={self.target_qty}"]
-        if self.metric != "mean":
-            parts.append(f"metric={self.metric}")
-        if self.max_depth_bps is not None:
-            parts.append(f"max_depth_bps={self.max_depth_bps}")
-        return f"PriceForSize({', '.join(parts)})"
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return {self.instrument}
-
 
 @dataclass(frozen=True)
 class PriceForNotional(Signal):
     """Book-derived price required to execute a target quote notional."""
+
+    _defaults = {"metric": "mean", "invalid_if_out_of_size": True}
 
     def __init__(
         self,
@@ -274,33 +233,12 @@ class PriceForNotional(Signal):
     def max_depth_bps(self) -> int | float | None:
         return self.params.get("max_depth_bps")
 
-    def _readable_str(self) -> str:
-        suffix = "" if self.invalid_if_out_of_size else ", invalid_if_out_of_size=False"
-        if self.max_depth_bps is not None:
-            suffix += f", max_depth_bps={self.max_depth_bps}"
-        return (
-            "PriceForNotional("
-            f"{self.instrument}, notional={self.target_notional}, "
-            f"metric={self.metric}{suffix}"
-            ")"
-        )
-
-    def _compact_readable_str(self) -> str:
-        parts = [self.instrument, f"notional={self.target_notional}"]
-        if self.metric != "mean":
-            parts.append(f"metric={self.metric}")
-        if self.max_depth_bps is not None:
-            parts.append(f"max_depth_bps={self.max_depth_bps}")
-        return f"PriceForNotional({', '.join(parts)})"
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return {self.instrument}
-
 
 @dataclass(frozen=True)
 class PriceForRestingQuantity(Signal):
     """Book-derived price inferred from resting quantity across book levels."""
+
+    _defaults = {"metric": "mean", "levels": 1}
 
     def __init__(
         self,
@@ -359,19 +297,6 @@ class PriceForRestingQuantity(Signal):
     def max_size(self) -> int | float | None:
         value = self.params.get("max_size")
         return None if value is None else value
-
-    def _readable_str(self) -> str:
-        max_size = "" if self.max_size is None else f", max_size={self.max_size}"
-        return (
-            "PriceForRestingQuantity("
-            f"{self.instrument}, metric={self.metric}, levels={self.levels}, "
-            f"max_depth_bps={self.max_depth_bps}{max_size}"
-            ")"
-        )
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return {self.instrument}
 
 
 @dataclass(frozen=True)
@@ -475,22 +400,6 @@ class PassiveOFIImpulse(Signal):
     def power(self) -> int | float:
         return self.params.get("power", 1.0)
 
-    def _readable_str(self) -> str:
-        scope = f"levels={self.levels}" if self.levels is not None else f"band={self.band_bps}bps"
-        parts = [self.instrument, scope, self.unit]
-        if self.decay_bps is not None and self.levels is None:
-            parts.append(f"decay={self.decay_bps}bps")
-        if self.component != "net":
-            parts.append(self.component)
-        if self.power != 1:
-            parts.append(f"power={self.power}")
-        if not self.passive_only:
-            parts.append("total")
-        return f"PassiveOFIImpulse({', '.join(parts)})"
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return {self.instrument}
 
 
 __all__ = [

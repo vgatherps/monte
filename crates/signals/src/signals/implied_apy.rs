@@ -20,10 +20,18 @@
 //!   invalid or non-finite, `pt_price` is outside `(0.0, 1.0)`, or the
 //!   annualized APY overflows `f64`.
 
-use super::time_to_expiry::{NS_PER_YEAR, required_expiry_ns_param};
+use super::time_to_expiry::{NS_PER_SECOND, NS_PER_YEAR};
 use crate::prelude::*;
 
-pub(crate) struct ImpliedApy {
+#[derive(Params)]
+struct ApyParams {
+    #[param(gt = 0)]
+    expiry_s: u64,
+    #[param(default = false)]
+    is_yt_price: bool,
+}
+
+pub(crate) struct ImpliedApySignal {
     expiry_ns: u64,
     is_yt_price: bool,
 }
@@ -35,14 +43,14 @@ pub(crate) struct ApyIo<'a> {
     value: Output<'a, f64>,
 }
 
+/// Annualized implied yield from a PT or YT price and an expiry.
 #[signal(name = "ImpliedApy")]
-impl ImpliedApy {
+impl ImpliedApySignal {
     #[init]
-    fn init(config: &SignalConfig) -> Result<Self, BuildError> {
-        Ok(Self {
-            expiry_ns: required_expiry_ns_param(config)?,
-            is_yt_price: optional_bool_param(config, "is_yt_price", false)?,
-        })
+    fn init(params: ApyParams, config: &SignalConfig) -> Result<Self, BuildError> {
+        let expiry_ns = params.expiry_s.checked_mul(NS_PER_SECOND)
+            .ok_or_else(|| BuildError::invalid(config, "expiry_s", "expiry_s overflows u64 nanoseconds"))?;
+        Ok(Self { expiry_ns, is_yt_price: params.is_yt_price })
     }
 
     #[on(now, change, cleanup)]

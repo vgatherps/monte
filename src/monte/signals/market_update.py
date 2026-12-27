@@ -32,9 +32,6 @@ class BlockchainAttr(Signal):
     def attr(self) -> str:
         return str(self.params["attr"])
 
-    def _readable_str(self) -> str:
-        return f"BlockchainAttr({self.instrument}, {self.attr})"
-
     @property
     def required_instruments(self) -> set[str]:
         return {self.instrument}
@@ -57,9 +54,6 @@ class CandleField(Signal):
     def field(self) -> str:
         return str(self.params["field"])
 
-    def _readable_str(self) -> str:
-        return f"CandleField({self.instrument}, {self.field})"
-
 
 @dataclass(frozen=True)
 class MarketDataCounter(Signal):
@@ -80,9 +74,6 @@ class MarketDataCounter(Signal):
     @property
     def mode(self) -> str:
         return str(self.params["mode"])
-
-    def _readable_str(self) -> str:
-        return f"MarketDataCounter({self.instrument}, {self.mode})"
 
     @property
     def required_instruments(self) -> set[str]:
@@ -110,9 +101,6 @@ class ExternalScalar(Signal):
     @property
     def key(self) -> str:
         return str(self.params["key"])
-
-    def _readable_str(self) -> str:
-        return f"ExternalScalar({self.instrument}, {self.key})"
 
     @property
     def required_instruments(self) -> set[str]:

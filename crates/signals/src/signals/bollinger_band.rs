@@ -68,7 +68,7 @@ impl BandState {
 }
 
 #[derive(Default)]
-pub(crate) struct BollingerBand {
+pub(crate) struct BollingerBandSignal {
     state: Option<BandState>,
     std_dev: f64,
 }
@@ -91,8 +91,9 @@ impl BandIo<'_> {
     }
 }
 
+/// Select one output of exponentially weighted Bollinger bands.
 #[signal(name = "BollingerBand")]
-impl BollingerBand {
+impl BollingerBandSignal {
     #[on(change)]
     fn sample(&mut self, io: BandIo<'_>) {
         if io.clock.active() {

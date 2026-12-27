@@ -62,7 +62,7 @@ class SignalViewerTests(unittest.TestCase):
                 self.assertIsNotNone(server._trace_store._index)
                 expected_title = (
                     "Signal viewer: KURU1.MONUSDC "
-                    "PriceForSize(KURU1.MONUSDC, qty=10000, metric=mean)"
+                    "PriceForSize(instrument=KURU1.MONUSDC, target_qty=10000)"
                 )
                 self.assertEqual(server.title, expected_title)
                 spec = json.loads(server.trace_path.with_name("spec.json").read_text())
@@ -108,7 +108,7 @@ class SignalViewerTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     signal.readable_str(),
-                    "PriceForSize(KURU1.MONUSDC, qty=10000, metric=mean)",
+                    "PriceForSize(instrument=KURU1.MONUSDC, target_qty=10000)",
                 )
                 self.assertEqual(
                     served_trace["signal_tree"],
@@ -1547,7 +1547,7 @@ class SignalViewerTests(unittest.TestCase):
                     self,
                     html,
                     "Signal viewer: KURU2.MONUSDC "
-                    "PriceForSize(KURU2.MONUSDC, qty=10000, metric=mean)",
+                    "PriceForSize(instrument=KURU2.MONUSDC, target_qty=10000)",
                 )
                 self.assertIn('data-panel="actions"', html)
 

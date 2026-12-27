@@ -121,7 +121,7 @@ class XgboostFittingTests(unittest.TestCase):
         self.assertEqual(sig.required_instruments, {"KURU2.MONUSDC", "COINBASE.MONUSD"})
 
     def test_rejects_serialized_clock(self) -> None:
-        with self.assertRaisesRegex(TypeError, "clock must be a Signal or None"):
+        with self.assertRaisesRegex(TypeError, "clock must be a Signal, got dict"):
             TreeEnsemble(signals=[], trees=[], clock=TimeClock(0.1).to_json())
 
     def test_tree_ensemble_rejects_serialized_feature(self) -> None:

@@ -57,10 +57,13 @@ impl Aggressor {
     }
 }
 
-pub(crate) struct AggressorTradeImpulse {
+pub(crate) struct AggressorTradeImpulseSignal {
     instrument: InstrumentId,
     open: Aggressor,
 }
+
+#[derive(Params)]
+struct TradeParams { instrument: InstrumentId }
 
 #[derive(Io)]
 pub(crate) struct AggressorIo<'a> {
@@ -74,16 +77,16 @@ pub(crate) struct AggressorIo<'a> {
     min_price: Output<'a, f64>,
     max_price: Output<'a, f64>,
     side: Output<'a, f64>,
-    aggressor_key: Output<'a, SignalValue>,
+    aggressor_key: Output<'a, String>,
 }
 
 /// Combine trade prints that share an aggressor key.
 #[signal(name = "AggressorTradeImpulse", output = "attr")]
-impl AggressorTradeImpulse {
+impl AggressorTradeImpulseSignal {
     #[init]
-    fn init(config: &SignalConfig) -> Result<Self, BuildError> {
+    fn init(params: TradeParams) -> Result<Self, BuildError> {
         Ok(Self {
-            instrument: required_string_param(config, "instrument")?.into(),
+            instrument: params.instrument,
             open: Aggressor::default(),
         })
     }
@@ -113,7 +116,7 @@ impl AggressorTradeImpulse {
         if io.aggressor_key.is_used() {
             let hex = format_u64_hex(a.key);
             let text = std::str::from_utf8(&hex).expect("ascii hex");
-            io.aggressor_key.emit(SignalValue::Text(text.into()));
+            io.aggressor_key.emit(text.into());
         }
     }
 

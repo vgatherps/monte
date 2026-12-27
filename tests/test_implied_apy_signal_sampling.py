@@ -214,8 +214,8 @@ class ImpliedApySignalSamplingTests(unittest.TestCase):
             ImpliedApy({"instrument": PT_INSTRUMENT}, SUSDE_EXPIRY_S)  # type: ignore[arg-type]
         self.assertNotEqual(tte_yr.id, tte_s.id)
         self.assertNotEqual(apy_pt.id, apy_yt.id)
-        self.assertIn(PT_INSTRUMENT, apy_pt._compact_readable_str())
-        self.assertIn("is_yt_price", apy_yt._compact_readable_str())
+        self.assertIn(PT_INSTRUMENT, apy_pt.readable_str(expand=True))
+        self.assertIn("is_yt_price", apy_yt.readable_str(expand=True))
 
         spec = SignalSamplingSpec(
             signals=[tte_yr, tte_s, apy_pt, apy_yt],

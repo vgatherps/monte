@@ -53,7 +53,8 @@ percent_b = 0.5 + residual / (2 * num_std * sqrt(variance))
     output and restarts from the next valid sample.
   - An invalid or negative `num_std` invalidates `upper`, `lower`, and
     `percent_b` (not `middle`).
-- Each `output` is its own Signal with its own state.
+- Each `output` has its own Signal ID. Outputs with the same inputs share
+  the calculation.
 
 ## Python Usage
 
@@ -66,8 +67,8 @@ length = Constant(60)
 num_std = Constant(2.0)
 
 upper = BollingerBand(mid, clock, length, num_std, output="upper")
-lower = BollingerBand(mid, clock, length, num_std, output="lower")
-pct_b = BollingerBand(mid, clock, length, num_std, output="percent_b")
+lower = upper.lower
+pct_b = upper.percent_b
 ```
 
 ## Related Signals
