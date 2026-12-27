@@ -18,6 +18,32 @@ const SAME_PRICE_RELATIVE_TOLERANCE: f64 = 1e-9;
 /// are all ours is treated as empty.
 const KEPT_LEVELS: usize = 16;
 
+#[derive(Clone, Copy)]
+pub(super) enum Delivery { All, AfterSingle, AfterMulti }
+
+#[derive(Default)]
+pub(super) struct Subscribers {
+    all: Vec<usize>,
+    after_single: Vec<usize>,
+    after_multi: Vec<usize>,
+}
+
+impl Subscribers {
+    pub fn add(&mut self, index: usize, book: bool, single: bool) {
+        self.all.push(index);
+        if !book || !single { self.after_single.push(index); }
+        if !book { self.after_multi.push(index); }
+    }
+
+    pub fn targets(&self, delivery: Delivery) -> &[usize] {
+        match delivery {
+            Delivery::All => &self.all,
+            Delivery::AfterSingle => &self.after_single,
+            Delivery::AfterMulti => &self.after_multi,
+        }
+    }
+}
+
 /// Our resting quantity on one instrument, summed by price, best price first
 /// on each side.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -84,12 +110,12 @@ pub(crate) fn same_price(a: f64, b: f64) -> bool {
 
 /// One aggregate book level, kept by a signal that takes our orders off it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct KeptLevel {
-    pub(crate) price: f64,
-    pub(crate) quantity: f64,
+pub struct AdjustedLevel {
+    pub price: f64,
+    pub quantity: f64,
 }
 
-impl From<&FeedBookLevel> for KeptLevel {
+impl From<&FeedBookLevel> for AdjustedLevel {
     fn from(level: &FeedBookLevel) -> Self {
         Self {
             price: level.price,
@@ -100,12 +126,12 @@ impl From<&FeedBookLevel> for KeptLevel {
 
 /// Replaces `kept` with the best `count` of a side's `levels`.
 fn keep_levels<'a>(
-    kept: &mut Vec<KeptLevel>,
+    kept: &mut Vec<AdjustedLevel>,
     levels: impl IntoIterator<Item = &'a FeedBookLevel>,
     count: usize,
 ) {
     kept.clear();
-    kept.extend(levels.into_iter().take(count).map(KeptLevel::from));
+    kept.extend(levels.into_iter().take(count).map(AdjustedLevel::from));
 }
 
 /// Retain enough raw levels to handle an order-only update, but compute
@@ -113,8 +139,8 @@ fn keep_levels<'a>(
 #[derive(Clone, Debug, Default)]
 struct CachedSide {
     depth: usize,
-    raw: Vec<KeptLevel>,
-    adjusted: Vec<KeptLevel>,
+    raw: Vec<AdjustedLevel>,
+    adjusted: Vec<AdjustedLevel>,
     has_own: bool,
 }
 
@@ -131,7 +157,7 @@ impl CachedSide {
             let quantity = level.quantity - own.quantity_at(side, level.price);
             // Ignore rounding residue after removing our whole quantity.
             if quantity > level.quantity * 1e-9 {
-                self.adjusted.push(KeptLevel {
+                self.adjusted.push(AdjustedLevel {
                     price: level.price,
                     quantity,
                 });
@@ -147,7 +173,7 @@ impl CachedSide {
         }
     }
 
-    fn get(&self, index: usize) -> Option<KeptLevel> {
+    fn get(&self, index: usize) -> Option<AdjustedLevel> {
         if self.has_own {
             self.adjusted.get(index).copied()
         } else {
@@ -191,14 +217,14 @@ impl AdjustedBook {
         self.ask.refresh(Side::Sell, own);
     }
 
-    pub(crate) fn level(&self, side: Side, index: usize) -> Option<KeptLevel> {
+    pub(crate) fn level(&self, side: Side, index: usize) -> Option<AdjustedLevel> {
         match side {
             Side::Buy => self.bid.get(index),
             Side::Sell => self.ask.get(index),
         }
     }
 
-    pub(crate) fn best(&self) -> (Option<KeptLevel>, Option<KeptLevel>) {
+    pub(crate) fn best(&self) -> (Option<AdjustedLevel>, Option<AdjustedLevel>) {
         (self.bid.get(0), self.ask.get(0))
     }
 }

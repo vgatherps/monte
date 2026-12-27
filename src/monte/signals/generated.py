@@ -297,6 +297,42 @@ class LinearCombination(Number):
         })
 
 
+class Microprice(Number):
+    'Best-level quantity-weighted midpoint for one instrument.'
+    _defaults = {'exclude_own_orders': False}
+
+    instrument = Param[str]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('Microprice', {
+            'instrument': _params.string('instrument', instrument),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
+class Midpoint(Number):
+    'Best bid/ask midpoint for one instrument.'
+    _defaults = {'exclude_own_orders': False}
+
+    instrument = Param[str]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('Midpoint', {
+            'instrument': _params.string('instrument', instrument),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
 class OFIAdd(_Node):
     'Signed additions within the packet, without trade matching.'
     _defaults = {'power': 1}
@@ -525,6 +561,8 @@ __all__ = [
     'ImpliedApy',
     'Invalid',
     'LinearCombination',
+    'Microprice',
+    'Midpoint',
     'OFIAdd',
     'OFICancel',
     'OFINet',

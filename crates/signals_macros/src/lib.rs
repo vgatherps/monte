@@ -157,6 +157,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                         "multi_book" => Some(quote!(FeedMultiLevelBookUpdate<'_>)),
                         "trade" => Some(quote!(FeedTradeUpdate<'_>)),
                         "scalar" => Some(quote!(FeedScalarUpdate<'_>)),
+                        "own_orders" => Some(quote!(InstrumentId)),
                         "candle" => Some(quote!(Candle)),
                         "market_data" => Some(quote!(MarketDataUpdate)),
                         _ => return Err(meta.error("unknown handler kind")),
@@ -170,6 +171,10 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                             arg.parse::<syn::Token![,]>()?;
                             let filter: Ident = arg.parse()?;
                             feed_fields.push(quote!(market_data: Some((#ids, ::monte_signals::MarketDataUpdateFilter::#filter)),));
+                        } else if kind == "own_orders" {
+                            arg.parse::<syn::Token![,]>()?;
+                            let depth: Expr = arg.parse()?;
+                            feed_fields.push(quote!(own_orders: Option::<[usize; 2]>::from(#depth).map(|depth| (#ids, depth)),));
                         } else if matches!(kind.as_str(), "book" | "multi_book") {
                             match &book {
                                 Some(previous) if previous != &key => return Err(arg.error("book and multi_book must use the same instrument field")),
@@ -245,6 +250,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let io = io.ok_or_else(|| Error::new_spanned(ty, "at least one handler must take io"))?;
     let change = declared.contains("change");
     let before = declared.contains("before_end_of_packet");
+    let single_book = declared.contains("book");
     let now = declared.contains("now");
     let after = declared.contains("after_packet");
     let make = match init {
@@ -275,6 +281,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                     #(#feed_fields)*
                     change: #change,
                     before: #before,
+                    single_book: #single_book,
                     now: #now,
                     ..::core::default::Default::default()
                 }

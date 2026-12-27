@@ -8,55 +8,6 @@ from .signal import Number
 
 
 @dataclass(frozen=True)
-class Midpoint(Number):
-    """Best-bid/best-ask midpoint signal for one instrument.
-
-    With `exclude_own_orders`, a live strategy reads the best prices without
-    its own resting orders, as `Microprice` does.
-    """
-
-    def __init__(self, instrument: str, exclude_own_orders: bool = False) -> None:
-        params: dict[str, object] = {"instrument": instrument}
-        # Omitted when False so existing signal ids are unchanged.
-        if exclude_own_orders:
-            params["exclude_own_orders"] = True
-        super().__init__(name="Midpoint", params=params)
-
-    @property
-    def instrument(self) -> str:
-        return str(self.params["instrument"])
-
-    @property
-    def exclude_own_orders(self) -> bool:
-        return bool(self.params.get("exclude_own_orders", False))
-
-
-@dataclass(frozen=True)
-class Microprice(Number):
-    """Best-level quantity-weighted midpoint for one instrument.
-
-    Emits `(bid * ask_quantity + ask * bid_quantity) / (bid_quantity +
-    ask_quantity)`. With `exclude_own_orders`, a live strategy prices the book
-    without its own resting orders; signal sampling and simulation replay
-    books that never show them, so there it changes nothing.
-    """
-
-    def __init__(self, instrument: str, exclude_own_orders: bool = False) -> None:
-        params: dict[str, object] = {"instrument": instrument}
-        if exclude_own_orders:
-            params["exclude_own_orders"] = True
-        super().__init__(name="Microprice", params=params)
-
-    @property
-    def instrument(self) -> str:
-        return str(self.params["instrument"])
-
-    @property
-    def exclude_own_orders(self) -> bool:
-        return bool(self.params.get("exclude_own_orders", False))
-
-
-@dataclass(frozen=True)
 class BookField(Number):
     """Book field signal for a bid or ask price/quantity level.
 
@@ -325,8 +276,6 @@ def PassiveOFIImpulse(
 
 __all__ = [
     "BookField",
-    "Microprice",
-    "Midpoint",
     "PriceForNotional",
     "PriceForRestingQuantity",
     "PriceForSize",

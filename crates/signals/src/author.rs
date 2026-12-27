@@ -154,7 +154,7 @@ pub struct Spec {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Kind { One, Optional, List, Now, Output }
+enum Kind { One, Optional, List, Context, Output }
 
 impl Spec {
     const fn new(kind: Kind, value: ValueType) -> Self {
@@ -168,7 +168,7 @@ impl Spec {
     }
     pub const fn is_output(&self) -> bool { matches!(self.kind, Kind::Output) }
     const fn width(&self) -> usize {
-        match self.kind { Kind::Now => 0, Kind::List => 2, _ => 1 }
+        match self.kind { Kind::Context => 0, Kind::List => 2, _ => 1 }
     }
     pub const fn counts(mut ports: &[Self]) -> (usize, usize) {
         let (mut outputs, mut slots) = (0, 0);
@@ -203,7 +203,7 @@ pub trait Io<'a>: Sized {
     const PORTS: &'static [Spec];
     const OUTPUTS: &'static [Spec];
     fn inputs() -> impl Iterator<Item = &'static Spec> + Clone {
-        Self::PORTS.iter().filter(|p| !matches!(p.kind, Kind::Now | Kind::Output))
+        Self::PORTS.iter().filter(|p| !matches!(p.kind, Kind::Context | Kind::Output))
     }
     fn view(call: &'a Call<'a>) -> Self;
     fn for_each_output(visit: impl FnMut(usize));
@@ -511,9 +511,30 @@ impl<'a, T: ValueKind> Inputs<'a, T> {
 }
 
 #[derive(Clone, Copy)]
+pub struct OwnOrders<'a>(&'a SignalContext);
+impl<'a> Port<'a> for OwnOrders<'a> {
+    const SPEC: Spec = Spec::new(Kind::Context, ValueType::Number);
+    fn view(call: &'a Call<'a>, _: usize) -> Self { Self(call.ctx) }
+}
+impl<'a> OwnOrders<'a> {
+    pub fn get(self, instrument: &InstrumentId) -> Option<&'a crate::OwnRestingOrders> {
+        self.0.own_resting_orders(instrument)
+    }
+
+    pub(crate) fn best(self, instrument: &InstrumentId) -> (Option<crate::AdjustedLevel>, Option<crate::AdjustedLevel>) {
+        self.0.adjusted_books[instrument].best()
+    }
+
+    /// The level after removing our resting orders, best first on each side.
+    pub fn level(self, instrument: &InstrumentId, side: monte_core::Side, index: usize) -> Option<crate::AdjustedLevel> {
+        self.0.adjusted_books.get(instrument)?.level(side, index)
+    }
+}
+
+#[derive(Clone, Copy)]
 pub struct Now<'a>(&'a SignalContext);
 impl<'a> Port<'a> for Now<'a> {
-    const SPEC: Spec = Spec::new(Kind::Now, ValueType::Number);
+    const SPEC: Spec = Spec::new(Kind::Context, ValueType::Number);
     fn view(call: &'a Call<'a>, _: usize) -> Self { Self(call.ctx) }
 }
 impl Now<'_> {
@@ -527,7 +548,8 @@ pub struct Subscriptions<'a> {
     pub trade: &'a [InstrumentId],
     pub scalar: &'a [InstrumentId],
     pub market_data: Option<(&'a [InstrumentId], crate::MarketDataUpdateFilter)>,
-    pub own_orders: &'a [InstrumentId],
+    pub own_orders: Option<(&'a [InstrumentId], [usize; 2])>,
+    pub single_book: bool,
     pub candle: &'a [InstrumentId],
     pub clock: Option<u64>,
     pub now: bool,
@@ -542,7 +564,8 @@ impl<'a> Subscriptions<'a> {
             trade: signal.trade_update_subscriptions(),
             scalar: signal.scalar_update_subscriptions(),
             market_data: Some((signal.market_data_update_subscriptions(), signal.market_data_update_filter())),
-            own_orders: signal.own_resting_order_subscriptions(),
+            own_orders: Some((signal.own_resting_order_subscriptions(), signal.adjusted_depth())),
+            single_book: true,
             candle: signal.candle_instrument().map_or(&[], std::slice::from_ref),
             clock: signal.time_clock_interval_ns(),
             now: signal.now_subscribed(),
@@ -553,7 +576,8 @@ impl<'a> Subscriptions<'a> {
 
     pub(crate) fn feeds(&self) -> impl Iterator<Item = &'a InstrumentId> {
         let raw = self.market_data.map_or(&[][..], |(instruments, _)| instruments);
-        self.book.iter().chain(self.trade).chain(self.scalar).chain(raw).chain(self.own_orders)
+        let own = self.own_orders.map_or(&[][..], |(instruments, _)| instruments);
+        self.book.iter().chain(self.trade).chain(self.scalar).chain(raw).chain(own)
     }
 }
 

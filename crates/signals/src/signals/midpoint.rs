@@ -15,39 +15,46 @@
 //!   move the midpoint. Also recomputes when only our orders change.
 //! - Becomes invalid when either side of the book is missing or crossed.
 
-use super::book_signal::{self, BookReader};
-use crate::own_orders::AdjustedBook;
-use crate::{BuildError, Signal, optional_bool_param};
-use monte_config::SignalConfig;
-use monte_feed::Feed;
+use crate::prelude::*;
 
-struct Midpoint;
+#[derive(Params)]
+pub(crate) struct MidpointSignal {
+    instrument: InstrumentId,
+    #[param(default = false)]
+    exclude_own_orders: bool,
+}
 
-impl BookReader for Midpoint {
-    fn read(&self, feed: &Feed) -> Option<f64> {
-        midpoint(
-            feed.best_bid().map(|level| level.price),
-            feed.best_ask().map(|level| level.price),
-        )
+#[derive(Io)]
+pub(crate) struct MidpointIo<'a> {
+    orders: OwnOrders<'a>,
+    price: Output<'a, f64>,
+}
+
+/// Best bid/ask midpoint for one instrument.
+#[signal(name = "Midpoint", params = Self)]
+impl MidpointSignal {
+    #[on(book(instrument))]
+    fn update(&mut self, io: MidpointIo<'_>, event: &FeedBookUpdate<'_>) {
+        if self.exclude_own_orders {
+            self.adjusted(io, event.feed.instrument());
+        } else {
+            io.price.set_or_invalidate(midpoint(
+                event.feed.best_bid().map(|level| level.price),
+                event.feed.best_ask().map(|level| level.price),
+            ));
+        }
     }
 
-    fn read_adjusted(&self, book: &AdjustedBook) -> Option<f64> {
-        let (bid, ask) = book.best();
-        midpoint(bid.map(|x| x.price), ask.map(|x| x.price))
+    #[on(own_orders(instrument, self.exclude_own_orders.then_some([1, 1])))]
+    fn adjusted(&mut self, io: MidpointIo<'_>, instrument: &InstrumentId) {
+        let (bid, ask) = io.orders.best(instrument);
+        io.price.set_or_invalidate(midpoint(bid.map(|x| x.price), ask.map(|x| x.price)));
     }
 }
 
 fn midpoint(bid: Option<f64>, ask: Option<f64>) -> Option<f64> {
     let (bid, ask) = (bid?, ask?);
     (bid > 0.0 && ask > 0.0 && bid <= ask).then_some((bid + ask) / 2.0)
-}
-
-pub(crate) fn build_midpoint_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    book_signal::build(
-        config,
-        Midpoint,
-        optional_bool_param(config, "exclude_own_orders", false)?,
-    )
 }
 
 #[cfg(test)]

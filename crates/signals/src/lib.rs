@@ -114,7 +114,7 @@ pub mod params;
 /// }
 /// ```
 pub mod prelude {
-    pub use crate::author::{Input, Inputs, Now, Number, Output, SignalConfig, Value};
+    pub use crate::author::{Input, Inputs, Now, Number, Output, OwnOrders, SignalConfig, Value};
     pub use crate::{
         BuildError, SignalRegistry, SignalValue, optional_bool_param, optional_f64_param,
         optional_usize_param, required_f64_array_param, required_f64_param,
@@ -142,7 +142,7 @@ pub use author::ValueType;
 use author::{Io, Ports};
 use context::SignalIndices;
 pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, SignalValue};
-pub use own_orders::{OwnLevel, OwnRestingOrders};
+pub use own_orders::{AdjustedLevel, OwnLevel, OwnRestingOrders};
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
 pub use profile::{SignalEventPhaseProfile, SignalGraphProfile, SignalProfile, TimedCounter};
@@ -158,7 +158,7 @@ use signals::{
     build_book_field_signal, CandleSignal, CondSignal, ConstantSignal,
     EmaSignal, ExpressionSignal, HoldSignal, ImpliedApySignal, ExternalScalarSignal,
     InvalidSignal, LinearCombinationSignal,
-    build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
+    build_market_data_counter_signal, MicropriceSignal, MidpointSignal,
     build_now_signal, PreviousPacketSignal, build_price_for_notional_signal,
     build_price_for_resting_quantity_signal, build_price_for_size_signal, TimeClockSignal,
     build_time_lag_signal, build_time_to_expiry_signal,
@@ -429,6 +429,7 @@ pub trait Calculation: Sized + 'static {
     fn on_trade(&mut self, _: &author::Call<'_>, _: &FeedTradeUpdate<'_>) -> bool { false }
     fn on_scalar(&mut self, _: &author::Call<'_>, _: &FeedScalarUpdate<'_>) -> bool { false }
     fn on_candle(&mut self, _: &author::Call<'_>, _: &Candle) -> bool { false }
+    fn on_own_orders(&mut self, _: &author::Call<'_>, _: &InstrumentId) -> bool { false }
     fn on_clock(&mut self, _: &author::Call<'_>) -> bool { false }
     fn on_market_data(&mut self, _: &author::Call<'_>, _: &MarketDataUpdate) -> bool { false }
     fn on_now(&mut self, _: &author::Call<'_>) -> bool { false }
@@ -501,8 +502,8 @@ impl SignalRegistry {
 
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
-        registry.register("Midpoint", build_midpoint_signal);
-        registry.register("Microprice", build_microprice_signal);
+        registry.register_signal::<MidpointSignal>();
+        registry.register_signal::<MicropriceSignal>();
         registry.register("PriceForSize", build_price_for_size_signal);
         registry.register("PriceForNotional", build_price_for_notional_signal);
         registry.register(
@@ -657,7 +658,8 @@ pub struct SignalGraph {
     time_clock_subscribers: Vec<(usize, u64)>,
     now_subscribers: Vec<usize>,
     candle_subscribers: Vec<usize>,
-    own_resting_order_subscribers: Vec<usize>,
+    own_resting_order_subscribers: BTreeMap<InstrumentId, own_orders::Subscribers>,
+    staged_orders: Vec<InstrumentId>,
     feed_subscriptions: BTreeMap<InstrumentId, FeedSubscriptions>,
     /// Union of [`MarketDataUpdateFilter`] bits across all subscribers in the
     /// graph, enabling an O(1) bitmask skip before any map lookup.
@@ -806,7 +808,7 @@ impl SignalGraph {
             }
         }
         let candle_subscribers = subscribers(|d| !d.subscriptions().candle.is_empty());
-        let own_resting_order_subscribers = subscribers(|d| !d.subscriptions().own_orders.is_empty());
+        let mut own_resting_order_subscribers = BTreeMap::new();
         let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &definitions, &order);
         let (market_data_update_mask, market_data_update_subscribers) =
             Self::build_market_data_update_subscribers(&definitions, &order);
@@ -820,6 +822,15 @@ impl SignalGraph {
             .enumerate()
             .map(|(index, id)| {
                 let definition = definitions.remove(id).unwrap();
+                let subs = definition.subscriptions();
+                if let Some((instruments, depth)) = subs.own_orders {
+                    for instrument in instruments {
+                        context.adjusted_books.entry(instrument.clone()).or_default().request(depth);
+                        own_resting_order_subscribers.entry(instrument.clone())
+                            .or_insert_with(own_orders::Subscribers::default)
+                            .add(index, subs.book.contains(instrument), subs.single_book);
+                    }
+                }
                 let slot = next_slot;
                 next_slot += definition.output_count();
                 let edges = &mut dependents[slot..next_slot];
@@ -827,9 +838,6 @@ impl SignalGraph {
                     Definition::Signal(mut signal) => {
                         let after_update = signal.after_packet_subscribed() && signal.after_packet_only_when_updated();
                         signal.resolve_dependencies(&context);
-                        for instrument in signal.own_resting_order_subscriptions() {
-                            context.adjusted_books.entry(instrument.clone()).or_default().request(signal.adjusted_depth());
-                        }
                         let wake = Mixed::new(index, std::mem::take(&mut edges[0]));
                         Box::new(SignalNode { signal, index, slot, after_update, wake }) as Box<dyn Node>
                     }
@@ -854,6 +862,7 @@ impl SignalGraph {
             now_subscribers,
             candle_subscribers,
             own_resting_order_subscribers,
+            staged_orders: Vec::new(),
             feed_subscriptions,
             market_data_update_mask,
             market_data_update_subscribers,
@@ -1005,6 +1014,7 @@ impl SignalGraph {
     pub fn subscribed_instruments(&self) -> Vec<InstrumentId> {
         self.feed_subscriptions.keys()
             .chain(self.market_data_update_subscribers.keys())
+            .chain(self.own_resting_order_subscribers.keys())
             .cloned()
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -1063,6 +1073,7 @@ impl SignalGraph {
         let start = self.profile.enabled().then(Instant::now);
         self.context.prepare_book_update(event.feed);
         self.dispatch(Phase::Book(event), notifications);
+        self.finish_staged(event.feed.instrument(), false, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_book_update(start.elapsed());
@@ -1087,6 +1098,7 @@ impl SignalGraph {
         let start = self.profile.enabled().then(Instant::now);
         self.context.prepare_book_update(event.feed);
         self.dispatch(Phase::MultiBook(event), notifications);
+        self.finish_staged(event.feed.instrument(), true, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_book_update(start.elapsed());
@@ -1258,6 +1270,9 @@ impl SignalGraph {
     }
 
     pub fn on_before_end_of_packet_into(&mut self, notifications: &mut Vec<SignalNotification>) {
+        while let Some(instrument) = self.staged_orders.pop() {
+            self.dispatch(Phase::OwnOrders(&instrument, own_orders::Delivery::All), notifications);
+        }
         if self.before_end_of_packet_subscribers.is_empty() {
             return;
         }
@@ -1295,15 +1310,7 @@ impl SignalGraph {
     /// The instruments some signal reads our own resting orders on. A live
     /// strategy hands the graph its orders on each of them.
     pub fn own_resting_order_instruments(&self) -> Vec<InstrumentId> {
-        let mut instruments = self
-            .own_resting_order_subscribers
-            .iter()
-            .flat_map(|index| self.nodes[*index].subscriptions().own_orders)
-            .cloned()
-            .collect::<Vec<_>>();
-        instruments.sort();
-        instruments.dedup();
-        instruments
+        self.own_resting_order_subscribers.keys().cloned().collect()
     }
 
     /// Updates this strategy's orders the venue's book shows on `instrument`
@@ -1312,23 +1319,28 @@ impl SignalGraph {
     /// signals recompute once against the new book instead of propagating
     /// against the stale book and then a second time on the packet.
     ///
-    /// Callers must only use this when a book update for `instrument` is about
-    /// to run; every signal subscribed to `instrument`'s own resting orders
-    /// must also subscribe to `instrument`'s book updates so it observes the
-    /// staged orders on that book update.
+    /// Subscribers that do not handle that book event run just after it.
+    /// If no book event arrives, notify everyone before packet finalization.
     pub fn set_own_resting_orders_without_notify(
         &mut self,
         instrument: &InstrumentId,
         orders: OwnRestingOrders,
     ) -> bool {
-        debug_assert!(
-            self.own_resting_order_subscribers.iter().all(|index| {
-                let subs = self.nodes[*index].subscriptions();
-                !subs.own_orders.contains(instrument) || subs.book.contains(instrument)
-            }),
-            "set_own_resting_orders_without_notify requires every own_resting_order_subscriptions subscriber for {instrument} to also subscribe to book_update_subscriptions"
-        );
-        self.context.set_own_resting_orders(instrument, orders)
+        if !self.context.set_own_resting_orders(instrument, orders) { return false; }
+        if !self.staged_orders.contains(instrument) {
+            self.staged_orders.push(instrument.clone());
+        }
+        true
+    }
+
+    fn finish_staged(&mut self, instrument: &InstrumentId, multi: bool, notes: &mut Vec<SignalNotification>) {
+        if self.staged_orders.is_empty() { return; }
+        let Some(pos) = self.staged_orders.iter().position(|id| id == instrument) else { return };
+        self.staged_orders.swap_remove(pos);
+        let delivery = if multi { own_orders::Delivery::AfterMulti } else { own_orders::Delivery::AfterSingle };
+        if self.own_resting_order_subscribers.get(instrument).is_some_and(|s| !s.targets(delivery).is_empty()) {
+            self.dispatch(Phase::OwnOrders(instrument, delivery), notes);
+        }
     }
 
     /// Sets this strategy's orders the venue's book shows on `instrument`,
@@ -1344,7 +1356,7 @@ impl SignalGraph {
             return Vec::new();
         }
         let mut notifications = Vec::new();
-        self.dispatch(Phase::OwnOrders(instrument), &mut notifications);
+        self.dispatch(Phase::OwnOrders(instrument, own_orders::Delivery::All), &mut notifications);
         notifications
     }
 

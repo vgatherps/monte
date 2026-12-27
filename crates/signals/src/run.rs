@@ -49,7 +49,8 @@ impl SignalGraph {
             }
             Candle(..) => &self.candle_subscribers,
             Now => &self.now_subscribers,
-            OwnOrders(_) => &self.own_resting_order_subscribers,
+            OwnOrders(instrument, delivery) => self.own_resting_order_subscribers.get(instrument)
+                .map_or(&[], |s| s.targets(delivery)),
             Clock(intervals) => {
                 for &(index, ns) in &self.time_clock_subscribers {
                     if intervals.contains(&ns) { run.event_node(nodes, index); }
@@ -113,7 +114,7 @@ pub(super) enum Phase<'a> {
     Scalar(&'a FeedScalarUpdate<'a>),
     MarketData { event: &'a MarketDataUpdate, subscribers: &'a [usize] },
     Candle(&'a InstrumentId, &'a Candle),
-    OwnOrders(&'a InstrumentId),
+    OwnOrders(&'a InstrumentId, own_orders::Delivery),
     Now,
     Clock(&'a [u64]),
     /// Settle inputs through each subscriber before its end-of-packet callback.
@@ -454,7 +455,7 @@ impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
                 signal.on_startup(&call);
                 false
             }
-            _ => return 0,
+            Phase::OwnOrders(instrument, _) => signal.on_own_orders(&call, instrument),
         };
         let phase = match run.phase {
             Phase::Change => Some(ContextRefreshPhase::DependencyValue),
@@ -586,15 +587,7 @@ impl Node for SignalNode {
                 }
                 signal.on_candle(ctx, candle)
             }
-            OwnOrders(instrument) => {
-                if !signal
-                    .own_resting_order_subscriptions()
-                    .contains(instrument)
-                {
-                    return 0;
-                }
-                signal.on_own_resting_orders_update(ctx, instrument)
-            }
+            OwnOrders(instrument, _) => signal.on_own_resting_orders_update(ctx, instrument),
             Now => signal.on_now_changed(ctx),
             Clock(_) => signal.on_time_clock(ctx),
             BeforeEndOfPacket => signal.on_before_end_of_packet(ctx),

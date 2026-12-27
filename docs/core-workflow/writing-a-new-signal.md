@@ -109,6 +109,7 @@ one method when they call for the same work, as in `Double`.
 | `change, ignore_cleanup` | Ignore input resets during cleanup | [EMA](../../crates/signals/src/signals/ema.rs) |
 | `book(instrument)` | After the feed applies a book update; takes `&FeedBookUpdate<'_>` | Read the best bid and ask |
 | `multi_book(instrument)` | Takes `&FeedMultiLevelBookUpdate<'_>` on batches and snapshots. Alone it ignores single levels; without it `book` gets a summary. | Use the same field as `book` |
+| `own_orders(instrument, [bids, asks])` | This strategy's resting orders change; takes `&InstrumentId` | [Microprice](../../crates/signals/src/signals/microprice.rs) |
 | `scalar(instrument)` | A keyed value or invalidation; takes `&FeedScalarUpdate<'_>` | [ExternalScalar](../../crates/signals/src/signals/external_scalar.rs) |
 | `candle(instrument)` | At candle close in historical replay; takes `&Candle` | [Candle](../../crates/signals/src/signals/candle_field.rs) |
 | `clock(interval_ns)` | Each tick of this positive `u64` nanosecond interval | [TimeClock](../../crates/signals/src/signals/time_clock.rs) |
@@ -185,6 +186,14 @@ means `io.reset` is `None`. A connected input can still be invalid.
 To read event time, declare `now: Now<'a>` and call `io.now.ns()`.
 Add `#[on(now)]` only if a new timestamp should trigger a calculation.
 
+Use `orders: OwnOrders<'a>` to read this strategy's resting orders with
+`io.orders.get(instrument)`. The two depths in `own_orders` tell the graph
+how many bid and ask levels to keep after removing those orders. Read them
+with `io.orders.level(instrument, side, index)`, best first. A depth expression
+of `None` skips the subscription. When a packet changes the book too, the
+book handler sees the new orders. Signals without a matching book handler
+get the order change just after the book update.
+
 ### Static settings
 
 Declare each setting once in Rust. Derive `Params` on the state itself if
@@ -246,7 +255,7 @@ representation does not make the port a number or text.
 ## Implementing Signal directly
 
 Use the [`Signal` trait](../../crates/signals/src/lib.rs) for callbacks the
-table doesn't cover, such as own orders. See
+table doesn't cover. See
 [Choosing The Right Callback](../concepts/signal-callbacks.md#choosing-the-right-callback)
 and [TimeLag](../../crates/signals/src/signals/time_lag.rs).
 

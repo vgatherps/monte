@@ -2,8 +2,6 @@
 
 from .book import (
     BookField,
-    Microprice,
-    Midpoint,
     PassiveOFIImpulse,
     PriceForNotional,
     PriceForRestingQuantity,

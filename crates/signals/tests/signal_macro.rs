@@ -6,6 +6,45 @@ use monte_signals::{SignalGraph, prelude::*};
 use monte_signals::prelude::Inputs as Terms;
 use serde_json::json;
 
+#[test]
+fn staged_orders_and_the_new_book_reach_an_orders_only_reader_together() {
+    #[derive(Params)]
+    struct Reader { instrument: InstrumentId }
+    #[derive(Io)]
+    struct Read<'a> {
+        orders: OwnOrders<'a>,
+        own: Output<'a, f64>,
+        external_bid: Output<'a, f64>,
+    }
+    #[signal(name = "Reader", params = Self)]
+    impl Reader {
+        #[on(own_orders(instrument, [1, 0]))]
+        fn read(&mut self, io: Read<'_>, instrument: &InstrumentId) {
+            let ours = io.orders.get(instrument).unwrap();
+            io.own.emit(ours.quantity_at(Side::Buy, 101.));
+            io.external_bid.emit_or_invalidate(io.orders.level(instrument, Side::Buy, 0).map(|x| x.price));
+        }
+    }
+    let mut registry = SignalRegistry::new();
+    registry.register_signal::<Reader>();
+    let config = serde_json::from_value(json!({"type":"Reader", "id":"r", "instrument":"EX.A"})).unwrap();
+    let mut graph = SignalGraph::from_configs(&[config], &registry).unwrap();
+    let id = InstrumentId::from("EX.A");
+    let book = |bid| Feed::from_levels(id.clone(), vec![FeedBookLevel::aggregate(bid, 2.)], vec![]);
+    let orders = |qty| monte_signals::OwnRestingOrders::from_orders([(Side::Buy, 101., qty)]);
+    graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&book(99.), 1));
+    graph.set_own_resting_orders_without_notify(&id, orders(1.));
+    assert!(!graph.is_valid(&"r.own".into()));
+    graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&book(101.), 2));
+    assert_eq!(graph.signal_value(&"r.own".into()), Some(SignalValue::Number(1.)));
+    assert_eq!(graph.signal_value(&"r.external_bid".into()), Some(SignalValue::Number(101.)));
+    assert!(graph.on_before_end_of_packet().is_empty());
+    graph.set_own_resting_orders_without_notify(&id, orders(2.));
+    graph.on_before_end_of_packet();
+    assert_eq!(graph.signal_value(&"r.own".into()), Some(SignalValue::Number(2.)));
+    assert!(!graph.is_valid(&"r.external_bid".into()));
+}
+
 #[derive(Params)]
 struct Pulse { instrument: InstrumentId }
 
