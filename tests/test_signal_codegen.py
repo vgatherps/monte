@@ -107,8 +107,15 @@ class SignalCodegenTests(unittest.TestCase):
         self.addCleanup(unregister_signal_type, "Mixed")
         namespace = {"__name__": __name__}
         exec(source, namespace)
+        mixed = namespace["Mixed"]()
+        for signal in (Midpoint("EX.A"), BollingerBand(1, 1, 10, 2), mixed, mixed.count):
+            with self.subTest(signal=signal.name):
+                with self.assertRaises(AttributeError):
+                    signal.foo = 1
+                with self.assertRaises(AttributeError):
+                    del signal.__dict__
         for output, expected in (("count", Number), ("key", Text)):
-            value = getattr(namespace["Mixed"](), output)
+            value = getattr(mixed, output)
             self.assertIsInstance(deserialize_signal(value.id, [value.to_json()]), expected)
 
     def test_whole_floats_and_integers_share_signal_ids(self):

@@ -31,8 +31,17 @@ def _freeze(value: Any) -> Any:
     return value
 
 
+class _Frozen:
+    # A frozen dataclass still lets subclasses add and delete attributes.
+    def __setattr__(self, name: str, value: object) -> NoReturn:
+        raise AttributeError(f"{name} is read-only")
+
+    def __delattr__(self, name: str) -> NoReturn:
+        raise AttributeError(f"{name} is read-only")
+
+
 @dataclass(frozen=True)
-class _Node:
+class _Node(_Frozen):
     """One entry in the serialized graph."""
 
     __signal_id: ClassVar[str]
