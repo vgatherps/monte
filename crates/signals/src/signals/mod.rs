@@ -67,9 +67,9 @@ pub(crate) use time_to_expiry::build_time_to_expiry_signal;
 pub(crate) use trade_attr_impulse::TradeAttrImpulseSignal;
 pub(crate) use trade_impact_impulse::build_trade_impact_impulse_signal;
 pub(crate) use trade_packet_accumulator_impulse::TradePacketAccumulatorImpulseSignal;
-pub(crate) use tree_ensemble::build_tree_ensemble_signal;
-pub(crate) use volume_clocked_ema::build_volume_clocked_ema_signal;
-pub(crate) use weighted_ema::build_weighted_ema_signal;
+pub(crate) use tree_ensemble::TreeEnsembleSignal;
+pub(crate) use volume_clocked_ema::VolumeClockedEmaSignal;
+pub(crate) use weighted_ema::WeightedEmaSignal;
 
 #[inline]
 fn side_sign(side: monte_core::Side) -> f64 {
@@ -97,12 +97,6 @@ impl PropagationGate {
         self.last_propagation_id = Some(propagation_id);
         true
     }
-}
-
-/// Returns `true` when `clock` is valid, finite, and nonzero.
-fn clock_active(ctx: &crate::SignalContext, clock: &crate::Dependency) -> bool {
-    ctx.valid_finite_number(clock)
-        .is_some_and(|value| value != 0.0)
 }
 
 /// Standard EMA smoothing factor `2 / (max(length, 2) + 1)`.

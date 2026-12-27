@@ -22,7 +22,7 @@ impl Params for () {
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Kind {
-    Float, Int, Bool, String, Instrument, Floats,
+    Float, Int, Bool, String, Instrument, Floats, Trees,
     Choice { choices: &'static [&'static str] },
 }
 
@@ -116,6 +116,7 @@ impl Rule {
             Kind::Bool => "must be a boolean".into(),
             Kind::Floats => "must be an array of numbers".into(),
             Kind::Instrument | Kind::String => "must be a string".into(),
+            _ => "invalid value".into(),
         }))?;
         self.check(value).map_err(invalid)?;
         Ok(parsed)

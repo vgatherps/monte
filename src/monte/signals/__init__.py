@@ -15,9 +15,6 @@ from .component import (
     PreviousPacket,
     TimeClock,
     TimeLag,
-    TreeEnsemble,
-    VolumeClockedEMA,
-    WeightedEMA,
 )
 from .market_update import BlockchainAttr, CandleField, ExternalScalar, MarketDataCounter
 from .generated import *

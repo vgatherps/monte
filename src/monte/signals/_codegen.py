@@ -13,17 +13,21 @@ from .signal import Signal
 _ORDER = {
     "Expression": ("expression", "signals"),
     "LinearCombination": ("weights", "signals"),
+    "TreeEnsemble": ("signals", "trees", "base_margin", "link", "allow_missing", "clock"),
 }
 
 _OMIT_DEFAULTS = {
     "Accumulator": ("invalid_as_zero",),
     "ImpliedApy": ("is_yt_price",),
+    "TreeEnsemble": ("base_margin", "link", "allow_missing", "clock"),
+    "VolumeClockedEMA": ("bias_corrected",),
 }
 
 PARAMS = {
     "float": ("int | float", "number"),
     "int": ("int", "number"),
     "floats": ("Iterable[int | float]", "numbers"),
+    "trees": ("Iterable[Mapping[str, Any]]", "trees"),
     "bool": ("bool", "boolean"),
     "string": ("str", "string"),
     "instrument": ("str", "string"),
@@ -117,6 +121,8 @@ def _wrapper(signal, extension):
         if name == "Accumulator" and key == "invalid_as_zero":
             arguments.append("        *,")
         hint, value = _field(by_name[key])
+        if name == "TreeEnsemble" and key == "base_margin":
+            value = f"float({value})"
         default = f" = {defaults[key]!r}" if key in defaults else ""
         arguments.append(f"        {key}: {hint}{default},")
         params.append(f"            {key!r}: {value},")
