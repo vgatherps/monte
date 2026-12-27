@@ -162,7 +162,7 @@ use signals::{
     NowSignal, PreviousPacketSignal, PricesForNotionalSignal,
     PricesForRestingQuantitySignal, PricesForSizeSignal, TimeClockSignal,
     TimeLagSignal, TimeToExpirySignal,
-    build_trade_impact_impulse_signal, TreeEnsembleSignal,
+    SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal, TreeEnsembleSignal,
     VolumeClockedEmaSignal, WeightedEmaSignal,
 };
 pub use signals::PropagationGate;
@@ -539,7 +539,8 @@ impl SignalRegistry {
         registry.register_signal::<ImpliedApySignal>();
         registry.register_signal::<TreeEnsembleSignal>();
         registry.register_signal::<TimeLagSignal>();
-        registry.register("TradeImpactImpulse", build_trade_impact_impulse_signal);
+        registry.register_signal::<SignedPowerNotionalImpulseSignal>();
+        registry.register_signal::<TradeImpactBpsImpulseSignal>();
         registry
     }
 

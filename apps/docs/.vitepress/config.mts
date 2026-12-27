@@ -353,7 +353,7 @@ const config = withMermaid({
                 text: "AggressorTradeImpulse",
                 link: "/signals/aggressor-trade-impulse",
               },
-              { text: "TradeImpactImpulse", link: "/signals/trade-impact-impulse" },
+              { text: "Signed flow and trade impact", link: "/signals/trade-impact-impulse" },
               { text: "Candle", link: "/signals/candle-field" },
               { text: "Blockchain", link: "/signals/blockchain-attr" },
               { text: "ExternalScalar", link: "/signals/external-scalar" },

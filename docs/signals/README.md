@@ -103,7 +103,8 @@ Signals that expose trades, completed candles, chain metadata, or packet/update 
 | [`TradeAttrImpulse`](trade-attr-impulse.md) | Per-trade impulse emitting `side`, `price`, `quantity`, or `signed_quantity`. |
 | [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md) | Packet-local trade aggregate impulse (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`). |
 | [`AggressorTradeImpulse`](aggressor-trade-impulse.md) | Running-mode aggressor trade impulse combining multi-fill sweeps by venue aggressor key (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`, `side`, `aggressor_key`). |
-| [`TradeImpactImpulse`](trade-impact-impulse.md) | Packet-local non-linear trade impact impulse (`signed_power_notional` or pre-mid `impact_bps` with configurable notional `power`). |
+| [`SignedPowerNotionalImpulse`](trade-impact-impulse.md) | Net buying minus selling in one packet, weighted by trade notional raised to `power`. |
+| [`TradeImpactBpsImpulse`](trade-impact-impulse.md) | Sum of weighted trade distances from the pre-trade midpoint in basis points. |
 | [`Candle`](candle-field.md) | Open, high, low, close or base volume in historical candle replay. |
 | [`Blockchain`](blockchain-attr.md) | Chain metadata carried by an on-chain feed (`block_number`, `transaction_index`, `log_index`, `transaction_hash`). |
 | [`ExternalScalar`](external-scalar.md) | Keyed numeric scalar carried on an instrument's feed via `ScalarUpdate` events, with explicit invalidation. |
@@ -215,14 +216,15 @@ Signals that read market data subscribe to the updates they need.
   [`PricesForNotional`](price-for-notional.md),
   [`PricesForRestingQuantity`](price-for-resting-quantity.md),
   [`BookLevel`](book-field.md), [OFI signals](ofi.md),
-  [`TradeImpactImpulse`](trade-impact-impulse.md),
+  [`TradeImpactBpsImpulse`](trade-impact-impulse.md),
   [`Blockchain`](blockchain-attr.md),
   [`MarketDataCounts`](market-data-counter.md). Book-update subscribers receive
   both single-level and multi-level book callbacks; see
   [Market-Data Callbacks](../concepts/signal-callbacks.md#market-data-callbacks).
 - **Trade-update subscribers:** [`TradeAttrImpulse`](trade-attr-impulse.md),
   [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md),
-  [`TradeImpactImpulse`](trade-impact-impulse.md),
+  [`SignedPowerNotionalImpulse`](trade-impact-impulse.md),
+  [`TradeImpactBpsImpulse`](trade-impact-impulse.md),
   [OFI signals](ofi.md),
   [`MarketDataCounts`](market-data-counter.md).
 - **Scalar-update subscribers:** [`ExternalScalar`](external-scalar.md).
@@ -245,7 +247,8 @@ Signals that read market data subscribe to the updates they need.
 - **Impulse Signals:** [OFI signals](ofi.md),
   [`TradeAttrImpulse`](trade-attr-impulse.md),
   [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md),
-  [`TradeImpactImpulse`](trade-impact-impulse.md), and
+  [`SignedPowerNotionalImpulse`](trade-impact-impulse.md),
+  [`TradeImpactBpsImpulse`](trade-impact-impulse.md), and
   [`AggressorTradeImpulse`](aggressor-trade-impulse.md). Their value lasts only
   for the packet that produced it and resets during after-packet cleanup. See
   [Impulses](../concepts/signals.md#impulses).

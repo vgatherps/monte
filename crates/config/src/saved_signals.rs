@@ -41,7 +41,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let saved = signals.extract_if(.., |s| match s.signal_type.as_deref() {
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse") => s.params.contains_key("attr"),
         Some("BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
-            | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter") => true,
+            | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse") => true,
         Some("BollingerBand") => s.params.contains_key("output"),
         _ => false,
     }).collect::<Vec<_>>();
@@ -49,7 +49,12 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let mut nodes = HashMap::new();
     for s in signals.iter() {
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
-            && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" | "PricesForSize" | "PricesForNotional" | "PricesForRestingQuantity" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet" | "MarketDataCounts")
+            && matches!(ty.as_str(),
+                "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" |
+                "BollingerBand" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" |
+                "PricesForSize" | "PricesForNotional" | "PricesForRestingQuantity" |
+                "BookDiff" | "OFIAdd" | "OFICancel" |
+                "OFINet" | "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
         }
@@ -111,6 +116,14 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             let diff = share("BookDiff", params);
             let node = share(ty, Map::from_iter([("diff".into(), diff.to_string().into()), ("power".into(), power)]));
             format!("{node}{output}")
+        } else if name == "TradeImpactImpulse" {
+            let metric = params.remove("metric").unwrap_or_else(|| "signed_power_notional".into());
+            let ty = match metric.as_str() {
+                Some("signed_power_notional") => "SignedPowerNotionalImpulse",
+                Some("impact_bps") => "TradeImpactBpsImpulse",
+                _ => return Err(invalid("metric")),
+            };
+            share(ty, params).to_string()
         } else {
             let key = match name {
                 "BollingerBand" => "output",

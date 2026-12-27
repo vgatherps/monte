@@ -41,6 +41,7 @@ from monte.signals import (
     PricesForSize,
     TimeClock,
     TradeAttrImpulse,
+    TradeImpactImpulse,
     TradePacketAccumulatorImpulse,
     VolumeClockedEMA,
     WeightedEMA,
@@ -186,16 +187,17 @@ class SignalSerializationTests(unittest.TestCase):
             "BollingerBand": BollingerBand(trade.price, TimeClock(1), 20, 2.0),
         }
         root = Path(__file__).parent / "fixtures/signal_configs"
-        for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr", "BookField"]:
+        for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr", "BookField", "TradeImpactImpulse"]:
             with self.subTest(name=name):
                 saved = json.loads((root / f"{name}.json").read_text())
                 loaded = deserialize_signal_closure(saved["signals"])
                 specs = {s["id"]: s for s in saved["signals"]}
                 for ref in saved["output_signals"]:
                     spec = specs[ref]
-                    if name == "PassiveOFIImpulse":
+                    if name in ("PassiveOFIImpulse", "TradeImpactImpulse"):
                         params = {k: v for k, v in spec.items() if k not in ("id", "type")}
-                        expected = PassiveOFIImpulse(**params)
+                        constructor = PassiveOFIImpulse if name == "PassiveOFIImpulse" else TradeImpactImpulse
+                        expected = constructor(**params)
                     elif name == "BookField":
                         output = f"{spec['side']}_{spec['field']}"
                         book = BookCurve if spec["field"] in ("near_price", "far_price") else BookLevel

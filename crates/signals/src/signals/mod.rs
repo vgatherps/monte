@@ -63,7 +63,7 @@ pub(crate) use time_clock::TimeClockSignal;
 pub(crate) use time_lag::TimeLagSignal;
 pub(crate) use time_to_expiry::TimeToExpirySignal;
 pub(crate) use trade_attr_impulse::TradeAttrImpulseSignal;
-pub(crate) use trade_impact_impulse::build_trade_impact_impulse_signal;
+pub(crate) use trade_impact_impulse::{SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal};
 pub(crate) use trade_packet_accumulator_impulse::TradePacketAccumulatorImpulseSignal;
 pub(crate) use tree_ensemble::TreeEnsembleSignal;
 pub(crate) use volume_clocked_ema::VolumeClockedEmaSignal;

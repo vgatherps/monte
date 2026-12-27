@@ -56,6 +56,10 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
     let aggressor = [packet.as_slice(), &["side", "aggressor_key"]].concat();
     let trade = json!({"id":"trade","type":"TradeAttrImpulse","instrument":INSTRUMENT});
     for (name, signals, outputs) in [
+        ("TradeImpactImpulse", json!([
+            {"id":"flow","type":"SignedPowerNotionalImpulse","instrument":INSTRUMENT},
+            {"id":"impact","type":"TradeImpactBpsImpulse","instrument":INSTRUMENT,"power":0}
+        ]), vec!["flow","impact"]),
         ("MarketDataCounter", json!([
             {"id":"counts","type":"MarketDataCounts","instrument":INSTRUMENT}
         ]), vec!["packets","updates"]),
@@ -84,7 +88,7 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
         let prefix = match name {
             "BollingerBand" => "band.",
             "MarketDataCounter" => "counts.",
-            "PassiveOFIImpulse" => "",
+            "PassiveOFIImpulse" | "TradeImpactImpulse" => "",
             _ => "trade.",
         };
         let current: SignalSamplingConfig = serde_json::from_value(json!({

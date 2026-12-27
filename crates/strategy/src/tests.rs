@@ -1969,13 +1969,12 @@ fn a_new_executable_ask_wakes_the_aggressor_at_unchanged_fair_value() {
 #[test]
 fn impulse_wakeups_compare_with_the_packet_start_after_cleanup() {
     let mut config = quoter_with_reference_feed_config("");
-    let impulse = SignalId::from("TradeImpactImpulse:impact");
+    let impulse = SignalId::from("TradeImpactBpsImpulse:impact");
     config.signals.push(SignalConfig {
         id: Some(impulse.clone()),
-        signal_type: Some("TradeImpactImpulse".to_owned()),
+        signal_type: Some("TradeImpactBpsImpulse".to_owned()),
         params: Map::from_iter([
             ("instrument".to_owned(), Value::from("REF.MONUSDC")),
-            ("metric".to_owned(), Value::from("impact_bps")),
             ("power".to_owned(), Value::from(0.0)),
         ]),
     });

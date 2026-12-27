@@ -583,6 +583,24 @@ class PricesForSize(_Node):
         })
 
 
+class SignedPowerNotionalImpulse(Number):
+    'Sum signed trade notionals raised to a power within each packet.'
+    _defaults = {'power': 0.5}
+
+    instrument = Param[str]()
+    power = Param[int | float]()
+
+    def __init__(
+        self,
+        instrument: str,
+        power: int | float = 0.5,
+    ) -> None:
+        super().__init__('SignedPowerNotionalImpulse', {
+            'instrument': _params.string('instrument', instrument),
+            'power': _params.number('power', power, min=0.0),
+        })
+
+
 class TimeClock(Number):
     'Pulse once per clock interval in seconds.'
 
@@ -648,6 +666,24 @@ class TradeAttrImpulse(_Node):
     ) -> None:
         super().__init__('TradeAttrImpulse', {
             'instrument': _params.string('instrument', instrument),
+        })
+
+
+class TradeImpactBpsImpulse(Number):
+    "Sum weighted distances from each trade's pre-trade midpoint in basis points."
+    _defaults = {'power': 0.5}
+
+    instrument = Param[str]()
+    power = Param[int | float]()
+
+    def __init__(
+        self,
+        instrument: str,
+        power: int | float = 0.5,
+    ) -> None:
+        super().__init__('TradeImpactBpsImpulse', {
+            'instrument': _params.string('instrument', instrument),
+            'power': _params.number('power', power, min=0.0),
         })
 
 
@@ -783,10 +819,12 @@ __all__ = [
     'PricesForNotional',
     'PricesForRestingQuantity',
     'PricesForSize',
+    'SignedPowerNotionalImpulse',
     'TimeClock',
     'TimeLag',
     'TimeToExpiry',
     'TradeAttrImpulse',
+    'TradeImpactBpsImpulse',
     'TradePacketAccumulatorImpulse',
     'TreeEnsemble',
     'VolumeClockedEMA',
