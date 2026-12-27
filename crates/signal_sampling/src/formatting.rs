@@ -26,16 +26,16 @@ pub(crate) fn signal_column(signal: &SignalConfig, output: Option<&str>) -> Stri
 }
 
 pub(crate) fn trace_signal_label(signal: &SignalConfig, output: Option<&str>) -> String {
-    let signal_type = signal.signal_type.as_deref().unwrap_or("Signal");
-    let instrument = signal
-        .params
-        .get("instrument")
-        .and_then(JsonValue::as_str)
-        .unwrap_or("");
-    match signal_type {
-        "Midpoint" if !instrument.is_empty() => format!("Midpoint({instrument})"),
-        _ => signal_column(signal, output),
-    }
+    let kind = signal.signal_type.as_deref().unwrap_or("Signal");
+    let instrument = signal.params.get("instrument").and_then(JsonValue::as_str).unwrap_or("");
+    let target = match kind {
+        "Midpoint" if !instrument.is_empty() => return format!("Midpoint({instrument})"),
+        "PricesForSize" => "target_qty",
+        "PricesForNotional" => "target_notional",
+        _ => return signal_column(signal, output),
+    };
+    let quantity = signal.params.get(target).unwrap_or(&JsonValue::Null);
+    format!("{kind}({instrument}, {target}={quantity}).{}", output.unwrap_or_default())
 }
 
 pub(crate) fn timestamp_iso(timestamp_ns: Timestamp) -> String {
@@ -381,6 +381,18 @@ mod tests {
         CellCache, write_number, write_number_exact, write_number_reparsed, write_signal_snapshot,
     };
     use monte_signals::{SignalSnapshot, SignalValue};
+
+    #[test]
+    fn traces_name_depth_prices_by_what_they_price() {
+        let signal = serde_json::from_value(serde_json::json!({
+            "id": "PricesForNotional:abc", "type": "PricesForNotional",
+            "instrument": "KURU2.MONUSDC", "target_notional": 50
+        })).unwrap();
+        assert_eq!(
+            super::trace_signal_label(&signal, Some("bid")),
+            "PricesForNotional(KURU2.MONUSDC, target_notional=50).bid",
+        );
+    }
 
     #[test]
     fn section_reuse_requires_valid_numeric_cells_with_identical_bits() {
