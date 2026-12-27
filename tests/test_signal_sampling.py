@@ -426,7 +426,6 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 {
                     "input_signal": signed_qty.id,
                     "snap_signal": signed_qty.id,
-                    "reset_signal": None,
                 },
                 [signed_qty],
                 {"KURU1.MONUSDC"},
@@ -530,6 +529,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
     def test_accumulator_invalid_as_zero_setting(self) -> None:
         clock = TimeClock(1)
         default = Accumulator(clock, clock)
+        self.assertEqual(default.params, {"input_signal": clock, "snap_signal": clock})
+        self.assertIsNone(default.reset_signal)
         self.assertTrue(default.invalid_as_zero)
         self.assertEqual(default.id, Accumulator(clock, clock, invalid_as_zero=True).id)
         strict = Accumulator(clock, clock, invalid_as_zero=False)

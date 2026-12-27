@@ -51,6 +51,9 @@ class _Node:
         for key in self._node._instrument_fields:
             if isinstance(params.get(key), str):
                 params[key] = canonical_instrument_id(params[key])
+        for key, default in self._defaults.items():
+            if params.get(key) == default:
+                params.pop(key, None)
         object.__setattr__(self, "params", _freeze(params))
 
     @property
@@ -117,8 +120,9 @@ class _Node:
         instruments: set[str] = set()
         _collect_instruments(sources, instruments, memo)
         for key in self._node._instrument_fields:
-            if isinstance(sources.get(key), str):
-                instruments.add(sources[key])
+            value = getattr(self._node, key)
+            if isinstance(value, str):
+                instruments.add(value)
         return instruments
 
     @property
@@ -245,7 +249,7 @@ class Param(Generic[_V]):
         return self if node is None else self._value(node)
 
     def _value(self, node: _Node) -> _V:
-        return node.params[self.name]
+        return node.params[self.name] if self.name in node.params else node._defaults[self.name]
 
 
 class Output(Param[_S]):

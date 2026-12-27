@@ -27,10 +27,10 @@ def number(
     return value
 
 
-def numbers(field: str, values: Iterable[int | float]) -> list[int | float]:
+def numbers(field: str, values: Iterable[int | float]) -> tuple[int | float, ...]:
     if isinstance(values, Mapping | str | bytes | bytearray):
         raise ValueError(f"{field} must be a sequence of numbers")
-    return [number(field, value) for value in values]
+    return tuple(number(field, value) for value in values)
 
 
 def boolean(field: str, value: bool) -> bool:

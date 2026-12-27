@@ -42,7 +42,7 @@ class SignalCodegenTests(unittest.TestCase):
             {
                 "name": "OrderChanges",
                 "doc": "Book changes for two instruments.",
-                "params": [{"name": "left", "type": "instrument"}, {"name": "right", "type": "instrument"}],
+                "params": [{"name": "left", "type": "instrument"}, {"name": "right", "type": "instrument", "default": "EX.B"}],
                 "outputs": [{"name": "out", "type": "Changes"}],
             },
             {
@@ -50,7 +50,7 @@ class SignalCodegenTests(unittest.TestCase):
                 "inputs": [{"name": "changes", "type": "Changes", "kind": "one"}],
                 "params": [
                     {"name": "scale", "type": "float", "gt": 0},
-                    {"name": "weights", "type": "floats"},
+                    {"name": "weights", "type": "floats", "default": [1, 2.5]},
                     {"name": "count", "type": "int", "default": 0},
                 ],
                 "outputs": [{"name": "out", "type": "number"}],
@@ -73,6 +73,8 @@ class SignalCodegenTests(unittest.TestCase):
         counted = namespace["CountChanges"](changes, 2, (1, 2.5))
         self.assertIsInstance(counted, Number)
         self.assertEqual(counted.weights, (1, 2.5))
+        self.assertNotIn("weights", counted.params)
+        self.assertNotIn("right", changes.params)
         specs = [signal.to_json() for signal in counted.closure()]
         self.assertEqual(deserialize_signal(counted.id, specs), counted)
         self.assertIs(registered_signal_types()["Midpoint"], Midpoint)

@@ -42,10 +42,11 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     }).collect::<Vec<_>>();
     if saved.is_empty() { return Ok(aliases); }
     let mut nodes = HashMap::new();
-    for s in signals.iter() {
+    for s in signals.iter_mut() {
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
             && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "Candle" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet")
         {
+            omit_defaults(ty, &mut s.params);
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
         }
     }
@@ -53,7 +54,8 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         let invalid = |key| ConfigError::Validation(vec![ValidationError::new("signals", format!("invalid {key}"))]);
         let id = id.ok_or_else(|| invalid("id"))?;
         let name = signal_type.as_deref().unwrap();
-        let mut share = |ty: &str, params: Map<String, Value>| {
+        let mut share = |ty: &str, mut params: Map<String, Value>| {
+            omit_defaults(ty, &mut params);
             nodes.entry((ty.to_owned(), params)).or_insert_with_key(|(kind, settings)| {
                 let node = if ty == name { id.clone() } else {
                     let suffix = id.as_str().strip_prefix(name).and_then(|s| s.strip_prefix(':')).unwrap_or(id.as_str());
@@ -107,6 +109,24 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         aliases.inputs(&mut signal.params, keys);
     }
     Ok(aliases)
+}
+
+// Match the keys of nodes saved by Python, including when old and new
+// spellings occur together in the same graph.
+fn omit_defaults(ty: &str, params: &mut Map<String, Value>) {
+    match ty {
+        "BookDiff" => params.retain(|key, value| match key.as_str() {
+            "band_bps" => value.as_f64() != Some(15.0),
+            "unit" => value != "notional",
+            "passive_only" => value != true,
+            "decay_bps" | "levels" => !value.is_null(),
+            _ => true,
+        }),
+        "OFIAdd" | "OFICancel" | "OFINet" if params.get("power").and_then(Value::as_f64) == Some(1.0) => {
+            params.remove("power");
+        }
+        _ => {}
+    }
 }
 
 impl StrategyConfig {

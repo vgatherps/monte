@@ -10,7 +10,7 @@ from .signal import Number
 class TradeImpactImpulse(Number):
     """Packet-level non-linear trade impact impulse (concave/sweep-weighted or impact_bps)."""
 
-    _defaults = {"metric": "signed_power_notional", "power": 0.5}
+    _label_defaults = {"metric": "signed_power_notional", "power": 0.5}
 
     def __init__(
         self,

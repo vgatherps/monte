@@ -19,7 +19,7 @@ def _ref(value: Any) -> str:
 def _label(signal: _Node) -> str:
     if signal.name == "Expression":
         return f"Expression({signal.params['expression']})"
-    defaults = signal._node._defaults
+    defaults = getattr(signal._node, "_label_defaults", {})
     params = ", ".join(
         f"{key}={len(value) if isinstance(value, tuple) and (key == 'trees' or len(value) > 4) else _ref(value)}"
         for key, value in signal.params.items() if key not in defaults or value != defaults[key]

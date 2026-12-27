@@ -19,7 +19,7 @@ class Aggregate(Number):
     """
 
     _inputs = ("input_signal", "sample_signal")
-    _defaults = {"sample_signal": None, "start_ns": None}
+    _label_defaults = {"sample_signal": None, "start_ns": None}
 
     def __init__(
         self,

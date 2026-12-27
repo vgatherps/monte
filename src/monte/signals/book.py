@@ -64,7 +64,7 @@ class BookField(Number):
     resting orders, as `Microprice` does.
     """
 
-    _defaults = {"level": 0}
+    _label_defaults = {"level": 0}
 
     def __init__(
         self,
@@ -139,7 +139,7 @@ def _validated_depth_bps(max_depth_bps: int | float) -> int | float:
 class PriceForSize(Number):
     """Book-derived price required to execute a target base quantity."""
 
-    _defaults = {"metric": "mean", "invalid_if_out_of_size": True}
+    _label_defaults = {"metric": "mean", "invalid_if_out_of_size": True}
 
     def __init__(
         self,
@@ -189,7 +189,7 @@ class PriceForSize(Number):
 class PriceForNotional(Number):
     """Book-derived price required to execute a target quote notional."""
 
-    _defaults = {"metric": "mean", "invalid_if_out_of_size": True}
+    _label_defaults = {"metric": "mean", "invalid_if_out_of_size": True}
 
     def __init__(
         self,
@@ -239,7 +239,7 @@ class PriceForNotional(Number):
 class PriceForRestingQuantity(Number):
     """Book-derived price inferred from resting quantity across book levels."""
 
-    _defaults = {"metric": "mean", "levels": 1}
+    _label_defaults = {"metric": "mean", "levels": 1}
 
     def __init__(
         self,

@@ -190,6 +190,8 @@ Add `#[on(now)]` only if a new timestamp should trigger a calculation.
 Declare each setting once in Rust. Derive `Params` on the state itself if
 it needs no other fields. The first paragraph on the `impl` becomes the
 Python class description. Defaults are Rust values of the field type, including enum variants.
+Python leaves settings and optional inputs equal to their defaults out of the
+saved graph. Passing a default explicitly gives the same ID as omitting it.
 
 ```rust
 #[derive(Params)]

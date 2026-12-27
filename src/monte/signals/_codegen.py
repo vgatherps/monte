@@ -134,7 +134,10 @@ def _wrapper(signal, extension):
     if len(outputs) > 1:
         for output in outputs:
             properties.append(f"    {output['name']} = Output({_base(output['type'])})")
-    instruments = tuple(k for k, f in by_name.items() if f["type"] == "instrument" and k != "instrument")
+    instruments = tuple(
+        key for key, field in by_name.items()
+        if field["type"] == "instrument" and (key != "instrument" or key in defaults)
+    )
     if instruments:
         yield f"    _instrument_fields = {instruments!r}"
     yield ""
