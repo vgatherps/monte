@@ -116,6 +116,7 @@ one method when they call for the same work, as in `Double`.
 | `market_data(instrument, MarketDataUpdateFilter::TRADES)` | Before the feed applies a matching raw update; takes `&MarketDataUpdate` | [AggressorTradeImpulse](../../crates/signals/src/signals/aggressor_trade_impulse.rs) |
 | `now` | The timestamp advances, before feed updates | [ImpliedApy](../../crates/signals/src/signals/implied_apy.rs) |
 | `before_end_of_packet` | Once per packet, with settled inputs, before consumers read | [Accumulator](../../crates/signals/src/signals/accumulator.rs) |
+| `before_end_of_packet(self.sample_at_packet_end)` | Subscribe only if the condition is true when the graph starts | [RunningStats](../../crates/signals/src/signals/aggregate.rs) |
 | `after_packet` | After consumers read, if a handler ran since the last cleanup, even without a write | [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs) |
 
 The event loop schedules the intervals declared by the graph. Use

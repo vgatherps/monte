@@ -143,7 +143,18 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                         return Err(meta.error("duplicate handler kind"));
                     }
                     let event = match kind.as_str() {
-                        "startup" | "change" | "cleanup" | "before_end_of_packet" | "now" | "after_packet" => None,
+                        "startup" | "change" | "cleanup" | "now" | "after_packet" => None,
+                        "before_end_of_packet" => {
+                            let enabled: Expr = if meta.input.peek(syn::token::Paren) {
+                                let arg;
+                                parenthesized!(arg in meta.input);
+                                let condition = arg.parse()?;
+                                if !arg.is_empty() { return Err(arg.error("expected one subscription condition")); }
+                                condition
+                            } else { syn::parse_quote!(true) };
+                            feed_fields.push(quote!(before: #enabled,));
+                            None
+                        }
                         "ignore_cleanup" => return Ok(()),
                         "clock" => {
                             let arg;
@@ -249,7 +260,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     }
     let io = io.ok_or_else(|| Error::new_spanned(ty, "at least one handler must take io"))?;
     let change = declared.contains("change");
-    let before = declared.contains("before_end_of_packet");
     let single_book = declared.contains("book");
     let now = declared.contains("now");
     let after = declared.contains("after_packet");
@@ -280,7 +290,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 ::monte_signals::author::Subscriptions {
                     #(#feed_fields)*
                     change: #change,
-                    before: #before,
                     single_book: #single_book,
                     now: #now,
                     ..::core::default::Default::default()

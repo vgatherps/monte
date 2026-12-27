@@ -7,6 +7,7 @@ struct StatsParams {
 
 pub(crate) struct RunningStatsSignal {
     start_ns: u64,
+    sample_at_packet_end: bool,
     sample_active: bool,
     previous: f64,
     sum: f64,
@@ -35,9 +36,10 @@ pub(crate) struct StatsIo<'a> {
 #[signal(name = "RunningStats")]
 impl RunningStatsSignal {
     #[init]
-    fn init(params: StatsParams) -> Result<Self, BuildError> {
+    fn init(params: StatsParams, config: &SignalConfig) -> Result<Self, BuildError> {
         Ok(Self {
             start_ns: params.start_ns.unwrap_or(0),
+            sample_at_packet_end: config.params.get("sample_signal").is_none_or(|v| v.is_null()),
             sample_active: false,
             previous: 0.0,
             sum: 0.0,
@@ -71,13 +73,7 @@ impl RunningStatsSignal {
         self.sample_active = io.sample_signal.is_some_and(Input::active);
     }
 
-    #[on(before_end_of_packet)]
-    fn packet(&mut self, io: StatsIo<'_>) {
-        if io.sample_signal.is_none() {
-            self.sample(io);
-        }
-    }
-
+    #[on(before_end_of_packet(self.sample_at_packet_end))]
     fn sample(&mut self, io: StatsIo<'_>) {
         let Some(input) = io.input_signal.get() else { return };
         // Warmup moves the delta baseline without contributing to the window.
@@ -186,7 +182,7 @@ mod tests {
     fn delta_counts_a_running_total_from_the_window_start() {
         let start = 5 * SECOND;
         let mut runtime = graph(vec![
-            stats("all", COUNTER, vec![]),
+            stats("all", COUNTER, vec![("sample_signal", Value::Null)]),
             stats("window", COUNTER, vec![("start_ns", start.into())]),
         ]);
         packet(&mut runtime, start - 2, &[1.0]);
@@ -206,6 +202,7 @@ mod tests {
             stats("stats", COUNTER, vec![("sample_signal", "clock".into())]),
             stats("window", COUNTER, vec![("sample_signal", "clock".into()), ("start_ns", (2 * SECOND).into())]),
         ]);
+        assert!(runtime.before_end_of_packet_subscribers.is_empty(), "clocked windows must skip packet-end dispatch");
         packet(&mut runtime, SECOND / 2, &[1.0]);
         assert_empty(&runtime);
         tick(&mut runtime, SECOND); // counter 1
