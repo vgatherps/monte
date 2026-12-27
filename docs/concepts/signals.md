@@ -1,10 +1,9 @@
 # Signals
 
-Think of the `SignalGraph` as a **reactive DAG (like a spreadsheet)** of
-streaming computations over market events. Each **Signal** node consumes market
-data or other Signals and outputs a `(value, is_valid)` pair whenever its inputs
-change. You wire Signals together in Python, serialize them to JSON, and Rust
-runs the exact same graph in signal sampling, simulation, and live trading.
+Each node in the `SignalGraph` reads market data or other Signals. It runs
+once per update and can produce several outputs. Each output is a Signal.
+You wire Signals together in Python. Rust runs the same graph in signal
+sampling, simulation, and live trading.
 
 Key rules:
 
@@ -37,19 +36,20 @@ them: [Signal Callbacks](signal-callbacks.md). Implementing one:
 
 ## Python Construction
 
-Signals are ordinary Python objects until they are serialized into a Strategy
-or signal sampling spec. Nested Signals serialize as deterministic ID
-references; the top-level spec includes the full Signal definitions. The
-Python wrappers live under `src/monte/signals/`, and the Rust
-implementations in the `signals` crate.
+Use a single output directly. When a calculation has several outputs,
+choose one by name. For example, `bands.upper` and `bands.lower` below
+share one calculation. You can pass a number wherever a numeric Signal
+is expected. The same settings give the same ID.
 
 ```python
 from monte.signals import (
+    BollingerBand,
     BookField,
     Expression,
     LinearCombination,
     Midpoint,
     PriceForSize,
+    TimeClock,
 )
 
 # Average execution price to fill 10k base units into the book (mean of bid/ask)
@@ -64,6 +64,9 @@ fair_value = LinearCombination(
     weights=[0.8, 0.2],
     signals=[depth_price, okx_midpoint],
 )
+
+bands = BollingerBand(fair_value, TimeClock(1), length=20, num_std=2.0)
+width = bands.upper - bands.lower
 
 kuru2_spread_bps = Expression(
     expression="10000 * (s0 - s1) / s1",
@@ -85,9 +88,9 @@ flowchart LR
 
 ## Validity
 
-Every Signal has two outputs:
+Each output has its own value and validity flag:
 
-| Output | Meaning |
+| Field | Meaning |
 | --- | --- |
 | `value` | A `SignalValue`, usually a number. |
 | `is_valid` | Whether consumers may use `value`. |

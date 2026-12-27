@@ -1,6 +1,6 @@
-//! For each trade on `instrument`, emit `attr`: `side`, `price`, `quantity`
-//! or `signed_quantity`. Buys have sign +1 and sells −1. The output starts
-//! valid at zero and resets to zero after each packet.
+//! For each trade on `instrument`, emit `side`, `price`, `quantity` and
+//! `signed_quantity`. Buys have sign +1 and sells −1. All outputs start
+//! valid at zero and reset to zero after each packet.
 
 use super::side_sign;
 use crate::prelude::*;
@@ -16,8 +16,8 @@ pub(crate) struct TradeAttrIo<'a> {
     signed_quantity: Output<'a, f64>,
 }
 
-/// Emit an attribute of each trade.
-#[signal(name = "TradeAttrImpulse", output = "attr", params = Self)]
+/// Emit the side, price, quantity and signed quantity of each trade.
+#[signal(name = "TradeAttrImpulse", params = Self)]
 impl TradeAttrImpulseSignal {
     #[on(trade(instrument))]
     fn trade(&mut self, io: TradeAttrIo<'_>, event: &FeedTradeUpdate<'_>) {
@@ -52,48 +52,17 @@ mod tests {
     fn trade_attr_impulse_reads_trade_update_attrs() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:side",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("side".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "TradeAttrImpulse:price",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("price".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "TradeAttrImpulse:quantity",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "TradeAttrImpulse:signed_quantity",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("signed_quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
             ],
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
 
         for id in [
-            "TradeAttrImpulse:side",
-            "TradeAttrImpulse:price",
-            "TradeAttrImpulse:quantity",
-            "TradeAttrImpulse:signed_quantity",
+            "trade.side",
+            "trade.price",
+            "trade.quantity",
+            "trade.signed_quantity",
         ] {
             assert!(runtime.is_valid(&SignalId::from(id)));
             assert_eq!(
@@ -109,24 +78,24 @@ mod tests {
             TradeUpdate::new(1, Side::Buy, 10.25, 7.5),
         ));
 
-        assert_notification(&updates, "TradeAttrImpulse:side", true, false);
-        assert_notification(&updates, "TradeAttrImpulse:price", true, false);
-        assert_notification(&updates, "TradeAttrImpulse:quantity", true, false);
-        assert_notification(&updates, "TradeAttrImpulse:signed_quantity", true, false);
+        assert_notification(&updates, "trade.side", true, false);
+        assert_notification(&updates, "trade.price", true, false);
+        assert_notification(&updates, "trade.quantity", true, false);
+        assert_notification(&updates, "trade.signed_quantity", true, false);
         assert_eq!(
-            runtime.signal_value(&SignalId::from("TradeAttrImpulse:side")),
+            runtime.signal_value(&SignalId::from("trade.side")),
             Some(SignalValue::Number(1.0))
         );
         assert_eq!(
-            runtime.signal_value(&SignalId::from("TradeAttrImpulse:price")),
+            runtime.signal_value(&SignalId::from("trade.price")),
             Some(SignalValue::Number(10.25))
         );
         assert_eq!(
-            runtime.signal_value(&SignalId::from("TradeAttrImpulse:quantity")),
+            runtime.signal_value(&SignalId::from("trade.quantity")),
             Some(SignalValue::Number(7.5))
         );
         assert_eq!(
-            runtime.signal_value(&SignalId::from("TradeAttrImpulse:signed_quantity")),
+            runtime.signal_value(&SignalId::from("trade.signed_quantity")),
             Some(SignalValue::Number(7.5))
         );
 
@@ -138,11 +107,11 @@ mod tests {
         ));
 
         assert_eq!(
-            runtime.signal_value(&SignalId::from("TradeAttrImpulse:side")),
+            runtime.signal_value(&SignalId::from("trade.side")),
             Some(SignalValue::Number(-1.0))
         );
         assert_eq!(
-            runtime.signal_value(&SignalId::from("TradeAttrImpulse:signed_quantity")),
+            runtime.signal_value(&SignalId::from("trade.signed_quantity")),
             Some(SignalValue::Number(-3.0))
         );
     }
@@ -151,14 +120,7 @@ mod tests {
     fn trade_attr_impulse_resets_after_packet_and_updates_dependencies() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:signed_quantity",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("signed_quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "LinearCombination:tai1",
                     "LinearCombination",
@@ -167,7 +129,7 @@ mod tests {
                         (
                             "signals",
                             Value::Array(vec![Value::String(
-                                "TradeAttrImpulse:signed_quantity".to_owned(),
+                                "trade.signed_quantity".to_owned(),
                             )]),
                         ),
                     ],
@@ -177,10 +139,10 @@ mod tests {
         )
         .unwrap();
 
-        assert!(runtime.is_valid(&SignalId::from("TradeAttrImpulse:signed_quantity")));
+        assert!(runtime.is_valid(&SignalId::from("trade.signed_quantity")));
         assert!(runtime.is_valid(&SignalId::from("LinearCombination:tai1")));
         assert_eq!(
-            runtime.signal_value(&SignalId::from("TradeAttrImpulse:signed_quantity")),
+            runtime.signal_value(&SignalId::from("trade.signed_quantity")),
             Some(SignalValue::Number(0.0))
         );
         assert_eq!(
@@ -195,10 +157,10 @@ mod tests {
             TradeUpdate::new(1, Side::Buy, 10.25, 7.5),
         ));
 
-        assert_notification(&updates, "TradeAttrImpulse:signed_quantity", true, false);
+        assert_notification(&updates, "trade.signed_quantity", true, false);
         assert_notification(&updates, "LinearCombination:tai1", true, false);
         assert_eq!(
-            runtime.signal_value(&SignalId::from("TradeAttrImpulse:signed_quantity")),
+            runtime.signal_value(&SignalId::from("trade.signed_quantity")),
             Some(SignalValue::Number(7.5))
         );
         assert_eq!(
@@ -208,10 +170,10 @@ mod tests {
 
         let updates = runtime.on_after_packet();
 
-        assert_notification(&updates, "TradeAttrImpulse:signed_quantity", true, false);
+        assert_notification(&updates, "trade.signed_quantity", true, false);
         assert_notification(&updates, "LinearCombination:tai1", true, false);
         assert_eq!(
-            runtime.signal_value(&SignalId::from("TradeAttrImpulse:signed_quantity")),
+            runtime.signal_value(&SignalId::from("trade.signed_quantity")),
             Some(SignalValue::Number(0.0))
         );
         assert_eq!(
@@ -224,14 +186,7 @@ mod tests {
     #[test]
     fn trade_attr_impulse_notifies_on_repeated_values() {
         let mut runtime = SignalGraph::from_configs(
-            &[signal_config(
-                "TradeAttrImpulse:signed_quantity",
-                "TradeAttrImpulse",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("attr", Value::String("signed_quantity".to_owned())),
-                ],
-            )],
+            &[signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())])],
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
@@ -244,9 +199,9 @@ mod tests {
                 TradeUpdate::new(timestamp, Side::Buy, 10.25, 7.5),
             ));
 
-            assert_notification(&updates, "TradeAttrImpulse:signed_quantity", true, false);
+            assert_notification(&updates, "trade.signed_quantity", true, false);
             assert_eq!(
-                runtime.signal_value(&SignalId::from("TradeAttrImpulse:signed_quantity")),
+                runtime.signal_value(&SignalId::from("trade.signed_quantity")),
                 Some(SignalValue::Number(7.5))
             );
         }

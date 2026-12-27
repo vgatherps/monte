@@ -137,14 +137,7 @@ mod tests {
             &[
                 constant("Constant:input", 7.0),
                 constant("Constant:snap", 1.0),
-                signal_config(
-                    "TradeAttrImpulse:reset",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("signed_quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Accumulator:x",
                     "Accumulator",
@@ -153,7 +146,7 @@ mod tests {
                         ("snap_signal", Value::String("Constant:snap".to_owned())),
                         (
                             "reset_signal",
-                            Value::String("TradeAttrImpulse:reset".to_owned()),
+                            Value::String("trade.signed_quantity".to_owned()),
                         ),
                     ],
                 ),
@@ -272,7 +265,6 @@ mod tests {
                 "TradeAttrImpulse",
                 vec![
                     ("instrument", Value::from(instrument)),
-                    ("attr", Value::from("quantity")),
                 ],
             )
         };
@@ -286,8 +278,8 @@ mod tests {
                     "Accumulator",
                     vec![
                         ("input_signal", Value::from("Constant:input")),
-                        ("snap_signal", Value::from("TradeAttrImpulse:snap")),
-                        ("reset_signal", Value::from("TradeAttrImpulse:reset")),
+                        ("snap_signal", Value::from("TradeAttrImpulse:snap.quantity")),
+                        ("reset_signal", Value::from("TradeAttrImpulse:reset.quantity")),
                     ],
                 ),
             ],
@@ -425,22 +417,8 @@ mod tests {
                     "Midpoint",
                     vec![("instrument", Value::String("EX.A".to_owned()))],
                 ),
-                signal_config(
-                    "TradeAttrImpulse:snap",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "TradeAttrImpulse:reset",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.R".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("reset", "TradeAttrImpulse", vec![("instrument", "EX.R".into())]),
                 signal_config(
                     "Accumulator:no_reset",
                     "Accumulator",
@@ -449,7 +427,7 @@ mod tests {
                         ("input_signal", Value::String("Midpoint:m".to_owned())),
                         (
                             "snap_signal",
-                            Value::String("TradeAttrImpulse:snap".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                     ],
                 ),
@@ -461,11 +439,11 @@ mod tests {
                         ("input_signal", Value::String("Midpoint:m".to_owned())),
                         (
                             "snap_signal",
-                            Value::String("TradeAttrImpulse:snap".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                         (
                             "reset_signal",
-                            Value::String("TradeAttrImpulse:reset".to_owned()),
+                            Value::String("reset.quantity".to_owned()),
                         ),
                     ],
                 ),

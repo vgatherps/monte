@@ -196,11 +196,10 @@ def volume_signal_sampling_spec(
     end_ns: int,
     output_path: str | Path,
 ) -> SignalSamplingSpec:
-    trade_quantity = TradeAttrImpulse(instrument, "quantity")
-    trade_price = TradeAttrImpulse(instrument, "price")
+    trade = TradeAttrImpulse(instrument)
     return SignalSamplingSpec(
-        signals=[trade_quantity, trade_price],
-        output_signals=[trade_quantity, trade_price],
+        signals=[trade.quantity, trade.price],
+        output_signals=[trade.quantity, trade.price],
         samplers=[TradeSampler(instrument, intra_packet=True)],
         start_ts=start_ns,
         end_ts=end_ns,

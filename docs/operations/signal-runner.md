@@ -211,12 +211,12 @@ Use `monte.signal_runner` to build deterministic configs directly from Python
 
 ```python
 from monte.signal_runner import NatsSink, SignalOutput, SignalRunnerConfig
-from monte.signals import Constant, EMA, LinearCombination, Midpoint, TimeClock
+from monte.signals import EMA, LinearCombination, Midpoint, TimeClock
 
 btc_mid = Midpoint("BINANCE.BTCUSDT")
 okx_mid = Midpoint("OKX.BTCUSDTP")
 clock = TimeClock(0.5)
-btc_ema = EMA(btc_mid, clock, Constant(10.0))
+btc_ema = EMA(btc_mid, clock, 10.0)
 fair_value = LinearCombination(weights=[0.6, 0.4], signals=[btc_ema, okx_mid])
 
 config = SignalRunnerConfig(

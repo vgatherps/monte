@@ -4,12 +4,13 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 from monte.signals import _params
-from monte.signals.signal import Number, Param, Text, _input, _signal_list
+from monte.signals.signal import Number, Output, Param, Text, _Node, _input, _signal_list
 
 
 class Accumulator(Number):
     'Accumulate values on a snap signal and optionally reset the sum.'
     _defaults = {'reset_signal': None, 'invalid_as_zero': True}
+    _inputs = ('input_signal', 'snap_signal', 'reset_signal')
 
     input_signal = Param[Number]()
     snap_signal = Param[Number]()
@@ -21,39 +22,53 @@ class Accumulator(Number):
         input_signal: Number | float,
         snap_signal: Number | float,
         reset_signal: Number | float | None = None,
-        *,
         invalid_as_zero: bool = True,
     ) -> None:
-        params = {
+        super().__init__('Accumulator', {
             'input_signal': _input('input_signal', input_signal, Number),
             'snap_signal': _input('snap_signal', snap_signal, Number),
             'reset_signal': None if reset_signal is None else _input('reset_signal', reset_signal, Number),
             'invalid_as_zero': _params.boolean('invalid_as_zero', invalid_as_zero),
-        }
-        if params['invalid_as_zero'] == True:
-            del params['invalid_as_zero']
-        super().__init__('Accumulator', params)
+        })
 
 
-def AggressorTradeImpulse(
-    instrument: str,
-    attr: Literal['count', 'quantity', 'signed_quantity', 'average_price', 'notional', 'buy_notional', 'sell_notional', 'min_price', 'max_price', 'side', 'aggressor_key'],
-) -> Number | Text:
-    params = {
-        'instrument': _params.string('instrument', instrument),
-        'attr': _params.string('attr', attr, ('count', 'quantity', 'signed_quantity', 'average_price', 'notional', 'buy_notional', 'sell_notional', 'min_price', 'max_price', 'side', 'aggressor_key')),
-    }
-    return {'count': Number, 'quantity': Number, 'signed_quantity': Number, 'average_price': Number, 'notional': Number, 'buy_notional': Number, 'sell_notional': Number, 'min_price': Number, 'max_price': Number, 'side': Number, 'aggressor_key': Text}[attr]('AggressorTradeImpulse', params)
+class AggressorTradeImpulse(_Node):
+    'Combine trade prints that share an aggressor key.'
+
+    instrument = Param[str]()
+    count = Output(Number)
+    quantity = Output(Number)
+    signed_quantity = Output(Number)
+    average_price = Output(Number)
+    notional = Output(Number)
+    buy_notional = Output(Number)
+    sell_notional = Output(Number)
+    min_price = Output(Number)
+    max_price = Output(Number)
+    side = Output(Number)
+    aggressor_key = Output(Text)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('AggressorTradeImpulse', {
+            'instrument': _params.string('instrument', instrument),
+        })
 
 
-class BollingerBand(Number):
-    'Select one output of exponentially weighted Bollinger bands.'
+class BollingerBand(_Node):
+    'Compute exponentially weighted Bollinger bands.'
+    _inputs = ('input', 'clock', 'length', 'num_std')
 
     input = Param[Number]()
     clock = Param[Number]()
     length = Param[Number]()
     num_std = Param[Number]()
-    output = Param[Literal['middle', 'upper', 'lower', 'percent_b']]()
+    middle = Output(Number)
+    upper = Output(Number)
+    lower = Output(Number)
+    percent_b = Output(Number)
 
     def __init__(
         self,
@@ -61,20 +76,18 @@ class BollingerBand(Number):
         clock: Number | float,
         length: Number | float,
         num_std: Number | float,
-        output: Literal['middle', 'upper', 'lower', 'percent_b'],
     ) -> None:
-        params = {
+        super().__init__('BollingerBand', {
             'input': _input('input', input, Number),
             'clock': _input('clock', clock, Number),
             'length': _input('length', length, Number),
             'num_std': _input('num_std', num_std, Number),
-            'output': _params.string('output', output, ('middle', 'upper', 'lower', 'percent_b')),
-        }
-        super().__init__('BollingerBand', params)
+        })
 
 
 class Cond(Number):
     'Select between two signals based on a condition signal.'
+    _inputs = ('condition', 'signal_if_true', 'signal_if_false')
 
     condition = Param[Number]()
     signal_if_true = Param[Number]()
@@ -86,12 +99,11 @@ class Cond(Number):
         signal_if_true: Number | float,
         signal_if_false: Number | float,
     ) -> None:
-        params = {
+        super().__init__('Cond', {
             'condition': _input('condition', condition, Number),
             'signal_if_true': _input('signal_if_true', signal_if_true, Number),
             'signal_if_false': _input('signal_if_false', signal_if_false, Number),
-        }
-        super().__init__('Cond', params)
+        })
 
 
 class Constant(Number):
@@ -103,14 +115,14 @@ class Constant(Number):
         self,
         value: int | float,
     ) -> None:
-        params = {
+        super().__init__('Constant', {
             'value': _params.number('value', value),
-        }
-        super().__init__('Constant', params)
+        })
 
 
 class EMA(Number):
     'Exponential moving average on an explicit clock.'
+    _inputs = ('input', 'clock', 'length')
 
     input = Param[Number]()
     clock = Param[Number]()
@@ -122,16 +134,16 @@ class EMA(Number):
         clock: Number | float,
         length: Number | float,
     ) -> None:
-        params = {
+        super().__init__('EMA', {
             'input': _input('input', input, Number),
             'clock': _input('clock', clock, Number),
             'length': _input('length', length, Number),
-        }
-        super().__init__('EMA', params)
+        })
 
 
 class Expression(Number):
     'Evaluate an expression over positional inputs.'
+    _inputs = ('signals',)
 
     expression = Param[str]()
     signals = Param[Sequence[Number]]()
@@ -141,15 +153,15 @@ class Expression(Number):
         expression: str,
         signals: Sequence[Number | float],
     ) -> None:
-        params = {
+        super().__init__('Expression', {
             'expression': _params.string('expression', expression),
             'signals': _signal_list('signals', signals, Number),
-        }
-        super().__init__('Expression', params)
+        })
 
 
 class Hold(Number):
     'Keep the latest value seen while the update signal is active.'
+    _inputs = ('input_signal', 'update_signal')
 
     input_signal = Param[Number]()
     update_signal = Param[Number]()
@@ -159,16 +171,16 @@ class Hold(Number):
         input_signal: Number | float,
         update_signal: Number | float,
     ) -> None:
-        params = {
+        super().__init__('Hold', {
             'input_signal': _input('input_signal', input_signal, Number),
             'update_signal': _input('update_signal', update_signal, Number),
-        }
-        super().__init__('Hold', params)
+        })
 
 
 class ImpliedApy(Number):
     'Annualized implied yield from a PT or YT price and an expiry.'
     _defaults = {'is_yt_price': False}
+    _inputs = ('input',)
 
     input = Param[Number]()
     expiry_s = Param[int]()
@@ -180,14 +192,11 @@ class ImpliedApy(Number):
         expiry_s: int,
         is_yt_price: bool = False,
     ) -> None:
-        params = {
+        super().__init__('ImpliedApy', {
             'input': _input('input', input, Number),
             'expiry_s': _params.number('expiry_s', expiry_s, integer=True, min=0, gt=0.0),
             'is_yt_price': _params.boolean('is_yt_price', is_yt_price),
-        }
-        if params['is_yt_price'] == False:
-            del params['is_yt_price']
-        super().__init__('ImpliedApy', params)
+        })
 
 
 class Invalid(Number):
@@ -196,13 +205,13 @@ class Invalid(Number):
     def __init__(
         self,
     ) -> None:
-        params = {
-        }
-        super().__init__('Invalid', params)
+        super().__init__('Invalid', {
+        })
 
 
 class LinearCombination(Number):
     'Weighted sum of child signals.'
+    _inputs = ('signals',)
 
     weights = Param[Sequence[int | float]]()
     signals = Param[Sequence[Number]]()
@@ -212,52 +221,57 @@ class LinearCombination(Number):
         weights: Iterable[int | float],
         signals: Sequence[Number | float],
     ) -> None:
-        params = {
+        super().__init__('LinearCombination', {
             'weights': _params.numbers('weights', weights),
             'signals': _signal_list('signals', signals, Number),
-        }
-        super().__init__('LinearCombination', params)
+        })
 
 
-class TradeAttrImpulse(Number):
-    'Emit an attribute of each trade.'
+class TradeAttrImpulse(_Node):
+    'Emit the side, price, quantity and signed quantity of each trade.'
 
     instrument = Param[str]()
-    attr = Param[Literal['side', 'price', 'quantity', 'signed_quantity']]()
+    side = Output(Number)
+    price = Output(Number)
+    quantity = Output(Number)
+    signed_quantity = Output(Number)
 
     def __init__(
         self,
         instrument: str,
-        attr: Literal['side', 'price', 'quantity', 'signed_quantity'],
     ) -> None:
-        params = {
+        super().__init__('TradeAttrImpulse', {
             'instrument': _params.string('instrument', instrument),
-            'attr': _params.string('attr', attr, ('side', 'price', 'quantity', 'signed_quantity')),
-        }
-        super().__init__('TradeAttrImpulse', params)
+        })
 
 
-class TradePacketAccumulatorImpulse(Number):
+class TradePacketAccumulatorImpulse(_Node):
     'Aggregate trades within each packet.'
 
     instrument = Param[str]()
-    attr = Param[Literal['count', 'quantity', 'signed_quantity', 'average_price', 'notional', 'buy_notional', 'sell_notional', 'min_price', 'max_price']]()
+    count = Output(Number)
+    quantity = Output(Number)
+    signed_quantity = Output(Number)
+    average_price = Output(Number)
+    notional = Output(Number)
+    buy_notional = Output(Number)
+    sell_notional = Output(Number)
+    min_price = Output(Number)
+    max_price = Output(Number)
 
     def __init__(
         self,
         instrument: str,
-        attr: Literal['count', 'quantity', 'signed_quantity', 'average_price', 'notional', 'buy_notional', 'sell_notional', 'min_price', 'max_price'],
     ) -> None:
-        params = {
+        super().__init__('TradePacketAccumulatorImpulse', {
             'instrument': _params.string('instrument', instrument),
-            'attr': _params.string('attr', attr, ('count', 'quantity', 'signed_quantity', 'average_price', 'notional', 'buy_notional', 'sell_notional', 'min_price', 'max_price')),
-        }
-        super().__init__('TradePacketAccumulatorImpulse', params)
+        })
 
 
 class TreeEnsemble(Number):
     'Evaluate a tree ensemble over numeric signals.'
     _defaults = {'clock': None, 'base_margin': 0, 'link': 'identity', 'allow_missing': False}
+    _inputs = ('signals', 'clock')
 
     signals = Param[Sequence[Number]]()
     trees = Param[Sequence[Mapping[str, Any]]]()
@@ -275,28 +289,20 @@ class TreeEnsemble(Number):
         allow_missing: bool = False,
         clock: Number | float | None = None,
     ) -> None:
-        params = {
+        super().__init__('TreeEnsemble', {
             'signals': _signal_list('signals', signals, Number),
             'trees': _params.trees('trees', trees),
             'base_margin': _params.number('base_margin', base_margin),
             'link': _params.string('link', link, ('identity', 'logistic', 'exp')),
             'allow_missing': _params.boolean('allow_missing', allow_missing),
             'clock': None if clock is None else _input('clock', clock, Number),
-        }
-        if params['base_margin'] == 0:
-            del params['base_margin']
-        if params['link'] == 'identity':
-            del params['link']
-        if params['allow_missing'] == False:
-            del params['allow_missing']
-        if params['clock'] == None:
-            del params['clock']
-        super().__init__('TreeEnsemble', params)
+        })
 
 
 class VolumeClockedEMA(Number):
     'Exponential moving average whose decay advances by observed volume.'
     _defaults = {'bias_corrected': False}
+    _inputs = ('input', 'weight', 'half_life')
 
     input = Param[Number]()
     weight = Param[Number]()
@@ -310,19 +316,17 @@ class VolumeClockedEMA(Number):
         half_life: Number | float,
         bias_corrected: bool = False,
     ) -> None:
-        params = {
+        super().__init__('VolumeClockedEMA', {
             'input': _input('input', input, Number),
             'weight': _input('weight', weight, Number),
             'half_life': _input('half_life', half_life, Number),
             'bias_corrected': _params.boolean('bias_corrected', bias_corrected),
-        }
-        if params['bias_corrected'] == False:
-            del params['bias_corrected']
-        super().__init__('VolumeClockedEMA', params)
+        })
 
 
 class WeightedEMA(Number):
     'Weighted exponential moving average over an input signal.'
+    _inputs = ('input', 'weight', 'clock', 'length')
 
     input = Param[Number]()
     weight = Param[Number]()
@@ -336,13 +340,12 @@ class WeightedEMA(Number):
         clock: Number | float,
         length: Number | float,
     ) -> None:
-        params = {
+        super().__init__('WeightedEMA', {
             'input': _input('input', input, Number),
             'weight': _input('weight', weight, Number),
             'clock': _input('clock', clock, Number),
             'length': _input('length', length, Number),
-        }
-        super().__init__('WeightedEMA', params)
+        })
 
 
 __all__ = [

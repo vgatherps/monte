@@ -3,16 +3,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import importlib
 import os
-import re
 from typing import Any, Callable, TypeVar, overload
 
 from . import book, component, generated, market_update, rates, trade
-from .signal import JsonObject, Number, Signal, Text, require
+from .signal import Number, Signal, Text, _Node, require
 from monte._hashing import canonical_json_digest
 
-SIGNAL_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:[0-9a-f]{16}$")
 SIGNAL_MODULES_ENV = "MONTE_SIGNAL_MODULES"
-_Constructor = Callable[..., Signal]
+_Constructor = Callable[..., _Node]
 _ConstructorT = TypeVar("_ConstructorT", bound=_Constructor)
 _BUILTINS: dict[str, _Constructor] = {
     name: getattr(module, name)
@@ -23,102 +21,96 @@ _CUSTOM_SIGNAL_TYPES: dict[str, _Constructor] = {}
 _IMPORTED_SIGNAL_MODULES: set[str] = set()
 
 
+def _signal_ref(reference: str, lookup: Callable[[str], _Node]) -> Signal:
+    node_id, dot, output = reference.partition(".")
+    try:
+        node = lookup(node_id)
+    except KeyError as exc:
+        raise ValueError(f"missing signal spec for {node_id}") from exc
+    if isinstance(node, Signal):
+        if dot:
+            raise ValueError(f"{node_id} has one output; use its id without .{output}")
+        return node
+    if output not in node._outputs:
+        raise ValueError(f"{reference} needs one of: {', '.join(node._outputs)}")
+    return getattr(node, output)
+
+
 def deserialize_signal_closure(
     signal_specs: Sequence[Mapping[str, Any]],
-) -> dict[str, Signal]:
-    """Deserialize a complete signal closure into Python Signal objects by id."""
-    specs = _normalize_signal_specs(signal_specs)
-    specs_by_id = {str(spec["id"]): spec for spec in specs}
-    signals: dict[str, Signal] = {}
+) -> dict[str, _Node]:
+    """Load one graph, keyed by the ids used in the saved file."""
+    constructors = registered_signal_types()
+    specs = _index_specs(signal_specs)
+    nodes: dict[str, _Node] = {}
     visiting: list[str] = []
 
-    def build(signal_id: str) -> Signal:
-        if signal_id in signals:
-            return signals[signal_id]
-        if signal_id in visiting:
-            cycle = " -> ".join([*visiting, signal_id])
-            raise ValueError(f"signal dependency cycle: {cycle}")
+    def resolve(value: Any) -> Any:
+        if isinstance(value, str):
+            return _signal_ref(value, build)
+        if isinstance(value, (list, tuple)):
+            return [resolve(item) for item in value]
+        return value
 
-        spec = specs_by_id.get(signal_id)
-        if spec is None:
-            raise ValueError(f"missing signal spec for {signal_id}")
-
-        visiting.append(signal_id)
+    def build(node_id: str) -> _Node:
+        if node_id in nodes:
+            return nodes[node_id]
+        if node_id in visiting:
+            raise ValueError(f"signal dependency cycle: {' -> '.join([*visiting, node_id])}")
+        spec = specs[node_id]
+        visiting.append(node_id)
+        name = spec["type"]
+        constructor = constructors.get(name)
+        if constructor is None:
+            raise ValueError(f"unknown signal type {name!r}")
+        inputs = getattr(constructor, "_inputs", ())
+        params = {
+            k: resolve(v) if k in inputs else v
+            for k, v in spec.items() if k not in ("id", "type")
+        }
         try:
-            type_name = str(spec["type"])
-            params = {
-                key: _resolve_signal_refs(value, build)
-                for key, value in spec.items()
-                if key not in {"id", "type"}
-            }
-            signal = _construct_signal(type_name, params)
-        finally:
-            visiting.pop()
+            node = require(name, constructor(**params), _Node)
+        except TypeError as exc:
+            outputs = getattr(constructor, "_outputs", ())
+            hint = ""
+            if outputs:
+                refs = ", ".join(f"<id>.{key}" for key in outputs)
+                hint = f". Select outputs by reference, not a setting: {refs}"
+            raise ValueError(f"{name} signal has invalid params: {exc}{hint}") from exc
+        # Venue renames and changed defaults can alter the reconstructed id.
+        if node.id != node_id and _stored_id(spec) != node_id:
+            raise ValueError(f"deserialized {name} id mismatch: expected {node_id}, got {node.id}")
+        visiting.pop()
+        nodes[node_id] = node
+        return node
 
-        if signal.id != signal_id and not _stored_id_matches(spec, signal_id):
-            raise ValueError(
-                f"deserialized {type_name} id mismatch: expected {signal_id}, got {signal.id}"
-            )
-        signals[signal_id] = signal
-        return signal
-
-    for spec in specs:
-        build(str(spec["id"]))
-    return signals
+    return {spec["id"]: build(spec["id"]) for spec in signal_specs}
 
 
-def _stored_id_matches(spec: Mapping[str, Any], signal_id: str) -> bool:
-    """Whether `signal_id` is the ID of `spec`'s params exactly as stored.
-
-    A file saved before a venue rename (`KURU.MONUSDC`, now `KURU1.MONUSDC`)
-    keeps the IDs of its old names. Its Signals load under the current name,
-    which gives them new IDs, so the stored ID is checked against the params
-    as written instead.
-    """
-    params = {key: value for key, value in spec.items() if key not in {"id", "type"}}
-    digest = canonical_json_digest(params, 16)
-    return signal_id == f"{spec['type']}:{digest}"
+def _stored_id(spec: Mapping[str, Any]) -> str:
+    params = {key: value for key, value in spec.items() if key not in ("id", "type")}
+    return f"{spec['type']}:{canonical_json_digest(params, 16)}"
 
 
 def deserialize_signal(
     signal_id: str,
     signal_specs: Sequence[Mapping[str, Any]],
 ) -> Signal:
-    """Deserialize one signal from a complete signal closure."""
-    signals = deserialize_signal_closure(signal_specs)
-    try:
-        return signals[signal_id]
-    except KeyError as exc:
-        raise ValueError(f"missing signal spec for {signal_id}") from exc
+    """Deserialize one output from a complete signal closure."""
+    return _signal_ref(signal_id, deserialize_signal_closure(signal_specs).__getitem__)
 
 
-def _normalize_signal_specs(signal_specs: Sequence[Mapping[str, Any]]) -> list[JsonObject]:
-    normalized: dict[str, JsonObject] = {}
-    for signal in signal_specs:
-        if not isinstance(signal, Mapping):
+def _index_specs(signal_specs: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    specs: dict[str, Mapping[str, Any]] = {}
+    for spec in signal_specs:
+        if not isinstance(spec, Mapping):
             raise ValueError("each signal spec must be an object")
-        payload = dict(signal)
-        signal_id = payload.get("id")
-        type_name = payload.get("type")
-        if not isinstance(signal_id, str) or not isinstance(type_name, str):
-            raise ValueError(f"signal spec must contain string id and type: {payload}")
-        previous = normalized.get(signal_id)
-        if previous is not None and previous != payload:
-            raise ValueError(f"duplicate signal id with different specs: {signal_id}")
-        normalized[signal_id] = payload
-    return list(normalized.values())
-
-
-def _resolve_signal_refs(value: Any, build: Callable[[str], Signal]) -> Any:
-    if isinstance(value, str):
-        if SIGNAL_ID_RE.fullmatch(value):
-            return build(value)
-        return value
-    if isinstance(value, Mapping):
-        return {str(key): _resolve_signal_refs(item, build) for key, item in value.items()}
-    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
-        return [_resolve_signal_refs(item, build) for item in value]
-    return value
+        node_id = spec.get("id")
+        if not isinstance(node_id, str) or not isinstance(spec.get("type"), str):
+            raise ValueError(f"signal spec must contain string id and type: {spec}")
+        if specs.setdefault(node_id, spec) != spec:
+            raise ValueError(f"duplicate signal id with different specs: {node_id}")
+    return specs
 
 
 @overload
@@ -150,7 +142,7 @@ def register_signal_type(
 
     def decorator(cls: _ConstructorT) -> _ConstructorT:
         if not callable(cls) or (
-            isinstance(cls, type) and (not issubclass(cls, Signal) or cls in (Signal, Number, Text))
+            isinstance(cls, type) and (not issubclass(cls, _Node) or cls in (_Node, Signal, Number, Text))
         ):
             raise TypeError(f"{cls!r} must be a signal constructor")
         resolved_name = str(
@@ -180,17 +172,6 @@ def registered_signal_types() -> dict[str, _Constructor]:
     """Return a copy of all built-in and registered custom signal types."""
     _import_env_signal_modules()
     return {**_BUILTINS, **_CUSTOM_SIGNAL_TYPES}
-
-
-def _construct_signal(type_name: str, params: Mapping[str, Any]) -> Signal:
-    _import_env_signal_modules()
-    signal_type = _BUILTINS.get(type_name) or _CUSTOM_SIGNAL_TYPES.get(type_name)
-    if signal_type is None:
-        raise ValueError(f"unknown signal type {type_name!r}")
-    try:
-        return require(type_name, signal_type(**params), Signal)
-    except TypeError as exc:
-        raise ValueError(f"{type_name} signal has invalid params: {exc}") from exc
 
 
 def _import_env_signal_modules() -> None:

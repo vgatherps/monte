@@ -24,7 +24,7 @@ ema   = alpha * input + (1.0 - alpha) * previous
 | --- | --- | --- | --- |
 | `input` | `Signal` | required | Numeric Signal to smooth |
 | `clock` | `Signal` | required | Numeric Signal; updates occur only when `clock` is valid and nonzero |
-| `length` | `Signal` | required | Numeric Signal (typically [`Constant`](constant.md)); clamped to `max(length, 2.0)` |
+| `length` | `Signal` | required | Number or numeric Signal; clamped to `max(length, 2.0)` |
 
 ## Behavior And Validity
 
@@ -46,12 +46,12 @@ ema   = alpha * input + (1.0 - alpha) * previous
 ## Python Usage
 
 ```python
-from monte.signals import Constant, EMA, Midpoint, TimeClock
+from monte.signals import EMA, Midpoint, TimeClock
 
 mid_ema = EMA(
     input=Midpoint("COINBASE.MONUSD"),
     clock=TimeClock(interval_seconds=0.5),
-    length=Constant(100),
+    length=100,
 )
 ```
 

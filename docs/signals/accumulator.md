@@ -57,7 +57,7 @@ Sum available trade quantities across the run.
 ```python
 from monte.signals import Accumulator, TradePacketAccumulatorImpulse
 
-packet_qty = TradePacketAccumulatorImpulse("COINBASE.MONUSD", attr="quantity")
+packet_qty = TradePacketAccumulatorImpulse("COINBASE.MONUSD").quantity
 cumulative_qty = Accumulator(input_signal=packet_qty, snap_signal=packet_qty)
 ```
 
@@ -68,7 +68,7 @@ total, the next minute tick clears it to zero.
 ```python
 from monte.signals import Accumulator, TimeClock, TradePacketAccumulatorImpulse
 
-packet_qty = TradePacketAccumulatorImpulse("COINBASE.MONUSD", attr="quantity")
+packet_qty = TradePacketAccumulatorImpulse("COINBASE.MONUSD").quantity
 minute_qty = Accumulator(
     input_signal=packet_qty,
     snap_signal=packet_qty,

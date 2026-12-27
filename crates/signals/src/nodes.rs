@@ -112,6 +112,10 @@ mod tests {
         fn drop(&mut self) { self.0.set(self.0.get() + 1); }
     }
 
+    impl Node for () {
+        fn call(&mut self, _: &mut crate::run::Run<'_>) -> u64 { unreachable!() }
+    }
+
     struct Byte(bool);
     impl Node for Byte {
         fn call(&mut self, _: &mut crate::run::Run<'_>) -> u64 { unreachable!() }

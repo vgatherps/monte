@@ -52,7 +52,7 @@ impl ValueKind for f64 {
     #[inline(always)]
     fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
         if !self.is_finite() { return out.invalidate(); }
-        let cell = out.cell.unwrap();
+        let cell = out.cell;
         if equal.is_some() && cell.get() == self { return; }
         cell.set(self);
         out.flags.set(if equal.is_some() { VALID } else { VALID | EMITTED });
@@ -105,7 +105,7 @@ impl ValueKind for String {
 }
 
 fn store_column<T: ValueKind<Cell = Cell<Stored>>>(out: Output<'_, T>, value: SignalValue, emit: bool) {
-    let cell = out.cell.unwrap();
+    let cell = out.cell;
     let mut data = cell.take().unwrap_or_else(|| Box::<SignalValue>::default());
     *data.downcast_mut::<SignalValue>().unwrap() = value;
     cell.set(Some(data));
@@ -130,7 +130,7 @@ impl<T: Value> ValueKind for T {
     });
     #[inline(always)]
     fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
-        let cell = out.cell.unwrap();
+        let cell = out.cell;
         let mut changed = true;
         if let Some(mut data) = cell.take() {
             let old = data.downcast_mut::<T>().unwrap();
@@ -150,7 +150,6 @@ pub struct Spec {
     pub(crate) key: &'static str,
     pub(crate) value: ValueType,
     kind: Kind,
-    default: bool,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -159,14 +158,13 @@ enum Kind { One, Optional, List, Now, Output }
 
 impl Spec {
     const fn new(kind: Kind, value: ValueType) -> Self {
-        Self { key: "", value, kind, default: false }
+        Self { key: "", value, kind }
     }
-    pub const fn named(self, key: &'static str, default: bool) -> Self {
-        assert!(self.is_output() || !default, "expected an output");
-        Self { key, default, ..self }
+    pub const fn named(self, key: &'static str) -> Self {
+        Self { key, ..self }
     }
-    fn describe(&self, named: bool) -> PortSchema {
-        PortSchema { name: named.then_some(self.key), ty: self.value.name() }
+    fn describe(&self) -> PortSchema {
+        PortSchema { name: self.key, ty: self.value.name() }
     }
     pub const fn is_output(&self) -> bool { matches!(self.kind, Kind::Output) }
     const fn width(&self) -> usize {
@@ -250,11 +248,9 @@ pub(crate) use layout::Array;
 use layout::ValueKind;
 
 pub(crate) type InputVisitor<'a> = dyn FnMut(&str, &SignalId, ValueType) + 'a;
-pub(crate) const UNUSED: usize = usize::MAX;
 
 pub(crate) struct Binding<C: Calculation> {
     pub signal: C,
-    pub outputs: Vec<usize>,
     inputs: Vec<Vec<SignalId>>,
 }
 
@@ -265,7 +261,7 @@ impl<C: Calculation> Binding<C> {
         }
     }
 
-    pub fn resolve(&self, ctx: &SignalContext, storage: &mut Storage) -> Slots<C> {
+    pub fn resolve(&self, first: usize, ctx: &SignalContext, storage: &mut Storage) -> Slots<C> {
         let index = |id: &SignalId| ctx.signal_indices[id] as u32;
         let inputs = Ports::<C>::inputs().zip(&self.inputs).flat_map(|(spec, ids)| {
             let offsets = if matches!(spec.kind, Kind::List) {
@@ -277,15 +273,14 @@ impl<C: Calculation> Binding<C> {
             };
             offsets.into_iter().take(spec.width())
         });
-        let outputs = self.outputs.iter().map(|&slot| (if slot == UNUSED { storage.visible } else { slot }) as u32);
+        let outputs = (first..first + Ports::<C>::OUTPUTS.len()).map(|slot| slot as u32);
         Slots::<C>::from_iter(outputs.chain(inputs))
     }
 }
 
 #[derive(Clone, Serialize)]
 struct PortSchema {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<&'static str>,
+    name: &'static str,
     #[serde(rename = "type")]
     ty: &'static str,
 }
@@ -298,35 +293,30 @@ struct InputSchema {
 }
 
 #[derive(Clone, Serialize)]
-#[serde(untagged)]
-enum Outputs {
-    One(PortSchema),
-    Many {
-        key: &'static str,
-        choices: Vec<PortSchema>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        default: Option<&'static str>,
-    },
-}
-
-#[derive(Clone, Serialize)]
 pub struct SignalSchema {
     name: &'static str,
     doc: &'static str,
     inputs: Vec<InputSchema>,
     params: Vec<crate::params::ParamSchema>,
-    outputs: Outputs,
+    outputs: Vec<PortSchema>,
 }
 
 impl SignalSchema {
+    pub(crate) fn input_names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.inputs.iter().map(|i| i.port.name)
+    }
+
     fn fields(&self) -> impl Iterator<Item = &'static str> + '_ {
-        let selector = match self.outputs { Outputs::One(_) => None, Outputs::Many { key, .. } => Some(key) };
-        self.inputs.iter().map(|i| i.port.name.unwrap()).chain(self.params.iter().map(|p| p.name)).chain(selector)
+        self.input_names().chain(self.params.iter().map(|p| p.name))
     }
 
     pub(crate) fn check_keys(&self, config: &SignalConfig) -> Result<(), BuildError> {
         for key in config.params.keys() {
             if !self.fields().any(|field| field == key) {
+                if self.outputs.len() > 1 {
+                    let names = self.outputs.iter().map(|o| o.name).collect::<Vec<_>>().join(", ");
+                    return Err(BuildError::invalid(config, key, format!("unknown setting; reference an output by name: {names}")));
+                }
                 return Err(BuildError::invalid(config, key, "unknown setting"));
             }
         }
@@ -337,18 +327,11 @@ impl SignalSchema {
 #[doc(hidden)]
 pub fn schema<C: Calculation, P: crate::params::Params>(doc: &'static str) -> SignalSchema {
     let inputs = Ports::<C>::inputs().map(|s| InputSchema {
-        port: s.describe(true), kind: s.kind,
+        port: s.describe(), kind: s.kind,
     }).collect();
     let mut params = Vec::new();
     P::describe(&mut params);
-    let ports = Ports::<C>::OUTPUTS;
-    let outputs = match crate::selector::<C>() {
-        None => Outputs::One(ports[0].describe(false)),
-        Some(key) => Outputs::Many {
-            key, choices: ports.iter().map(|s| s.describe(true)).collect(),
-            default: ports.iter().find(|s| s.default).map(|s| s.key),
-        },
-    };
+    let outputs = Ports::<C>::OUTPUTS.iter().map(Spec::describe).collect();
     let schema = SignalSchema { name: C::NAME, doc, inputs, params, outputs };
     let mut seen = std::collections::BTreeSet::new();
     for key in schema.fields() {
@@ -358,8 +341,7 @@ pub fn schema<C: Calculation, P: crate::params::Params>(doc: &'static str) -> Si
     schema
 }
 
-pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<(Binding<C>, usize), BuildError> {
-    let output = select_output::<C>(config)?;
+pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<Binding<C>, BuildError> {
     let signal = C::build(config)?;
     let inputs = Ports::<C>::inputs().map(|spec| {
         let key = spec.key;
@@ -370,22 +352,7 @@ pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<(Binding<C>
             _ => crate::required_signal_id_param(config, key).map(|id| vec![id]),
         }
     }).collect::<Result<_, _>>()?;
-    Ok((Binding { signal, inputs, outputs: Vec::new() }, output))
-}
-
-fn select_output<C: Calculation>(config: &SignalConfig) -> Result<usize, BuildError> {
-    let Some(key) = crate::selector::<C>() else { return Ok(0) };
-    if !config.params.contains_key(key) && let Some(index) = Ports::<C>::OUTPUTS.iter().position(|o| o.default) {
-        return Ok(index);
-    }
-    let selected = crate::required_string_param(config, key)?;
-    if let Some(index) = Ports::<C>::OUTPUTS.iter().position(|o| o.key == selected) {
-        return Ok(index);
-    }
-    let (last, rest) = Ports::<C>::OUTPUTS.split_last().unwrap();
-    let names = rest.iter().map(|o| o.key).collect::<Vec<_>>().join(", ");
-    let comma = if rest.len() > 1 { "," } else { "" };
-    Err(BuildError::invalid(config, key, format!("must be {names}{comma} or {}, got {selected}", last.key)))
+    Ok(Binding { signal, inputs })
 }
 
 const VALID: u8 = 1;
@@ -402,7 +369,7 @@ pub(crate) struct Storage {
 
 impl Storage {
     pub fn new(visible: usize) -> Self {
-        Self { visible, values: (0..=visible).map(|_| None).collect(), lists: vec![] }
+        Self { visible, values: (0..visible).map(|_| None).collect(), lists: vec![] }
     }
 
     pub fn finish(&mut self, ctx: &mut SignalContext) {
@@ -413,9 +380,9 @@ impl Storage {
     }
 
     #[inline(always)]
-    pub fn call<'a>(&'a mut self, ctx: &'a SignalContext, slots: &'a [u32], flags: &'a [Cell<u8>], lead: usize) -> Call<'a> {
-        // SAFETY: the node's lead is visible; values has one entry per visible slot plus the sink.
-        let (inputs, outputs) = unsafe { self.values.split_at_mut_unchecked(lead) };
+    pub fn call<'a>(&'a mut self, ctx: &'a SignalContext, slots: &'a [u32], flags: &'a [Cell<u8>]) -> Call<'a> {
+        // Every node has an output. Topological order puts all its inputs before it.
+        let (inputs, outputs) = self.values.split_at_mut(slots[0] as usize);
         Call { ctx, numbers: &ctx.numeric, slots, flags, lists: &self.lists, inputs,
             outputs: Cell::from_mut(outputs).as_slice_of_cells() }
     }
@@ -591,7 +558,7 @@ impl<'a> Subscriptions<'a> {
 }
 
 pub struct Output<'a, T: ValueKind> {
-    cell: Option<&'a T::Cell>,
+    cell: &'a T::Cell,
     flags: &'a Cell<u8>,
 }
 
@@ -609,24 +576,21 @@ impl<'a, T: ValueKind> Port<'a> for Output<'a, T> {
     const SPEC: Spec = Spec::new(Kind::Output, T::TYPE);
     #[inline(always)]
     fn view(call: &'a Call<'a>, ordinal: usize) -> Self {
-        let index = call.slots[ordinal] as usize;
-        let cell = (index < call.ctx.snapshots.len()).then(|| T::cell(call, ordinal));
-        Self { cell, flags: &call.flags[ordinal] }
+        Self { cell: T::cell(call, ordinal), flags: &call.flags[ordinal] }
     }
 }
 
 impl<T: ValueKind> Output<'_, T> {
-    pub fn is_used(&self) -> bool { self.cell.is_some() }
     #[inline(always)]
     pub fn set(self, value: T) where T: PartialEq {
-        if self.is_used() { value.store(self, Some(T::eq)); }
+        value.store(self, Some(T::eq));
     }
     #[inline(always)]
     pub fn emit(self, value: T) {
-        if self.is_used() { value.store(self, None); }
+        value.store(self, None);
     }
     pub fn invalidate(self) {
-        if self.is_used() { self.flags.set(INVALID); }
+        self.flags.set(INVALID);
     }
     pub fn set_or_invalidate(self, value: Option<T>) where T: PartialEq {
         match value { Some(value) => self.set(value), None => self.invalidate() }

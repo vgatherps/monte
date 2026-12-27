@@ -62,14 +62,14 @@ def sampling_spec(output_path):
         BookField(PT_INSTRUMENT, "bid", "quantity", 0),
         BookField(PT_INSTRUMENT, "ask", "quantity", 0),
         BookField(PT_INSTRUMENT, "ask", "price", 0),
-        TradeAttrImpulse(PT_INSTRUMENT, "signed_quantity"),
-        TradeAttrImpulse(PT_INSTRUMENT, "price"),
+        TradeAttrImpulse(PT_INSTRUMENT).signed_quantity,
+        TradeAttrImpulse(PT_INSTRUMENT).price,
         BookField(YT_INSTRUMENT, "bid", "price", 0),
         BookField(YT_INSTRUMENT, "bid", "quantity", 0),
         BookField(YT_INSTRUMENT, "ask", "quantity", 0),
         BookField(YT_INSTRUMENT, "ask", "price", 0),
-        TradeAttrImpulse(YT_INSTRUMENT, "signed_quantity"),
-        TradeAttrImpulse(YT_INSTRUMENT, "price"),
+        TradeAttrImpulse(YT_INSTRUMENT).signed_quantity,
+        TradeAttrImpulse(YT_INSTRUMENT).price,
         # Multi-level marginal telescoping walks on PT ($10k and $100k USDe)
         # and YT ($1k USDe).
         PriceForNotional(PT_INSTRUMENT, 10_000, "bid"),

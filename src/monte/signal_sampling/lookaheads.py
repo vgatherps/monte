@@ -6,6 +6,7 @@ from typing import Any, Mapping
 from monte.market_data.venue_names import canonicalize_payload
 from monte.signal_sampling._spec import JsonObject, find_instruments, json_value, lookahead_id, require_reference
 from monte.signals import Number, Text
+from monte.signals.signal import _input
 
 
 @dataclass(frozen=True)
@@ -173,8 +174,10 @@ class SignalLookahead(Lookahead):
         self,
         observation_signal: Number | Text | Mapping[str, Any],
         clock_signal: Number | Mapping[str, Any],
-        threshold_signal: Number | Mapping[str, Any],
+        threshold_signal: Number | float | Mapping[str, Any],
     ) -> None:
+        if not isinstance(threshold_signal, Mapping):
+            threshold_signal = _input("threshold_signal", threshold_signal, Number)
         super().__init__(
             type="SignalLookahead",
             params={

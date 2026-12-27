@@ -17,7 +17,6 @@ sums every trade inside the packet so nothing is dropped at the packet boundary.
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID |
-| `attr` | `str` | required | `"count"`, `"quantity"`, `"signed_quantity"`, `"average_price"`, `"notional"`, `"buy_notional"`, `"sell_notional"`, `"min_price"`, or `"max_price"` |
 
 ## Behavior And Validity
 
@@ -41,7 +40,7 @@ Aggregates every trade for `instrument` observed within the current packet:
 - `min_price` and `max_price` are **invalid** before a packet's first trade and
   after after-packet cleanup, because a packet without a trade has no price
   range.
-- Every other `attr` starts valid at `0.0` and resets to `0.0` during
+- Every other output starts valid at `0.0` and resets to `0.0` during
   after-packet cleanup.
 
 ## Python Usage
@@ -49,7 +48,7 @@ Aggregates every trade for `instrument` observed within the current packet:
 ```python
 from monte.signals import Accumulator, TradePacketAccumulatorImpulse
 
-packet_qty = TradePacketAccumulatorImpulse("COINBASE.MONUSD", attr="quantity")
+packet_qty = TradePacketAccumulatorImpulse("COINBASE.MONUSD").quantity
 cumulative_qty = Accumulator(input_signal=packet_qty, snap_signal=packet_qty)
 ```
 

@@ -165,14 +165,7 @@ mod tests {
                     "Midpoint",
                     vec![("instrument", Value::String("EX.B".to_owned()))],
                 ),
-                signal_config(
-                    "TradeAttrImpulse:qty",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:one",
                     "Constant",
@@ -185,7 +178,7 @@ mod tests {
                     vec![
                         (
                             "condition",
-                            Value::String("TradeAttrImpulse:qty".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                         ("signal_if_true", Value::String("Constant:one".to_owned())),
                         ("signal_if_false", Value::String("Invalid:off".to_owned())),
@@ -238,14 +231,7 @@ mod tests {
     fn overflow_invalidates_ema_instead_of_emitting_infinity() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:price",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("price".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Expression:scaled",
                     "Expression",
@@ -253,7 +239,7 @@ mod tests {
                         ("expression", Value::String("s0 * 1e307".to_owned())),
                         (
                             "signals",
-                            Value::Array(vec![Value::String("TradeAttrImpulse:price".to_owned())]),
+                            Value::Array(vec![Value::String("trade.price".to_owned())]),
                         ),
                     ],
                 ),
@@ -308,14 +294,7 @@ mod tests {
 
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:price",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("price".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:clock",
                     "Constant",
@@ -330,7 +309,7 @@ mod tests {
                     "EMA:a",
                     "EMA",
                     vec![
-                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        ("input", Value::String("trade.price".to_owned())),
                         ("clock", Value::String("Constant:clock".to_owned())),
                         ("length", Value::String("Constant:length".to_owned())),
                     ],

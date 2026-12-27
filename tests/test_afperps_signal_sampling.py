@@ -53,8 +53,8 @@ SPREAD = Cond(
     Expression("s1 - s0", [BID, ASK]),
     Invalid(),
 )
-TRADE_SIGNED_QTY = TradeAttrImpulse(INSTRUMENT, "signed_quantity")
-TRADE_PRICE = TradeAttrImpulse(INSTRUMENT, "price")
+TRADE_SIGNED_QTY = TradeAttrImpulse(INSTRUMENT).signed_quantity
+TRADE_PRICE = TradeAttrImpulse(INSTRUMENT).price
 
 
 def sampling_spec(output_path: Path) -> SignalSamplingSpec:

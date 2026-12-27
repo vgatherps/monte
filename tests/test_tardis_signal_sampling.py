@@ -35,8 +35,8 @@ def _sample_instrument(
         BookField(instrument, "ask", "price", 0),
         Midpoint(instrument),
         Microprice(instrument, exclude_own_orders=True),
-        TradeAttrImpulse(instrument, "signed_quantity"),
-        TradeAttrImpulse(instrument, "price"),
+        TradeAttrImpulse(instrument).signed_quantity,
+        TradeAttrImpulse(instrument).price,
     ]
     samplers = [ClockSampler(1000), TradeSampler(instrument)]
     spec = SignalSamplingSpec(

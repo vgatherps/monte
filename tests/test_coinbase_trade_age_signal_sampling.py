@@ -29,7 +29,7 @@ REF_INSTRUMENT = "COINBASE.MONUSD"
 
 
 def last_ref_trade_ns():
-    return Hold(Now(), TradeAttrImpulse(REF_INSTRUMENT, "price"))
+    return Hold(Now(), TradeAttrImpulse(REF_INSTRUMENT).price)
 
 
 def sampling_spec(output_path):
@@ -38,8 +38,8 @@ def sampling_spec(output_path):
         BookField(INSTRUMENT, "bid", "quantity", 0),
         BookField(INSTRUMENT, "ask", "quantity", 0),
         BookField(INSTRUMENT, "ask", "price", 0),
-        TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
-        TradeAttrImpulse(INSTRUMENT, "price"),
+        TradeAttrImpulse(INSTRUMENT).signed_quantity,
+        TradeAttrImpulse(INSTRUMENT).price,
         Now(),
         last_ref_trade_ns(),
         Expression("(s0 - s1) / 1000000000", [Now(), last_ref_trade_ns()]),

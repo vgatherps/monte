@@ -139,7 +139,7 @@ To turn the impulse into a time-decayed EMA at any horizon in Python, wire
 
 ```python
 import math
-from monte.signals import Accumulator, Constant, EMA, PassiveOFIImpulse, TimeClock
+from monte.signals import Accumulator, EMA, PassiveOFIImpulse, TimeClock
 
 def passive_ofi_ema(
     instrument: str,
@@ -151,12 +151,12 @@ def passive_ofi_ema(
     impulse = PassiveOFIImpulse(instrument, **ofi_kwargs)
     bucket = Accumulator(
         input_signal=impulse,
-        snap_signal=Constant(1.0),  # always nonzero: accumulate every packet's impulse
+        snap_signal=1.0,  # always nonzero: accumulate every packet's impulse
         reset_signal=clock,
     )
     alpha = 1.0 - math.exp(-dt_s / horizon_s)
     length = max(2.0, round(2.0 / alpha - 1.0, 2))  # EMA uses alpha = 2 / (length + 1)
-    return EMA(input=bucket, clock=clock, length=Constant(length))
+    return EMA(input=bucket, clock=clock, length=length)
 ```
 
 On each `TimeClock` tick, `on_time_clock` updates `EMA` while `bucket` still
@@ -605,7 +605,7 @@ Finally, pin the behavior with unit tests and a real-data sampling fixture:
      319 non-zero packets.
    - Includes BBO context (`best_bid_price_0`, `best_bid_quantity_0`,
      `best_ask_quantity_0`, `best_ask_price_0`),
-     `TradeAttrImpulse(signed_quantity)`, and `TradeAttrImpulse(price)`.
+     `TradeAttrImpulse(instrument).signed_quantity`, and `TradeAttrImpulse(instrument).price`.
    - Hand-check sample rows against BBO deltas (for example, a BBO bid drop of
      `-38,541` at `0.02119` produces `-816.68379` in both band and BBO
      notional columns, `0` in `add`, and `-816.68379` in `cancel`).
@@ -645,7 +645,7 @@ features per leader (`4 components × 2 horizons`):
 
 ```python
 import math
-from monte.signals import Accumulator, Constant, EMA, PassiveOFIImpulse, TimeClock
+from monte.signals import Accumulator, EMA, PassiveOFIImpulse, TimeClock
 
 COMPONENTS = ("queue_add", "queue_cancel", "reprice_add", "reprice_cancel")
 
@@ -668,7 +668,7 @@ def passive_ofi_features(
         )
         bucket = Accumulator(
             input_signal=impulse,
-            snap_signal=Constant(1.0),
+            snap_signal=1.0,
             reset_signal=clock,
         )
         for h_s in horizons_s:
@@ -678,7 +678,7 @@ def passive_ofi_features(
             features[f"pofi_{comp}_{label}"] = EMA(
                 input=bucket,
                 clock=clock,
-                length=Constant(length),
+                length=length,
             )
     return features
 ```

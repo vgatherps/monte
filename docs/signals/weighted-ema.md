@@ -28,7 +28,7 @@ weighted_ema = num / den
 | `input` | `Signal` | required | Numeric Signal to average |
 | `weight` | `Signal` | required | Numeric Signal; must be non-negative when sampled |
 | `clock` | `Signal` | required | Numeric Signal; updates occur only when `clock` is valid and nonzero |
-| `length` | `Signal` | required | Numeric Signal (typically [`Constant`](constant.md)); clamped to `max(length, 2.0)` |
+| `length` | `Signal` | required | Number or numeric Signal; clamped to `max(length, 2.0)` |
 
 ## Behavior And Validity
 
@@ -46,10 +46,11 @@ weighted_ema = num / den
 ## Python Usage
 
 ```python
-from monte.signals import Constant, TradeAttrImpulse, WeightedEMA
+from monte.signals import TradeAttrImpulse, WeightedEMA
 
-trade_price = TradeAttrImpulse("COINBASE.MONUSD", attr="price")
-trade_qty = TradeAttrImpulse("COINBASE.MONUSD", attr="quantity")
+trade = TradeAttrImpulse("COINBASE.MONUSD")
+trade_price = trade.price
+trade_qty = trade.quantity
 
 # Any valid nonzero clock triggers an update, so trade_qty (which resets to 0
 # after each packet) serves directly as a per-trade clock.
@@ -57,7 +58,7 @@ ew_trade_price = WeightedEMA(
     input=trade_price,
     weight=trade_qty,
     clock=trade_qty,
-    length=Constant(40),
+    length=40,
 )
 ```
 

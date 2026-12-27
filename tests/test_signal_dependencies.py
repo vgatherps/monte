@@ -97,7 +97,7 @@ class SignalDependencyTests(unittest.TestCase):
                 self.fail("signal chose a branch while building the graph")
 
     def test_text_is_not_numeric(self) -> None:
-        key = AggressorTradeImpulse("EX.A", "aggressor_key")
+        key = AggressorTradeImpulse("EX.A").aggressor_key
         with self.assertRaises(TypeError):
             key + 1
         with self.assertRaisesRegex(TypeError, "input.*Number.*Text"):
@@ -140,7 +140,7 @@ class SignalDependencyTests(unittest.TestCase):
             Aggregate(price, "sum", clock),
             Hold(price, clock),
             TimeLag(price, 1),
-            BollingerBand(price, clock, length, weight, "upper"),
+            BollingerBand(price, clock, length, weight).upper,
             PreviousPacket(price),
             Cond(clock, price, weight),
             EMA(price, clock, length),
@@ -167,7 +167,7 @@ class SignalDependencyTests(unittest.TestCase):
                     continue
                 with self.subTest(signal=signal.name, field=field):
                     with self.assertRaisesRegex(TypeError, message):
-                        type(signal)(**{**signal.params, field: invalid})
+                        type(signal._node)(**{**signal.params, field: invalid})
 
     def test_rejects_mappings_in_place_of_signal_sequences(self) -> None:
         for signals in ({}, {"price": Constant(1)}):

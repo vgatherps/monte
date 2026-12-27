@@ -121,7 +121,7 @@ class CandleSignalSamplingTests(unittest.TestCase):
             out.write_text("previous")
             for signal in (
                 Midpoint(INSTRUMENT),
-                AggressorTradeImpulse(INSTRUMENT, "count"),
+                AggressorTradeImpulse(INSTRUMENT).count,
                 CandleField("OKX.BTCUSDT", "close"),
                 ExternalScalar(INSTRUMENT, key="fair_value"),
                 TimeClock(1),

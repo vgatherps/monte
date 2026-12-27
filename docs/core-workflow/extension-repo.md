@@ -117,7 +117,8 @@ The generator skips built-in Signals and registers your classes with
 settings change.
 
 For an older Signal without a schema, put its wrapper in a separate module.
-Inherit from `Number` for a numeric output or `Text` for text.
+Inherit from `Number` for a numeric output or `Text` for text. List any
+Signal inputs in `_inputs` so the loader can resolve them by ID.
 
 ```python
 from dataclasses import dataclass

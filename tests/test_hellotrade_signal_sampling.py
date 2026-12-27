@@ -94,7 +94,7 @@ def sample_recorded_data(data_root, output_dir, diagnostics=None):
         end = max(int(p.stem.split('_')[1]) for p in files)
         signals = [BookField(instrument, side, field, 0) for side,field in
                    [('bid','price'),('bid','quantity'),('ask','quantity'),('ask','price')]]
-        signals += [TradeAttrImpulse(instrument,'signed_quantity'),TradeAttrImpulse(instrument,'price')]
+        signals += [TradeAttrImpulse(instrument).signed_quantity,TradeAttrImpulse(instrument).price]
         book, trade = BookSampler(instrument, intra_packet=True), TradeSampler(instrument, intra_packet=True)
         output = output_dir / f'{raw}.csv'
         spec = SignalSamplingSpec(signals=signals,output_signals=signals,samplers=[book,trade],

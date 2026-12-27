@@ -100,7 +100,7 @@ def signal_from_dict(
     if not isinstance(valuation_id, str):
         raise ValueError("signal JSON must include valuation_id or a usable signal spec")
 
-    if valuation_id not in {str(signal["id"]) for signal in signals}:
+    if valuation_id.partition(".")[0] not in {str(signal["id"]) for signal in signals}:
         raise ValueError(f"signal JSON is missing root signal spec: {valuation_id}")
 
     return require("valuation", deserialize_signal(valuation_id, signals), Number)

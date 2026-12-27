@@ -18,6 +18,7 @@ class Aggregate(Number):
     running count such as ``MarketDataCounter`` into the window's increase.
     """
 
+    _inputs = ("input_signal", "sample_signal")
     _defaults = {"sample_signal": None, "start_ns": None}
 
     def __init__(
@@ -67,6 +68,7 @@ class Aggregate(Number):
 class PreviousPacket(Number):
     """Emit the input signal's value from the previous packet."""
 
+    _inputs = ("input_signal",)
 
     def __init__(self, input_signal: Number | float) -> None:
         input_signal = _input("input_signal", input_signal, Number)
@@ -107,6 +109,7 @@ class Now(Number):
 class TimeLag(Number):
     """Event-time lagged value of another numeric signal."""
 
+    _inputs = ("input",)
 
     def __init__(
         self,

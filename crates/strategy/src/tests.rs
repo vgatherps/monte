@@ -4039,15 +4039,14 @@ fn engine_uses_strategy_pnl_mark_signal() {
     for (i, field) in [(0, "valuation"), (1, "pnl_mark_signal")] {
         let mut raw: Value = serde_json::from_str(json).unwrap();
         raw["signals"][i]["type"] = "AggressorTradeImpulse".into();
-        raw["signals"][i]["id"] = "AggressorTradeImpulse:key".into();
-        raw["signals"][i]["attr"] = "aggressor_key".into();
-        if i == 0 { raw["actors"][0][field] = "AggressorTradeImpulse:key".into(); }
-        else { raw[field] = "AggressorTradeImpulse:key".into(); }
+        raw["signals"][i]["id"] = "trade".into();
+        if i == 0 { raw["actors"][0][field] = "trade.aggressor_key".into(); }
+        else { raw[field] = "trade.aggressor_key".into(); }
         let config = StrategyConfig::from_json(&raw.to_string()).unwrap();
         let error = StrategyEngine::from_config(
             &config, &RuntimeBuildOptions::new(0.01), &SignalRegistry::with_builtins(),
         ).err().unwrap().to_string();
-        assert!(error.contains(field) && error.contains("AggressorTradeImpulse:key outputs text"), "{error}");
+        assert!(error.contains(field) && error.contains("trade.aggressor_key outputs text"), "{error}");
     }
 }
 
@@ -5071,21 +5070,17 @@ fn engine_action_records_carry_only_the_actors_instrument_position() {
 }
 
 fn seeded_packet_probe() -> (StrategyEngine, SignalId) {
-    let packet_signal = SignalId::from("TradePacketAccumulatorImpulse:signed");
+    let packet_signal = SignalId::from("packet.signed_quantity");
     let accumulator_signal = SignalId::from("Accumulator:signed");
     let fair_signal = SignalId::from("Expression:eop_fair");
     let configs = [
         SignalConfig {
-            id: Some(packet_signal.clone()),
+            id: Some("packet".into()),
             signal_type: Some("TradePacketAccumulatorImpulse".to_owned()),
             params: Map::from_iter([
                 (
                     "instrument".to_owned(),
                     Value::String("KURU1.MONUSDC".to_owned()),
-                ),
-                (
-                    "attr".to_owned(),
-                    Value::String("signed_quantity".to_owned()),
                 ),
             ]),
         },

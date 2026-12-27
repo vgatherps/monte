@@ -58,8 +58,8 @@ def sampling_spec(output_path: Path) -> SignalSamplingSpec:
         BookField(INSTRUMENT, "bid", "quantity", 0),
         BookField(INSTRUMENT, "ask", "quantity", 0),
         BookField(INSTRUMENT, "ask", "price", 0),
-        TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
-        TradeAttrImpulse(INSTRUMENT, "price"),
+        TradeAttrImpulse(INSTRUMENT).signed_quantity,
+        TradeAttrImpulse(INSTRUMENT).price,
         ofi_band_notional,
         ofi_band_norm,
         ofi_bbo_notional,
@@ -94,8 +94,8 @@ def trade_cancel_components_spec(output_path: Path) -> SignalSamplingSpec:
     fields = [
         BookField(INSTRUMENT, "bid", "price", 0),
         BookField(INSTRUMENT, "ask", "price", 0),
-        TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
-        TradeAttrImpulse(INSTRUMENT, "price"),
+        TradeAttrImpulse(INSTRUMENT).signed_quantity,
+        TradeAttrImpulse(INSTRUMENT).price,
         ofi_cancel,
         ofi_queue_cancel,
         ofi_reprice_cancel,
@@ -115,8 +115,8 @@ class PassiveOFISignalSamplingTests(unittest.TestCase):
     def test_kuru2_trade_attribution(self) -> None:
         instrument = "KURU2.MONUSDC"
         fields = [
-            TradeAttrImpulse(instrument, "signed_quantity"),
-            TradeAttrImpulse(instrument, "price"),
+            TradeAttrImpulse(instrument).signed_quantity,
+            TradeAttrImpulse(instrument).price,
             *(
                 PassiveOFIImpulse(instrument, component=component, **params)
                 for params in (

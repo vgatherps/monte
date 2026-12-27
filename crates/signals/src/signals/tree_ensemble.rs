@@ -716,19 +716,12 @@ mod tests {
         }]);
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:qty",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "TreeEnsemble:imp",
                     "TreeEnsemble",
                     vec![
-                        ("signals", json!(["TradeAttrImpulse:qty"])),
+                        ("signals", json!(["trade.quantity"])),
                         ("trees", impulse_tree),
                     ],
                 ),

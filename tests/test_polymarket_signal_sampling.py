@@ -30,8 +30,8 @@ def _sample_trades(output_path: Path) -> str:
         BookField(INSTRUMENT, "bid", "quantity", 0),
         BookField(INSTRUMENT, "ask", "quantity", 0),
         BookField(INSTRUMENT, "ask", "price", 0),
-        TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
-        TradeAttrImpulse(INSTRUMENT, "price"),
+        TradeAttrImpulse(INSTRUMENT).signed_quantity,
+        TradeAttrImpulse(INSTRUMENT).price,
     ]
     spec = SignalSamplingSpec(
         signals=signals,

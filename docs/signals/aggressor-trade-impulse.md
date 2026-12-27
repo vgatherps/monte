@@ -26,7 +26,6 @@ react immediately and still group prints from the same taker order together.
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID |
-| `attr` | `str` | required | `"count"`, `"quantity"`, `"signed_quantity"`, `"average_price"`, `"notional"`, `"buy_notional"`, `"sell_notional"`, `"min_price"`, `"max_price"`, `"side"`, or `"aggressor_key"` |
 
 The aggregate attributes (`count`, `quantity`, `signed_quantity`,
 `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`,
@@ -87,9 +86,10 @@ that do not, it falls back to grouping consecutive prints that share
 from monte.signal_sampling import ImpulseSampler
 from monte.signals import AggressorTradeImpulse
 
-agg_notional = AggressorTradeImpulse("COINBASE.MONUSD", attr="notional")
-agg_key = AggressorTradeImpulse("COINBASE.MONUSD", attr="aggressor_key")
-agg_fills = AggressorTradeImpulse("COINBASE.MONUSD", attr="count")
+sweep = AggressorTradeImpulse("COINBASE.MONUSD")
+agg_notional = sweep.notional
+agg_key = sweep.aggressor_key
+agg_fills = sweep.count
 
 sampler = ImpulseSampler(agg_notional)
 ```

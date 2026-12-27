@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from monte.signals import Signal
+from monte.signals import Signal, registered_signal_types
 
 from ._types import JsonObject
 
@@ -60,7 +60,7 @@ def _signal_trees_from_specs(
     return [
         _signal_tree_from_spec(root_id, by_id, label_by_id, set())
         for root_id in root_ids
-        if root_id in by_id
+        if root_id.partition(".")[0] in by_id
     ]
 
 
@@ -70,7 +70,8 @@ def _signal_tree_from_spec(
     labels: Mapping[str, str],
     seen: set[str],
 ) -> JsonObject:
-    spec = signal_specs_by_id[signal_id]
+    node_id, dot, output = signal_id.partition(".")
+    spec = signal_specs_by_id[node_id]
     next_seen = {*seen, signal_id}
     children = []
     for role, dependency_id in _signal_spec_dependency_roles(spec, signal_specs_by_id):
@@ -87,7 +88,7 @@ def _signal_tree_from_spec(
 
     return {
         "id": signal_id,
-        "label": labels.get(signal_id) or _signal_spec_label(spec),
+        "label": labels.get(signal_id) or _signal_spec_label(spec) + dot + output,
         "children": children,
     }
 
@@ -121,30 +122,15 @@ def _signal_spec_dependency_roles(
     signal_specs_by_id: Mapping[str, Mapping[str, Any]],
 ) -> list[tuple[str, str]]:
     roles: list[tuple[str, str]] = []
-    signal_ids = set(signal_specs_by_id)
-    for key, value in spec.items():
-        if key in {"id", "type"}:
-            continue
-        roles.extend(_signal_spec_roles_in_value(str(key), value, signal_ids))
+    cls = registered_signal_types().get(str(spec.get("type")))
+    inputs = getattr(cls, "_inputs", ())
+    for key in inputs:
+        value = spec.get(key)
+        if isinstance(value, str) and value.partition(".")[0] in signal_specs_by_id:
+            roles.append((key, value))
+        elif isinstance(value, (list, tuple)):
+            for index, ref in enumerate(value):
+                if isinstance(ref, str) and ref.partition(".")[0] in signal_specs_by_id:
+                    role = f"s{index}" if key == "signals" else f"{key}[{index}]"
+                    roles.append((role, ref))
     return roles
-
-
-def _signal_spec_roles_in_value(
-    role: str,
-    value: Any,
-    signal_ids: set[str],
-) -> list[tuple[str, str]]:
-    if isinstance(value, str):
-        return [(role, value)] if value in signal_ids else []
-    if isinstance(value, Mapping):
-        roles: list[tuple[str, str]] = []
-        for key, item in value.items():
-            roles.extend(_signal_spec_roles_in_value(f"{role}.{key}", item, signal_ids))
-        return roles
-    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
-        roles = []
-        for index, item in enumerate(value):
-            item_role = f"s{index}" if role == "signals" else f"{role}[{index}]"
-            roles.extend(_signal_spec_roles_in_value(item_role, item, signal_ids))
-        return roles
-    return []

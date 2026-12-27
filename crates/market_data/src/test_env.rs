@@ -640,8 +640,7 @@ pub(crate) fn parity_signals(instrument: &str) -> Vec<monte_config::SignalConfig
         {
             "id": "TradePacketAccumulatorImpulse:flow",
             "type": "TradePacketAccumulatorImpulse",
-            "instrument": instrument,
-            "attr": "signed_quantity"
+            "instrument": instrument
         }
     ]))
     .unwrap()
@@ -723,8 +722,7 @@ pub(crate) fn assert_live_replay_equivalence(
             b.sell_book().levels(),
             "packet {i} asks"
         );
-        for signal in signals {
-            let id = signal.id.as_ref().unwrap();
+        for id in live_engine.signal_graph.topological_order() {
             assert_eq!(
                 live_engine.signal_snapshot(id).unwrap(),
                 replay_engine.signal_snapshot(id).unwrap(),

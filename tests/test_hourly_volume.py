@@ -60,9 +60,10 @@ class HourlyVolumeTests(unittest.TestCase):
             self.assertEqual(spec["start_ts"], 1782000000000000000)
             self.assertEqual(spec["end_ts"], 1782086400000000000)
             self.assertEqual(spec["feeds"], [{"instrument": "COINBASE.MONUSD"}])
-            self.assertEqual(
-                [signal["type"] for signal in spec["signals"]],
-                ["TradeAttrImpulse", "TradeAttrImpulse"],
+            trade, = spec["signals"]
+            self.assertEqual(trade["type"], "TradeAttrImpulse")
+            self.assertCountEqual(
+                spec["output_signals"], [f"{trade['id']}.price", f"{trade['id']}.quantity"]
             )
             self.assertEqual(spec["samplers"][0]["type"], "TradeSampler")
 

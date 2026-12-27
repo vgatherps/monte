@@ -32,21 +32,30 @@ def _freeze(value: Any) -> Any:
 
 
 @dataclass(frozen=True)
-class Signal:
-    """One output of a signal graph."""
+class _Node:
+    """One entry in the serialized graph."""
 
     __signal_id: ClassVar[str]
+    _inputs: ClassVar[tuple[str, ...]] = ()
+    _outputs: ClassVar[dict[str, type[Signal]]] = {}
     name: str
     params: Mapping[str, Any] = field(default_factory=dict)
+    _selected: tuple[_Node, str] | None = field(default=None, kw_only=True)
     _defaults: ClassVar[Mapping[str, Any]] = {}
     _instrument_fields: ClassVar[tuple[str, ...]] = ()
 
     def __post_init__(self) -> None:
+        if self._selected is not None:
+            return  # The output shares its producer's immutable params.
         params = canonicalize_payload(self.params)
-        for key in self._instrument_fields:
+        for key in self._node._instrument_fields:
             if isinstance(params.get(key), str):
                 params[key] = canonical_instrument_id(params[key])
         object.__setattr__(self, "params", _freeze(params))
+
+    @property
+    def _node(self) -> _Node:
+        return self if self._selected is None else self._selected[0]
 
     def __getstate__(self) -> dict[str, Any]:
         # Mapping proxies cannot be pickled. Copy back to plain dictionaries.
@@ -60,15 +69,18 @@ class Signal:
 
     @property
     def id(self) -> str:
-        if "_Signal__signal_id" not in self.__dict__:
+        if self._selected is not None:
+            node, name = self._selected
+            return f"{node.id}.{name}"
+        if "_Node__signal_id" not in self.__dict__:
             for signal in _postorder(self, _uncached_id_inputs):
                 digest = canonical_json_digest(_json_value(signal.params), 16)
-                object.__setattr__(signal, "_Signal__signal_id", f"{signal.name}:{digest}")
+                object.__setattr__(signal, "_Node__signal_id", f"{signal.name}:{digest}")
         return self.__signal_id
 
     def to_json(self) -> JsonObject:
         return {
-            "id": self.id,
+            "id": self._node.id,
             "type": self.name,
             **_json_value(self.params),
         }
@@ -83,18 +95,17 @@ class Signal:
                 deps.setdefault(child.id, child)
         return list(deps.values())
 
-    def closure(self) -> list["Signal"]:
-        # Distinct objects with the same ID can override dependencies differently.
-        visited: dict[int, Signal] = {}
-        signals: dict[str, Signal] = {}
+    def closure(self) -> list[_Node]:
+        visited: set[int] = set()
+        nodes: dict[str, _Node] = {}
 
-        def inputs(signal: Signal) -> Iterator[Signal]:
-            return (dep for dep in signal.dependencies() if id(dep) not in visited)
+        def inputs(node: _Node) -> Iterator[_Node]:
+            return (dep._node for dep in node.dependencies() if id(dep._node) not in visited)
 
-        for signal in _postorder(self, inputs):
-            visited[id(signal)] = signal
-            signals.setdefault(signal.id, signal)
-        return list(signals.values())
+        for node in _postorder(self._node, inputs):
+            visited.add(id(node))
+            nodes.setdefault(node.id, node)
+        return list(nodes.values())
 
     def readable_str(self, expand: bool = False) -> str:
         from ._labels import readable_str
@@ -105,7 +116,7 @@ class Signal:
         sources = self.params
         instruments: set[str] = set()
         _collect_instruments(sources, instruments, memo)
-        for key in self._instrument_fields:
+        for key in self._node._instrument_fields:
             if isinstance(sources.get(key), str):
                 instruments.add(sources[key])
         return instruments
@@ -114,14 +125,14 @@ class Signal:
     def required_instruments(self) -> set[str]:
         memo: dict[int, set[str]] = {}
 
-        def overridden(signal: Signal) -> bool:
+        def overridden(signal: _Node) -> bool:
             # A subclass calling super() asks for the base result at the root.
             return (
                 signal is not self
-                and type(signal).required_instruments is not Signal.required_instruments
+                and type(signal).required_instruments is not _Node.required_instruments
             )
 
-        def inputs(signal: Signal) -> Iterator[Signal]:
+        def inputs(signal: _Node) -> Iterator[_Node]:
             if not overridden(signal):
                 for child in _signals_in(signal.params):
                     if id(child) not in memo:
@@ -137,6 +148,10 @@ class Signal:
 
     def instruments(self) -> set[str]:
         return self.required_instruments
+
+
+class Signal(_Node):
+    """One value in a signal graph."""
 
 
 class Number(Signal):
@@ -200,7 +215,7 @@ class Number(Signal):
 def _binary(expression: str, left: Number | float, right: Number | float) -> Number:
     from .generated import Expression
 
-    if not isinstance(left, (Signal, int, float)) or not isinstance(right, (Signal, int, float)):
+    if not isinstance(left, (_Node, int, float)) or not isinstance(right, (_Node, int, float)):
         return NotImplemented
     return Expression(expression, [left, right])
 
@@ -209,34 +224,50 @@ class Text(Signal):
     """A text output, such as a transaction hash."""
 
 
+_T = TypeVar("_T", bound=_Node)
 _V = TypeVar("_V")
+_S = TypeVar("_S", bound=Signal)
 
 
 class Param(Generic[_V]):
-    def __set_name__(self, owner: type[Signal], name: str) -> None:
+    def __set_name__(self, owner: type[_Node], name: str) -> None:
         self.name = name
 
-    def __set__(self, node: Signal, value: NoReturn) -> NoReturn:
+    def __set__(self, node: _Node, value: NoReturn) -> NoReturn:
         raise AttributeError(f"{self.name} is read-only")
 
     @overload
     def __get__(self, node: None, owner: type) -> Param[_V]: ...
     @overload
-    def __get__(self, node: Signal, owner: type) -> _V: ...
+    def __get__(self, node: _Node, owner: type) -> _V: ...
 
-    def __get__(self, node: Signal | None, owner: type) -> _V | Param[_V]:
+    def __get__(self, node: _Node | None, owner: type) -> _V | Param[_V]:
         return self if node is None else self._value(node)
 
-    def _value(self, node: Signal) -> _V:
-        return node.params[self.name] if self.name in node.params else node._defaults[self.name]
+    def _value(self, node: _Node) -> _V:
+        return node.params[self.name]
 
 
-_T = TypeVar("_T", bound=Signal)
+class Output(Param[_S]):
+    def __init__(self, kind: type[_S]) -> None:
+        self.kind = kind
+
+    def __set_name__(self, owner: type[_Node], name: str) -> None:
+        super().__set_name__(owner, name)
+        if "_outputs" not in vars(owner):
+            owner._outputs = {}
+        owner._outputs[name] = self.kind
+
+    def _value(self, node: _Node) -> _S:
+        return self.kind(node.name, node.params, _selected=(node, self.name))
 
 
 def require(field: str, value: object, expected: type[_T] | tuple[type[_T], ...]) -> _T:
     if isinstance(value, expected):
         return value
+    if isinstance(value, _Node) and value._outputs:
+        choices = ", ".join(f".{name}" for name in value._outputs)
+        raise TypeError(f"{field} needs one output of {value.name}: {choices}")
     want = (" or ".join(cls.__name__ for cls in expected)
             if isinstance(expected, tuple) else expected.__name__)
     actual = type(value).__name__
@@ -260,8 +291,8 @@ def _signal_list(field: str, values: Sequence[object], expected: type[_T]) -> tu
 
 
 def _postorder(
-    root: Signal, inputs: Callable[[Signal], Iterator[Signal]]
-) -> Iterator[Signal]:
+    root: _Node, inputs: Callable[[_Node], Iterator[_Node]]
+) -> Iterator[_Node]:
     end = object()
     stack = [(root, inputs(root))]
     path = {id(root): 0}
@@ -293,10 +324,11 @@ def _signals_in(value: Any) -> Iterator[Signal]:
             yield from _signals_in(item)
 
 
-def _uncached_id_inputs(signal: Signal) -> Iterator[Signal]:
+def _uncached_id_inputs(signal: _Node) -> Iterator[_Node]:
     for child in _signals_in(signal.params):
-        if type(child).id is Signal.id and "_Signal__signal_id" not in child.__dict__:
-            yield child
+        node = child._node
+        if type(node).id is _Node.id and "_Node__signal_id" not in node.__dict__:
+            yield node
 
 
 def _collect_instruments(
@@ -315,4 +347,4 @@ def _collect_instruments(
             _collect_instruments(item, instruments, memo)
 
 
-__all__ = ["JsonObject", "Number", "Param", "Signal", "Text"]
+__all__ = ["JsonObject", "Number", "Output", "Param", "Signal", "Text"]

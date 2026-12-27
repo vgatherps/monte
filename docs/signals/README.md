@@ -13,20 +13,24 @@ Every Signal config has an `id` and a `type`; the Python wrappers in
 {SignalType}:{first_16_hex_chars_of_sha256(sorted_json_params)}
 ```
 
-Nested Signal parameters are represented by the nested Signal ID when computing
-the hash and when serializing the Rust config.
+A single-output Signal is its own value. When a node has several outputs,
+choose one by name. For example, `trade = TradeAttrImpulse(instrument)`
+gives you `trade.price` and `trade.quantity`. Both refer to one node in the
+config, with references `<id>.price` and `<id>.quantity`. The hash includes
+these references for every input.
 
-In Python, pass `Signal` instances to constructors such as `EMA` and
-`Expression`. Passing a dictionary or an ID as a dependency raises
+Numeric inputs also accept finite Python numbers. `EMA(price, clock, 20)`
+uses a constant length of 20. Passing a dictionary, an ID, or a node with
+several outputs instead of one of its values raises
 `TypeError`. If you have serialized configs, use `deserialize_signal` from
 `monte.signals` with the complete list of configs for the Signal and its
 dependencies. This example smooths a saved Signal every second.
 
 ```python
-from monte.signals import Constant, EMA, TimeClock, deserialize_signal
+from monte.signals import EMA, TimeClock, deserialize_signal
 
 source = deserialize_signal(source_id, signal_specs)
-smoothed = EMA(input=source, clock=TimeClock(1), length=Constant(10))
+smoothed = EMA(input=source, clock=TimeClock(1), length=10)
 ```
 
 Key rules:

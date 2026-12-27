@@ -28,13 +28,13 @@ after-packet cleanup.
 ## Python Usage
 
 ```python
-from monte.signals import Constant, EMA, Midpoint, TimeClock
+from monte.signals import EMA, Midpoint, TimeClock
 
 clock = TimeClock(interval_seconds=0.5)
 mid_ema = EMA(
     input=Midpoint("COINBASE.MONUSD"),
     clock=clock,
-    length=Constant(100),
+    length=100,
 )
 ```
 

@@ -411,7 +411,6 @@ pub trait SignalFactory {
 pub trait Calculation: Sized + 'static {
     type Io<'a>: Io<'a>;
     const NAME: &'static str;
-    const SELECTOR: &'static str;
     fn build(config: &SignalConfig) -> Result<Self, BuildError>;
     fn schema() -> author::SignalSchema;
     const AFTER: bool;
@@ -431,31 +430,49 @@ pub trait Calculation: Sized + 'static {
     fn on_now(&mut self, _: &author::Call<'_>) -> bool { false }
 }
 
-fn selector<C: Calculation>() -> Option<&'static str> {
-    (Ports::<C>::OUTPUTS.len() > 1).then_some(C::SELECTOR)
-}
-
-enum Definition<'a> {
+enum Definition {
     Signal(Box<dyn Signal>),
-    Calculation {
-        calc: Box<dyn Bind>,
-        output: usize,
-        group: Option<(&'a SignalConfig, &'static str)>,
-    },
+    Calculation(Box<dyn Bind>),
 }
 
-impl Definition<'_> {
+impl Definition {
     fn subscriptions(&self) -> author::Subscriptions<'_> {
         match self {
             Self::Signal(s) => author::Subscriptions::direct(s.as_ref()),
-            Self::Calculation { calc, .. } => calc.subscriptions(),
+            Self::Calculation(calc) => calc.subscriptions(),
         }
     }
 
-    fn value_type(&self) -> ValueType {
+    fn inputs(&self, visit: &mut author::InputVisitor<'_>) {
         match self {
-            Self::Signal(s) => s.value_type(),
-            Self::Calculation { calc, output, .. } => calc.outputs()[*output].value,
+            Self::Signal(signal) => {
+                for dep in signal.dependencies() {
+                    visit(dep.as_str(), dep, ValueType::Number);
+                }
+            }
+            Self::Calculation(calc) => calc.visit_inputs(visit),
+        }
+    }
+
+    fn output_count(&self) -> usize {
+        match self {
+            Self::Signal(_) => 1,
+            Self::Calculation(calc) => calc.outputs().len(),
+        }
+    }
+
+    fn output(&self, id: &SignalId, ordinal: usize) -> (SignalId, ValueType) {
+        match self {
+            Self::Signal(s) => (id.clone(), s.value_type()),
+            Self::Calculation(calc) => {
+                let port = &calc.outputs()[ordinal];
+                let reference = if calc.outputs().len() == 1 {
+                    id.clone()
+                } else {
+                    SignalId::from(format!("{id}.{}", port.key))
+                };
+                (reference, port.value)
+            }
         }
     }
 }
@@ -464,7 +481,7 @@ impl Definition<'_> {
 enum Constructor {
     Single(SignalConstructor),
     Factory(fn() -> Box<dyn SignalFactory>),
-    Calculation(fn(&SignalConfig) -> Result<Definition<'_>, BuildError>, Box<author::SignalSchema>),
+    Calculation(fn(&SignalConfig) -> Result<Definition, BuildError>, Box<author::SignalSchema>),
 }
 
 #[derive(Clone, Default)]
@@ -536,9 +553,7 @@ impl SignalRegistry {
         self.constructors.insert(
             C::NAME.into(),
             Constructor::Calculation(|config| {
-                let (calc, output) = author::build::<C>(config)?;
-                let group = selector::<C>().map(|key| (config, key));
-                Ok(Definition::Calculation { calc: Box::new(calc), output, group })
+                Ok(Definition::Calculation(Box::new(author::build::<C>(config)?)))
             }, Box::new(schema)),
         );
     }
@@ -571,7 +586,7 @@ impl SignalRegistry {
         &self,
         config: &'a SignalConfig,
         factories: &mut BTreeMap<&'a str, Box<dyn SignalFactory>>,
-    ) -> Result<Definition<'a>, BuildError> {
+    ) -> Result<Definition, BuildError> {
         let signal_type = required_signal_type(config)?;
         let Some(constructor) = self.constructors.get(signal_type) else {
             return Err(BuildError::UnknownSignalType(signal_type.to_owned()));
@@ -619,12 +634,14 @@ pub struct SignalGraph {
     notification_filter: Option<NotificationFilter>,
     id: u64,
     nodes: nodes::Nodes,
-    other_outputs: FxHashMap<usize, (usize, Mixed)>,
+    node_indices: SignalIndices,
+    outputs: Vec<SignalId>,
+    producers: Vec<usize>,
     context: SignalContext,
     storage: author::Storage,
     value_types: Vec<ValueType>,
     order: Vec<SignalId>,
-    dependencies: BTreeMap<SignalId, Vec<SignalId>>,
+    dependencies: Vec<Vec<usize>>,
     /// Signals that run `on_after_packet` on every packet (e.g. `PreviousPacket`).
     always_after_packet_subscribers: Vec<usize>,
     /// Active handlers and direct signals that requested cleanup.
@@ -652,80 +669,21 @@ pub struct SignalGraph {
     profile: SignalGraphProfile,
 }
 
-fn check_input_types(
-    definitions: &BTreeMap<SignalId, Definition<'_>>,
-    dependencies: &BTreeMap<SignalId, Vec<SignalId>>,
-) -> Result<(), BuildError> {
-    for (id, deps) in dependencies {
-        let mut error = None;
-        let mut check = |key: &str, dep: &SignalId, expected: ValueType| {
-            if error.is_some() {
-                return;
-            }
-            let actual = definitions[dep].value_type();
-            // The registry gives each Rust type a unique name.
-            if actual.name() != expected.name() {
-                error = Some(BuildError::InvalidField {
-                    signal: Some(id.clone()),
-                    field: key.into(),
-                    message: format!("needs {}, but {dep} outputs {}", expected.name(), actual.name()),
-                });
-            }
-        };
-        if let Definition::Calculation { calc, .. } = &definitions[id] {
-            calc.visit_inputs(&mut check);
-        } else {
-            for dep in deps {
-                check(dep.as_str(), dep, ValueType::Number);
-            }
-        }
-        if let Some(error) = error {
-            return Err(error);
-        }
-    }
-    Ok(())
-}
-
-// Keep the first calculation in graph order; only it needs subscriptions.
-fn bind_groups(
-    entries: &mut BTreeMap<SignalId, Definition<'_>>,
-    order: &[SignalId],
-    indices: &SignalIndices,
-) -> Vec<usize> {
-    let mut groups = BTreeMap::new();
-    for (id, entry) in entries.iter() {
-        let Definition::Calculation { calc, output, group: Some((config, key)) } = entry else { continue };
-        let params: BTreeMap<_, _> = config.params.iter()
-            .filter(|(name, _)| name.as_str() != *key)
-            .collect();
-        let group = (&config.signal_type, serde_json::to_string(&params).unwrap());
-        let instances = groups.entry(group).or_insert_with(Vec::<Vec<usize>>::new);
-        // Each instance has room for one entry per output, even with duplicate selectors.
-        let slots = match instances.iter_mut().find(|s| s[*output] == author::UNUSED) {
-            Some(slots) => slots,
-            None => {
-                instances.push(vec![author::UNUSED; calc.outputs().len()]);
-                instances.last_mut().unwrap()
-            }
-        };
-        slots[*output] = indices[id];
-    }
-
-    let mut leads: Vec<_> = (0..order.len()).collect();
-    for slots in groups.into_values().flatten() {
-        let lead = *slots.iter().min().unwrap();
-        let Some(Definition::Calculation { calc, .. }) = entries.get_mut(&order[lead]) else {
-            unreachable!("only calculations have output groups")
-        };
-        calc.bind_outputs(&slots);
-        for &index in &slots {
-            if index != lead && index != author::UNUSED {
-                entries.remove(&order[index]);
-                leads[index] = lead;
-            }
-        }
-    }
-    leads
+fn unknown_reference<'a>(
+    reference: &SignalId,
+    nodes: impl Iterator<Item = &'a SignalId>,
+    outputs: impl Iterator<Item = &'a SignalId>,
+) -> String {
+    // Lookup has already failed. Only use a known node's prefix for diagnostics.
+    let Some(node) = nodes.filter(|id| {
+        *id == reference || reference.as_str().strip_prefix(id.as_str()).is_some_and(|s| s.starts_with('.'))
+    }).max_by_key(|id| id.as_str().len()) else {
+        return format!("unknown signal {reference}");
+    };
+    let prefix = format!("{node}.");
+    let choices = outputs.filter(|id| *id == node || id.as_str().starts_with(&prefix))
+        .map(SignalId::as_str).collect::<Vec<_>>();
+    format!("unknown signal {reference}; valid outputs: {}", choices.join(", "))
 }
 
 impl fmt::Debug for SignalGraph {
@@ -749,44 +707,80 @@ impl SignalGraph {
             let definition = registry.build(config, &mut factories)?;
             let id = match &definition {
                 Definition::Signal(signal) => signal.id().clone(),
-                Definition::Calculation { .. } => required_id(config)?,
+                Definition::Calculation(_) => required_id(config)?,
             };
             if definitions.insert(id.clone(), definition).is_some() {
                 return Err(BuildError::DuplicateSignal(id));
             }
         }
 
-        // A factory can finish setting up shared inputs on a later build.
-        let mut dependencies = BTreeMap::new();
+        // Each node runs once. Its outputs occupy consecutive slots in declaration order.
+        let mut references = BTreeMap::new();
+        let mut ports = BTreeMap::new();
         for (id, definition) in &definitions {
-            let mut inputs = Vec::new();
-            match definition {
-                Definition::Signal(signal) => inputs.extend_from_slice(signal.dependencies()),
-                Definition::Calculation { calc, .. } => calc.visit_inputs(&mut |_, id, _| inputs.push(id.clone())),
-            }
-            dependencies.insert(id.clone(), inputs);
-        }
-        for (id, deps) in &dependencies {
-            for dependency in deps {
-                if !dependencies.contains_key(dependency) {
-                    return Err(BuildError::UnknownDependency {
-                        signal: id.clone(),
-                        dependency: dependency.clone(),
-                    });
+            let mut outputs = Vec::with_capacity(definition.output_count());
+            for ordinal in 0..definition.output_count() {
+                let (reference, ty) = definition.output(id, ordinal);
+                if references.insert(reference.clone(), (id, ty)).is_some() {
+                    return Err(BuildError::DuplicateSignal(reference));
                 }
+                outputs.push(reference);
             }
+            ports.insert(id, outputs);
         }
 
-        check_input_types(&definitions, &dependencies)?;
-        let order = topological_order(&dependencies)?;
-        let mut context = Self::build_context(&definitions, &order, Self::build_signal_indices(&order));
-        let mut storage = author::Storage::new(order.len());
-        let value_types = order.iter().map(|id| definitions[id].value_type()).collect();
-        let leads = bind_groups(&mut definitions, &order, &context.signal_indices);
-        let dependents_by_index =
-            Self::build_dependents_by_index(&dependencies, &context.signal_indices, &order, &definitions);
-        let subscribers = |subscribed: fn(&Definition<'_>) -> bool| {
-            order.iter().enumerate().filter_map(|(i, id)| subscribed(definitions.get(id)?).then_some(i)).collect()
+        // A factory can finish setting up shared inputs on a later build.
+        let mut parents = BTreeMap::new();
+        for (id, definition) in &definitions {
+            let mut inputs = Vec::new();
+            let mut error = None;
+            definition.inputs(&mut |field, dep, expected| {
+                if error.is_some() { return; }
+                let message = match references.get(dep) {
+                    Some((source, actual)) if actual.name() == expected.name() => {
+                        inputs.push((*source).clone());
+                        return;
+                    }
+                    Some((_, actual)) => format!("needs {}, but {dep} outputs {}", expected.name(), actual.name()),
+                    None => unknown_reference(dep, definitions.keys(), references.keys()),
+                };
+                error = Some(BuildError::InvalidField {
+                    signal: Some(id.clone()), field: field.into(), message,
+                });
+            });
+            if let Some(error) = error { return Err(error); }
+            parents.insert(id.clone(), inputs);
+        }
+        let order = topological_order(&parents)?;
+        let node_indices = Self::build_signal_indices(&order);
+        let dependencies = order.iter().map(|id| parents[id].iter().map(|dep| node_indices[dep]).collect()).collect();
+        let mut outputs = Vec::with_capacity(references.len());
+        let mut producers = Vec::with_capacity(references.len());
+        let mut value_types = Vec::with_capacity(references.len());
+        let mut snapshots = Vec::with_capacity(references.len());
+        for (index, id) in order.iter().enumerate() {
+            for reference in ports.remove(id).unwrap() {
+                let ty = references[&reference].1;
+                snapshots.push(match &definitions[id] {
+                    Definition::Signal(signal) => signal.snapshot(),
+                    Definition::Calculation(_) => {
+                        let value = match ty {
+                            ValueType::Named(ty) => SignalValue::Text(ty.name.into()),
+                            _ => SignalValue::default(),
+                        };
+                        SignalSnapshot { value, is_valid: false }
+                    }
+                });
+                outputs.push(reference);
+                producers.push(index);
+                value_types.push(ty);
+            }
+        }
+        let mut context = SignalContext::new(Self::build_signal_indices(&outputs), snapshots);
+        let mut storage = author::Storage::new(outputs.len());
+        let mut dependents = Self::build_dependents_by_index(&context.signal_indices, &order, &definitions);
+        let subscribers = |subscribed: fn(&Definition) -> bool| {
+            order.iter().enumerate().filter_map(|(i, id)| subscribed(&definitions[id]).then_some(i)).collect()
         };
         let always_after_packet_subscribers = subscribers(|d| matches!(d,
             Definition::Signal(s) if s.after_packet_subscribed() && !s.after_packet_only_when_updated()));
@@ -795,24 +789,22 @@ impl SignalGraph {
         let time_clock_subscribers = subscribers(|d| d.subscriptions().clock.is_some());
         let candle_subscribers = subscribers(|d| d.subscriptions().candle.is_some());
         let own_resting_order_subscribers = subscribers(|d| !d.subscriptions().own_orders.is_empty());
-        let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &definitions, &order, &leads);
+        let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &definitions, &order);
         let (market_data_update_mask, market_data_update_subscribers) =
             Self::build_market_data_update_subscribers(&definitions, &order);
-        let mut other_outputs = FxHashMap::default();
+        let mut next_slot = 0;
         let reason_words = order.iter()
             .rposition(|id| matches!(definitions.get(id), Some(Definition::Signal(_))))
             .map_or(0, |i| i / 64 + 1);
         let reasons = vec![pending::Reasons::default(); reason_words];
         let nodes = order
             .iter()
-            .zip(dependents_by_index)
             .enumerate()
-            .map(|(index, (id, edges))| {
-                let wake = Mixed::new(leads[index], edges);
-                let Some(definition) = definitions.remove(id) else {
-                    other_outputs.insert(index, (leads[index], wake));
-                    return Box::new(()) as Box<dyn Node>;
-                };
+            .map(|(index, id)| {
+                let definition = definitions.remove(id).unwrap();
+                let slot = next_slot;
+                next_slot += definition.output_count();
+                let edges = &mut dependents[slot..next_slot];
                 match definition {
                     Definition::Signal(mut signal) => {
                         let after_update = signal.after_packet_subscribed() && signal.after_packet_only_when_updated();
@@ -820,9 +812,10 @@ impl SignalGraph {
                         for instrument in signal.own_resting_order_subscriptions() {
                             context.adjusted_books.entry(instrument.clone()).or_default().request(signal.adjusted_depth());
                         }
-                        Box::new(SignalNode { signal, index, after_update, wake }) as Box<dyn Node>
+                        let wake = Mixed::new(index, std::mem::take(&mut edges[0]));
+                        Box::new(SignalNode { signal, index, slot, after_update, wake }) as Box<dyn Node>
                     }
-                    Definition::Calculation { calc, .. } => calc.bind(index, &context, &mut storage, wake),
+                    Definition::Calculation(calc) => calc.bind(index, slot, &context, &mut storage, edges),
                 }
             })
             .collect();
@@ -848,7 +841,9 @@ impl SignalGraph {
             market_data_update_subscribers,
             market_data_update_subscribers_by_feed: Vec::new(),
             pending: PendingSignals::default(),
-            other_outputs,
+            node_indices,
+            outputs,
+            producers,
             reasons,
             #[cfg(feature = "profiling")]
             profile: SignalGraphProfile::default(),
@@ -895,10 +890,16 @@ impl SignalGraph {
         Ok(())
     }
 
+    /// The node and, for a multiple-output node, the name of the selected output.
+    pub fn output_source(&self, slot: usize) -> (&SignalId, Option<&'static str>) {
+        let node = self.producers[slot];
+        (&self.order[node], self.nodes[node].output_name(slot))
+    }
+
     pub fn require_signal(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
         self.signal_index(id).ok_or_else(|| BuildError::InvalidField {
             signal: Some(id.clone()), field: field.into(),
-            message: format!("unknown signal {id}"),
+            message: unknown_reference(id, self.order.iter(), self.outputs.iter()),
         })
     }
 
@@ -951,7 +952,7 @@ impl SignalGraph {
         &self,
         ids: impl Iterator<Item = &'a SignalId>,
     ) -> NotificationFilter {
-        let mut selected = vec![false; self.order.len()];
+        let mut selected = vec![false; self.outputs.len()];
         for id in ids {
             if let Some(index) = self.signal_index(id) {
                 selected[index] = true;
@@ -971,7 +972,7 @@ impl SignalGraph {
     }
 
     pub fn topological_order(&self) -> &[SignalId] {
-        &self.order
+        &self.outputs
     }
 
     pub fn feed_subscriptions(&self, instrument: &InstrumentId) -> FeedSubscriptions {
@@ -992,15 +993,11 @@ impl SignalGraph {
             .collect()
     }
 
-    fn lead(&self, index: usize) -> usize {
-        self.other_outputs.get(&index).map_or(index, |&(lead, _)| lead)
-    }
-
     /// Instruments read by this output and its transitive inputs.
     pub fn required_instruments_for(&self, id: &SignalId) -> BTreeSet<InstrumentId> {
         let mut instruments = BTreeSet::new();
         self.visit_upstream(id, |index| {
-            instruments.extend(self.nodes[self.lead(index)].subscriptions().feeds().cloned());
+            instruments.extend(self.nodes[index].subscriptions().feeds().cloned());
         });
         instruments
     }
@@ -1012,14 +1009,14 @@ impl SignalGraph {
     }
 
     fn visit_upstream(&self, id: &SignalId, mut visit: impl FnMut(usize)) {
-        let Some(root) = self.signal_index(id) else { return };
+        let Some(slot) = self.signal_index(id) else { return };
+        let root = self.producers[slot];
         let mut visited = vec![false; self.nodes.len()];
         let mut stack = vec![root];
         visited[root] = true;
         while let Some(index) = stack.pop() {
             visit(index);
-            for dependency in &self.dependencies[&self.order[index]] {
-                let input = self.context.signal_indices[dependency];
+            for &input in &self.dependencies[index] {
                 if !visited[input] {
                     visited[input] = true;
                     stack.push(input);
@@ -1352,12 +1349,11 @@ impl SignalGraph {
     }
 
     fn build_dependents_by_index(
-        dependencies: &BTreeMap<SignalId, Vec<SignalId>>,
         signal_indices: &SignalIndices,
         order: &[SignalId],
-        definitions: &BTreeMap<SignalId, Definition<'_>>,
+        definitions: &BTreeMap<SignalId, Definition>,
     ) -> Vec<Vec<Edge>> {
-        let mut by_source = (0..order.len())
+        let mut by_source = (0..signal_indices.len())
             .map(|_| Vec::<Edge>::new())
             .collect::<Vec<_>>();
         // Visiting dependents in order keeps each word together. Repeated edges
@@ -1365,13 +1361,13 @@ impl SignalGraph {
         for (index, id) in order.iter().enumerate() {
             let word = index / 64;
             let bit = 1u64 << (index % 64);
-            let Some(definition) = definitions.get(id) else { continue };
+            let definition = &definitions[id];
             let split = match definition {
                 Definition::Signal(_) => bit,
-                Definition::Calculation { calc, .. } if calc.subscriptions().change => 0,
+                Definition::Calculation(calc) if calc.subscriptions().change => 0,
                 _ => continue,
             };
-            for dependency in &dependencies[id] {
+            definition.inputs(&mut |_, dependency, _| {
                 let masks = &mut by_source[signal_indices[dependency]];
                 if let Some(last) = masks.last_mut()
                     && last.word == word
@@ -1381,20 +1377,19 @@ impl SignalGraph {
                 } else {
                     masks.push(Edge { word, all: bit, split });
                 }
-            }
+            });
         }
         by_source
     }
 
     fn build_feed_subscriptions(
         graph_id: u64,
-        definitions: &BTreeMap<SignalId, Definition<'_>>,
+        definitions: &BTreeMap<SignalId, Definition>,
         order: &[SignalId],
-        leads: &[usize],
     ) -> BTreeMap<InstrumentId, FeedSubscriptions> {
         let mut subscriptions = BTreeMap::new();
-        for (id, &index) in order.iter().zip(leads) {
-            let subs = definitions[&order[index]].subscriptions();
+        for (index, id) in order.iter().enumerate() {
+            let subs = definitions[id].subscriptions();
             for instrument in subs.book {
                 subscriptions
                     .entry(instrument.clone())
@@ -1418,7 +1413,7 @@ impl SignalGraph {
     }
 
     fn build_market_data_update_subscribers(
-        definitions: &BTreeMap<SignalId, Definition<'_>>,
+        definitions: &BTreeMap<SignalId, Definition>,
         order: &[SignalId],
     ) -> (u8, FxHashMap<InstrumentId, MarketDataInstrumentSubscribers>) {
         let mut global_mask = 0u8;
@@ -1452,27 +1447,6 @@ impl SignalGraph {
         (global_mask, map)
     }
 
-    fn build_context(
-        definitions: &BTreeMap<SignalId, Definition<'_>>,
-        order: &[SignalId],
-        signal_indices: SignalIndices,
-    ) -> SignalContext {
-        let snapshots = order
-            .iter()
-            .map(|id| match &definitions[id] {
-                Definition::Signal(signal) => signal.snapshot(),
-                Definition::Calculation { calc, output, .. } => {
-                    let spec = &calc.outputs()[*output];
-                    let value = match spec.value {
-                        ValueType::Named(ty) => SignalValue::Text(ty.name.into()),
-                        _ => SignalValue::default(),
-                    };
-                    SignalSnapshot { value, is_valid: false }
-                }
-            })
-            .collect();
-        SignalContext::new(signal_indices, snapshots)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1488,10 +1462,6 @@ pub enum BuildError {
     },
     UnknownSignalType(String),
     DuplicateSignal(SignalId),
-    UnknownDependency {
-        signal: SignalId,
-        dependency: SignalId,
-    },
     DependencyCycle(Vec<SignalId>),
 }
 
@@ -1516,9 +1486,6 @@ impl fmt::Display for BuildError {
                 write!(f, "unknown signal type {signal_type}")
             }
             Self::DuplicateSignal(id) => write!(f, "duplicate signal {id}"),
-            Self::UnknownDependency { signal, dependency } => {
-                write!(f, "signal {signal} depends on unknown signal {dependency}")
-            }
             Self::DependencyCycle(cycle) => {
                 let cycle = cycle
                     .iter()

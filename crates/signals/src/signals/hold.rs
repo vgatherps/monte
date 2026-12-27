@@ -56,8 +56,8 @@ mod tests {
 
         let updates = apply_trade(&mut runtime, 1, Side::Buy, 10.25, 7.5);
 
-        assert_notification(&updates, "TradeAttrImpulse:price", true, false);
-        assert_notification(&updates, "TradeAttrImpulse:quantity", true, false);
+        assert_notification(&updates, "trade.price", true, false);
+        assert_notification(&updates, "trade.quantity", true, false);
         assert_notification(&updates, "Hold:last_trade_price", true, true);
         assert_signal_number_close(&runtime, "Hold:last_trade_price", 10.25);
 
@@ -117,33 +117,18 @@ mod tests {
     fn trade_price_runtime() -> SignalGraph {
         SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:price",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("price".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "TradeAttrImpulse:quantity",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Hold:last_trade_price",
                     "Hold",
                     vec![
                         (
                             "input_signal",
-                            Value::String("TradeAttrImpulse:price".to_owned()),
+                            Value::String("trade.price".to_owned()),
                         ),
                         (
                             "update_signal",
-                            Value::String("TradeAttrImpulse:quantity".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                     ],
                 ),

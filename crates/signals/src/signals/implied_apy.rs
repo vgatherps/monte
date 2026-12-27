@@ -246,19 +246,12 @@ mod tests {
     fn invalidates_on_out_of_range_price_overflow_and_after_packet_impulse_reset() {
         let mut graph = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:px",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("PENDLE.143.PT".to_owned())),
-                        ("attr", Value::String("price".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "PENDLE.143.PT".into())]),
                 signal_config(
                     "ImpliedApy:trd",
                     "ImpliedApy",
                     vec![
-                        ("input", Value::String("TradeAttrImpulse:px".to_owned())),
+                        ("input", Value::String("trade.price".to_owned())),
                         ("expiry_s", Value::from(SUSDE_EXPIRY_S)),
                     ],
                 ),

@@ -367,7 +367,7 @@ impl SubscriberLists {
         self.trade_update_indices.clear();
     }
 
-    // Keep every public ID, but run a shared calculation only once per update.
+    // A feed shared across graphs must dispatch by node ID instead of index.
     fn same_graph(&mut self, graph_id: u64) -> bool {
         if self.book_update_subscribers.is_empty() && self.trade_update_subscribers.is_empty() {
             self.graph_id = Some(graph_id);
@@ -411,7 +411,7 @@ impl FeedSubscriptions {
         let signal_id = signal_id.into();
         if !self.0.book_update_subscribers.contains(&signal_id) {
             let lists = Arc::make_mut(&mut self.0);
-            if lists.same_graph(graph_id) && !lists.book_update_indices.contains(&index) {
+            if lists.same_graph(graph_id) {
                 lists.book_update_indices.push(index);
             }
             lists.book_update_subscribers.push(signal_id);
@@ -436,7 +436,7 @@ impl FeedSubscriptions {
         let signal_id = signal_id.into();
         if !self.0.trade_update_subscribers.contains(&signal_id) {
             let lists = Arc::make_mut(&mut self.0);
-            if lists.same_graph(graph_id) && !lists.trade_update_indices.contains(&index) {
+            if lists.same_graph(graph_id) {
                 lists.trade_update_indices.push(index);
             }
             lists.trade_update_subscribers.push(signal_id);

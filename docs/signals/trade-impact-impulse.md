@@ -106,13 +106,13 @@ displacement = TradeImpactImpulse(instrument, metric="impact_bps", power=0)
 
 ```python
 from monte.signals import (
-    Accumulator, Constant, EMA, PreviousPacket, TimeClock, TradeImpactImpulse,
+    Accumulator, EMA, PreviousPacket, TimeClock, TradeImpactImpulse,
 )
 
 clock = TimeClock(0.05)
 flow = TradeImpactImpulse("HYPERLIQUID.HYPEUSDCP")
-bucket = Accumulator(input_signal=flow, snap_signal=Constant(1.0), reset_signal=clock)
-flow_500ms = EMA(input=PreviousPacket(bucket), clock=clock, length=Constant(19.99))
+bucket = Accumulator(input_signal=flow, snap_signal=1.0, reset_signal=clock)
+flow_500ms = EMA(input=PreviousPacket(bucket), clock=clock, length=19.99)
 ```
 
 1. [`Accumulator`](accumulator.md) adds the packet total before the impulse

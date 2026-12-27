@@ -48,8 +48,8 @@ def _sample_instrument(
         BookField(instrument, "ask", "price", 0),
         bid_10k,
         ask_10k,
-        TradeAttrImpulse(instrument, "signed_quantity"),
-        TradeAttrImpulse(instrument, "price"),
+        TradeAttrImpulse(instrument).signed_quantity,
+        TradeAttrImpulse(instrument).price,
         packets,
     ]
     spec = SignalSamplingSpec(

@@ -12,7 +12,7 @@
       "prop_skew_exit": 0.0,
       "quantity": 10000,
       "type": "Quoter",
-      "valuation": "LinearCombination:839606388d1efa4e"
+      "valuation": "LinearCombination:841933d6d91c4ffc"
     }
   ],
   "feeds": [
@@ -44,22 +44,15 @@
       "type": "Midpoint"
     },
     {
-      "attr": "price",
-      "id": "TradeAttrImpulse:da273b7e195d82fc",
-      "instrument": "BINANCE.MONUSDTP",
-      "type": "TradeAttrImpulse"
-    },
-    {
-      "attr": "quantity",
-      "id": "TradeAttrImpulse:ad6b8fb4636f126d",
+      "id": "TradeAttrImpulse:71aefd900ddb458a",
       "instrument": "BINANCE.MONUSDTP",
       "type": "TradeAttrImpulse"
     },
     {
       "expression": "s0 != 0",
-      "id": "Expression:2e967d22a2fcfd55",
+      "id": "Expression:5f6619d0d8604ed0",
       "signals": [
-        "TradeAttrImpulse:ad6b8fb4636f126d"
+        "TradeAttrImpulse:71aefd900ddb458a.quantity"
       ],
       "type": "Expression"
     },
@@ -69,12 +62,12 @@
       "value": 5
     },
     {
-      "clock": "Expression:2e967d22a2fcfd55",
-      "id": "WeightedEMA:762eb52cf65b3da9",
-      "input": "TradeAttrImpulse:da273b7e195d82fc",
+      "clock": "Expression:5f6619d0d8604ed0",
+      "id": "WeightedEMA:7236b7abf9e7a665",
+      "input": "TradeAttrImpulse:71aefd900ddb458a.price",
       "length": "Constant:36060134d807a85b",
       "type": "WeightedEMA",
-      "weight": "TradeAttrImpulse:ad6b8fb4636f126d"
+      "weight": "TradeAttrImpulse:71aefd900ddb458a.quantity"
     },
     {
       "id": "PriceForNotional:f4ff93f3ec11c22a",
@@ -210,22 +203,15 @@
       "type": "PriceForNotional"
     },
     {
-      "attr": "price",
-      "id": "TradeAttrImpulse:8b5c7b01576de402",
-      "instrument": "COINBASE.MONUSD",
-      "type": "TradeAttrImpulse"
-    },
-    {
-      "attr": "quantity",
-      "id": "TradeAttrImpulse:2d45cb73d7e6ff54",
+      "id": "TradeAttrImpulse:28a51140ae0ab274",
       "instrument": "COINBASE.MONUSD",
       "type": "TradeAttrImpulse"
     },
     {
       "expression": "s0 != 0",
-      "id": "Expression:6fef39ddf5582cc1",
+      "id": "Expression:8cbaecc3ed2b3ae8",
       "signals": [
-        "TradeAttrImpulse:2d45cb73d7e6ff54"
+        "TradeAttrImpulse:28a51140ae0ab274.quantity"
       ],
       "type": "Expression"
     },
@@ -235,24 +221,24 @@
       "value": 40
     },
     {
-      "clock": "Expression:6fef39ddf5582cc1",
-      "id": "WeightedEMA:216cee10d9f271df",
-      "input": "TradeAttrImpulse:8b5c7b01576de402",
+      "clock": "Expression:8cbaecc3ed2b3ae8",
+      "id": "WeightedEMA:142f11ba808756bd",
+      "input": "TradeAttrImpulse:28a51140ae0ab274.price",
       "length": "Constant:971f7d8618808060",
       "type": "WeightedEMA",
-      "weight": "TradeAttrImpulse:2d45cb73d7e6ff54"
+      "weight": "TradeAttrImpulse:28a51140ae0ab274.quantity"
     },
     {
-      "id": "LinearCombination:839606388d1efa4e",
+      "id": "LinearCombination:841933d6d91c4ffc",
       "signals": [
         "Midpoint:28a51140ae0ab274",
-        "WeightedEMA:762eb52cf65b3da9",
+        "WeightedEMA:7236b7abf9e7a665",
         "Expression:f622191d1852c906",
         "PriceForNotional:cd5ac776167f5672",
         "Expression:3e55f5b48c8c1e29",
         "Expression:08b52eeb006a9636",
         "PriceForNotional:10a2bfe5d6fcfbde",
-        "WeightedEMA:216cee10d9f271df"
+        "WeightedEMA:142f11ba808756bd"
       ],
       "type": "LinearCombination",
       "weights": [

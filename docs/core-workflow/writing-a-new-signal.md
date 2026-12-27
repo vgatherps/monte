@@ -68,10 +68,8 @@ writing new Signals in Rust. As a rule of thumb:
 3. Write a stateful Rust Signal when the behavior needs custom packet, book,
    trade, or end-of-packet state or callback timing.
 
-Whatever you write must have deterministic configuration, explicit
-dependencies, and clear validity behavior. Its Python wrapper must produce
-deterministic IDs from its parameters, so research and production configs
-refer to the same component graph.
+Declare every dependency and say when each output is valid. The same
+settings give the same ID.
 
 ## Rust Shape
 
@@ -138,31 +136,20 @@ if `emit` published a valid value again.
 
 Give each output its own `Output` field. For example,
 [`BollingerBand`](../../crates/signals/src/signals/bollinger_band.rs) updates
-one mean and variance for `middle`, `upper`, `lower`, and `percent_b`. Each
-configured output still has its own Signal ID. Include the field name in
-the config as `output`, or use `#[signal(name = "...", output = "attr")]`
-to select it with `attr` instead. A single-output Signal needs no selector.
-Mark one field `#[output(default)]` to select it when the key is absent.
+one mean and variance for `middle`, `upper`, `lower`, and `percent_b`. The
+config contains one node. In Python, `bands.upper` and `bands.lower` read
+two outputs of that node. Use a single output directly.
 
-Entries of the same type with the same config apart from the ID and selector
-share a Signal instance. A duplicate selector gets a separate instance.
-The shared instance keeps only one entry's `init` result, so keep `init`
-independent of the selector and check `is_used()` in the handler instead.
-The handler runs once per instance and each changed output wakes its own
-dependents. Unrequested outputs store nothing. Use
-`io.upper.is_used()` to skip expensive work for them.
-
-Test each output alone and alongside its siblings on the same replay. Check
-that values and validity agree and that different keys and graphs have
-independent state. [Measure both cases](../checklists/performance-optimization.md)
-because sharing can add overhead when only one output is requested.
+The handler runs once per update. Each output keeps its own value and
+validity flag and wakes its own readers. Put expensive optional work in a
+separate node.
 
 ## Dependencies
 
 Use a Signal parameter when a value can change during replay or live trading.
 For example, `EMA.length` accepts a Signal so callers can supply either a
-dynamic length or a fixed `Constant(20)`. Use static configuration for choices
-fixed when the graph is built, such as `BollingerBand.output`. Validate static
+dynamic length or a fixed `20`. Use static configuration for choices
+fixed when the graph is built, such as `BookField.side`. Validate static
 choices at construction and define what happens when a dynamic input becomes
 invalid or falls outside its allowed range.
 
@@ -259,16 +246,14 @@ and [TimeLag](../../crates/signals/src/signals/time_lag.rs).
   [dirty flags](../concepts/signal-callbacks.md#dirty-flags). `snapshot()`
   reads `value()` and `is_valid()` by default. Implement `MutableSignalState`
   to use `set_number_and_validity`.
-- Register the constructor with `registry.register`. For shared state across
-  outputs, register a `SignalFactory` with `register_factory`. Each graph
-  gets its own factory. Advance state once per propagation pass with
-  `PropagationGate`, or once per feed update with `ctx.feed_event_id()`.
+- Register the constructor with `registry.register`. Each `Signal` built
+  this way has one output.
 
 ## Python Wrapper
 
 After registering your signal, generate its Python class from the registry.
-Do not write a wrapper by hand. The generator cannot mix a custom output
-with a scalar or a different custom type in one Python class.
+The class exposes a typed property for each named output. Numeric inputs
+also accept plain numbers.
 
 ```bash
 cargo run -q -p monte-signal-sampling --bin signal_sampling -- --describe-signals | \
@@ -303,7 +288,7 @@ See [Now](../signals/now.md) for a simple source and
   clamping that affects the result. For a direct field lookup, name the
   field and explain any conversion.
 - **Parameters.** Use a table with the Python name, type, default or required
-  status, and constraints. Include units and allowed selectors. Distinguish
+  status, and constraints. Include units and allowed values. Distinguish
   rejected configurations from values handled at runtime. If there are no
   parameters, say so.
 - **Behavior and validity.** State the initial value and validity, warm-up,
@@ -345,9 +330,8 @@ Python example with `PYTHONPATH=src`, build with
 - Calculate expected values and validity independently of the implementation.
   Turn the worked example into assertions and include a boundary or recovery
   case. A fixture records what the code produced, even when the code is wrong.
-- Test the Python wrapper through its public import. Check that equivalent
-  configurations have identical IDs and changing a meaningful parameter
-  changes the ID. Round-trip the graph through `deserialize_signal_closure`
+- Test the Python wrapper through its public import. Round-trip the graph
+  through `deserialize_signal_closure`
   and check nested dependencies and inferred instruments. Test invalid
   parameters at the layer responsible for rejecting them.
 - Rust unit tests for value updates, validity-only changes, and callback
@@ -372,8 +356,8 @@ Python example with `PYTHONPATH=src`, build with
     `BookField(instrument, "bid", "quantity", 0)`,
     `BookField(instrument, "ask", "quantity", 0)`,
     `BookField(instrument, "ask", "price", 0)`,
-    `TradeAttrImpulse(instrument, "signed_quantity")`, and
-    `TradeAttrImpulse(instrument, "price")`.
+    `TradeAttrImpulse(instrument).signed_quantity`, and
+    `TradeAttrImpulse(instrument).price`.
 - Inspect new fixtures directly and review `git diff tests/fixtures` for
   existing ones. Account for every changed row, column, timestamp, and value.
   Resolve unexplained changes and rerun without regeneration.

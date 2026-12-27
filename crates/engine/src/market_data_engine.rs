@@ -2602,8 +2602,7 @@ mod scalar_feed_tests {
             serde_json::from_value(json!({
                 "id": "TradeAttrImpulse:t",
                 "type": "TradeAttrImpulse",
-                "instrument": "EXT_TRADE.MONUSDC",
-                "attr": "price"
+                "instrument": "EXT_TRADE.MONUSDC"
             }))
             .unwrap(),
             serde_json::from_value(json!({

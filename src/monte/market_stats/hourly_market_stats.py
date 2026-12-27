@@ -203,18 +203,17 @@ def market_stats_signals(
     def window(signal: Number, mode: str, sample_signal: Number | None = None) -> Aggregate:
         return Aggregate(signal, mode, sample_signal, start_ns=start_ns)
 
-    def packet(attr: str) -> TradePacketAccumulatorImpulse:
-        return TradePacketAccumulatorImpulse(instrument, attr)
+    packet = TradePacketAccumulatorImpulse(instrument)
 
     def spread_bps(bid_signal: Number, ask_signal: Number) -> Aggregate:
         return window(Expression(SPREAD_BPS_EXPRESSION, [bid_signal, ask_signal]), "mean", clock)
 
     signals = {
-        "trade_count": window(packet("count"), "sum"),
-        "base_volume": window(packet("quantity"), "sum"),
-        "notional": window(packet("notional"), "sum"),
-        "buy_notional": window(packet("buy_notional"), "sum"),
-        "sell_notional": window(packet("sell_notional"), "sum"),
+        "trade_count": window(packet.count, "sum"),
+        "base_volume": window(packet.quantity, "sum"),
+        "notional": window(packet.notional, "sum"),
+        "buy_notional": window(packet.buy_notional, "sum"),
+        "sell_notional": window(packet.sell_notional, "sum"),
         "avg_bbo_spread_bps": spread_bps(bid, ask),
         **{
             f"spread_bps_{target}": spread_bps(
@@ -234,8 +233,8 @@ def market_stats_signals(
             for target in TARGET_NOTIONALS
         },
         "start_price": window(Expression(MIDPOINT_EXPRESSION, [bid, ask]), "first", clock),
-        "min_trade_price": window(packet("min_price"), "min"),
-        "max_trade_price": window(packet("max_price"), "max"),
+        "min_trade_price": window(packet.min_price, "min"),
+        "max_trade_price": window(packet.max_price, "max"),
         "packet_count": window(MarketDataCounter(instrument, "packets"), "delta"),
         "update_count": window(MarketDataCounter(instrument, "updates"), "delta"),
     }

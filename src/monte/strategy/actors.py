@@ -5,7 +5,7 @@ from typing import Any, Mapping, NamedTuple, Sequence
 
 from monte.market_data.venue_names import canonical_instrument_id
 from monte.signals import Number, Signal
-from monte.signals.signal import require
+from monte.signals.signal import _Node, require
 
 from .projectors import GlobalPositionProjector
 from monte._hashing import canonical_json_digest
@@ -118,7 +118,7 @@ class Actor:
     def to_json(self) -> JsonObject:
         return {"id": self.id, "type": self.type, **self._params_for_hash()}
 
-    def signal_closure(self) -> list[Signal]:
+    def signal_closure(self) -> list[_Node]:
         if isinstance(self.valuation, Signal):
             return self.valuation.closure()
         return []
@@ -343,7 +343,7 @@ class Quoter(Actor):
         object.__setattr__(self, "bid_valuation", bid_valuation)
         object.__setattr__(self, "ask_valuation", ask_valuation)
 
-    def signal_closure(self) -> list[Signal]:
+    def signal_closure(self) -> list[_Node]:
         signals = super().signal_closure()
         for side_valuation in (self.bid_valuation, self.ask_valuation):
             if isinstance(side_valuation, Signal):

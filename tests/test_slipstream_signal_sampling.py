@@ -27,8 +27,8 @@ def sampling_spec(output_path):
         BookField(INSTRUMENT, "bid", "quantity", 0),
         BookField(INSTRUMENT, "ask", "quantity", 0),
         BookField(INSTRUMENT, "ask", "price", 0),
-        TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
-        TradeAttrImpulse(INSTRUMENT, "price"),
+        TradeAttrImpulse(INSTRUMENT).signed_quantity,
+        TradeAttrImpulse(INSTRUMENT).price,
         # Where the touch's curve ranges start (both the pool's price) and
         # where the best ask's ends.
         BookField(INSTRUMENT, "bid", "near_price", 0),

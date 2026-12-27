@@ -39,8 +39,8 @@ def sample_any_book_update(output_path: Path, instrument, init_ts, start_ts, end
         BookField(instrument, 'bid', 'quantity', 0),
         BookField(instrument, 'ask', 'quantity', 0),
         BookField(instrument, 'ask', 'price', 0),
-        TradeAttrImpulse(instrument, 'signed_quantity'),
-        TradeAttrImpulse(instrument, 'price'),
+        TradeAttrImpulse(instrument).signed_quantity,
+        TradeAttrImpulse(instrument).price,
     ]
     spec = SignalSamplingSpec(
         signals=signals, output_signals=signals,

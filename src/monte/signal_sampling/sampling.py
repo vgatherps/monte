@@ -24,6 +24,7 @@ from monte.signal_sampling._spec import (
 from monte.signal_sampling.lookaheads import Lookahead
 from monte.signal_sampling.samplers import Sampler
 from monte.signals import Number, Signal, Text
+from monte.signals.signal import _Node
 from monte._cargo import (
     SIGNAL_SAMPLING_BINARY_ENV,
     cargo_manifest_path,
@@ -182,7 +183,7 @@ class SignalSamplingSpec:
         literal_signals = [
             _json_value(signal)
             for signal in self.signals
-            if not isinstance(signal, Signal)
+            if not isinstance(signal, _Node)
         ]
         signals = [signal.to_json() for signal in signal_objects] + literal_signals
         samplers = [_sampler_json(sampler) for sampler in self.samplers]
@@ -237,15 +238,15 @@ class SignalSamplingSpec:
         return [{"instrument": instrument} for instrument in sorted(canonical)]
 
     @staticmethod
-    def _signal_closure(values: Sequence[Any]) -> list[Signal]:
-        signals: dict[str, Signal] = {}
+    def _signal_closure(values: Sequence[Any]) -> list[_Node]:
+        signals: dict[str, _Node] = {}
         for value in values:
             _collect_signal_closure_from_value(value, signals)
         return list(signals.values())
 
 
-def _collect_signal_closure_from_value(value: Any, signals: dict[str, Signal]) -> None:
-    if isinstance(value, Signal):
+def _collect_signal_closure_from_value(value: Any, signals: dict[str, _Node]) -> None:
+    if isinstance(value, _Node):
         for signal in value.closure():
             signals.setdefault(signal.id, signal)
         return

@@ -102,8 +102,8 @@ class SignalSerializationTests(unittest.TestCase):
 
     def test_deserializes_supported_signal_types(self) -> None:
         midpoint = Midpoint("COINBASE.MONUSD")
-        trade_price = TradeAttrImpulse("BINANCE.MONUSDTP", "price")
-        trade_qty = TradeAttrImpulse("BINANCE.MONUSDTP", "quantity")
+        trade_price = TradeAttrImpulse("BINANCE.MONUSDTP").price
+        trade_qty = TradeAttrImpulse("BINANCE.MONUSDTP").quantity
         trade_clock = Expression("s0 != 0", [trade_qty])
         time_clock = TimeClock(1)
         length = Constant(5)
@@ -132,7 +132,7 @@ class SignalSerializationTests(unittest.TestCase):
             ),
             PriceForRestingQuantity("COINBASE.MONUSD", max_depth_bps=25, levels=2),
             trade_price,
-            TradePacketAccumulatorImpulse("BINANCE.MONUSDTP", "quantity"),
+            TradePacketAccumulatorImpulse("BINANCE.MONUSDTP").quantity,
             BlockchainAttr("KURU1.MONUSDC", "BlockNumber"),
             ExternalScalar("EXT_SYNTH.MONUSDC", "fair_value"),
             MarketDataCounter("KURU1.MONUSDC", "packets"),
@@ -161,6 +161,25 @@ class SignalSerializationTests(unittest.TestCase):
                     deserialize_signal(signal.id, payload["signals"]),
                     signal,
                 )
+
+    def test_rejects_stored_output_selector(self) -> None:
+        spec = {
+            "id": "TradeAttrImpulse:8b5c7b01576de402",
+            "type": "TradeAttrImpulse",
+            "instrument": "COINBASE.MONUSD",
+            "attr": "price",
+        }
+        with self.assertRaisesRegex(ValueError, "TradeAttrImpulse.*attr.*<id>.price"):
+            deserialize_signal(spec["id"], [spec])
+
+    def test_only_inputs_resolve_signal_references(self) -> None:
+        trade = TradeAttrImpulse("EX.A")
+        for key in (trade.price.id, Constant(1).id):
+            scalar = ExternalScalar("EX.B", key)
+            self.assertEqual(deserialize_signal(scalar.id, [scalar.to_json(), trade.to_json()]), scalar)
+        for ref in (trade.id, f"{trade.id}.bogus"):
+            with self.assertRaisesRegex(ValueError, "price.*quantity"):
+                deserialize_signal(ref, [trade.to_json()])
 
     def test_deserialize_rejects_id_mismatch(self) -> None:
         midpoint = Midpoint("COINBASE.MONUSD")

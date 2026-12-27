@@ -17,13 +17,6 @@ _ORDER = {
     "TreeEnsemble": ("signals", "trees", "base_margin", "link", "allow_missing", "clock"),
 }
 
-_OMIT_DEFAULTS = {
-    "Accumulator": ("invalid_as_zero",),
-    "ImpliedApy": ("is_yt_price",),
-    "TreeEnsemble": ("base_margin", "link", "allow_missing", "clock"),
-    "VolumeClockedEMA": ("bias_corrected",),
-}
-
 PARAMS = {
     "float": ("int | float", "number"),
     "int": ("int", "number"),
@@ -97,39 +90,28 @@ def _default(field):
 def _wrapper(signal, extension):
     _keys(signal, "name", "doc", "inputs", "params", "outputs")
     name = _name(signal["name"])
-    output = signal["outputs"]
-    choices = output.get("choices", [])
-    if choices:
-        _keys(output, "key", "choices", "default")
-    else:
-        _keys(output, "type")
-    fields = [*signal.get("inputs", ()), *signal.get("params", ())]
+    inputs = signal.get("inputs", ())
+    fields = [*inputs, *signal.get("params", ())]
+    outputs = signal["outputs"]
+    if not outputs:
+        raise ValueError(f"{name}: no outputs")
+    for output in outputs:
+        _keys(output, "name", "type")
     used = {"id", "type", "name", "params", "self", "super", *dir(Number)}
-    for field in fields:
+    for field in fields + (outputs if len(outputs) > 1 else []):
         key = _name(field["name"])
         if key in used:
             raise ValueError(f"{name}: conflicting field {key!r}")
         used.add(key)
-    selector = output.get("key")
-    if choices:
-        if _name(selector) in used:
-            raise ValueError(f"{name}: conflicting selector {selector!r}")
-        for choice in choices:
-            _keys(choice, "name", "type")
-        fields.append({"name": selector, "type": "choice", "choices": [c["name"] for c in choices]})
 
     defaults = {f["name"]: _default(f) for f in fields
                 if f.get("kind") == "optional" or "default" in f}
-    if "default" in output:
-        defaults[selector] = output["default"]
     by_name = {f["name"]: f for f in fields}
     order = _ORDER.get(name) or sorted(by_name, key=defaults.__contains__)
     if set(order) != by_name.keys():
         raise ValueError(f"{name}: constructor arguments do not match fields")
     arguments, params, properties = [], [], []
     for key in order:
-        if name == "Accumulator" and key == "invalid_as_zero":
-            arguments.append("        *,")
         hint, value = _field(by_name[key])
         default = f" = {defaults[key]!r}" if key in defaults else ""
         arguments.append(f"        {key}: {hint}{default},")
@@ -141,23 +123,17 @@ def _wrapper(signal, extension):
     yield ""
     if extension:
         yield "@register_signal_type"
-    types = {choice["name"]: _base(choice["type"]) for choice in choices}
-    if len(set(types.values())) > 1:
-        yield f"def {name}("
-        yield from (arg[4:] for arg in arguments)
-        yield f") -> {' | '.join(dict.fromkeys(types.values()))}:"
-        yield "    params = {"
-        yield from (line[4:] for line in params)
-        yield "    }"
-        mapping = ", ".join(f"{key!r}: {kind}" for key, kind in types.items())
-        yield f"    return {{{mapping}}}[{selector}]({name!r}, params)"
-        return
-    base = next(iter(types.values())) if types else _base(output["type"])
+    base = _base(outputs[0]["type"]) if len(outputs) == 1 else "_Node"
     yield f"class {name}({base}):"
     if signal.get("doc"):
         yield f"    {signal['doc']!r}"
     if defaults:
         yield f"    _defaults = {defaults!r}"
+    if inputs:
+        yield f"    _inputs = {tuple(f['name'] for f in inputs)!r}"
+    if len(outputs) > 1:
+        for output in outputs:
+            properties.append(f"    {output['name']} = Output({_base(output['type'])})")
     instruments = tuple(k for k, f in by_name.items() if f["type"] == "instrument" and k != "instrument")
     if instruments:
         yield f"    _instrument_fields = {instruments!r}"
@@ -169,13 +145,9 @@ def _wrapper(signal, extension):
     yield "        self,"
     yield from arguments
     yield "    ) -> None:"
-    yield "        params = {"
+    yield f"        super().__init__({name!r}, {{"
     yield from params
-    yield "        }"
-    for key in _OMIT_DEFAULTS.get(name, ()):
-        yield f"        if params[{key!r}] == {defaults[key]!r}:"
-        yield f"            del params[{key!r}]"
-    yield f"        super().__init__({name!r}, params)"
+    yield "        })"
 
 
 def generate(schema, module=None):
@@ -209,7 +181,7 @@ def generate(schema, module=None):
         ("typing", ["Any", "Literal"]),
         ("monte.signals", ["_params", "register_signal_type"]),
         ("monte.signals.generated", shared),
-        ("monte.signals.signal", ["Number", "Param", "Signal", "Text", "_input", "_signal_list"]),
+        ("monte.signals.signal", ["Number", "Output", "Param", "Signal", "Text", "_Node", "_input", "_signal_list"]),
     ):
         imports = ", ".join(name for name in names if name in used)
         if imports:

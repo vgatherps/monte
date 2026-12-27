@@ -20,8 +20,9 @@ from monte._cargo import (
     prebuilt_binary_override,
 )
 from monte.market_data.venue_names import canonical_instrument_id, canonicalize_payload
-from monte.signals import Number, Signal, Text, deserialize_signal_closure
-from monte.signals.signal import require
+from monte.signals import Number, Text, deserialize_signal_closure
+from monte.signals.serde import _signal_ref
+from monte.signals.signal import _Node, require
 
 JsonObject = dict[str, Any]
 
@@ -311,7 +312,7 @@ class SignalRunnerConfig:
     group: str
     outputs: Sequence[SignalOutput]
     sink: SignalSink = field(default_factory=NatsSink)
-    signals: Sequence[Signal] = ()
+    signals: Sequence[_Node] = ()
     feeds: Sequence[Mapping[str, Any]] | None = None
     feed_settings: Mapping[str, Mapping[str, Any]] | None = None
     feed_overrides: Mapping[str, SignalRunnerFeedOverride | Mapping[str, Any]] | None = None
@@ -346,7 +347,7 @@ class SignalRunnerConfig:
 
         extra_signals = tuple(self.signals)
         for signal in extra_signals:
-            require("SignalRunnerConfig.signals", signal, Signal)
+            require("SignalRunnerConfig.signals", signal, _Node)
         object.__setattr__(self, "signals", extra_signals)
 
         if self.onchain_blocks not in _ONCHAIN_BLOCKS:
@@ -432,9 +433,9 @@ class SignalRunnerConfig:
                 )
         object.__setattr__(self, "subjects", subjects)
 
-    def signal_closure(self) -> list[Signal]:
+    def signal_closure(self) -> list[_Node]:
         """Collect all signals and their transitive dependencies in deterministic order."""
-        collected: dict[str, Signal] = {}
+        collected: dict[str, _Node] = {}
         for output in self.outputs:
             for signal in output.signal.closure():
                 collected.setdefault(signal.id, signal)
@@ -443,7 +444,7 @@ class SignalRunnerConfig:
                 collected.setdefault(dependency.id, dependency)
         return list(collected.values())
 
-    def inferred_feeds(self, signals: Sequence[Signal] | None = None) -> list[JsonObject]:
+    def inferred_feeds(self, signals: Sequence[_Node] | None = None) -> list[JsonObject]:
         """Infer sorted `feeds` entries from `required_instruments` across the signal closure."""
         closure = self.signal_closure() if signals is None else signals
         instruments: set[str] = set()
@@ -542,12 +543,10 @@ class SignalRunnerConfig:
             signal_id = entry.get("signal_id")
             if not isinstance(signal_id, str):
                 raise ValueError(f"output signal_id must be a string; got {signal_id!r}")
-            if signal_id not in signals_by_id:
-                raise ValueError(f"unknown output signal_id {signal_id!r}")
             name = entry.get("name")
             if not isinstance(name, str):
                 raise ValueError(f"output name must be a string; got {name!r}")
-            signal = require("SignalOutput.signal", signals_by_id[signal_id], (Number, Text))
+            signal = _signal_ref(signal_id, signals_by_id.__getitem__)
             output_signal_ids.update(dep.id for dep in signal.closure())
             outputs.append(
                 SignalOutput(
@@ -560,8 +559,8 @@ class SignalRunnerConfig:
 
         extra_signals = [
             signal
-            for signal_id, signal in signals_by_id.items()
-            if signal_id not in output_signal_ids
+            for signal in signals_by_id.values()
+            if signal._node.id not in output_signal_ids
         ]
         raw_sink = data.get("sink")
         if not isinstance(raw_sink, Mapping):

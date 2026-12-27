@@ -74,22 +74,7 @@ mod tests {
     fn weighted_ema_matches_ema_notional_over_ema_quantity_for_uneven_trades() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:price",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("price".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "TradeAttrImpulse:quantity",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Expression:clock",
                     "Expression",
@@ -98,7 +83,7 @@ mod tests {
                         (
                             "signals",
                             Value::Array(vec![Value::String(
-                                "TradeAttrImpulse:quantity".to_owned(),
+                                "trade.quantity".to_owned(),
                             )]),
                         ),
                     ],
@@ -111,8 +96,8 @@ mod tests {
                         (
                             "signals",
                             Value::Array(vec![
-                                Value::String("TradeAttrImpulse:price".to_owned()),
-                                Value::String("TradeAttrImpulse:quantity".to_owned()),
+                                Value::String("trade.price".to_owned()),
+                                Value::String("trade.quantity".to_owned()),
                             ]),
                         ),
                     ],
@@ -137,7 +122,7 @@ mod tests {
                     vec![
                         (
                             "input",
-                            Value::String("TradeAttrImpulse:quantity".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                         ("clock", Value::String("Expression:clock".to_owned())),
                         ("length", Value::String("Constant:length".to_owned())),
@@ -161,10 +146,10 @@ mod tests {
                     "WeightedEMA:trade_price",
                     "WeightedEMA",
                     vec![
-                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        ("input", Value::String("trade.price".to_owned())),
                         (
                             "weight",
-                            Value::String("TradeAttrImpulse:quantity".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                         ("clock", Value::String("Expression:clock".to_owned())),
                         ("length", Value::String("Constant:length".to_owned())),
@@ -198,14 +183,7 @@ mod tests {
                     "Midpoint",
                     vec![("instrument", Value::String("EX.B".to_owned()))],
                 ),
-                signal_config(
-                    "TradeAttrImpulse:qty",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:one",
                     "Constant",
@@ -218,7 +196,7 @@ mod tests {
                     vec![
                         (
                             "condition",
-                            Value::String("TradeAttrImpulse:qty".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                         ("signal_if_true", Value::String("Constant:one".to_owned())),
                         ("signal_if_false", Value::String("Invalid:off".to_owned())),
@@ -261,22 +239,7 @@ mod tests {
     fn overflow_invalidates_weighted_ema_without_emitting_infinity() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:price",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("price".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "TradeAttrImpulse:quantity",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:clock",
                     "Constant",
@@ -291,10 +254,10 @@ mod tests {
                     "WeightedEMA:a",
                     "WeightedEMA",
                     vec![
-                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        ("input", Value::String("trade.price".to_owned())),
                         (
                             "weight",
-                            Value::String("TradeAttrImpulse:quantity".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                         ("clock", Value::String("Constant:clock".to_owned())),
                         ("length", Value::String("Constant:length".to_owned())),
@@ -313,22 +276,7 @@ mod tests {
     fn zero_weight_samples_hold_the_average_until_the_next_weighted_one() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:price",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("price".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "TradeAttrImpulse:quantity",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:length",
                     "Constant",
@@ -338,12 +286,12 @@ mod tests {
                     "WeightedEMA:a",
                     "WeightedEMA",
                     vec![
-                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        ("input", Value::String("trade.price".to_owned())),
                         (
                             "weight",
-                            Value::String("TradeAttrImpulse:quantity".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
-                        ("clock", Value::String("TradeAttrImpulse:price".to_owned())),
+                        ("clock", Value::String("trade.price".to_owned())),
                         ("length", Value::String("Constant:length".to_owned())),
                     ],
                 ),
@@ -368,14 +316,7 @@ mod tests {
     fn after_packet_impulse_reset_does_not_double_sample_with_persistent_clock() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:price",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("price".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:one",
                     "Constant",
@@ -390,7 +331,7 @@ mod tests {
                     "WeightedEMA:a",
                     "WeightedEMA",
                     vec![
-                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        ("input", Value::String("trade.price".to_owned())),
                         ("weight", Value::String("Constant:one".to_owned())),
                         ("clock", Value::String("Constant:one".to_owned())),
                         ("length", Value::String("Constant:length".to_owned())),

@@ -58,7 +58,7 @@ proptest! {
             cfg("SpreadRatio", "Expression", json!({ "expression": "s0 / (s2 - s1)", "signals": ["Mid", "Bid", "Ask"] })),
             cfg("SafeCond", "Cond", json!({ "condition": "SpreadRatio", "signal_if_true": "EmaMid", "signal_if_false": "Micro" })),
             cfg("LinComb", "LinearCombination", json!({ "weights": [0.5, 0.5], "signals": ["Micro", "EmaMid"] })),
-            cfg("BB", "BollingerBand", json!({ "input": "Mid", "clock": "Clock", "length": "Len", "num_std": "NumStd", "output": "percent_b" })),
+            cfg("BB", "BollingerBand", json!({ "input": "Mid", "clock": "Clock", "length": "Len", "num_std": "NumStd" })),
         ];
 
         let registry = SignalRegistry::with_builtins();
@@ -90,8 +90,7 @@ proptest! {
             graph.on_after_packet();
 
             // Universal invariant: every valid numeric snapshot must be finite.
-            for config in &configs {
-                let id = config.id.as_ref().unwrap();
+            for id in graph.topological_order() {
                 if let Some(snap) = graph.signal_snapshot(id) {
                     if snap.is_valid {
                         if let SignalValue::Number(v) = snap.value {

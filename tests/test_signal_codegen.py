@@ -2,7 +2,6 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-from typing import Literal, get_type_hints
 import unittest
 
 from monte.signals import (
@@ -38,13 +37,13 @@ class SignalCodegenTests(unittest.TestCase):
             {
                 "name": "Midpoint",
                 "params": [{"name": "instrument", "type": "instrument"}],
-                "outputs": {"type": "number"},
+                "outputs": [{"name": "out", "type": "number"}],
             },
             {
                 "name": "OrderChanges",
                 "doc": "Book changes for two instruments.",
                 "params": [{"name": "left", "type": "instrument"}, {"name": "right", "type": "instrument"}],
-                "outputs": {"type": "Changes"},
+                "outputs": [{"name": "out", "type": "Changes"}],
             },
             {
                 "name": "CountChanges",
@@ -54,7 +53,7 @@ class SignalCodegenTests(unittest.TestCase):
                     {"name": "weights", "type": "floats"},
                     {"name": "count", "type": "int", "default": 0},
                 ],
-                "outputs": {"type": "number"},
+                "outputs": [{"name": "out", "type": "number"}],
             },
         ]
         source = subprocess.check_output(
@@ -88,20 +87,20 @@ class SignalCodegenTests(unittest.TestCase):
         for field in ({"name": "scale", "whole": True}, {"name": "class"}, {"name": "closure"}):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 generate({"custom_types": [], "signals": [{
-                    "name": "Scale", "params": [{"type": "float", **field}], "outputs": {"type": "number"},
+                    "name": "Scale", "params": [{"type": "float", **field}], "outputs": [{"name": "out", "type": "number"}],
                 }]})
 
     def test_mixed_extension_round_trips_both_outputs(self):
         source = generate({"custom_types": [], "signals": [{
-            "name": "Mixed", "outputs": {"key": "output", "choices": [
+            "name": "Mixed", "outputs": [
                 {"name": "count", "type": "number"}, {"name": "key", "type": "text"},
-            ]},
+            ],
         }]}, module="mixed")
         self.addCleanup(unregister_signal_type, "Mixed")
         namespace = {"__name__": __name__}
         exec(source, namespace)
         for output, expected in (("count", Number), ("key", Text)):
-            value = namespace["Mixed"](output)
+            value = getattr(namespace["Mixed"](), output)
             self.assertIsInstance(deserialize_signal(value.id, [value.to_json()]), expected)
 
     def test_whole_floats_and_integers_share_signal_ids(self):
@@ -125,15 +124,9 @@ class SignalCodegenTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 TreeEnsemble([], invalid)
 
-    def test_choice_and_selector_types_list_the_allowed_values(self):
-        for cls, field, allowed in (
-            (BollingerBand, "output", Literal["middle", "upper", "lower", "percent_b"]),
-        ):
-            self.assertEqual(get_type_hints(cls.__init__)[field], allowed)
-
     def test_labels_omit_defaults_and_keep_selected_output(self):
-        band = BollingerBand(Midpoint("OKX.MONUSDT"), TimeClock(1), Constant(10), Constant(2), "lower")
+        band = BollingerBand(Midpoint("OKX.MONUSDT"), TimeClock(1), Constant(10), Constant(2)).lower
         self.assertEqual(
             band.readable_str(),
-            "BollingerBand(input=Midpoint, clock=TimeClock, length=10, num_std=2, output=lower)",
+            "BollingerBand(input=Midpoint, clock=TimeClock, length=10, num_std=2).lower",
         )

@@ -2,9 +2,6 @@
 //!
 //! Parameters:
 //! - `instrument`: feed instrument to observe.
-//! - `attr`: one of `count`, `quantity`, `signed_quantity`, `average_price`,
-//!   `notional`, `buy_notional`, `sell_notional`, `min_price`, or
-//!   `max_price`.
 //!
 //! Behavior:
 //! - Subscribes to trade updates for `instrument`.
@@ -18,7 +15,7 @@
 //! - `min_price` and `max_price` emit the lowest and highest trade price in
 //!   the packet. They are invalid until the packet's first trade, and again
 //!   after it, since a packet without a trade has no price range.
-//! - Every other attr starts valid at `0.0`.
+//! - Every other output starts valid at `0.0`.
 //! - After the packet, resets its accumulator and value to `0.0`, or to
 //!   invalid for `min_price` and `max_price`.
 
@@ -98,7 +95,7 @@ pub(crate) struct PacketIo<'a> {
 }
 
 /// Aggregate trades within each packet.
-#[signal(name = "TradePacketAccumulatorImpulse", output = "attr")]
+#[signal(name = "TradePacketAccumulatorImpulse")]
 impl TradePacketAccumulatorImpulseSignal {
     #[init]
     fn init(params: TradeParams) -> Result<Self, BuildError> {
@@ -144,16 +141,13 @@ mod tests {
     use monte_config::SignalConfig;
     use monte_core::{Side, SignalId};
     use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
-    use serde_json::Value;
 
     #[test]
     fn packet_outputs_notify_before_their_dependents() {
         let configs: Vec<SignalConfig> = serde_json::from_value(serde_json::json!([
-            {"id":"a", "type":"TradePacketAccumulatorImpulse", "instrument":"EX.A", "attr":"count"},
-            {"id":"b", "type":"TradeAttrImpulse", "instrument":"EX.A", "attr":"price"},
-            {"id":"c", "type":"Expression", "expression":"s0 * 2", "signals":["a"]},
-            {"id":"d", "type":"TradePacketAccumulatorImpulse", "instrument":"EX.A", "attr":"quantity"},
-            {"id":"other", "type":"TradePacketAccumulatorImpulse", "instrument":"EX.B", "attr":"quantity"}
+            {"id":"packet", "type":"TradePacketAccumulatorImpulse", "instrument":"EX.A"},
+            {"id":"twice", "type":"Expression", "expression":"s0 * 2", "signals":["packet.count"]},
+            {"id":"other", "type":"TradePacketAccumulatorImpulse", "instrument":"EX.B"}
         ]))
         .unwrap();
         let mut graph =
@@ -162,13 +156,13 @@ mod tests {
         graph.apply_feed_subscriptions(&mut feed);
         let trade = TradeUpdate::new(1, Side::Buy, 10.0, 3.0);
         let notes = graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
-        assert_signal_number_close(&graph, "a", 1.0);
-        assert_zero_and_valid(&graph, "other");
+        assert_signal_number_close(&graph, "packet.count", 1.0);
+        assert_zero_and_valid(&graph, "other.quantity");
         for updates in [notes, graph.on_after_packet()] {
-            let mut ids = updates.iter().map(|n| n.id.as_str()).collect::<Vec<_>>();
-            assert_eq!(ids.pop(), Some("c"));
-            ids.sort_unstable();
-            assert_eq!(ids, ["a", "b", "d"]);
+            assert_eq!(updates.last().unwrap().id.as_str(), "twice");
+            for id in ["packet.count", "packet.quantity"] {
+                assert!(updates.iter().any(|n| n.id.as_str() == id));
+            }
         }
     }
 
@@ -176,141 +170,73 @@ mod tests {
     fn accumulates_trade_packet_values_until_after_packet_cleanup() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradePacketAccumulatorImpulse:count",
-                    "TradePacketAccumulatorImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("count".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "TradePacketAccumulatorImpulse:quantity",
-                    "TradePacketAccumulatorImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "TradePacketAccumulatorImpulse:signed_quantity",
-                    "TradePacketAccumulatorImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("signed_quantity".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "TradePacketAccumulatorImpulse:average_price",
-                    "TradePacketAccumulatorImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("average_price".to_owned())),
-                    ],
-                ),
+                signal_config("packet", "TradePacketAccumulatorImpulse", vec![("instrument", "EX.A".into())]),
             ],
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
 
-        assert_zero_and_valid(&runtime, "TradePacketAccumulatorImpulse:count");
-        assert_zero_and_valid(&runtime, "TradePacketAccumulatorImpulse:quantity");
-        assert_zero_and_valid(&runtime, "TradePacketAccumulatorImpulse:signed_quantity");
-        assert_zero_and_valid(&runtime, "TradePacketAccumulatorImpulse:average_price");
+        assert_zero_and_valid(&runtime, "packet.count");
+        assert_zero_and_valid(&runtime, "packet.quantity");
+        assert_zero_and_valid(&runtime, "packet.signed_quantity");
+        assert_zero_and_valid(&runtime, "packet.average_price");
 
         apply_trade(&mut runtime, 1, Side::Buy, 10.0, 2.0);
-        assert_signal_number_close(&runtime, "TradePacketAccumulatorImpulse:count", 1.0);
-        assert_signal_number_close(&runtime, "TradePacketAccumulatorImpulse:quantity", 2.0);
+        assert_signal_number_close(&runtime, "packet.count", 1.0);
+        assert_signal_number_close(&runtime, "packet.quantity", 2.0);
         assert_signal_number_close(
             &runtime,
-            "TradePacketAccumulatorImpulse:signed_quantity",
+            "packet.signed_quantity",
             2.0,
         );
         assert_signal_number_close(
             &runtime,
-            "TradePacketAccumulatorImpulse:average_price",
+            "packet.average_price",
             10.0,
         );
 
         apply_trade(&mut runtime, 1, Side::Sell, 20.0, 3.0);
-        assert_signal_number_close(&runtime, "TradePacketAccumulatorImpulse:count", 2.0);
-        assert_signal_number_close(&runtime, "TradePacketAccumulatorImpulse:quantity", 5.0);
+        assert_signal_number_close(&runtime, "packet.count", 2.0);
+        assert_signal_number_close(&runtime, "packet.quantity", 5.0);
         assert_signal_number_close(
             &runtime,
-            "TradePacketAccumulatorImpulse:signed_quantity",
+            "packet.signed_quantity",
             -1.0,
         );
         assert_signal_number_close(
             &runtime,
-            "TradePacketAccumulatorImpulse:average_price",
+            "packet.average_price",
             16.0,
         );
 
         let updates = runtime.on_after_packet();
-        assert_notification(&updates, "TradePacketAccumulatorImpulse:count", true, false);
-        assert_zero_and_valid(&runtime, "TradePacketAccumulatorImpulse:count");
-        assert_zero_and_valid(&runtime, "TradePacketAccumulatorImpulse:quantity");
-        assert_zero_and_valid(&runtime, "TradePacketAccumulatorImpulse:signed_quantity");
-        assert_zero_and_valid(&runtime, "TradePacketAccumulatorImpulse:average_price");
+        assert_notification(&updates, "packet.count", true, false);
+        assert_zero_and_valid(&runtime, "packet.count");
+        assert_zero_and_valid(&runtime, "packet.quantity");
+        assert_zero_and_valid(&runtime, "packet.signed_quantity");
+        assert_zero_and_valid(&runtime, "packet.average_price");
 
         apply_trade(&mut runtime, 2, Side::Buy, 30.0, 4.0);
-        assert_signal_number_close(&runtime, "TradePacketAccumulatorImpulse:count", 1.0);
-        assert_signal_number_close(&runtime, "TradePacketAccumulatorImpulse:quantity", 4.0);
+        assert_signal_number_close(&runtime, "packet.count", 1.0);
+        assert_signal_number_close(&runtime, "packet.quantity", 4.0);
         assert_signal_number_close(
             &runtime,
-            "TradePacketAccumulatorImpulse:signed_quantity",
+            "packet.signed_quantity",
             4.0,
         );
         assert_signal_number_close(
             &runtime,
-            "TradePacketAccumulatorImpulse:average_price",
+            "packet.average_price",
             30.0,
         );
     }
 
     #[test]
-    fn rejects_unknown_attr() {
-        let err = SignalGraph::from_configs(
-            &[signal_config(
-                "TradePacketAccumulatorImpulse:bad",
-                "TradePacketAccumulatorImpulse",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("attr", Value::String("price".to_owned())),
-                ],
-            )],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap_err();
-
-        assert!(format!("{err}").contains("must be count, quantity, signed_quantity"));
-    }
-
-    #[test]
     fn splits_notional_by_side_and_tracks_the_price_range() {
-        let attrs = [
-            "notional",
-            "buy_notional",
-            "sell_notional",
-            "min_price",
-            "max_price",
-        ];
-        let configs = attrs
-            .iter()
-            .map(|attr| {
-                signal_config(
-                    &format!("TradePacketAccumulatorImpulse:{attr}"),
-                    "TradePacketAccumulatorImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String((*attr).to_owned())),
-                    ],
-                )
-            })
-            .collect::<Vec<_>>();
+        let configs = [signal_config("packet", "TradePacketAccumulatorImpulse", vec![("instrument", "EX.A".into())])];
         let mut runtime =
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
-        let id = |attr: &str| format!("TradePacketAccumulatorImpulse:{attr}");
+        let id = |attr: &str| format!("packet.{attr}");
 
         assert_zero_and_valid(&runtime, &id("notional"));
         assert!(!runtime.is_valid(&SignalId::from(id("min_price").as_str())));

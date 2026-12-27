@@ -23,14 +23,21 @@ fn config(instruments: &[&str]) -> SignalSamplingConfig {
             );
         }
         let trade = format!("TradeAttrImpulse:{i}");
-        signals.push(json!({"id": trade, "type": "TradeAttrImpulse", "instrument": instrument, "attr": "signed_quantity"}));
-        signals.push(json!({"id": format!("TradeAttrImpulse:price{i}"), "type": "TradeAttrImpulse", "instrument": instrument, "attr": "price"}));
+        signals.push(json!({"id": trade, "type": "TradeAttrImpulse", "instrument": instrument}));
+        let trade = format!("{trade}.signed_quantity");
         signals.push(json!({"id": format!("Accumulator:{i}"), "type": "Accumulator", "input_signal": trade, "snap_signal": trade}));
         samplers.push(json!({"id": format!("TradeSampler:{i}"), "type": "TradeSampler", "instrument": instrument}));
         lookaheads.push(json!({"id": format!("TimeLookahead:{i}"), "type": "TimeLookahead", "signal": format!("BookField:{i}_bid_price"), "seconds": 10}));
         lookaheads.push(json!({"id": format!("TradeCountLookahead:{i}"), "type": "TradeCountLookahead", "signal": format!("BookField:{i}_bid_price"), "instrument": instrument, "length": 2}));
     }
-    let outputs: Vec<_> = signals.iter().map(|signal| signal["id"].clone()).collect();
+    let outputs: Vec<_> = signals.iter().flat_map(|signal| {
+        let id = signal["id"].as_str().unwrap();
+        if signal["type"] == "TradeAttrImpulse" {
+            vec![format!("{id}.signed_quantity"), format!("{id}.price")]
+        } else {
+            vec![id.to_owned()]
+        }
+    }).collect();
     SignalSamplingConfig::from_json(&json!({
         "signals": signals, "output_signals": outputs, "samplers": samplers, "lookaheads": lookaheads,
         "feeds": instruments.iter().map(|instrument| json!({"instrument": instrument})).collect::<Vec<_>>(),

@@ -6,7 +6,6 @@
 //! - `length`: signal id whose numeric value controls smoothing length.
 //! - `num_std`: signal id whose non-negative numeric value sets the band
 //!   half-width in standard deviations.
-//! - `output`: one of `middle`, `upper`, `lower`, or `percent_b`.
 //!
 //! Behavior:
 //! - Samples `input` exactly when `EMA` with the same `input`, `clock`, and
@@ -85,13 +84,7 @@ pub(crate) struct BandIo<'a> {
     percent_b: Output<'a, f64>,
 }
 
-impl BandIo<'_> {
-    fn needs_width(&self) -> bool {
-        self.upper.is_used() || self.lower.is_used() || self.percent_b.is_used()
-    }
-}
-
-/// Select one output of exponentially weighted Bollinger bands.
+/// Compute exponentially weighted Bollinger bands.
 #[signal(name = "BollingerBand")]
 impl BollingerBandSignal {
     #[on(change)]
@@ -105,7 +98,7 @@ impl BollingerBandSignal {
                 _ => None,
             }
             .filter(|s| s.ema.mean().is_finite() && s.variance.is_finite());
-            if let Some(state) = self.state && io.needs_width() {
+            if let Some(state) = self.state {
                 self.std_dev = state.variance.max(0.0).sqrt();
             }
         }
@@ -123,17 +116,11 @@ impl BollingerBandSignal {
             return;
         };
         let mean = state.ema.mean();
-        let needs_width = io.needs_width();
         io.middle.set(mean);
-        if !needs_width {
-            return;
-        }
         let half = io.num_std.get().filter(|n| *n >= 0.0).map(|n| n * self.std_dev);
         io.upper.set_or_invalidate(half.map(|w| mean + w));
         io.lower.set_or_invalidate(half.map(|w| mean - w));
-        if io.percent_b.is_used() {
-            io.percent_b.set_or_invalidate(half.and_then(|w| state.percent_b(w)));
-        }
+        io.percent_b.set_or_invalidate(half.and_then(|w| state.percent_b(w)));
     }
 }
 
@@ -141,7 +128,7 @@ impl BollingerBandSignal {
 mod tests {
     use super::{BandState, ema_alpha};
     use crate::{
-        BuildError, SignalGraph, SignalRegistry,
+        SignalGraph, SignalRegistry,
         test_support::{apply_book, assert_signal_number_close, signal_config},
     };
     use monte_core::Side;
@@ -152,19 +139,18 @@ mod tests {
     const OUTPUTS: [&str; 4] = ["middle", "upper", "lower", "percent_b"];
 
     fn band_id(output: &str) -> String {
-        format!("BollingerBand:{output}")
+        format!("band.{output}")
     }
 
-    fn band_config(output: &str, input: &str, clock: &str) -> monte_config::SignalConfig {
+    fn band_config(input: &str, clock: &str) -> monte_config::SignalConfig {
         signal_config(
-            &band_id(output),
+            "band",
             "BollingerBand",
             vec![
                 ("input", Value::String(input.to_owned())),
                 ("clock", Value::String(clock.to_owned())),
                 ("length", Value::String("Constant:length".to_owned())),
                 ("num_std", Value::String("Constant:num_std".to_owned())),
-                ("output", Value::String(output.to_owned())),
             ],
         )
     }
@@ -177,11 +163,9 @@ mod tests {
             {"id":"c:len", "type":"Constant", "value":3.0},
             {"id":"c:std", "type":"Constant", "value":1.0},
             {"id":"a", "type":"Accumulator", "input_signal":"c:x", "snap_signal":"c:one"},
-            {"id":"b1", "type":"BollingerBand", "input":"a", "clock":"c:one",
-             "length":"c:len", "num_std":"c:std", "output":"middle"},
-            {"id":"b2", "type":"Accumulator", "input_signal":"c:x", "snap_signal":"c:one"},
-            {"id":"b3", "type":"BollingerBand", "input":"a", "clock":"c:one",
-             "length":"c:len", "num_std":"c:std", "output":"percent_b"}
+            {"id":"band", "type":"BollingerBand", "input":"a", "clock":"c:one",
+             "length":"c:len", "num_std":"c:std"},
+            {"id":"b2", "type":"Accumulator", "input_signal":"c:x", "snap_signal":"c:one"}
         ]))
         .unwrap();
         let mut graph =
@@ -196,11 +180,16 @@ mod tests {
             let notes = graph.on_before_end_of_packet();
             let mut ids = notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>();
             ids.sort_unstable();
-            assert_eq!(ids, ["a", "b1", "b2", "b3"]);
+            // On the first sample the lower band stays at zero.
+            if total == 2.0 {
+                assert_eq!(ids, ["a", "b2", "band.middle", "band.percent_b", "band.upper"]);
+            } else {
+                assert_eq!(ids, ["a", "b2", "band.lower", "band.middle", "band.percent_b", "band.upper"]);
+            }
             assert_signal_number_close(&graph, "a", total);
-            assert_signal_number_close(&graph, "b1", mean);
+            assert_signal_number_close(&graph, "band.middle", mean);
             assert_signal_number_close(&graph, "b2", total);
-            assert_signal_number_close(&graph, "b3", percent_b);
+            assert_signal_number_close(&graph, "band.percent_b", percent_b);
             graph.on_after_packet();
         }
     }
@@ -210,22 +199,11 @@ mod tests {
         let mut configs = vec![
             signal_config("clock", "Constant", vec![("value", 1.0.into())]),
             signal_config("Constant:length", "Constant", vec![("value", 3.0.into())]),
-            signal_config(
-                "trade",
-                "TradeAttrImpulse",
-                vec![("instrument", "EX.A".into()), ("attr", "price".into())],
-            ),
-            signal_config(
-                "width",
-                "TradeAttrImpulse",
-                vec![("instrument", "EX.A".into()), ("attr", "quantity".into())],
-            ),
+            signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
         ];
-        configs.extend(OUTPUTS.map(|output| {
-            let mut config = band_config(output, "trade", "clock");
-            config.params.insert("num_std".into(), "width".into());
-            config
-        }));
+        let mut config = band_config("trade.price", "clock");
+        config.params.insert("num_std".into(), "trade.quantity".into());
+        configs.push(config);
         let mut graph =
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
 
@@ -233,28 +211,6 @@ mod tests {
         assert_bands(&graph, 5.0, 5.0, Some(1.0));
         graph.on_after_packet();
         assert_bands(&graph, 5.0, 0.0, None);
-    }
-
-    #[test]
-    fn duplicate_output_entries_publish_the_same_values() {
-        let mut second = band_config("middle", "price", "clock");
-        second.id = Some("second".into());
-        let configs = [
-            signal_config("price", "Midpoint", vec![("instrument", "EX.A".into())]),
-            signal_config("clock", "Constant", vec![("value", 1.0.into())]),
-            signal_config("Constant:length", "Constant", vec![("value", 3.0.into())]),
-            signal_config("Constant:num_std", "Constant", vec![("value", 1.0.into())]),
-            band_config("middle", "price", "clock"),
-            band_config("upper", "price", "clock"),
-            second,
-        ];
-        let mut graph =
-            SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
-        for (bid, mean) in [(10.0, 11.0), (14.0, 13.0)] {
-            apply_book(&mut graph, "EX.A", bid, bid + 2.0);
-            assert_signal_number_close(&graph, "BollingerBand:middle", mean);
-            assert_signal_number_close(&graph, "second", mean);
-        }
     }
 
     /// Bands over the midpoint of `EX.A`, clocked by `Constant:clock`, next to
@@ -291,11 +247,7 @@ mod tests {
                 ],
             ),
         ];
-        configs.extend(
-            OUTPUTS
-                .iter()
-                .map(|output| band_config(output, "Midpoint:a", "Constant:clock")),
-        );
+        configs.push(band_config("Midpoint:a", "Constant:clock"));
         SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
     }
 
@@ -382,22 +334,7 @@ mod tests {
     #[test]
     fn samples_once_per_trade_and_holds_through_impulse_cleanup() {
         let configs = vec![
-            signal_config(
-                "TradeAttrImpulse:price",
-                "TradeAttrImpulse",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("attr", Value::String("price".to_owned())),
-                ],
-            ),
-            signal_config(
-                "TradeAttrImpulse:quantity",
-                "TradeAttrImpulse",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("attr", Value::String("quantity".to_owned())),
-                ],
-            ),
+            signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
             signal_config(
                 "Expression:clock",
                 "Expression",
@@ -405,7 +342,7 @@ mod tests {
                     ("expression", Value::String("s0 != 0".to_owned())),
                     (
                         "signals",
-                        Value::Array(vec![Value::String("TradeAttrImpulse:quantity".to_owned())]),
+                        Value::Array(vec![Value::String("trade.quantity".to_owned())]),
                     ),
                 ],
             ),
@@ -419,10 +356,7 @@ mod tests {
                 "Constant",
                 vec![("value", Value::from(2.0))],
             ),
-            band_config("middle", "TradeAttrImpulse:price", "Expression:clock"),
-            band_config("upper", "TradeAttrImpulse:price", "Expression:clock"),
-            band_config("lower", "TradeAttrImpulse:price", "Expression:clock"),
-            band_config("percent_b", "TradeAttrImpulse:price", "Expression:clock"),
+            band_config("trade.price", "Expression:clock"),
         ];
         let mut runtime =
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
@@ -448,14 +382,7 @@ mod tests {
                 "Midpoint",
                 vec![("instrument", Value::String("EX.B".to_owned()))],
             ),
-            signal_config(
-                "TradeAttrImpulse:qty",
-                "TradeAttrImpulse",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("attr", Value::String("quantity".to_owned())),
-                ],
-            ),
+            signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
             signal_config(
                 "Constant:one",
                 "Constant",
@@ -468,7 +395,7 @@ mod tests {
                 vec![
                     (
                         "condition",
-                        Value::String("TradeAttrImpulse:qty".to_owned()),
+                        Value::String("trade.quantity".to_owned()),
                     ),
                     ("signal_if_true", Value::String("Constant:one".to_owned())),
                     ("signal_if_false", Value::String("Invalid:off".to_owned())),
@@ -485,11 +412,7 @@ mod tests {
                 vec![("value", Value::from(2.0))],
             ),
         ];
-        configs.extend(
-            OUTPUTS
-                .iter()
-                .map(|output| band_config(output, "Midpoint:a", "Cond:clock")),
-        );
+        configs.push(band_config("Midpoint:a", "Cond:clock"));
         let mut runtime =
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
 
@@ -533,14 +456,7 @@ mod tests {
     #[test]
     fn after_packet_impulse_reset_does_not_double_sample_with_persistent_clock() {
         let mut configs = vec![
-            signal_config(
-                "TradeAttrImpulse:price",
-                "TradeAttrImpulse",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("attr", Value::String("price".to_owned())),
-                ],
-            ),
+            signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
             signal_config(
                 "Constant:clock",
                 "Constant",
@@ -557,11 +473,7 @@ mod tests {
                 vec![("value", Value::from(2.0))],
             ),
         ];
-        configs.extend(
-            OUTPUTS
-                .iter()
-                .map(|output| band_config(output, "TradeAttrImpulse:price", "Constant:clock")),
-        );
+        configs.push(band_config("trade.price", "Constant:clock"));
         let mut runtime =
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
 
@@ -577,30 +489,6 @@ mod tests {
         assert_eq!(
             runtime.signal_value(&SignalId::from(band_id("upper"))),
             upper_before
-        );
-    }
-
-    #[test]
-    fn rejects_unknown_output() {
-        let configs = vec![
-            signal_config("Constant:x", "Constant", vec![("value", Value::from(1.0))]),
-            signal_config(
-                "BollingerBand:bad",
-                "BollingerBand",
-                vec![
-                    ("input", Value::String("Constant:x".to_owned())),
-                    ("clock", Value::String("Constant:x".to_owned())),
-                    ("length", Value::String("Constant:x".to_owned())),
-                    ("num_std", Value::String("Constant:x".to_owned())),
-                    ("output", Value::String("width".to_owned())),
-                ],
-            ),
-        ];
-        let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins())
-            .expect_err("unknown output should fail to build");
-        assert!(
-            matches!(&error, BuildError::InvalidField { field, .. } if field == "output"),
-            "unexpected error: {error:?}"
         );
     }
 
@@ -695,11 +583,7 @@ mod tests {
                     vec![("value", Value::from(num_std))],
                 ),
             ];
-            configs.extend(
-                OUTPUTS
-                    .iter()
-                    .map(|output| band_config(output, "Midpoint:a", "TimeClock:clk")),
-            );
+            configs.push(band_config("Midpoint:a", "TimeClock:clk"));
             let mut runtime =
                 SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
             apply_book(&mut runtime, "EX.A", 195.5, 196.0);
@@ -758,11 +642,7 @@ mod tests {
                 vec![("value", Value::from(1.0))],
             ),
         ];
-        configs.extend(
-            OUTPUTS
-                .iter()
-                .map(|output| band_config(output, "Midpoint:a", "TimeClock:clk")),
-        );
+        configs.push(band_config("Midpoint:a", "TimeClock:clk"));
         let mut runtime =
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
         let interval = 1_000_000_000_u64;

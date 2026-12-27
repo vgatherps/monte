@@ -38,8 +38,8 @@ def sample_bbo_change_lookaheads(output_path: Path, instrument, init_ts, start_t
         BookField(instrument, 'bid', 'quantity', 0),
         BookField(instrument, 'ask', 'quantity', 0),
         BookField(instrument, 'ask', 'price', 0),
-        TradeAttrImpulse(instrument, 'signed_quantity'),
-        TradeAttrImpulse(instrument, 'price'),
+        TradeAttrImpulse(instrument).signed_quantity,
+        TradeAttrImpulse(instrument).price,
         mid,
     ]
     spec = SignalSamplingSpec(

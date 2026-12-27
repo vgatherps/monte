@@ -19,8 +19,8 @@ class OndoSignalSamplingTests(unittest.TestCase):
             BookField(instrument, "bid", "price", 0),
             BookField(instrument, "ask", "price", 0),
             Microprice(instrument, exclude_own_orders=True),
-            TradeAttrImpulse(instrument, "signed_quantity"),
-            TradeAttrImpulse(instrument, "price"),
+            TradeAttrImpulse(instrument).signed_quantity,
+            TradeAttrImpulse(instrument).price,
         ]
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "samples.csv"

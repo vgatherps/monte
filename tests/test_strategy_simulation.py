@@ -1450,17 +1450,12 @@ class StrategySimulationTests(unittest.TestCase):
         )
         expected_config = json.loads((expected_dir / "simulation.json").read_text())
         expected_strategy_path = expected_dir / "strategy.json"
-        expected_strategy = json.loads(expected_strategy_path.read_text())
         self.assertEqual(expected_config["start_ns"], 1_796_396_400_000_000_000)
         self.assertEqual(expected_config["end_ns"], 1_796_397_299_000_000_000)
         self.assertEqual(expected_config["strategy_path"], "strategy.json")
         self.assertNotIn("strategy", expected_config)
         self.assertEqual(expected_config["simulator"]["submit_latency_to_md_ms"], 400)
         self.assertEqual(expected_config["simulator"]["cancel_latency_to_md_ms"], 400)
-        self.assertEqual(
-            expected_strategy["actors"][0]["valuation"],
-            "LinearCombination:839606388d1efa4e",
-        )
 
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

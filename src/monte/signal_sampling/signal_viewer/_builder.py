@@ -258,9 +258,13 @@ def _viewer_output_signals(signals: Sequence[Number | Text]) -> list[Number | Te
     output_signals: dict[str, Number | Text] = {}
     for signal in signals:
         require("Viewer columns", signal, (Number, Text))
-        for closure_signal in signal.closure():
-            if isinstance(closure_signal, (Number, Text)):
-                output_signals.setdefault(closure_signal.id, closure_signal)
+        for node in signal.closure():
+            for dependency in node.dependencies():
+                if isinstance(dependency, (Number, Text)):
+                    output_signals.setdefault(dependency.id, dependency)
+            if isinstance(node, (Number, Text)):
+                output_signals.setdefault(node.id, node)
+        output_signals.setdefault(signal.id, signal)
     return list(output_signals.values())
 
 

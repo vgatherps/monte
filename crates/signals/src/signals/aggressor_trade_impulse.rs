@@ -27,12 +27,7 @@ struct Aggressor {
 }
 
 impl Aggressor {
-    fn fold(&mut self, update: &MarketDataUpdate, keyed: bool) -> Option<TradeUpdate> {
-        // A side-only subscription can skip venue-specific key hashing.
-        if !keyed {
-            let trade = extract_trade_only(update)?;
-            return (trade.price * trade.size).is_finite().then_some(trade);
-        }
+    fn fold(&mut self, update: &MarketDataUpdate) -> Option<TradeUpdate> {
         let (key, trade) = extract_aggressor_trade(update)?;
         let notional = trade.price * trade.size;
         if !notional.is_finite() {
@@ -81,7 +76,7 @@ pub(crate) struct AggressorIo<'a> {
 }
 
 /// Combine trade prints that share an aggressor key.
-#[signal(name = "AggressorTradeImpulse", output = "attr")]
+#[signal(name = "AggressorTradeImpulse")]
 impl AggressorTradeImpulseSignal {
     #[init]
     fn init(params: TradeParams) -> Result<Self, BuildError> {
@@ -93,16 +88,9 @@ impl AggressorTradeImpulseSignal {
 
     #[on(market_data(instrument, TRADES))]
     fn print(&mut self, io: AggressorIo<'_>, update: &MarketDataUpdate) {
-        let keyed = io.aggressor_key.is_used() || io.count.is_used()
-            || io.quantity.is_used() || io.signed_quantity.is_used() || io.average_price.is_used()
-            || io.notional.is_used() || io.buy_notional.is_used() || io.sell_notional.is_used()
-            || io.min_price.is_used() || io.max_price.is_used();
-        let Some(trade) = self.open.fold(update, keyed) else { return };
+        let Some(trade) = self.open.fold(update) else { return };
         let sign = side_sign(trade.side);
         io.side.emit(sign);
-        if !keyed {
-            return;
-        }
         let a = &self.open;
         io.count.emit(a.count as f64);
         io.quantity.emit(a.quantity);
@@ -113,11 +101,9 @@ impl AggressorTradeImpulseSignal {
         io.sell_notional.emit(if sign < 0.0 { a.notional } else { 0.0 });
         io.min_price.emit(a.min_price);
         io.max_price.emit(a.max_price);
-        if io.aggressor_key.is_used() {
-            let hex = format_u64_hex(a.key);
-            let text = std::str::from_utf8(&hex).expect("ascii hex");
-            io.aggressor_key.emit(text.into());
-        }
+        let hex = format_u64_hex(a.key);
+        let text = std::str::from_utf8(&hex).expect("ascii hex");
+        io.aggressor_key.emit(text.into());
     }
 
     #[on(startup, after_packet)]
@@ -145,19 +131,6 @@ fn format_u64_hex(mut v: u64) -> [u8; 16] {
         v >>= 4;
     }
     out
-}
-
-fn extract_trade_only(event: &MarketDataUpdate) -> Option<TradeUpdate> {
-    match &event.payload {
-        MarketDataUpdatePayload::PublicTrade(public_trade) => Some(*public_trade.trade_update()),
-        MarketDataUpdatePayload::TradeOrder(trade_order) => Some(match trade_order {
-            TradeOrderUpdate::AftermathPerps(u) => u.trade_update,
-            TradeOrderUpdate::Kuru(u) => u.trade_update,
-            TradeOrderUpdate::Kuru2(u) => u.trade_update,
-            TradeOrderUpdate::Crystal(u) => u.trade_update,
-        }),
-        _ => None,
-    }
 }
 
 fn extract_aggressor_trade(event: &MarketDataUpdate) -> Option<(u64, TradeUpdate)> {
@@ -307,10 +280,9 @@ mod tests {
     };
     use serde_json::{Map, json};
 
-    fn cfg(id: &str, instrument: &str, attr: &str) -> SignalConfig {
+    fn cfg(id: &str, instrument: &str) -> SignalConfig {
         let mut params = Map::new();
         params.insert("instrument".to_owned(), json!(instrument));
-        params.insert("attr".to_owned(), json!(attr));
         SignalConfig {
             id: Some(SignalId::from(id)),
             signal_type: Some("AggressorTradeImpulse".to_owned()),
@@ -321,10 +293,9 @@ mod tests {
     #[test]
     fn dependents_of_every_aggressor_output_see_each_print() {
         let configs: Vec<SignalConfig> = serde_json::from_value(json!([
-            {"id":"count", "type":"AggressorTradeImpulse", "instrument":"EX.A", "attr":"count"},
-            {"id":"qty", "type":"AggressorTradeImpulse", "instrument":"EX.A", "attr":"quantity"},
-            {"id":"fills", "type":"Expression", "expression":"s0 * 2", "signals":["count"]},
-            {"id":"size", "type":"Expression", "expression":"s0 * 2", "signals":["qty"]}
+            {"id":"trade", "type":"AggressorTradeImpulse", "instrument":"EX.A"},
+            {"id":"fills", "type":"Expression", "expression":"s0 * 2", "signals":["trade.count"]},
+            {"id":"size", "type":"Expression", "expression":"s0 * 2", "signals":["trade.quantity"]}
         ]))
         .unwrap();
         let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
@@ -339,23 +310,23 @@ mod tests {
 
     #[test]
     fn overflowing_average_is_invalid_on_the_same_print() {
-        let configs = [cfg("avg", "EX.A", "average_price")];
+        let configs = [cfg("trade", "EX.A")];
         let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
         let print = MarketDataUpdate::public_trade_update(
             "EX.A",
             PublicTradeUpdate::TradeUpdate(TradeUpdate::new(1, Side::Buy, 1.0, 1e308)),
         );
         graph.on_market_data_update(&print);
-        assert!(graph.is_valid(&"avg".into()));
+        assert!(graph.is_valid(&"trade.average_price".into()));
         graph.on_market_data_update(&print);
-        assert!(!graph.is_valid(&"avg".into()));
-        assert_eq!(graph.signal_snapshot(&"avg".into()).unwrap().value, SignalValue::Number(1.0));
+        assert!(!graph.is_valid(&"trade.average_price".into()));
+        assert_eq!(graph.signal_snapshot(&"trade.average_price".into()).unwrap().value, SignalValue::Number(1.0));
     }
 
     #[test]
     fn identical_prints_count_once_each_across_outputs_and_graphs() {
         let inst = "BINANCE.MONUSDT";
-        let configs = [cfg("qty", inst, "quantity"), cfg("cnt", inst, "count")];
+        let configs = [cfg("trade", inst)];
         let registry = SignalRegistry::with_builtins();
         let mut first = SignalGraph::from_configs(&configs, &registry).unwrap();
         let mut second = SignalGraph::from_configs(&configs, &registry).unwrap();
@@ -369,11 +340,11 @@ mod tests {
         second.on_market_data_update(&event);
         for (graph, count) in [(&first, 2.0), (&second, 1.0)] {
             assert_eq!(
-                graph.signal_value(&SignalId::from("cnt")),
+                graph.signal_value(&SignalId::from("trade.count")),
                 Some(SignalValue::Number(count))
             );
             assert_eq!(
-                graph.signal_value(&SignalId::from("qty")),
+                graph.signal_value(&SignalId::from("trade.quantity")),
                 Some(SignalValue::Number(count * 3.0))
             );
         }
@@ -382,23 +353,15 @@ mod tests {
     #[test]
     fn combines_coinbase_fills_across_packets_and_resets_published_value_after_packet() {
         let inst = "COINBASE.MONUSD";
-        let configs = vec![
-            cfg("qty", inst, "quantity"),
-            cfg("notional", inst, "notional"),
-            cfg("cnt", inst, "count"),
-            cfg("key", inst, "aggressor_key"),
-            cfg("avg", inst, "average_price"),
-            cfg("min_px", inst, "min_price"),
-            cfg("max_px", inst, "max_price"),
-        ];
+        let configs = vec![cfg("trade", inst)];
         let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins())
             .expect("graph");
 
         // Count/quantity/notional start valid at 0.0; key/avg/min/max start invalid.
-        assert!(graph.is_valid(&SignalId::from("qty")));
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(0.0)));
-        assert!(!graph.is_valid(&SignalId::from("key")));
-        assert!(!graph.is_valid(&SignalId::from("min_px")));
+        assert!(graph.is_valid(&SignalId::from("trade.quantity")));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(0.0)));
+        assert!(!graph.is_valid(&SignalId::from("trade.aggressor_key")));
+        assert!(!graph.is_valid(&SignalId::from("trade.min_price")));
 
         let taker_a = 0x1111_2222_3333_4444_5555_6666_7777_8888u128;
         let taker_b = 0x9999_aaaa_bbbb_cccc_dddd_eeee_ffff_0000u128;
@@ -413,17 +376,17 @@ mod tests {
         );
         graph.on_market_data_update(&u1);
 
-        assert!(graph.is_valid(&SignalId::from("key")));
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(2.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("cnt")), Some(SignalValue::Number(1.0)));
-        let key_a = graph.signal_value(&SignalId::from("key")).unwrap();
+        assert!(graph.is_valid(&SignalId::from("trade.aggressor_key")));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(2.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.count")), Some(SignalValue::Number(1.0)));
+        let key_a = graph.signal_value(&SignalId::from("trade.aggressor_key")).unwrap();
         assert!(matches!(key_a, SignalValue::Text(ref s) if s.len() == 16));
 
         // After-packet resets published value to 0.0 / invalid, but keeps internal running state.
         graph.on_after_packet();
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(0.0)));
-        assert!(!graph.is_valid(&SignalId::from("key")));
-        assert!(!graph.is_valid(&SignalId::from("min_px")));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(0.0)));
+        assert!(!graph.is_valid(&SignalId::from("trade.aggressor_key")));
+        assert!(!graph.is_valid(&SignalId::from("trade.min_price")));
 
         // Second fill of same taker_order_id in a subsequent packet accumulates onto running state.
         let u2 = MarketDataUpdate::public_trade_update(
@@ -435,13 +398,13 @@ mod tests {
             }),
         );
         graph.on_market_data_update(&u2);
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(5.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("notional")), Some(SignalValue::Number(56.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("cnt")), Some(SignalValue::Number(2.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("avg")), Some(SignalValue::Number(56.0 / 5.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("min_px")), Some(SignalValue::Number(10.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("max_px")), Some(SignalValue::Number(12.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("key")), Some(key_a.clone()));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(5.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.notional")), Some(SignalValue::Number(56.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.count")), Some(SignalValue::Number(2.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.average_price")), Some(SignalValue::Number(56.0 / 5.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.min_price")), Some(SignalValue::Number(10.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.max_price")), Some(SignalValue::Number(12.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.aggressor_key")), Some(key_a.clone()));
 
         // Different taker_order_id resets to the new aggressor.
         let u3 = MarketDataUpdate::public_trade_update(
@@ -453,19 +416,15 @@ mod tests {
             }),
         );
         graph.on_market_data_update(&u3);
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(4.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("cnt")), Some(SignalValue::Number(1.0)));
-        assert_ne!(graph.signal_value(&SignalId::from("key")), Some(key_a));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(4.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.count")), Some(SignalValue::Number(1.0)));
+        assert_ne!(graph.signal_value(&SignalId::from("trade.aggressor_key")), Some(key_a));
     }
 
     #[test]
     fn combines_binance_fills_by_venue_timestamp_and_side() {
         let inst = "BINANCE.MONUSDT";
-        let configs = vec![
-            cfg("qty", inst, "quantity"),
-            cfg("buy_not", inst, "buy_notional"),
-            cfg("sell_not", inst, "sell_notional"),
-        ];
+        let configs = vec![cfg("trade", inst)];
         let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins())
             .expect("graph");
 
@@ -489,9 +448,9 @@ mod tests {
         u2.header.venue_timestamp_ns = Some(9_000);
         graph.on_market_data_update(&u2);
 
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(30.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("buy_not")), Some(SignalValue::Number(70.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("sell_not")), Some(SignalValue::Number(0.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(30.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.buy_notional")), Some(SignalValue::Number(70.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.sell_notional")), Some(SignalValue::Number(0.0)));
 
         // Same venue_timestamp_ns but opposite side starts a new aggressor.
         let mut u3 = MarketDataUpdate::public_trade_update(
@@ -504,9 +463,9 @@ mod tests {
         u3.header.venue_timestamp_ns = Some(9_000);
         graph.on_market_data_update(&u3);
 
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(5.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("buy_not")), Some(SignalValue::Number(0.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("sell_not")), Some(SignalValue::Number(10.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(5.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.buy_notional")), Some(SignalValue::Number(0.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.sell_notional")), Some(SignalValue::Number(10.0)));
     }
 
     #[test]
@@ -514,8 +473,8 @@ mod tests {
         let hl_inst = "HYPERLIQUID.MONUSDCP";
         let lt_inst = "LIGHTER.MONUSDCP";
         let configs = vec![
-            cfg("hl_qty", hl_inst, "quantity"),
-            cfg("lt_qty", lt_inst, "quantity"),
+            cfg("hl", hl_inst),
+            cfg("lt", lt_inst),
         ];
         let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins())
             .expect("graph");
@@ -544,7 +503,7 @@ mod tests {
         );
         h2.header.venue_timestamp_ns = Some(2_000);
         graph.on_market_data_update(&h2);
-        assert_eq!(graph.signal_value(&SignalId::from("hl_qty")), Some(SignalValue::Number(200.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("hl.quantity")), Some(SignalValue::Number(200.0)));
 
         // Non-finite trade is ignored and does not poison state.
         let bad = MarketDataUpdate::public_trade_update(
@@ -557,7 +516,7 @@ mod tests {
             }),
         );
         assert!(graph.on_market_data_update(&bad).is_empty());
-        assert_eq!(graph.signal_value(&SignalId::from("hl_qty")), Some(SignalValue::Number(200.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("hl.quantity")), Some(SignalValue::Number(200.0)));
 
         // Lighter 40-byte tx_hash fallback when order IDs are absent.
         let tx40 = [0xabu8; 40];
@@ -576,13 +535,13 @@ mod tests {
             );
             graph.on_market_data_update(&u);
         }
-        assert_eq!(graph.signal_value(&SignalId::from("lt_qty")), Some(SignalValue::Number(125.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("lt.quantity")), Some(SignalValue::Number(125.0)));
     }
 
     #[test]
     fn separates_onchain_trade_orders_by_tx_hash_within_same_block() {
         let inst = "KURU2.MONUSDC";
-        let configs = vec![cfg("qty", inst, "quantity")];
+        let configs = vec![cfg("trade", inst)];
         let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins())
             .expect("graph");
 
@@ -627,29 +586,19 @@ mod tests {
         // Two fills in tx1 combine; fill in tx2 (same block timestamp) resets.
         graph.on_market_data_update(&make_kuru2("0xtx1", 10.0));
         graph.on_market_data_update(&make_kuru2("0xtx1", 15.0));
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(25.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(25.0)));
 
         graph.on_market_data_update(&make_kuru2("0xtx2", 7.0));
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(7.0)));
-    }
-
-    #[test]
-    fn rejects_unknown_attr() {
-        let err = SignalGraph::from_configs(
-            &[cfg("bad", "BINANCE.MONUSDT", "unknown")],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap_err();
-        assert!(format!("{err}").contains("attr"));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(7.0)));
     }
 
     #[test]
     fn trades_filter_skips_book_updates_and_merges_with_previous_packet() {
         let inst = "BINANCE.MONUSDTP";
         let mut prev_params = serde_json::Map::new();
-        prev_params.insert("input_signal".to_owned(), serde_json::json!("qty"));
+        prev_params.insert("input_signal".to_owned(), serde_json::json!("trade.quantity"));
         let configs = vec![
-            cfg("qty", inst, "quantity"),
+            cfg("trade", inst),
             SignalConfig {
                 id: Some(SignalId::from("prev_qty")),
                 signal_type: Some("PreviousPacket".to_owned()),
@@ -674,26 +623,21 @@ mod tests {
         graph.on_market_data_update(&trade);
         graph.on_before_end_of_packet();
         graph.on_after_packet();
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(0.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(0.0)));
         assert_eq!(graph.signal_value(&SignalId::from("prev_qty")), Some(SignalValue::Number(12.0)));
 
         // Packet 2: quiet book-only packet -> qty stays 0.0, prev_qty transitions to 0.0.
         assert!(graph.on_market_data_update(&book).is_empty());
         graph.on_before_end_of_packet();
         graph.on_after_packet();
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(0.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(0.0)));
         assert_eq!(graph.signal_value(&SignalId::from("prev_qty")), Some(SignalValue::Number(0.0)));
     }
 
     #[test]
     fn hyperliquid_non_zero_tx_hash_selects_taker_by_side() {
         let inst = "HYPERLIQUID.MONUSDCP";
-        let configs = vec![
-            cfg("count", inst, "count"),
-            cfg("signed", inst, "signed_quantity"),
-            cfg("side", inst, "side"),
-            cfg("key", inst, "aggressor_key"),
-        ];
+        let configs = vec![cfg("trade", inst)];
         let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins())
             .expect("graph");
 
@@ -722,12 +666,12 @@ mod tests {
             }),
         );
         graph.on_market_data_update(&b1);
-        let k1 = graph.signal_value(&SignalId::from("key"));
+        let k1 = graph.signal_value(&SignalId::from("trade.aggressor_key"));
         graph.on_market_data_update(&b2);
-        assert_eq!(graph.signal_value(&SignalId::from("count")), Some(SignalValue::Number(2.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("signed")), Some(SignalValue::Number(30.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("side")), Some(SignalValue::Number(1.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("key")), k1);
+        assert_eq!(graph.signal_value(&SignalId::from("trade.count")), Some(SignalValue::Number(2.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.signed_quantity")), Some(SignalValue::Number(30.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.side")), Some(SignalValue::Number(1.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.aggressor_key")), k1);
 
         // Two sell prints with same tx_hash and same seller (different buyers) -> combine.
         let s1 = MarketDataUpdate::public_trade_update(
@@ -749,23 +693,19 @@ mod tests {
             }),
         );
         graph.on_market_data_update(&s1);
-        let ks1 = graph.signal_value(&SignalId::from("key"));
+        let ks1 = graph.signal_value(&SignalId::from("trade.aggressor_key"));
         assert_ne!(ks1, k1);
         graph.on_market_data_update(&s2);
-        assert_eq!(graph.signal_value(&SignalId::from("count")), Some(SignalValue::Number(2.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("signed")), Some(SignalValue::Number(-12.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("side")), Some(SignalValue::Number(-1.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("key")), ks1);
+        assert_eq!(graph.signal_value(&SignalId::from("trade.count")), Some(SignalValue::Number(2.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.signed_quantity")), Some(SignalValue::Number(-12.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.side")), Some(SignalValue::Number(-1.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.aggressor_key")), ks1);
     }
 
     #[test]
     fn lighter_order_id_selects_taker_by_side() {
         let inst = "LIGHTER.MONUSDCP";
-        let configs = vec![
-            cfg("count", inst, "count"),
-            cfg("qty", inst, "quantity"),
-            cfg("key", inst, "aggressor_key"),
-        ];
+        let configs = vec![cfg("trade", inst)];
         let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins())
             .expect("graph");
 
@@ -795,11 +735,11 @@ mod tests {
             }),
         );
         graph.on_market_data_update(&b1);
-        let k_buy = graph.signal_value(&SignalId::from("key"));
+        let k_buy = graph.signal_value(&SignalId::from("trade.aggressor_key"));
         graph.on_market_data_update(&b2);
-        assert_eq!(graph.signal_value(&SignalId::from("count")), Some(SignalValue::Number(2.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(40.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("key")), k_buy);
+        assert_eq!(graph.signal_value(&SignalId::from("trade.count")), Some(SignalValue::Number(2.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(40.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.aggressor_key")), k_buy);
 
         // Sell aggressor uses ask_order_id; different bid_order_ids still combine.
         let s1 = MarketDataUpdate::public_trade_update(
@@ -827,22 +767,18 @@ mod tests {
             }),
         );
         graph.on_market_data_update(&s1);
-        let k_sell = graph.signal_value(&SignalId::from("key"));
+        let k_sell = graph.signal_value(&SignalId::from("trade.aggressor_key"));
         assert_ne!(k_sell, k_buy);
         graph.on_market_data_update(&s2);
-        assert_eq!(graph.signal_value(&SignalId::from("count")), Some(SignalValue::Number(2.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(15.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("key")), k_sell);
+        assert_eq!(graph.signal_value(&SignalId::from("trade.count")), Some(SignalValue::Number(2.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(15.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.aggressor_key")), k_sell);
     }
 
     #[test]
     fn aftermath_perps_combines_public_and_trade_order_and_block_tx_fallback() {
         let inst = "AFTERMATH.MONUSDCP";
-        let configs = vec![
-            cfg("count", inst, "count"),
-            cfg("qty", inst, "quantity"),
-            cfg("avg", inst, "average_price"),
-        ];
+        let configs = vec![cfg("trade", inst)];
         let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins())
             .expect("graph");
 
@@ -894,13 +830,13 @@ mod tests {
 
         // First print has size 0.0 -> average_price falls back to trade.price (0.04).
         graph.on_market_data_update(&u1);
-        assert_eq!(graph.signal_value(&SignalId::from("avg")), Some(SignalValue::Number(0.04)));
-        assert_eq!(graph.signal_value(&SignalId::from("count")), Some(SignalValue::Number(1.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.average_price")), Some(SignalValue::Number(0.04)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.count")), Some(SignalValue::Number(1.0)));
 
         // Second print shares (block_number, tx_index, taker_account_id, side) -> combines.
         graph.on_market_data_update(&u2);
-        assert_eq!(graph.signal_value(&SignalId::from("count")), Some(SignalValue::Number(2.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("qty")), Some(SignalValue::Number(10.0)));
-        assert_eq!(graph.signal_value(&SignalId::from("avg")), Some(SignalValue::Number(0.05)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.count")), Some(SignalValue::Number(2.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.quantity")), Some(SignalValue::Number(10.0)));
+        assert_eq!(graph.signal_value(&SignalId::from("trade.average_price")), Some(SignalValue::Number(0.05)));
     }
 }

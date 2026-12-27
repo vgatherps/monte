@@ -1,7 +1,6 @@
 # BollingerBand
 
-Computes one output (`middle`, `upper`, `lower`, or `percent_b`) of
-exponentially weighted Bollinger bands on an explicit `clock` signal.
+Computes exponentially weighted Bollinger bands on an explicit `clock` signal.
 
 Bollinger bands form a rolling volatility envelope around the input's moving
 average: `upper` and `lower` widen during volatile regimes and tighten when the
@@ -30,18 +29,17 @@ percent_b = 0.5 + residual / (2 * num_std * sqrt(variance))
 | --- | --- | --- | --- |
 | `input` | `Signal` | required | Numeric Signal to track |
 | `clock` | `Signal` | required | Numeric Signal; samples when `clock` is valid and nonzero |
-| `length` | `Signal` | required | Numeric Signal (typically [`Constant`](constant.md)); clamped to `max(length, 2.0)` |
-| `num_std` | `Signal` | required | Numeric Signal (typically [`Constant`](constant.md)); must be non-negative when read |
-| `output` | `str` | required | `"middle"`, `"upper"`, `"lower"`, or `"percent_b"` |
+| `length` | `Signal` | required | Number or numeric Signal; clamped to `max(length, 2.0)` |
+| `num_std` | `Signal` | required | Number or numeric Signal; must be non-negative when read |
 
 ## Behavior And Validity
 
 - Samples `input` on the exact same schedule and with the same `alpha` as
   [`EMA`](ema.md) with the same `input`, `clock`, and `length`, so
-  `output="middle"` equals that `EMA`.
+  `bands.middle` equals that `EMA`.
 - The first valid sample sets `mean = input`, `residual = 0`, and `variance = 0`, so the band
   starts narrow and widens over roughly `length` samples.
-- **`output`:**
+- **Outputs:**
   - `middle`: exponentially weighted mean (ignores `num_std`).
   - `upper` / `lower`: `middle ± num_std * sqrt(variance)`.
   - `percent_b`: `(input - lower) / (upper - lower)` for the last sampled input
@@ -53,26 +51,23 @@ percent_b = 0.5 + residual / (2 * num_std * sqrt(variance))
     output and restarts from the next valid sample.
   - An invalid or negative `num_std` invalidates `upper`, `lower`, and
     `percent_b` (not `middle`).
-- Each `output` has its own Signal ID. Outputs with the same inputs share
-  the calculation.
+- One node computes all four outputs. A reference to `bands.upper` is the
+  node ID followed by `.upper`.
 
 ## Python Usage
 
 ```python
-from monte.signals import BollingerBand, Constant, Midpoint, TimeClock
+from monte.signals import BollingerBand, Midpoint, TimeClock
 
 mid = Midpoint("COINBASE.MONUSD")
 clock = TimeClock(interval_seconds=1.0)
-length = Constant(60)
-num_std = Constant(2.0)
-
-upper = BollingerBand(mid, clock, length, num_std, output="upper")
-lower = upper.lower
-pct_b = upper.percent_b
+bands = BollingerBand(mid, clock, 60, 2.0)
+width = bands.upper - bands.lower
+pct_b = bands.percent_b
 ```
 
 ## Related Signals
 
-- [`EMA`](ema.md): identical to `BollingerBand(..., output="middle")` without
+- [`EMA`](ema.md): identical to `BollingerBand(...).middle` without
   tracking variance.
 - [`TimeClock`](time-clock.md): typical `clock` input for fixed-interval bands.

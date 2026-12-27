@@ -31,8 +31,8 @@ def sampling_spec(output_path):
         BookField(INSTRUMENT, "bid", "quantity", 0),
         BookField(INSTRUMENT, "ask", "quantity", 0),
         BookField(INSTRUMENT, "ask", "price", 0),
-        TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
-        TradeAttrImpulse(INSTRUMENT, "price"),
+        TradeAttrImpulse(INSTRUMENT).signed_quantity,
+        TradeAttrImpulse(INSTRUMENT).price,
         TimeClock(2),
         Now(),
         # Seconds since 14:47:00. Depends on `Now`, so its sampler-tick rows

@@ -1,7 +1,7 @@
 # TradeAttrImpulse
 
-Per-trade [impulse](../concepts/signals.md#impulses) Signal that emits one
-selected attribute for each trade on an instrument.
+Per-trade [impulse](../concepts/signals.md#impulses) that reports the price,
+quantity, side, and signed quantity of each trade.
 
 - **Feed subscription:** trade updates for `instrument`
 - **Impulse:** yes (resets to `0.0` during after-packet cleanup)
@@ -11,12 +11,11 @@ selected attribute for each trade on an instrument.
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID |
-| `attr` | `str` | required | `"side"`, `"price"`, `"quantity"`, or `"signed_quantity"` |
 
 ## Behavior And Validity
 
 - Starts valid at `0.0`.
-- On each trade callback for `instrument`, emits the requested attribute:
+- On each trade callback for `instrument`, updates these outputs:
   - `side`: direction of the aggressor/taker who crossed the spread—`+1.0` for
     buyer-initiated trades (a taker lifting the resting ask) and `-1.0` for
     seller-initiated trades (a taker hitting the resting bid).
@@ -34,8 +33,9 @@ selected attribute for each trade on an instrument.
 ```python
 from monte.signals import Hold, TradeAttrImpulse
 
-trade_price = TradeAttrImpulse("COINBASE.MONUSD", attr="price")
-trade_qty = TradeAttrImpulse("COINBASE.MONUSD", attr="quantity")
+trade = TradeAttrImpulse("COINBASE.MONUSD")
+trade_price = trade.price
+trade_qty = trade.quantity
 last_trade_price = Hold(input_signal=trade_price, update_signal=trade_qty)
 ```
 

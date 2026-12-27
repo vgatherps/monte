@@ -41,24 +41,13 @@ context = [
     BookField(INSTRUMENT, "bid", "quantity", 0),
     BookField(INSTRUMENT, "ask", "quantity", 0),
     ask,
-    TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
-    TradeAttrImpulse(INSTRUMENT, "price"),
+    TradeAttrImpulse(INSTRUMENT).signed_quantity,
+    TradeAttrImpulse(INSTRUMENT).price,
 ]
 clock = TimeClock(10)
 midpoint = Expression("(s0+s1)/2", [bid, ask])
 spread = Expression("(s1-s0)/((s1+s0)/2)", [bid, ask])
-packet = {
-    attr: TradePacketAccumulatorImpulse(INSTRUMENT, attr)
-    for attr in (
-        "count",
-        "quantity",
-        "notional",
-        "buy_notional",
-        "sell_notional",
-        "min_price",
-        "max_price",
-    )
-}
+packet = TradePacketAccumulatorImpulse(INSTRUMENT)
 packets = MarketDataCounter(INSTRUMENT, "packets")
 updates = MarketDataCounter(INSTRUMENT, "updates")
 
@@ -68,13 +57,13 @@ def window(input_signal, mode, sample_signal=None):
 
 
 aggregates = {
-    "trade_count": window(packet["count"], "sum"),
-    "base_volume": window(packet["quantity"], "sum"),
-    "notional": window(packet["notional"], "sum"),
-    "buy_notional": window(packet["buy_notional"], "sum"),
-    "sell_notional": window(packet["sell_notional"], "sum"),
-    "min_trade_price": window(packet["min_price"], "min"),
-    "max_trade_price": window(packet["max_price"], "max"),
+    "trade_count": window(packet.count, "sum"),
+    "base_volume": window(packet.quantity, "sum"),
+    "notional": window(packet.notional, "sum"),
+    "buy_notional": window(packet.buy_notional, "sum"),
+    "sell_notional": window(packet.sell_notional, "sum"),
+    "min_trade_price": window(packet.min_price, "min"),
+    "max_trade_price": window(packet.max_price, "max"),
     "packet_count": window(packets, "delta"),
     "update_count": window(updates, "delta"),
     "avg_bbo_spread": window(spread, "mean", clock),
@@ -93,7 +82,8 @@ def sampling_spec(output_path):
         clock,
         midpoint,
         spread,
-        *packet.values(),
+        packet.count, packet.quantity, packet.notional, packet.buy_notional,
+        packet.sell_notional, packet.min_price, packet.max_price,
         packets,
         updates,
         *aggregates.values(),

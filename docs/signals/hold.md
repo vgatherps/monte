@@ -31,8 +31,9 @@ Latches and holds the most recent `input_signal` value observed whenever
 ```python
 from monte.signals import Hold, TradeAttrImpulse
 
-trade_price = TradeAttrImpulse("COINBASE.MONUSD", attr="price")
-trade_qty = TradeAttrImpulse("COINBASE.MONUSD", attr="quantity")
+trade = TradeAttrImpulse("COINBASE.MONUSD")
+trade_price = trade.price
+trade_qty = trade.quantity
 last_trade_price = Hold(input_signal=trade_price, update_signal=trade_qty)
 ```
 

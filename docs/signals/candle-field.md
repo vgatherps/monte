@@ -31,11 +31,11 @@ Reads one field of the latest completed candle during
 ## Python Usage
 
 ```python
-from monte.signals import CandleField, Constant, EMA, PreviousPacket, TimeClock
+from monte.signals import CandleField, EMA, PreviousPacket, TimeClock
 
 close = CandleField("BINANCE.BTCUSDT", "close")
 change = close - PreviousPacket(close)
-hourly_average = EMA(close, TimeClock(3600), Constant(24))
+hourly_average = EMA(close, TimeClock(3600), 24)
 ```
 
 For one EMA observation per candle, use an input that has settled before

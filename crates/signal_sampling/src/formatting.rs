@@ -6,7 +6,14 @@ use serde_json::Value as JsonValue;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-pub(crate) fn signal_column(signal: &SignalConfig) -> String {
+pub(crate) fn signal_column(signal: &SignalConfig, output: Option<&str>) -> String {
+    if let Some(name) = output {
+        return match signal.signal_type.as_deref() {
+            Some("TradeAttrImpulse") => format!("trade_{name}"),
+            Some("TradePacketAccumulatorImpulse") => format!("trade_packet_{name}"),
+            _ => format!("{}.{name}", signal.id.as_ref().unwrap()),
+        };
+    }
     if signal.signal_type.as_deref() == Some("BookField") {
         let side = signal.params.get("side").and_then(JsonValue::as_str);
         let field = signal.params.get("field").and_then(JsonValue::as_str);
@@ -30,42 +37,6 @@ pub(crate) fn signal_column(signal: &SignalConfig) -> String {
             };
         }
     }
-    if signal.signal_type.as_deref() == Some("TradeAttrImpulse") {
-        if let Some(attr) = signal.params.get("attr").and_then(JsonValue::as_str) {
-            return match attr {
-                "side" => "trade_side".to_owned(),
-                "price" => "trade_price".to_owned(),
-                "quantity" => "trade_quantity".to_owned(),
-                "signed_quantity" => "trade_signed_quantity".to_owned(),
-                _ => signal
-                    .id
-                    .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| "signal".to_owned()),
-            };
-        }
-    }
-    if signal.signal_type.as_deref() == Some("TradePacketAccumulatorImpulse") {
-        if let Some(attr) = signal.params.get("attr").and_then(JsonValue::as_str) {
-            return match attr {
-                "count" => "trade_packet_count".to_owned(),
-                "quantity" => "trade_packet_quantity".to_owned(),
-                "signed_quantity" => "trade_packet_signed_quantity".to_owned(),
-                "average_price" => "trade_packet_average_price".to_owned(),
-                "notional" => "trade_packet_notional".to_owned(),
-                "buy_notional" => "trade_packet_buy_notional".to_owned(),
-                "sell_notional" => "trade_packet_sell_notional".to_owned(),
-                "min_price" => "trade_packet_min_price".to_owned(),
-                "max_price" => "trade_packet_max_price".to_owned(),
-                _ => signal
-                    .id
-                    .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| "signal".to_owned()),
-            };
-        }
-    }
-
     signal
         .id
         .as_ref()
@@ -125,7 +96,7 @@ fn trace_signal_label(signal: &SignalConfig) -> String {
             )
         }
         "Midpoint" if !instrument.is_empty() => format!("Midpoint({instrument})"),
-        _ => signal_column(signal),
+        _ => signal_column(signal, None),
     }
 }
 

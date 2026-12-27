@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from monte._config import serialize_feed_settings, validate_feed_settings
 from monte.market_data.venue_names import canonical_instrument_id, canonicalize_payload
 from monte.signals import Number, Signal
-from monte.signals.signal import require
+from monte.signals.signal import _Node, require
 
 from .actors import Actor
 from .projectors import GlobalPositionProjector
@@ -138,8 +138,8 @@ class Strategy:
     def to_json(self, *, indent: int | None = 2) -> str:
         return json.dumps(self.to_dict(), indent=indent)
 
-    def _signal_closure(self) -> list[Signal]:
-        signals: dict[str, Signal] = {}
+    def _signal_closure(self) -> list[_Node]:
+        signals: dict[str, _Node] = {}
         for actor in self.actors:
             for signal in actor.signal_closure():
                 signals.setdefault(signal.id, signal)
@@ -158,7 +158,7 @@ class Strategy:
                 projectors.setdefault(projector.id, projector)
         return list(projectors.values())
 
-    def _infer_feeds(self, signals: Sequence[Signal]) -> list[JsonObject]:
+    def _infer_feeds(self, signals: Sequence[_Node]) -> list[JsonObject]:
         instruments = {canonical_instrument_id(actor.instrument) for actor in self.actors}
         for signal in signals:
             instruments.update(signal.required_instruments)

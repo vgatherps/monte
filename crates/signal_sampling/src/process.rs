@@ -565,7 +565,8 @@ impl SignalSamplingProcess {
         let mut signal_indices = Vec::with_capacity(config.output_signals.len());
         for id in &config.output_signals {
             let slot = graph.require_column(id, "output_signals")?;
-            columns.push(signal_column(signals_by_id[id]));
+            let (source, name) = graph.output_source(slot);
+            columns.push(signal_column(signals_by_id[source], name));
             signal_indices.push(slot);
         }
         let lookahead_signal_indices = lookaheads.iter()

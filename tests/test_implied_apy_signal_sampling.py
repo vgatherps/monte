@@ -71,7 +71,7 @@ COL_PT_TRD_APY = 21
 def sampling_spec(output_path):
     pt_bid = BookField(PT_INSTRUMENT, "bid", "price", 0)
     pt_ask = BookField(PT_INSTRUMENT, "ask", "price", 0)
-    pt_trd_px = TradeAttrImpulse(PT_INSTRUMENT, "price")
+    pt_trd_px = TradeAttrImpulse(PT_INSTRUMENT).price
     pt_mid = Midpoint(PT_INSTRUMENT)
     yt_mid = Midpoint(YT_INSTRUMENT)
     fields = [
@@ -79,7 +79,7 @@ def sampling_spec(output_path):
         BookField(PT_INSTRUMENT, "bid", "quantity", 0),
         BookField(PT_INSTRUMENT, "ask", "quantity", 0),
         pt_ask,
-        TradeAttrImpulse(PT_INSTRUMENT, "signed_quantity"),
+        TradeAttrImpulse(PT_INSTRUMENT).signed_quantity,
         pt_trd_px,
         pt_mid,
         yt_mid,

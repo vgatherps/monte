@@ -32,14 +32,11 @@ MIDPOINT_TICKS = Expression("s0 * 100000", [MIDPOINT])
 CLOCK = TimeClock(1)
 LENGTH = Constant(20.0)
 NUM_STD = Constant(2.0)
-BANDS = {
-    output: BollingerBand(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD, output)
-    for output in ("middle", "upper", "lower", "percent_b")
-}
+BANDS = BollingerBand(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD)
 EMA_MIDPOINT = EMA(MIDPOINT_TICKS, CLOCK, LENGTH)
 # 1 while the midpoint is above the upper band or below the lower band, as of
 # the last sample.
-BREAKOUT = Expression("(s0 > 1) + (s0 < 0)", [BANDS["percent_b"]])
+BREAKOUT = Expression("(s0 > 1) + (s0 < 0)", [BANDS.percent_b])
 
 
 def sampling_spec(output_path):
@@ -48,13 +45,13 @@ def sampling_spec(output_path):
         BookField(INSTRUMENT, "bid", "quantity", 0),
         BookField(INSTRUMENT, "ask", "quantity", 0),
         BookField(INSTRUMENT, "ask", "price", 0),
-        TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
-        TradeAttrImpulse(INSTRUMENT, "price"),
+        TradeAttrImpulse(INSTRUMENT).signed_quantity,
+        TradeAttrImpulse(INSTRUMENT).price,
         MIDPOINT,
         MIDPOINT_TICKS,
         CLOCK,
         EMA_MIDPOINT,
-        *BANDS.values(),
+        BANDS.middle, BANDS.upper, BANDS.lower, BANDS.percent_b,
         BREAKOUT,
     ]
     return SignalSamplingSpec(
@@ -94,9 +91,9 @@ class BollingerBandSignalSamplingTests(unittest.TestCase):
 
         breakouts = 0
         for row in rows:
-            middle = number(row, BANDS["middle"])
-            upper = number(row, BANDS["upper"])
-            lower = number(row, BANDS["lower"])
+            middle = number(row, BANDS.middle)
+            upper = number(row, BANDS.upper)
+            lower = number(row, BANDS.lower)
             if middle is None:
                 continue
             # The middle band is the EMA with the same input, clock, and length.
@@ -104,7 +101,7 @@ class BollingerBandSignalSamplingTests(unittest.TestCase):
             self.assertTrue(lower <= middle <= upper)
             # Within the table's six-decimal rounding.
             self.assertTrue(math.isclose(upper - middle, middle - lower, abs_tol=2e-6))
-            percent_b = number(row, BANDS["percent_b"])
+            percent_b = number(row, BANDS.percent_b)
             if upper == lower:
                 self.assertIsNone(percent_b)
             if percent_b is not None:

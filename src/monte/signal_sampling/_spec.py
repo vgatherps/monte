@@ -19,6 +19,12 @@ def require_reference(field: str, value: Any, expected: type | tuple[type, ...])
         require(field, value, expected)
         return
     constructor = registered_signal_types().get(name)
+    if isinstance(constructor, type) and constructor._outputs:
+        reference = value if isinstance(value, str) else str(value.get("id", ""))
+        output = reference.partition(".")[2]
+        if output not in constructor._outputs:
+            raise TypeError(f"{field} needs one output of {name}: {', '.join(constructor._outputs)}")
+        constructor = constructor._outputs[output]
     if isinstance(constructor, type) and not issubclass(constructor, expected):
         raise TypeError(f"{field} cannot use {name}")
 

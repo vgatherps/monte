@@ -1,6 +1,6 @@
 """Signal sampling test for AggressorTradeImpulse on BINANCE.MONUSDTP.
 
-Samples every trade fill via ImpulseSampler on AggressorTradeImpulse("notional")
+Samples every trade fill via ImpulseSampler on AggressorTradeImpulse(INSTRUMENT).notional
 alongside sibling AggressorTradeImpulse attributes (count, quantity,
 signed_quantity, average_price, buy_notional, sell_notional, side,
 aggressor_key) and market context (top-of-book bid/ask and TradeAttrImpulse),
@@ -39,8 +39,8 @@ context = [
     BookField(INSTRUMENT, "bid", "quantity", 0),
     BookField(INSTRUMENT, "ask", "quantity", 0),
     BookField(INSTRUMENT, "ask", "price", 0),
-    TradeAttrImpulse(INSTRUMENT, "price"),
-    TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
+    TradeAttrImpulse(INSTRUMENT).price,
+    TradeAttrImpulse(INSTRUMENT).signed_quantity,
 ]
 
 agg_attrs = (
@@ -56,7 +56,8 @@ agg_attrs = (
     "min_price",
     "max_price",
 )
-agg = {attr: AggressorTradeImpulse(INSTRUMENT, attr) for attr in agg_attrs}
+sweep = AggressorTradeImpulse(INSTRUMENT)
+agg = {attr: getattr(sweep, attr) for attr in agg_attrs}
 sampler = ImpulseSampler(agg["notional"])
 
 
