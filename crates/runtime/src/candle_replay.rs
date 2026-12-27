@@ -45,9 +45,6 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>, registry: &SignalRegist
     let mut reader = CandleReader::new(BufReader::new(File::open(path)?))?;
     let instrument = reader.series().instrument.clone();
     let interval = reader.series().interval_ns;
-    registry
-        .validation_registry()
-        .validate_candle_signals(&config.signals)?;
     let mut graph = SignalGraph::from_configs(&config.signals, registry)?;
     graph.validate_candle_inputs(&instrument, interval)?;
     let mut outputs = Vec::with_capacity(config.outputs.len());

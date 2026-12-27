@@ -52,6 +52,8 @@ impl SamplerNode {
         if let SamplerState::EopSignal(s) = &self.state {
             engine.signal_graph.require_number(&s.input_signal, "input_signal")?;
             engine.signal_graph.require_number(&s.threshold, "threshold")?;
+        } else if let SamplerState::Impulse(s) = &self.state {
+            engine.signal_graph.require_signal(&s.input_signal, "input_signal")?;
         }
         Ok(())
     }

@@ -63,10 +63,6 @@ fn shutdown_requested() -> bool {
 }
 
 /// Run the `monte_signal_runner` CLI using the provided [`SignalRegistry`].
-///
-/// The config is validated against `registry.validation_registry()`, so any
-/// custom signal types registered on `registry` are accepted alongside the
-/// built-in signals.
 pub fn run_cli(args: impl IntoIterator<Item = String>, registry: &SignalRegistry) -> ExitCode {
     print_cli_result(run_with_registry(args, registry, None))
 }
@@ -164,7 +160,7 @@ fn run_with_registry(
         crate::secrets_env::load(path).map_err(SignalRunnerError::Secrets)?;
     }
 
-    let config = read_config(&args.config_path, registry)?;
+    let config = read_config(&args.config_path)?;
     let configured_subjects = if !args.subjects.is_empty() {
         args.subjects.as_slice()
     } else {
@@ -206,14 +202,9 @@ fn run_with_registry(
 
 fn read_config(
     path: &Path,
-    registry: &SignalRegistry,
 ) -> Result<SignalRunnerConfig, SignalRunnerError> {
     let input = fs::read_to_string(path)?;
-    let validation = registry.validation_registry();
-    Ok(SignalRunnerConfig::from_json_with_registry(
-        &input,
-        &validation,
-    )?)
+    Ok(SignalRunnerConfig::from_json(&input)?)
 }
 
 fn run_live(

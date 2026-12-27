@@ -30,10 +30,6 @@ const CSV_WRITE_BUFFER_BYTES: usize = 1024 * 1024;
 pub const MONTE_GIT_COMMIT: &str = env!("MONTE_GIT_COMMIT");
 
 /// Run the `signal_sampling` CLI using the provided [`SignalRegistry`].
-///
-/// The spec is validated against `registry.validation_registry()`, so any
-/// custom signal types registered on `registry` are accepted alongside the
-/// built-in signals.
 pub fn run_cli(args: impl IntoIterator<Item = String>, registry: &SignalRegistry) -> Result<()> {
     run_cli_inner(args, registry, None)
 }
@@ -65,8 +61,7 @@ fn run_cli_inner(
         startup_line_with_extension("signal_sampling", env!("MONTE_GIT_COMMIT"), extension)
     );
     let spec_json = args.read_spec()?;
-    let validation = registry.validation_registry();
-    let config = SignalSamplingConfig::from_json_with_registry(&spec_json, &validation)?;
+    let config = SignalSamplingConfig::from_json(&spec_json)?;
     let output_path = resolve_output_path(args.output_path, &config)?;
 
     if !args.additional.is_empty() {

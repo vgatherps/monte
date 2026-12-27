@@ -24,8 +24,7 @@ A complete working starter lives in
 Every signal-running entrypoint (`monte_signal_sampling::run_cli`,
 `monte_runtime::strategy_simulation::run_cli`, `monte_runtime::candle_replay::run_cli`,
 and `monte_runtime::bot::run_cli`)
-accepts `&SignalRegistry` and derives its config `ValidationRegistry` directly
-from `registry.validation_registry()`. Registering a Signal once on your
+accepts `&SignalRegistry`. Registering a Signal once on your
 `SignalRegistry` enables it for config validation, signal sampling, strategy
 simulation, dry-run, shadow-live, and live trading.
 

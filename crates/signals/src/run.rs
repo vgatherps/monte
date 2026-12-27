@@ -141,9 +141,7 @@ impl Phase<'_> {
 pub(super) trait Node: nodes::Place {
     /// Return only the wakes in this node's word. Later words go into `run`.
     fn call(&mut self, run: &mut Run<'_>) -> u64;
-    fn signal(&self) -> Option<&dyn Signal> {
-        None
-    }
+    fn subscriptions(&self) -> author::Subscriptions<'_> { Default::default() }
 }
 
 // Non-lead slots have snapshots but no callbacks. Keep the dispatch table dense.
@@ -430,6 +428,8 @@ impl<C: Calculation, W: Wake> CalculationNode<C, W> {
 }
 
 impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
+    fn subscriptions(&self) -> author::Subscriptions<'_> { self.signal.subscriptions() }
+
     fn call(&mut self, run: &mut Run<'_>) -> u64 {
         #[cfg(feature = "profiling")]
         let start = profile_start(run.profile.enabled());
@@ -535,8 +535,8 @@ impl SignalNode {
 }
 
 impl Node for SignalNode {
-    fn signal(&self) -> Option<&dyn Signal> {
-        Some(self.signal.as_ref())
+    fn subscriptions(&self) -> author::Subscriptions<'_> {
+        author::Subscriptions::direct(self.signal.as_ref())
     }
 
     fn call(&mut self, run: &mut Run<'_>) -> u64 {

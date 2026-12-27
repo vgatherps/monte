@@ -556,12 +556,38 @@ impl Now<'_> {
 #[doc(hidden)]
 #[derive(Default)]
 pub struct Subscriptions<'a> {
-    pub book: Option<&'a InstrumentId>,
-    pub trade: Option<&'a InstrumentId>,
-    pub market_data: Option<(&'a InstrumentId, crate::MarketDataUpdateFilter)>,
+    pub book: &'a [InstrumentId],
+    pub trade: &'a [InstrumentId],
+    pub scalar: &'a [InstrumentId],
+    pub market_data: Option<(&'a [InstrumentId], crate::MarketDataUpdateFilter)>,
+    pub own_orders: &'a [InstrumentId],
+    pub candle: Option<&'a InstrumentId>,
+    pub clock: Option<u64>,
     pub now: bool,
     pub change: bool,
     pub before: bool,
+}
+
+impl<'a> Subscriptions<'a> {
+    pub(crate) fn direct(signal: &'a dyn crate::Signal) -> Self {
+        Self {
+            book: signal.book_update_subscriptions(),
+            trade: signal.trade_update_subscriptions(),
+            scalar: signal.scalar_update_subscriptions(),
+            market_data: Some((signal.market_data_update_subscriptions(), signal.market_data_update_filter())),
+            own_orders: signal.own_resting_order_subscriptions(),
+            candle: signal.candle_instrument(),
+            clock: signal.time_clock_interval_ns(),
+            now: signal.now_subscribed(),
+            change: true,
+            before: signal.before_end_of_packet_subscribed(),
+        }
+    }
+
+    pub(crate) fn feeds(&self) -> impl Iterator<Item = &'a InstrumentId> {
+        let raw = self.market_data.map_or(&[][..], |(instruments, _)| instruments);
+        self.book.iter().chain(self.trade).chain(self.scalar).chain(raw).chain(self.own_orders)
+    }
 }
 
 pub struct Output<'a, T: ValueKind> {

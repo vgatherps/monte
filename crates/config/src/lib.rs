@@ -43,7 +43,7 @@ pub use trading_hours::{TradingHours, TradingHoursError, TradingHoursStatus};
 pub use venues::*;
 
 use price_collar::validate_max_order_price_deviation_bps;
-pub use validation::{ConfigError, ValidationError, ValidationRegistry};
+pub use validation::{ConfigError, ValidationError};
 use validation::{
     finish_validation, validate_actors, validate_feed_settings, validate_feeds,
     validate_global_position_projectors, validate_lookaheads, validate_max_feed_silence,
@@ -149,26 +149,16 @@ impl OnchainBlocks {
 
 impl RuntimeConfig {
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
-        Self::from_json_with_registry(input, &ValidationRegistry::default())
-    }
-
-    pub fn from_json_with_registry(
-        input: &str,
-        registry: &ValidationRegistry,
-    ) -> Result<Self, ConfigError> {
-        let config = serde_json::from_str(input)?;
-        Self::validate_and_return(config, registry)
+        let config: Self = serde_json::from_str(input)?;
+        config.validate()?;
+        Ok(config)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
-        self.validate_with_registry(&ValidationRegistry::default())
-    }
-
-    pub fn validate_with_registry(&self, registry: &ValidationRegistry) -> Result<(), ConfigError> {
         let mut errors = Vec::new();
         validate_strategy_id(self.strategy_id.as_ref(), &mut errors);
         if let Err(ConfigError::Validation(mut strategy_errors)) =
-            self.strategy.validate_with_registry(registry)
+            self.strategy.validate()
         {
             errors.append(&mut strategy_errors);
         }
@@ -205,14 +195,6 @@ impl RuntimeConfig {
     /// `venues[index]`.
     pub fn venue_path(&self, index: usize) -> String {
         validation::venue_path(self.listed_venues, index)
-    }
-
-    fn validate_and_return(
-        config: Self,
-        registry: &ValidationRegistry,
-    ) -> Result<Self, ConfigError> {
-        config.validate_with_registry(registry)?;
-        Ok(config)
     }
 }
 
@@ -857,29 +839,18 @@ impl StrategyConfig {
     }
 
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
-        Self::from_json_with_registry(input, &ValidationRegistry::default())
-    }
-
-    pub fn from_json_with_registry(
-        input: &str,
-        registry: &ValidationRegistry,
-    ) -> Result<Self, ConfigError> {
-        let config = serde_json::from_str(input)?;
-        Self::validate_and_return(config, registry)
+        let config: Self = serde_json::from_str(input)?;
+        config.validate()?;
+        Ok(config)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
-        self.validate_with_registry(&ValidationRegistry::default())
-    }
-
-    pub fn validate_with_registry(&self, registry: &ValidationRegistry) -> Result<(), ConfigError> {
         let mut errors = Vec::new();
-        let signal_graph = validate_signals(&self.signals, registry, &mut errors);
+        validate_signals(&self.signals, &mut errors);
         let global_projectors =
             validate_global_position_projectors(&self.global_position_projectors, &mut errors);
         validate_actors(
             &self.actors,
-            &signal_graph.signal_ids,
             &global_projectors,
             &mut errors,
         );
@@ -903,20 +874,11 @@ impl StrategyConfig {
         );
         validate_pnl_mark_signal(
             self.pnl_mark_signal.as_ref(),
-            self,
             "pnl_mark_signal",
             &mut errors,
         );
         validate_pnl_monitor_params(&self.pnl_monitor_params, &mut errors);
         finish_validation(errors)
-    }
-
-    fn validate_and_return(
-        config: Self,
-        registry: &ValidationRegistry,
-    ) -> Result<Self, ConfigError> {
-        config.validate_with_registry(registry)?;
-        Ok(config)
     }
 }
 
@@ -933,31 +895,13 @@ pub struct StrategyRunConfig {
 
 impl StrategyRunConfig {
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
-        Self::from_json_with_registry(input, &ValidationRegistry::default())
-    }
-
-    pub fn from_json_with_registry(
-        input: &str,
-        registry: &ValidationRegistry,
-    ) -> Result<Self, ConfigError> {
-        let config = serde_json::from_str(input)?;
-        Self::validate_and_return(config, registry)
+        let config: Self = serde_json::from_str(input)?;
+        config.validate()?;
+        Ok(config)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
-        self.validate_with_registry(&ValidationRegistry::default())
-    }
-
-    pub fn validate_with_registry(&self, registry: &ValidationRegistry) -> Result<(), ConfigError> {
-        self.strategy.validate_with_registry(registry)
-    }
-
-    fn validate_and_return(
-        config: Self,
-        registry: &ValidationRegistry,
-    ) -> Result<Self, ConfigError> {
-        config.validate_with_registry(registry)?;
-        Ok(config)
+        self.strategy.validate()
     }
 }
 
@@ -990,44 +934,24 @@ pub struct SignalSamplingConfig {
 
 impl SignalSamplingConfig {
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
-        Self::from_json_with_registry(input, &ValidationRegistry::default())
-    }
-
-    pub fn from_json_with_registry(
-        input: &str,
-        registry: &ValidationRegistry,
-    ) -> Result<Self, ConfigError> {
-        let config = serde_json::from_str(input)?;
-        Self::validate_and_return(config, registry)
+        let config: Self = serde_json::from_str(input)?;
+        config.validate()?;
+        Ok(config)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
-        self.validate_with_registry(&ValidationRegistry::default())
-    }
-
-    pub fn validate_with_registry(&self, registry: &ValidationRegistry) -> Result<(), ConfigError> {
         let mut errors = Vec::new();
-        let signal_graph = validate_signals(&self.signals, registry, &mut errors);
-        validate_output_signals(&self.output_signals, &signal_graph.signal_ids, &mut errors);
-        validate_lookaheads(&self.lookaheads, &signal_graph.signal_ids, &mut errors);
+        validate_signals(&self.signals, &mut errors);
+        validate_output_signals(&self.output_signals, &mut errors);
+        validate_lookaheads(&self.lookaheads, &mut errors);
         validate_samplers(
             &self.samplers,
-            registry,
-            &signal_graph.signal_ids,
             &mut errors,
         );
         validate_feeds(&self.feeds, &mut errors);
         validate_feed_settings(&self.feed_settings, &self.feeds, &mut errors);
         validate_output_format(self.output_format.as_deref(), &mut errors);
         finish_validation(errors)
-    }
-
-    fn validate_and_return(
-        config: Self,
-        registry: &ValidationRegistry,
-    ) -> Result<Self, ConfigError> {
-        config.validate_with_registry(registry)?;
-        Ok(config)
     }
 }
 

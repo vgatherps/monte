@@ -177,9 +177,9 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                             let filter = if kind == "market_data" {
                                 arg.parse::<syn::Token![,]>()?;
                                 let filter: Ident = arg.parse()?;
-                                Some(quote!(.map(|id| (id, ::monte_signals::MarketDataUpdateFilter::#filter))))
+                                quote!(.map(|id| (::core::slice::from_ref(id), ::monte_signals::MarketDataUpdateFilter::#filter)))
                             } else {
-                                None
+                                quote!(.map_or(&[][..], ::core::slice::from_ref))
                             };
                             if !arg.is_empty() {
                                 return Err(arg.error("unexpected subscription argument"));

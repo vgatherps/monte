@@ -13,7 +13,7 @@ pinning its behavior with a signal sampling test.
 | Step | Where |
 | --- | --- |
 | 1. Use `#[signal]` or implement `Signal` | `crates/signals/src/` |
-| 2. Register in `SignalRegistry` & `ValidationRegistry` | `crates/signals/src/lib.rs` & `crates/config/src/validation.rs` |
+| 2. Register in `SignalRegistry` | `crates/signals/src/lib.rs` |
 | 3. Generate the Python class | `src/monte/signals/` |
 | 4. Document parameters & behavior | `docs/signals/<name>.md`, [Signal Library](../signals/README.md), and `apps/docs/.vitepress/config.mts` |
 | 5. Add Rust and Python unit tests + 200-row signal sampling test | `crates/signals/`, `tests/test_*signal_sampling*.py` |
@@ -332,13 +332,10 @@ Python example with `PYTHONPATH=src`, build with
    declare it in `crates/signals/src/signals/mod.rs`:
    `mod <name>;` and `pub(crate) use <name>::MySignal;`. For a direct
    implementation, re-export the constructor or factory instead.
-2. Register the type name in both `SignalRegistry::with_builtins()`
-   (`crates/signals/src/lib.rs`), which builds the Signal, and
-   `ValidationRegistry::default()` (`crates/config/src/validation.rs`),
-   which validates every signal sampling and strategy config.
-   `every_built_in_signal_type_passes_config_validation` fails if they differ.
+2. Register the type name in `SignalRegistry::with_builtins()`
+   (`crates/signals/src/lib.rs`).
 3. Declare the inputs, handlers and output validity rules.
-4. Regenerate the [Python classes](#python-wrapper) and check the IDs.
+4. Regenerate the [Python classes](#python-wrapper) and check the inputs and outputs.
 5. [Document the Signal](#documenting-the-signal), link it from the library
    and sidebar, and verify the example and docs build.
 6. Add tests (below).

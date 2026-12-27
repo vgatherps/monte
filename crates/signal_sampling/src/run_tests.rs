@@ -200,10 +200,7 @@ fn custom_signal_runs_through_signal_sampling_with_custom_registry() {
     })
     .to_string();
 
-    assert!(SignalSamplingConfig::from_json(&json).is_err());
-    let config =
-        SignalSamplingConfig::from_json_with_registry(&json, &registry.validation_registry())
-            .unwrap();
+    let config = SignalSamplingConfig::from_json(&json).unwrap();
     let mut run =
         HistoricalSignalSamplingRun::new_with_registry(config, Some(fixture_root()), &registry)
             .unwrap();

@@ -29,10 +29,6 @@ use run::run_simulation;
 use spec::SimulationSpec;
 
 /// Run the `strategy_simulation` CLI using the provided [`SignalRegistry`].
-///
-/// Strategy configs are validated against `registry.validation_registry()`, so
-/// any custom signal types registered on `registry` are accepted alongside the
-/// built-in signals.
 pub fn run_cli(args: impl IntoIterator<Item = String>, registry: &SignalRegistry) -> Result<()> {
     run_cli_inner(args, registry, None)
 }
@@ -61,8 +57,7 @@ fn run_cli_inner(
         "{}",
         startup_line_with_extension("strategy_simulation", env!("MONTE_GIT_COMMIT"), extension)
     );
-    let validation = registry.validation_registry();
-    let spec = SimulationSpec::from_path_with_registry(&args.config_path, &validation)?;
+    let spec = SimulationSpec::from_path(&args.config_path)?;
     let summary = run_simulation(spec, args.profile, registry)?;
     println!("{}", serde_json::to_string(&summary)?);
     Ok(())

@@ -798,7 +798,6 @@ fn custom_signal_with_integer_and_text_values_serializes_cleanly() {
 
     let mut registry = SignalRegistry::with_builtins();
     registry.register("CustomLabel", build_label);
-    let validation = registry.validation_registry();
 
     let raw = json!({
         "group": "ext",
@@ -818,7 +817,7 @@ fn custom_signal_with_integer_and_text_values_serializes_cleanly() {
         "sink": {"type": "stdout"}
     })
     .to_string();
-    let config = SignalRunnerConfig::from_json_with_registry(&raw, &validation).unwrap();
+    let config = SignalRunnerConfig::from_json(&raw).unwrap();
     let mut runner = SignalRunner::new(&config, &registry).unwrap();
     let mut sink = RecordingSink::default();
 

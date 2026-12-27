@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeSet;
 
 const VALID_STRATEGY: &str = r#"
     {
@@ -76,13 +75,6 @@ fn parses_valid_strategy_json() {
     assert_eq!(config.signals.len(), 3);
     assert_eq!(config.pnl_mark_signal, None);
     assert_eq!(config.feeds.len(), 3);
-    assert_eq!(
-        config.signals[2].dependencies(),
-        BTreeSet::from([
-            SignalId::from("Midpoint:okx"),
-            SignalId::from("PriceForSize:coinbase")
-        ])
-    );
 }
 
 /// Strategy configs each guard rejects: a label (the test the row replaced),
@@ -150,39 +142,9 @@ fn rejects_invalid_strategy_configs() {
             Validation("instruments and weights must have the same length"),
         ),
         (
-            "rejects_unknown_strategy_pnl_mark_signal",
-            before_pnl_monitor(r#""pnl_mark_signal": "Midpoint:missing""#),
-            Validation("unknown PnL mark signal Midpoint:missing"),
-        ),
-        (
             "rejects_duplicate_signal_ids",
             VALID_STRATEGY.replace("Midpoint:okx", "PriceForSize:coinbase"),
             Validation("duplicate signal id PriceForSize:coinbase"),
-        ),
-        (
-            "rejects_unknown_signal_dependency",
-            VALID_STRATEGY.replace(
-                "\"signals\": [\"PriceForSize:coinbase\", \"Midpoint:okx\"]",
-                "\"signals\": [\"PriceForSize:coinbase\", \"Midpoint:missing\"]",
-            ),
-            Validation("unknown signal dependency Midpoint:missing"),
-        ),
-        (
-            "rejects_actor_with_unknown_valuation_signal",
-            VALID_STRATEGY.replace(
-                "\"valuation\": \"LinearCombination:fair\"",
-                "\"valuation\": \"LinearCombination:missing\"",
-            ),
-            Validation("unknown valuation signal LinearCombination:missing"),
-        ),
-        (
-            "rejects_quoter_side_valuation_with_unknown_signal",
-            VALID_STRATEGY.replacen(
-                "\"valuation\": \"LinearCombination:fair\",",
-                "\"valuation\": \"LinearCombination:fair\", \"ask_valuation\": \"Midpoint:missing\",",
-                1,
-            ),
-            Validation("unknown valuation signal Midpoint:missing"),
         ),
         (
             "rejects_side_valuations_on_an_aggressor",
@@ -777,51 +739,6 @@ fn rejects_invalid_runtime_and_venue_configs() {
 }
 
 #[test]
-fn rejects_signal_dependency_cycles() {
-    let json = r#"
-        {
-          "actors": [
-            {
-              "id": "Quoter:q1",
-              "type": "Quoter",
-              "valuation": "LinearCombination:a",
-              "instrument": "KURU2.MONUSDC",
-              "quantity": 1000,
-              "iterations_widen": 50,
-              "iterations_max": 100,
-              "prop_skew_entry_widen": 0,
-              "baseline_edge_bps": 2,
-              "prop_skew_entry": 0.5,
-              "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
-            }
-          ],
-          "signals": [
-            {
-              "id": "LinearCombination:a",
-              "type": "LinearCombination",
-              "signals": ["LinearCombination:b"]
-            },
-            {
-              "id": "LinearCombination:b",
-              "type": "LinearCombination",
-              "signals": ["LinearCombination:a"]
-            }
-          ],
-          "pnl_monitor_params": {
-            "drawdown_reduce": 500,
-            "drawdown_shutdown": 1500
-          }
-        }
-        "#;
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(json),
-        "signal dependency cycle detected",
-    );
-}
-
-#[test]
 fn parses_quoter_side_valuations() {
     let json = VALID_STRATEGY.replacen(
         "\"valuation\": \"LinearCombination:fair\",",
@@ -1366,24 +1283,6 @@ fn sampling_json(overrides: Value) -> String {
     config.to_string()
 }
 
-#[test]
-fn candles_are_only_available_in_candle_replay() {
-    let signals: Vec<SignalConfig> = serde_json::from_str(
-        r#"[{"type":"CandleField","id":"CandleField:c","instrument":"EX.A","field":"close"}]"#,
-    )
-    .unwrap();
-    let registry = ValidationRegistry::default();
-    registry.validate_candle_signals(&signals).unwrap();
-    let mut errors = Vec::new();
-    validate_signals(&signals, &registry, &mut errors);
-    assert_eq!(errors.len(), 1);
-    assert!(
-        errors[0]
-            .message
-            .contains("requires historical candle replay")
-    );
-}
-
 /// Signal sampling configs each guard rejects: a label (the test the row
 /// replaced), the config, and the error it must report.
 #[test]
@@ -1425,24 +1324,6 @@ fn rejects_invalid_signal_sampling_configs() {
             Validation("samplers[0].mode: must be absolute or relative, got delta"),
         ),
         (
-            "rejects_unknown_eop_signal_sampler_signal_refs",
-            json!({
-                "samplers": [{
-                    "type": "EOPSignalSampler",
-                    "input_signal": "Midpoint:missing",
-                    "threshold": "Constant:threshold",
-                    "mode": "absolute"
-                }],
-                "signals": [threshold]
-            }),
-            Validation("samplers[0].input_signal: unknown signal Midpoint:missing"),
-        ),
-        (
-            "rejects_unknown_impulse_sampler_signal_ref",
-            json!({"samplers": [{"type": "ImpulseSampler", "input_signal": "TradeAttrImpulse:missing"}]}),
-            Validation("samplers[0].input_signal: unknown signal TradeAttrImpulse:missing"),
-        ),
-        (
             "rejects_unknown_signal_sampling_output_format",
             json!({"output_format": "parquet"}),
             Validation("unknown output format parquet"),
@@ -1451,11 +1332,6 @@ fn rejects_invalid_signal_sampling_configs() {
             "rejects_missing_signal_sampling_signal_outputs",
             json!({"output_signals": null}),
             Json("missing field `output_signals`"),
-        ),
-        (
-            "rejects_unknown_signal_sampling_signal_output",
-            json!({"output_signals": ["Midpoint:missing"]}),
-            Validation("output_signals[0]: unknown output signal Midpoint:missing"),
         ),
         (
             "rejects_invalid_clock_sampler_interval",

@@ -683,8 +683,9 @@ impl MarketDataEngine {
         signal_registry: &SignalRegistry,
     ) -> Result<Self, SignalGraphBuildError> {
         let graph = SignalGraph::from_configs(configs, signal_registry)?;
-        graph.validate_tick_inputs()?;
-        Ok(Self::new(graph, feed_instruments))
+        let engine = Self::new(graph, feed_instruments);
+        engine.signal_graph.validate_tick_inputs(|id| engine.feeds.contains_key(id))?;
+        Ok(engine)
     }
 
     fn insert_empty_feed(&mut self, instrument: InstrumentId) {
@@ -2492,6 +2493,23 @@ mod scalar_feed_tests {
     use monte_feed::{FeedBookLevel, ScalarUpdate};
     use monte_signals::SignalValue;
     use serde_json::json;
+
+    #[test]
+    fn tick_feeds_must_supply_the_subscribed_events() {
+        for (signal, reason) in [
+            (json!({"id":"close", "type":"CandleField", "instrument":"EX.A", "field":"close"}),
+             "historical candle replay"),
+            (json!({"id":"price", "type":"ExternalScalar", "instrument":"EX.B", "key":"price"}),
+             "missing feed for EX.B"),
+        ] {
+            let config: SignalConfig = serde_json::from_value(signal).unwrap();
+            let id = config.id.as_ref().unwrap().as_str();
+            let error = MarketDataEngine::from_signal_configs(
+                std::slice::from_ref(&config), ["EX.A".into()], &SignalRegistry::with_builtins(),
+            ).err().unwrap().to_string();
+            assert!(error.contains(id) && error.contains(reason), "{error}");
+        }
+    }
 
     #[test]
     fn scalar_only_feed_seeds_on_finite_value_and_feed_health_gates_feed_is_valid() {

@@ -341,7 +341,7 @@ impl fmt::Display for RuntimeBuildError {
         match self {
             Self::Config(error) => error.fmt(f),
             Self::EventLoop(error) => error.fmt(f),
-            Self::Strategy(error) => write!(f, "{error:?}"),
+            Self::Strategy(error) => error.fmt(f),
             Self::Io(error) => error.fmt(f),
             Self::MissingField(field) => write!(f, "missing runtime config field {field}"),
             Self::InvalidField { field, message } => {
@@ -609,7 +609,7 @@ fn build_strategy_engine_inner(
     order_rules: BTreeMap<InstrumentId, OrderSizeRules>,
     execution: ExecutionMode,
 ) -> Result<StrategyEngine, RuntimeBuildError> {
-    config.validate_with_registry(&signal_registry.validation_registry())?;
+    config.validate()?;
     let mut options = build_runtime_options_with_prod_strategy_id(config, prod_strategy_id)?;
     if matches!(execution, ExecutionMode::Simulated) {
         options = options.with_simulated_execution();
@@ -630,6 +630,7 @@ fn build_strategy_engine_inner(
         );
         engine.market_data.set_feed_policy_overrides(merged);
     }
+    own_order_valuation::warn(&config.strategy, &engine.market_data.signal_graph);
     Ok(engine)
 }
 
@@ -1495,7 +1496,7 @@ mod tests {
         let mut custom_registry = SignalRegistry::with_builtins();
         custom_registry.register("CustomFixed", build_custom_fixed);
 
-        let config = RuntimeConfig::from_json_with_registry(
+        let config = RuntimeConfig::from_json(
             r#"
             {
               "strategy_id": "Strategy:custom_signal_test",
@@ -1542,7 +1543,6 @@ mod tests {
               }
             }
             "#,
-            &custom_registry.validation_registry(),
         )
         .unwrap();
 
@@ -1553,17 +1553,10 @@ mod tests {
             BTreeMap::new(),
             BTreeMap::new(),
         ) {
-            Ok(_) => panic!("expected config validation error for unregistered custom signal"),
+            Ok(_) => panic!("expected an unregistered signal type to fail"),
             Err(err) => err,
         };
-        assert!(
-            matches!(err, RuntimeBuildError::Config(_)),
-            "expected config validation error for unregistered custom signal, got {err:?}"
-        );
-        assert!(
-            err.to_string().contains("CustomFixed"),
-            "expected error message to mention CustomFixed, got: {err}"
-        );
+        assert_eq!(err.to_string(), "unknown signal type CustomFixed");
 
         let _engine = build_strategy_engine_starting_at(
             &config,

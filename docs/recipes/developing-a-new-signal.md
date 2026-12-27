@@ -572,8 +572,7 @@ full checklist:
 1. Declare the settings, inputs and outputs in Rust. See
    `crates/signals/src/signals/passive_ofi_impulse.rs`.
 2. Register `PassiveOFIImpulse` in `SignalRegistry::with_builtins()`
-   (`crates/signals/src/lib.rs`) and `ValidationRegistry::default()`
-   (`crates/config/src/validation.rs`).
+   (`crates/signals/src/lib.rs`).
 3. Generate the Python wrapper from the registered inputs, settings and
    outputs. From the Monte checkout, run:
 

@@ -14,7 +14,7 @@
 
 extern crate self as monte_signals;
 
-use monte_config::{SignalConfig, ValidationRegistry};
+use monte_config::SignalConfig;
 use monte_core::{Candle, InstrumentId, SignalId};
 use monte_feed::{
     Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedSubscriptions,
@@ -445,6 +445,13 @@ enum Definition<'a> {
 }
 
 impl Definition<'_> {
+    fn subscriptions(&self) -> author::Subscriptions<'_> {
+        match self {
+            Self::Signal(s) => author::Subscriptions::direct(s.as_ref()),
+            Self::Calculation { calc, .. } => calc.subscriptions(),
+        }
+    }
+
     fn value_type(&self) -> ValueType {
         match self {
             Self::Signal(s) => s.value_type(),
@@ -558,16 +565,6 @@ impl SignalRegistry {
             _ => None,
         }).collect();
         Dump { signals, custom_types: self.custom_types.keys().copied().collect() }
-    }
-
-    pub fn signal_types(&self) -> impl Iterator<Item = &str> {
-        self.constructors.keys().map(String::as_str)
-    }
-
-    /// Build a [`ValidationRegistry`] that accepts exactly the signal types
-    /// registered in `self` alongside the built-in sampler types.
-    pub fn validation_registry(&self) -> ValidationRegistry {
-        ValidationRegistry::with_default_samplers(self.signal_types())
     }
 
     fn build<'a>(
@@ -793,18 +790,11 @@ impl SignalGraph {
         };
         let always_after_packet_subscribers = subscribers(|d| matches!(d,
             Definition::Signal(s) if s.after_packet_subscribed() && !s.after_packet_only_when_updated()));
-        let before_end_of_packet_subscribers = subscribers(|d| match d {
-            Definition::Signal(s) => s.before_end_of_packet_subscribed(),
-            Definition::Calculation { calc, .. } => calc.subscriptions().before,
-        });
-        let now_subscribers = subscribers(|d| match d {
-            Definition::Signal(s) => s.now_subscribed(),
-            Definition::Calculation { calc, .. } => calc.subscriptions().now,
-        });
-        let time_clock_subscribers =
-            subscribers(|d| matches!(d, Definition::Signal(s) if s.time_clock_interval_ns().is_some()));
-        let own_resting_order_subscribers =
-            subscribers(|d| matches!(d, Definition::Signal(s) if !s.own_resting_order_subscriptions().is_empty()));
+        let before_end_of_packet_subscribers = subscribers(|d| d.subscriptions().before);
+        let now_subscribers = subscribers(|d| d.subscriptions().now);
+        let time_clock_subscribers = subscribers(|d| d.subscriptions().clock.is_some());
+        let candle_subscribers = subscribers(|d| d.subscriptions().candle.is_some());
+        let own_resting_order_subscribers = subscribers(|d| !d.subscriptions().own_orders.is_empty());
         let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &definitions, &order, &leads);
         let (market_data_update_mask, market_data_update_subscribers) =
             Self::build_market_data_update_subscribers(&definitions, &order);
@@ -813,7 +803,6 @@ impl SignalGraph {
             .rposition(|id| matches!(definitions.get(id), Some(Definition::Signal(_))))
             .map_or(0, |i| i / 64 + 1);
         let reasons = vec![pending::Reasons::default(); reason_words];
-        let mut candle_subscribers = Vec::new();
         let nodes = order
             .iter()
             .zip(dependents_by_index)
@@ -828,9 +817,6 @@ impl SignalGraph {
                     Definition::Signal(mut signal) => {
                         let after_update = signal.after_packet_subscribed() && signal.after_packet_only_when_updated();
                         signal.resolve_dependencies(&context);
-                        if signal.candle_instrument().is_some() {
-                            candle_subscribers.push(index);
-                        }
                         for instrument in signal.own_resting_order_subscriptions() {
                             context.adjusted_books.entry(instrument.clone()).or_default().request(signal.adjusted_depth());
                         }
@@ -888,10 +874,36 @@ impl SignalGraph {
         self.profile.set_enabled(enabled);
     }
 
+    pub fn check_strategy_references(&self, strategy: &monte_config::StrategyConfig) -> Result<(), BuildError> {
+        for actor in &strategy.actors {
+            let fields = actor.fields();
+            for (field, signal) in [
+                ("valuation", Some(fields.valuation)),
+                ("bid_valuation", fields.bid_valuation),
+                ("ask_valuation", fields.ask_valuation),
+            ] {
+                if let Some(id) = signal {
+                    self.require_number(id, &format!("{}.{field}", actor.id()))?;
+                }
+            }
+        }
+        if let Some(marks) = &strategy.pnl_mark_signal {
+            for (_, id) in marks.signal_ids() {
+                self.require_number(id, "pnl_mark_signal")?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn require_signal(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
+        self.signal_index(id).ok_or_else(|| BuildError::InvalidField {
+            signal: Some(id.clone()), field: field.into(),
+            message: format!("unknown signal {id}"),
+        })
+    }
+
     pub fn require_column(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
-        let index = self.signal_index(id).ok_or_else(|| BuildError::InvalidField {
-            signal: Some(id.clone()), field: field.into(), message: format!("unknown signal {id}"),
-        })?;
+        let index = self.require_signal(id, field)?;
         if let ValueType::Named(ty) = self.value_types[index] && ty.column.is_none() {
             return Err(BuildError::InvalidField {
                 signal: Some(id.clone()), field: field.into(),
@@ -984,40 +996,36 @@ impl SignalGraph {
         self.other_outputs.get(&index).map_or(index, |&(lead, _)| lead)
     }
 
-    fn raw_instruments(&self, index: usize) -> impl Iterator<Item = &InstrumentId> {
-        self.market_data_update_subscribers.iter().filter_map(move |(instrument, subs)| {
-            subs.by_kind.iter().any(|list| list.binary_search(&index).is_ok()).then_some(instrument)
-        })
-    }
-
-    /// Instruments that `id` or any of its transitive signal dependencies
-    /// subscribe to for feed updates.
+    /// Instruments read by this output and its transitive inputs.
     pub fn required_instruments_for(&self, id: &SignalId) -> BTreeSet<InstrumentId> {
         let mut instruments = BTreeSet::new();
-        let Some(root_index) = self.signal_index(id) else {
-            return instruments;
-        };
+        self.visit_upstream(id, |index| {
+            instruments.extend(self.nodes[self.lead(index)].subscriptions().feeds().cloned());
+        });
+        instruments
+    }
+
+    pub fn upstream_nodes(&self, id: &SignalId) -> BTreeSet<SignalId> {
+        let mut nodes = BTreeSet::new();
+        self.visit_upstream(id, |index| { nodes.insert(self.order[index].clone()); });
+        nodes
+    }
+
+    fn visit_upstream(&self, id: &SignalId, mut visit: impl FnMut(usize)) {
+        let Some(root) = self.signal_index(id) else { return };
         let mut visited = vec![false; self.nodes.len()];
-        let mut stack = vec![root_index];
-        visited[root_index] = true;
+        let mut stack = vec![root];
+        visited[root] = true;
         while let Some(index) = stack.pop() {
-            let index = self.lead(index);
-            let signal_id = &self.order[index];
-            instruments.extend(self.raw_instruments(index).cloned());
-            for (instrument, subs) in &self.feed_subscriptions {
-                if subs.contains_subscriber(signal_id) {
-                    instruments.insert(instrument.clone());
-                }
-            }
-            for dependency in &self.dependencies[signal_id] {
-                let dep_index = self.context.signal_indices[dependency];
-                if !visited[dep_index] {
-                    visited[dep_index] = true;
-                    stack.push(dep_index);
+            visit(index);
+            for dependency in &self.dependencies[&self.order[index]] {
+                let input = self.context.signal_indices[dependency];
+                if !visited[input] {
+                    visited[input] = true;
+                    stack.push(input);
                 }
             }
         }
-        instruments
     }
 
     pub fn apply_feed_subscriptions(&self, feed: &mut Feed) {
@@ -1275,9 +1283,7 @@ impl SignalGraph {
         let mut instruments = self
             .own_resting_order_subscribers
             .iter()
-            .flat_map(|index| {
-                self.nodes[*index].signal().unwrap().own_resting_order_subscriptions()
-            })
+            .flat_map(|index| self.nodes[*index].subscriptions().own_orders)
             .cloned()
             .collect::<Vec<_>>();
         instruments.sort();
@@ -1302,9 +1308,8 @@ impl SignalGraph {
     ) -> bool {
         debug_assert!(
             self.own_resting_order_subscribers.iter().all(|index| {
-                let signal = self.nodes[*index].signal().unwrap();
-                !signal.own_resting_order_subscriptions().contains(instrument)
-                    || signal.book_update_subscriptions().contains(instrument)
+                let subs = self.nodes[*index].subscriptions();
+                !subs.own_orders.contains(instrument) || subs.book.contains(instrument)
             }),
             "set_own_resting_orders_without_notify requires every own_resting_order_subscriptions subscriber for {instrument} to also subscribe to book_update_subscriptions"
         );
@@ -1389,34 +1394,20 @@ impl SignalGraph {
     ) -> BTreeMap<InstrumentId, FeedSubscriptions> {
         let mut subscriptions = BTreeMap::new();
         for (id, &index) in order.iter().zip(leads) {
-            let (books, trades, scalars) = match &definitions[&order[index]] {
-                Definition::Signal(signal) => (
-                    signal.book_update_subscriptions(),
-                    signal.trade_update_subscriptions(),
-                    signal.scalar_update_subscriptions(),
-                ),
-                Definition::Calculation { calc, .. } => {
-                    let subs = calc.subscriptions();
-                    (
-                        subs.book.map_or(&[][..], std::slice::from_ref),
-                        subs.trade.map_or(&[][..], std::slice::from_ref),
-                        &[][..],
-                    )
-                }
-            };
-            for instrument in books {
+            let subs = definitions[&order[index]].subscriptions();
+            for instrument in subs.book {
                 subscriptions
                     .entry(instrument.clone())
                     .or_insert_with(FeedSubscriptions::new)
                     .subscribe_book_updates_with_index(graph_id, id.clone(), index);
             }
-            for instrument in trades {
+            for instrument in subs.trade {
                 subscriptions
                     .entry(instrument.clone())
                     .or_insert_with(FeedSubscriptions::new)
                     .subscribe_trade_updates_with_index(graph_id, id.clone(), index);
             }
-            for instrument in scalars {
+            for instrument in subs.scalar {
                 subscriptions
                     .entry(instrument.clone())
                     .or_insert_with(FeedSubscriptions::new)
@@ -1434,18 +1425,7 @@ impl SignalGraph {
         let mut grouped: FxHashMap<InstrumentId, (u8, [Vec<usize>; 8])> = FxHashMap::default();
         for (index, id) in order.iter().enumerate() {
             let Some(definition) = definitions.get(id) else { continue };
-            let (subs, filter) = match definition {
-                Definition::Signal(signal) => (
-                    signal.market_data_update_subscriptions(),
-                    signal.market_data_update_filter(),
-                ),
-                Definition::Calculation { calc, .. } => {
-                    let Some((instrument, filter)) = calc.subscriptions().market_data else {
-                        continue;
-                    };
-                    (std::slice::from_ref(instrument), filter)
-                }
-            };
+            let Some((subs, filter)) = definition.subscriptions().market_data else { continue };
             if subs.is_empty() || filter.bits() == 0 {
                 continue;
             }

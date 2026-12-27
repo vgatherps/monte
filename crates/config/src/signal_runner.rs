@@ -3,7 +3,7 @@ use crate::validation::{
     validate_feeds, validate_max_feed_silence, validate_signals,
 };
 use crate::{
-    ConfigError, FeedConfig, FeedSettings, OnchainBlocks, SignalConfig, ValidationRegistry,
+    ConfigError, FeedConfig, FeedSettings, OnchainBlocks, SignalConfig,
 };
 use monte_core::{InstrumentId, SignalId};
 use serde::{Deserialize, Deserializer, de};
@@ -198,27 +198,17 @@ impl<'de> Deserialize<'de> for SignalSinkConfig {
 
 impl SignalRunnerConfig {
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
-        Self::from_json_with_registry(input, &ValidationRegistry::default())
-    }
-
-    pub fn from_json_with_registry(
-        input: &str,
-        registry: &ValidationRegistry,
-    ) -> Result<Self, ConfigError> {
-        let config = serde_json::from_str(input)?;
-        Self::validate_and_return(config, registry)
+        let config: Self = serde_json::from_str(input)?;
+        config.validate()?;
+        Ok(config)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
-        self.validate_with_registry(&ValidationRegistry::default())
-    }
-
-    pub fn validate_with_registry(&self, registry: &ValidationRegistry) -> Result<(), ConfigError> {
         let mut errors = Vec::new();
         validate_subject_token(&self.group, "group", &mut errors);
 
-        let signal_graph = validate_signals(&self.signals, registry, &mut errors);
-        validate_outputs(&self.outputs, &signal_graph.signal_ids, &mut errors);
+        validate_signals(&self.signals, &mut errors);
+        validate_outputs(&self.outputs, &mut errors);
         validate_sink(&self.sink, &mut errors);
 
         validate_feeds(&self.feeds, &mut errors);
@@ -350,14 +340,6 @@ impl SignalRunnerConfig {
         }
         merged
     }
-
-    fn validate_and_return(
-        config: Self,
-        registry: &ValidationRegistry,
-    ) -> Result<Self, ConfigError> {
-        config.validate_with_registry(registry)?;
-        Ok(config)
-    }
 }
 
 fn feed_config_for_instrument(instrument: &InstrumentId) -> FeedConfig {
@@ -397,7 +379,6 @@ fn collect_instruments_from_value(value: &Value, instruments: &mut BTreeSet<Inst
 
 fn validate_outputs(
     outputs: &[SignalOutputConfig],
-    signal_ids: &BTreeSet<SignalId>,
     errors: &mut Vec<ValidationError>,
 ) {
     if outputs.is_empty() {
@@ -418,12 +399,7 @@ fn validate_outputs(
                 format!("duplicate output name {}", output.name),
             ));
         }
-        if !signal_ids.contains(&output.signal_id) {
-            errors.push(ValidationError::new(
-                format!("{path}.signal_id"),
-                format!("unknown output signal {}", output.signal_id),
-            ));
-        }
+
         if let Some(min_delta) = output.min_delta
             && !(min_delta.is_finite() && min_delta > 0.0)
         {
@@ -740,17 +716,6 @@ mod tests {
             "{err}"
         );
 
-        // Missing output signal_id
-        let mut missing_sig = valid_config_value();
-        missing_sig["outputs"][0]["signal_id"] = json!("Midpoint:does_not_exist");
-        let err = SignalRunnerConfig::from_json(&missing_sig.to_string()).unwrap_err();
-        assert!(
-            err.validation_errors()
-                .iter()
-                .any(|e| e.path == "outputs[0].signal_id"),
-            "{err}"
-        );
-
         // Empty outputs
         let mut empty_out = valid_config_value();
         empty_out["outputs"] = json!([]);
@@ -854,28 +819,6 @@ mod tests {
                 .any(|e| e.path == "sink.path"),
             "{err}"
         );
-    }
-
-    #[test]
-    fn accepts_custom_signal_types_via_validation_registry() {
-        let mut value = valid_config_value();
-        value["signals"] = json!([
-            {
-                "id": "CustomFair:v1",
-                "type": "CustomFair",
-                "instrument": "BINANCE.BTCUSDT"
-            }
-        ]);
-        value["outputs"] = json!([
-            {"name": "custom_fv", "signal_id": "CustomFair:v1"}
-        ]);
-
-        assert!(SignalRunnerConfig::from_json(&value.to_string()).is_err());
-
-        let mut registry = ValidationRegistry::default();
-        registry.register_signal_type("CustomFair");
-        SignalRunnerConfig::from_json_with_registry(&value.to_string(), &registry)
-            .expect("custom signal type accepted");
     }
 
     #[test]

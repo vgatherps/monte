@@ -14,7 +14,7 @@ use monte_engine::{
 use monte_market_data::live_consume::ParsedEnvelope;
 use monte_market_data::live_publish::new_publisher_session_id;
 use monte_signals::{SignalGraph, SignalNotification, SignalRegistry};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const REJECTED_EMIT_INITIAL_RETRY_NS: u64 = 50_000_000;
 const REJECTED_EMIT_MAX_RETRY_NS: u64 = 1_000_000_000;
@@ -77,27 +77,16 @@ impl SignalRunner {
         registry: &SignalRegistry,
         configured_subjects: &[String],
     ) -> Result<Self, SignalRunnerError> {
-        let validation = registry.validation_registry();
-        config.validate_with_registry(&validation)?;
+        config.validate()?;
 
         let signal_graph = SignalGraph::from_configs(&config.signals, registry)?;
-        let subscribed = signal_graph.subscribed_instruments();
         let feed_instruments = if config.feeds.is_empty() {
-            subscribed
+            signal_graph.subscribed_instruments()
         } else {
-            let configured = config.configured_feed_instruments();
-            let configured_set: BTreeSet<&InstrumentId> = configured.iter().collect();
-            for instrument in &subscribed {
-                if !configured_set.contains(instrument) {
-                    return Err(SignalRunnerError::Usage(format!(
-                        "feeds is missing instrument {instrument} subscribed by signals"
-                    )));
-                }
-            }
-            configured
+            config.configured_feed_instruments()
         };
-
         let mut market_data = MarketDataEngine::new(signal_graph, feed_instruments.clone());
+        market_data.signal_graph.validate_tick_inputs(|id| market_data.feeds.contains_key(id))?;
         market_data.set_feed_policy_overrides(
             monte_engine::feed_policy_overrides_from_settings(&config.feed_settings),
         );

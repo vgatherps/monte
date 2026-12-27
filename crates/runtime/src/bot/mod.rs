@@ -30,8 +30,7 @@ use crate::{
     build_strategy_engine_with_prod_strategy_id, kuru2_account_id, open_post_trade_sink,
     process_kuru_market_data_order_fills,
 };
-use monte_config::ValidationRegistry;
-use monte_signals::SignalRegistry;
+use monte_signals::{SignalGraph, SignalRegistry};
 use monte_strategy::{
     StrategyEngine, StrategyEngineCycle, StrategyEngineOrderEventCycle, StrategyMetrics,
     StrategyMode, StrategyRunner, StrategyRunnerError,
@@ -115,10 +114,6 @@ fn shutdown_requested() -> bool {
 }
 
 /// Run the `monte_bot` CLI using the provided [`SignalRegistry`].
-///
-/// The runtime and strategy configs are validated against
-/// `registry.validation_registry()`, so any custom signal types registered on
-/// `registry` are accepted alongside the built-in signals.
 pub fn run_cli(args: impl IntoIterator<Item = String>, registry: &SignalRegistry) -> ExitCode {
     print_cli_result(run_with_registry(args, registry, None))
 }
@@ -160,8 +155,7 @@ fn run_with_registry(
     if let Some(path) = &args.secrets_env_path {
         load_secrets_env(path)?;
     }
-    let validation = registry.validation_registry();
-    let config = read_config(&args.config_path, &args.strategy_path, &validation)?;
+    let config = read_config(&args.config_path, &args.strategy_path)?;
     if config.strategy.names_removed_starting_position() {
         eprintln!(
             "warning: the strategy config still names starting_position or starting_positions; \
@@ -169,15 +163,13 @@ fn run_with_registry(
              starting_positions in its spec"
         );
     }
-    for warning in crate::own_order_valuation::warnings(&config.strategy) {
-        eprintln!("warning: {warning}");
-    }
-
     match args.mode {
-        CliMode::ValidateOnly => Ok(format!(
-            "valid runtime config: {}",
-            args.config_path.to_string_lossy()
-        )),
+        CliMode::ValidateOnly => {
+            let graph = SignalGraph::from_configs(&config.strategy.signals, registry)?;
+            graph.check_strategy_references(&config.strategy)?;
+            crate::own_order_valuation::warn(&config.strategy, &graph);
+            Ok(format!("valid runtime config: {}", args.config_path.to_string_lossy()))
+        }
         // A dry run only assembles the strategy, so it writes no files.
         CliMode::DryRun => {
             // Assembling a venue means startup checks against it, which a dry
@@ -262,14 +254,10 @@ fn load_secrets_env(path: &Path) -> Result<(), CliError> {
 fn read_config(
     path: &PathBuf,
     strategy_path: &PathBuf,
-    validation_registry: &ValidationRegistry,
 ) -> Result<RuntimeConfig, CliError> {
     let input = fs::read_to_string(path)?;
     let input = inject_runtime_strategy(&input, strategy_path)?;
-    Ok(RuntimeConfig::from_json_with_registry(
-        &input,
-        validation_registry,
-    )?)
+    Ok(RuntimeConfig::from_json(&input)?)
 }
 
 fn inject_runtime_strategy(input: &str, strategy_path: &PathBuf) -> Result<String, CliError> {
@@ -333,6 +321,12 @@ impl From<std::io::Error> for CliError {
 impl From<monte_config::ConfigError> for CliError {
     fn from(error: monte_config::ConfigError) -> Self {
         Self::Config(error)
+    }
+}
+
+impl From<monte_signals::BuildError> for CliError {
+    fn from(error: monte_signals::BuildError) -> Self {
+        RuntimeBuildError::from(monte_strategy::StrategyEngineBuildError::from(error)).into()
     }
 }
 
@@ -2101,7 +2095,7 @@ mod tests {
         std::fs::write(&runtime_path, runtime_config_without_strategy_json()).unwrap();
 
         let config =
-            read_config(&runtime_path, &strategy_path, &ValidationRegistry::default()).unwrap();
+            read_config(&runtime_path, &strategy_path).unwrap();
 
         assert_eq!(config.strategy.actors.len(), 1);
         assert_eq!(config.strategy.signals.len(), 1);
@@ -2115,7 +2109,7 @@ mod tests {
         std::fs::write(&runtime_path, runtime_config_json()).unwrap();
         std::fs::write(&strategy_path, strategy_json()).unwrap();
 
-        let error = read_config(&runtime_path, &strategy_path, &ValidationRegistry::default())
+        let error = read_config(&runtime_path, &strategy_path)
             .unwrap_err();
 
         assert!(error.to_string().contains("must not embed strategy"));

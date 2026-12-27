@@ -810,24 +810,7 @@ fn notification_summary(notifications: &[SignalNotification]) -> Vec<(String, bo
 }
 
 #[test]
-fn every_built_in_signal_type_passes_config_validation() {
-    // Configs are validated against `ValidationRegistry::default()` before the
-    // graph is built, so a type registered only here fails to load as
-    // `unknown signal type`, and one listed only there fails to build.
-    let registry = SignalRegistry::with_builtins();
-    let built: BTreeSet<&str> = registry.constructors.keys().map(String::as_str).collect();
-    let validation = monte_config::ValidationRegistry::default();
-    let validated: BTreeSet<&str> = validation.signal_types().collect();
-
-    assert_eq!(
-        built, validated,
-        "SignalRegistry::with_builtins() and ValidationRegistry::default() \
-         (crates/config/src/validation.rs) must list the same signal types"
-    );
-}
-
-#[test]
-fn validation_registry_includes_custom_signal_types() {
+fn custom_signal_types_build_from_config() {
     struct CustomSignal {
         id: SignalId,
     }
@@ -853,19 +836,12 @@ fn validation_registry_includes_custom_signal_types() {
         }))
     });
 
-    let validation = registry.validation_registry();
-    assert!(validation.contains_signal_type("PrivateAlpha"));
-    assert!(validation.contains_signal_type("Midpoint"));
-    assert!(validation.contains_sampler_type("BookSampler"));
-
     let json = r#"{
         "samplers": [],
         "signals": [{"id": "PrivateAlpha:0123456789abcdef", "type": "PrivateAlpha"}],
         "output_signals": ["PrivateAlpha:0123456789abcdef"]
     }"#;
-    assert!(monte_config::SignalSamplingConfig::from_json(json).is_err());
-    let parsed =
-        monte_config::SignalSamplingConfig::from_json_with_registry(json, &validation).unwrap();
+    let parsed = monte_config::SignalSamplingConfig::from_json(json).unwrap();
     let graph = SignalGraph::from_configs(&parsed.signals, &registry).unwrap();
     assert_eq!(
         graph.signal_value(&SignalId::from("PrivateAlpha:0123456789abcdef")),

@@ -2,14 +2,22 @@ use super::{BuildError, Phase, SignalGraph, SignalNotification};
 use monte_core::{Candle, InstrumentId};
 
 impl SignalGraph {
-    /// Extension signals can subscribe to candles under any registered name.
-    pub fn validate_tick_inputs(&self) -> Result<(), BuildError> {
-        if let Some(&index) = self.candle_subscribers.first() {
-            return Err(BuildError::InvalidField {
-                signal: Some(self.order[index].clone()),
-                field: "subscription".to_owned(),
-                message: "candle subscriptions require historical candle replay".to_owned(),
-            });
+    /// A tick graph must have a feed for every subscribed instrument.
+    pub fn validate_tick_inputs(&self, has_feed: impl Fn(&InstrumentId) -> bool) -> Result<(), BuildError> {
+        for (index, id) in self.order.iter().enumerate() {
+            let subs = self.nodes[index].subscriptions();
+            if subs.candle.is_some() {
+                return Err(BuildError::InvalidField {
+                    signal: Some(id.clone()), field: "subscription".into(),
+                    message: "candle subscriptions require historical candle replay".into(),
+                });
+            }
+            if let Some(instrument) = subs.feeds().find(|i| !has_feed(i)) {
+                return Err(BuildError::InvalidField {
+                    signal: Some(id.clone()), field: "subscription".into(),
+                    message: format!("missing feed for {instrument}"),
+                });
+            }
         }
         Ok(())
     }
@@ -22,23 +30,11 @@ impl SignalGraph {
         interval_ns: u64,
     ) -> Result<(), BuildError> {
         for (index, id) in self.order.iter().enumerate() {
-            let unavailable = if let Some(signal) = self.nodes[index].signal() {
-                !signal.book_update_subscriptions().is_empty()
-                || !signal.trade_update_subscriptions().is_empty()
-                || !signal.market_data_update_subscriptions().is_empty()
-                || !signal.scalar_update_subscriptions().is_empty()
-                || !signal.own_resting_order_subscriptions().is_empty()
-                || signal
-                    .candle_instrument()
-                    .is_some_and(|id| id != instrument)
-                || signal
-                    .time_clock_interval_ns()
-                    .is_some_and(|ns| ns != interval_ns)
-            } else {
-                self.feed_subscriptions.values().any(|subs| subs.contains_subscriber(id))
-                    || self.raw_instruments(index).next().is_some()
-            };
-            if unavailable {
+            let subs = self.nodes[index].subscriptions();
+            if subs.feeds().next().is_some()
+                || subs.candle.is_some_and(|id| id != instrument)
+                || subs.clock.is_some_and(|ns| ns != interval_ns)
+            {
                 return Err(BuildError::InvalidField {
                     signal: Some(id.clone()),
                     field: "subscription".to_owned(),

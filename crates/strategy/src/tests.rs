@@ -6,7 +6,7 @@ use monte_actors::{
 };
 use monte_config::{FeedSettings, SignalConfig, StrategyConfig};
 use monte_core::{
-    ActorId, BookEvent, BookLevel, InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId,
+    ActorId, BookEvent, BookLevel, InternalOrderId, OrderType, Side, SignalId, TimeInForce, VenueOrderId,
 };
 use monte_execution::{
     CancelOrderIdentifier, FillLiquidity, OrderEvent, OrderManager, OrderRequest,

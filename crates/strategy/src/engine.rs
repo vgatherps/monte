@@ -314,7 +314,6 @@ pub enum StrategyEngineBuildError {
     SignalGraph(SignalGraphBuildError),
     MissingPnlMarkSignal,
     MissingPnlMarkSignalForInstrument(InstrumentId),
-    UnknownPnlMarkSignal(SignalId),
 }
 
 impl fmt::Display for StrategyEngineBuildError {
@@ -328,9 +327,6 @@ impl fmt::Display for StrategyEngineBuildError {
             ),
             Self::MissingPnlMarkSignalForInstrument(instrument) => {
                 write!(f, "missing PnL mark for instrument {instrument}")
-            }
-            Self::UnknownPnlMarkSignal(signal) => {
-                write!(f, "unknown PnL mark signal {signal}")
             }
         }
     }
@@ -362,6 +358,7 @@ impl StrategyEngine {
             signal_registry,
         )?;
         market_data.apply_feed_settings(&config.feed_settings);
+        market_data.signal_graph.check_strategy_references(config)?;
         let strategy = StrategyRuntime::from_config(config, options)?;
         for instrument in strategy.traded_instruments() {
             market_data.set_feed_seed_on_scalar(&instrument, false);
@@ -369,17 +366,6 @@ impl StrategyEngine {
         let pnl_mark_signals = pnl_mark_signals_for_config(config, options)?;
         if pnl_mark_signals.is_empty() {
             return Err(StrategyEngineBuildError::MissingPnlMarkSignal);
-        }
-        for valuation in strategy.actors().iter().flat_map(ActorSlot::valuations) {
-            market_data.signal_graph.require_number(valuation, "valuation")?;
-        }
-        for signal_id in pnl_mark_signals.values() {
-            if market_data.signal_snapshot(signal_id).is_none() {
-                return Err(StrategyEngineBuildError::UnknownPnlMarkSignal(
-                    signal_id.clone(),
-                ));
-            }
-            market_data.signal_graph.require_number(signal_id, "pnl_mark_signal")?;
         }
 
         let feed_indices =
