@@ -14,15 +14,6 @@ impl SignalGraph {
         Ok(())
     }
 
-    /// A candle and its clock pulse share a packet. Propagate both resets
-    /// together so Hold cannot see the new PreviousPacket with the old pulse,
-    /// and clock cleanup cannot overwrite the previous row's captured values.
-    pub fn on_after_candle(&mut self) -> Vec<SignalNotification> {
-        let mut notifications = Vec::new();
-        self.finish_packet(true, &mut notifications);
-        notifications
-    }
-
     /// A single historical series cannot supply tick callbacks, other
     /// instruments or clocks between closes. Reject them before the first row.
     pub fn validate_candle_inputs(
@@ -58,7 +49,7 @@ impl SignalGraph {
         Ok(())
     }
 
-    /// Publish every field together, before propagating dependencies.
+    /// Deliver the completed candle to subscribers for this instrument.
     pub fn on_candle(
         &mut self,
         instrument: &InstrumentId,

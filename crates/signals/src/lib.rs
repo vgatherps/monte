@@ -113,7 +113,7 @@ pub mod prelude {
         required_usize_param,
     };
     pub use monte_core::InstrumentId;
-    pub use monte_feed::{FeedBookUpdate, FeedTradeUpdate, MarketDataUpdate};
+    pub use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate, MarketDataUpdate};
     pub use monte_signals_macros::{Io, signal};
 }
 
@@ -362,10 +362,6 @@ pub trait Signal {
         SignalUpdate::none()
     }
 
-    fn on_time_clock_cleanup(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
     fn on_now_changed(&mut self, _ctx: &SignalContext) -> SignalUpdate {
         SignalUpdate::none()
     }
@@ -414,6 +410,9 @@ pub trait Calculation: Sized + 'static {
     fn on_before_end_of_packet(&mut self, _: &author::Call<'_>) -> bool { false }
     fn on_after_packet(&mut self, _: &author::Call<'_>) -> bool { false }
     fn on_book(&mut self, _: &author::Call<'_>, _: &FeedBookUpdate<'_>) -> bool { false }
+    fn on_multi_book(&mut self, call: &author::Call<'_>, event: &FeedMultiLevelBookUpdate<'_>) -> bool {
+        self.on_book(call, &event.as_book_update())
+    }
     fn on_trade(&mut self, _: &author::Call<'_>, _: &FeedTradeUpdate<'_>) -> bool { false }
     fn on_market_data(&mut self, _: &author::Call<'_>, _: &MarketDataUpdate) -> bool { false }
     fn on_now(&mut self, _: &author::Call<'_>) -> bool { false }
@@ -1161,14 +1160,9 @@ impl SignalGraph {
         if self.always_after_packet_subscribers.is_empty() && self.dirty_after_packet.is_empty() {
             return;
         }
-        self.finish_packet(false, notifications);
-    }
-
-    fn finish_packet(&mut self, reset_clocks: bool, notifications: &mut Vec<SignalNotification>) {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        let phase = if reset_clocks { Phase::CandleCleanup } else { Phase::AfterPacket };
-        self.dispatch(phase, notifications);
+        self.dispatch(Phase::AfterPacket, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_after_packet(start.elapsed());
@@ -1285,12 +1279,6 @@ impl SignalGraph {
         notifications
     }
 
-    pub fn on_time_clock_cleanup(&mut self) -> Vec<SignalNotification> {
-        let mut notifications = Vec::new();
-        self.dispatch(Phase::ClockCleanup, &mut notifications);
-        notifications
-    }
-
     fn build_signal_indices(order: &[SignalId]) -> SignalIndices {
         order
             .iter()
@@ -1314,7 +1302,11 @@ impl SignalGraph {
             let word = index / 64;
             let bit = 1u64 << (index % 64);
             let Some(definition) = definitions.get(id) else { continue };
-            let split = if matches!(definition, Definition::Signal(_)) { bit } else { 0 };
+            let split = match definition {
+                Definition::Signal(_) => bit,
+                Definition::Calculation { calc, .. } if calc.subscriptions().change => 0,
+                _ => continue,
+            };
             for dependency in &dependencies[id] {
                 let masks = &mut by_source[signal_indices[dependency]];
                 if let Some(last) = masks.last_mut()

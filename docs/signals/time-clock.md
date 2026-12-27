@@ -1,10 +1,10 @@
 # TimeClock
 
 Pulses `1.0` on an absolute fixed-interval time grid and resets to `0.0` during
-time-clock cleanup.
+after-packet cleanup.
 
 - **Feed subscription:** none (driven by the runtime's time clock)
-- **Impulse:** clock pulse (resets to `0.0` during time-clock cleanup)
+- **Impulse:** yes
 
 ## Parameters
 
@@ -17,7 +17,7 @@ time-clock cleanup.
 - Starts valid at `0.0`.
 - Emits `1.0` on each tick of the runtime's clock matching `interval_seconds`;
   the graph routes it no other clock's ticks.
-- Resets to `0.0` during time-clock cleanup.
+- Resets to `0.0` during after-packet cleanup.
 - Every tick also runs the strategy's time-clock cycle, which re-prices Actors
   only if their valuation changed. See
   [Clock Ticks](../architecture/packet-lifecycle.md#clock-ticks).

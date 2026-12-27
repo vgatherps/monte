@@ -138,7 +138,7 @@ mod tests {
         assert_notification(&updates, "Now", true, false);
         assert_eq!(now_value(&runtime), Some(SignalValue::Integer(100_000_000)));
 
-        assert!(runtime.on_time_clock_cleanup().is_empty());
+        assert!(runtime.on_after_packet().is_empty());
         assert_eq!(runtime.now_ns(), 100_000_000);
         assert_eq!(now_value(&runtime), Some(SignalValue::Integer(100_000_000)));
     }

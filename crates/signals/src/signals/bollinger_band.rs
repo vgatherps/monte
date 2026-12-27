@@ -705,7 +705,6 @@ mod tests {
             for k in 1..=5_u64 {
                 runtime.on_time_clock(k * interval, &[interval]);
                 runtime.on_before_end_of_packet();
-                runtime.on_time_clock_cleanup();
                 runtime.on_after_packet();
             }
             let upper = runtime
@@ -768,18 +767,15 @@ mod tests {
         apply_book(&mut runtime, "EX.A", 195.5, 196.0);
         runtime.on_time_clock(interval, &[interval]);
         runtime.on_before_end_of_packet();
-        runtime.on_time_clock_cleanup();
         runtime.on_after_packet();
         apply_book(&mut runtime, "EX.A", 196.5, 197.0);
         runtime.on_time_clock(2 * interval, &[interval]);
         runtime.on_before_end_of_packet();
-        runtime.on_time_clock_cleanup();
         runtime.on_after_packet();
         apply_book(&mut runtime, "EX.A", 195.5, 196.0);
         for k in 3..=400_u64 {
             runtime.on_time_clock(k * interval, &[interval]);
             runtime.on_before_end_of_packet();
-            runtime.on_time_clock_cleanup();
             runtime.on_after_packet();
         }
         assert!(

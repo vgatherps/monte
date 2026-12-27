@@ -439,6 +439,7 @@ pub struct Subscriptions<'a> {
     pub trade: Option<&'a InstrumentId>,
     pub market_data: Option<(&'a InstrumentId, crate::MarketDataUpdateFilter)>,
     pub now: bool,
+    pub change: bool,
     pub before: bool,
 }
 

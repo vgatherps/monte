@@ -7,7 +7,7 @@
 //! - Emits `1.0` on each tick of the time clock with its interval; the graph
 //!   routes it no other tick.
 //! - Starts valid at `0.0`.
-//! - Resets to `0.0` when the runtime runs time-clock cleanup.
+//! - Resets to `0.0` during after-packet cleanup.
 
 use monte_config::SignalConfig;
 use monte_core::SignalId;
@@ -42,7 +42,10 @@ impl Signal for TimeClockSignal {
         self.set_number_and_validity(Some(1.0))
     }
 
-    fn on_time_clock_cleanup(&mut self, _ctx: &SignalContext) -> SignalUpdate {
+    fn after_packet_subscribed(&self) -> bool { true }
+    fn after_packet_only_when_updated(&self) -> bool { true }
+
+    fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
         self.set_number_and_validity(Some(0.0))
     }
 
@@ -125,7 +128,7 @@ mod tests {
         assert_notification(&updates, "TimeClock:100ms", true, false);
         assert_signal_number_close(&runtime, "TimeClock:100ms", 1.0);
 
-        let updates = runtime.on_time_clock_cleanup();
+        let updates = runtime.on_after_packet();
         assert_notification(&updates, "TimeClock:100ms", true, false);
         assert_signal_number_close(&runtime, "TimeClock:100ms", 0.0);
     }
@@ -155,12 +158,12 @@ mod tests {
         assert_eq!(updates.len(), 1);
         assert_notification(&updates, "TimeClock:300ms", true, false);
         assert_signal_number_close(&runtime, "TimeClock:200ms", 0.0);
-        runtime.on_time_clock_cleanup();
+        runtime.on_after_packet();
 
         let updates = runtime.on_time_clock(600_000_456, &[200_000_000, 300_000_000]);
         assert_notification(&updates, "TimeClock:200ms", true, false);
         assert_notification(&updates, "TimeClock:300ms", true, false);
-        runtime.on_time_clock_cleanup();
+        runtime.on_after_packet();
 
         assert!(
             runtime

@@ -1692,10 +1692,6 @@ impl MarketDataEngine {
         self.signal_graph.on_time_clock(now_ns, intervals_ns)
     }
 
-    pub fn on_time_clock_cleanup(&mut self) -> Vec<SignalNotification> {
-        self.signal_graph.on_time_clock_cleanup()
-    }
-
     pub fn signal_snapshot(&self, id: &SignalId) -> Option<SignalSnapshot> {
         self.signal_graph.signal_snapshot(id)
     }
@@ -2224,7 +2220,7 @@ mod now_ns_tests {
         assert_eq!(engine.now_ns(), 1_000);
 
         assert!(engine.on_time_clock(1_000, &[]).is_empty());
-        engine.on_time_clock_cleanup();
+        engine.on_after_packet();
         assert_eq!(engine.now_ns(), 1_000);
 
         engine.on_time_clock(2_000, &[]);

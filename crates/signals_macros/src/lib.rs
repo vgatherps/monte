@@ -114,6 +114,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let mut declared = std::collections::BTreeSet::new();
     let mut handlers = Vec::new();
     let mut feed_fields = Vec::new();
+    let mut book = None;
     let selector = options.output.unwrap_or_else(|| syn::parse_quote!("output"));
     for item in &mut block.items {
         let ImplItem::Fn(method) = item else { continue };
@@ -143,7 +144,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                     match kind.as_str() {
                         "startup" | "change" | "cleanup" | "before_end_of_packet" | "now" | "after_packet" => {}
                         "ignore_cleanup" => return Ok(()),
-                        "book" | "trade" | "market_data" => {
+                        "book" | "multi_book" | "trade" | "market_data" => {
                             let arg;
                             parenthesized!(arg in meta.input);
                             let key: Ident = arg.parse()?;
@@ -157,11 +158,21 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                             if !arg.is_empty() {
                                 return Err(arg.error("unexpected subscription argument"));
                             }
-                            feed_fields.push(quote! {
-                                #token: ::core::option::Option::<&::monte_signals::prelude::InstrumentId>::from(&self.#key) #filter,
-                            });
+                            let value = quote!(::core::option::Option::<&::monte_signals::prelude::InstrumentId>::from(&self.#key) #filter);
+                            if matches!(kind.as_str(), "book" | "multi_book") {
+                                match &book {
+                                    Some(previous) if previous != &key => return Err(arg.error("book and multi_book must use the same instrument field")),
+                                    Some(_) => {}
+                                    None => {
+                                        feed_fields.push(quote!(book: #value,));
+                                        book = Some(key);
+                                    }
+                                }
+                            } else {
+                                feed_fields.push(quote!(#token: #value,));
+                            }
                         }
-                        _ => return Err(meta.error("expected change, cleanup, ignore_cleanup, now, before_end_of_packet, after_packet, book, trade or market_data")),
+                        _ => return Err(meta.error("expected change, cleanup, ignore_cleanup, now, before_end_of_packet, after_packet, book, multi_book, trade or market_data")),
                     }
                     routes.push(token.clone());
                     Ok(())
@@ -177,6 +188,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 let entry = format_ident!("on_{}", route);
                 let event = match key.as_str() {
                     "book" => Some(quote!(::monte_signals::prelude::FeedBookUpdate<'_>)),
+                    "multi_book" => Some(quote!(::monte_signals::prelude::FeedMultiLevelBookUpdate<'_>)),
                     "trade" => Some(quote!(::monte_signals::prelude::FeedTradeUpdate<'_>)),
                     "market_data" => Some(quote!(::monte_signals::prelude::MarketDataUpdate)),
                     _ => None,
@@ -229,6 +241,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         return Err(Error::new_spanned(ty, "after_packet needs another handler to schedule it"));
     }
     let io = io.ok_or_else(|| Error::new_spanned(ty, "at least one handler must take io"))?;
+    let change = declared.contains("change");
     let before = declared.contains("before_end_of_packet");
     let now = declared.contains("now");
     let after = declared.contains("after_packet");
@@ -249,6 +262,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             fn subscriptions(&self) -> ::monte_signals::author::Subscriptions<'_> {
                 ::monte_signals::author::Subscriptions {
                     #(#feed_fields)*
+                    change: #change,
                     before: #before,
                     now: #now,
                     ..::core::default::Default::default()

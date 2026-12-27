@@ -110,6 +110,7 @@ one method when they call for the same work, as in `Double`.
 | `cleanup` | An input changes during packet cleanup | [BollingerBand](../../crates/signals/src/signals/bollinger_band.rs) recomputes without sampling again |
 | `change, ignore_cleanup` | Ignore input resets during cleanup | [EMA](../../crates/signals/src/signals/ema.rs) |
 | `book(instrument)` | After the feed applies a book update; takes `&FeedBookUpdate<'_>` | [Quotes](../../crates/signals/tests/signal_macro.rs) |
+| `multi_book(instrument)` | Takes `&FeedMultiLevelBookUpdate<'_>` on batches and snapshots. Alone it ignores single levels; without it `book` gets a summary. | Use the same field as `book` |
 | `trade(instrument)` | A normalized trade; takes `&FeedTradeUpdate<'_>` | [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs) |
 | `market_data(instrument, TRADES)` | Before the feed applies a matching raw update; takes `&MarketDataUpdate` | [AggressorTradeImpulse](../../crates/signals/src/signals/aggressor_trade_impulse.rs) |
 | `now` | The timestamp advances, before feed updates | [ImpliedApy](../../crates/signals/src/signals/implied_apy.rs) |

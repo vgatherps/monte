@@ -617,7 +617,6 @@ impl StrategyEngine {
     ) -> StrategyEngineCycle {
         let signal_notifications = self.market_data.on_time_clock(timestamp, intervals_ns);
         let end_of_packet_signal_notifications = self.market_data.on_before_end_of_packet();
-        self.market_data.on_time_clock_cleanup();
         self.market_data.on_after_packet();
         StrategyEngineCycle {
             signal_notifications,
@@ -1604,7 +1603,6 @@ impl StrategyEngine {
             CycleNotifications::Store(signal_notifications),
             ActionTriggerType::TimeClock,
         )?;
-        self.market_data.on_time_clock_cleanup();
         self.market_data.on_after_packet();
         Ok(())
     }

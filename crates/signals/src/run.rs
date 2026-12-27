@@ -32,15 +32,8 @@ impl SignalGraph {
                 for index in 0..nodes.len() { run.run_node(nodes, index); }
                 &[]
             }
-            BeforeEndOfPacket => {
-                for &index in &self.before_end_of_packet_subscribers {
-                    run.drain(nodes, index);
-                    run.run_node(nodes, index);
-                }
-                &[]
-            }
-            AfterPacket | CandleCleanup => {
-                run.phase = AfterPacket;
+            BeforeEndOfPacket => &self.before_end_of_packet_subscribers,
+            AfterPacket => {
                 let mut always = self.always_after_packet_subscribers.iter().copied().peekable();
                 loop {
                     let index = match (always.peek(), run.dirty.first()) {
@@ -52,21 +45,12 @@ impl SignalGraph {
                     run.dirty.remove(index);
                     run.run_node(nodes, index);
                 }
-                if matches!(phase, CandleCleanup) {
-                    run.phase = CandleCleanup;
-                    for &index in &self.time_clock_subscribers {
-                        run.run_node(nodes, index);
-                    }
-                }
-                if !run.pending.is_empty() {
-                    run.drain(nodes, usize::MAX);
-                }
-                return;
+                &[]
             }
             Candle(..) => &self.candle_subscribers,
             Now => &self.now_subscribers,
             OwnOrders(_) => &self.own_resting_order_subscribers,
-            Clock(_) | ClockCleanup => &self.time_clock_subscribers,
+            Clock(_) => &self.time_clock_subscribers,
             Book(_) | MultiBook(_) | Trade(_) | Scalar(_) | MarketData { .. } => {
                 let (indices, ids) = match phase {
                     Book(event) => book_targets(event.feed.subscriptions(), self.id),
@@ -94,7 +78,7 @@ impl SignalGraph {
                         let Some(i) = run.context.signal_index(id) else { continue };
                         let lead = self.other_outputs.get(&i).map_or(i, |&(lead, _)| lead);
                         if ids.len() == 1 || self.other_outputs.is_empty() || seen.insert(lead) {
-                            run.run_node(nodes, lead);
+                            run.event_node(nodes, lead);
                         }
                     }
                     &[]
@@ -103,7 +87,7 @@ impl SignalGraph {
             Change | Cleanup => unreachable!(),
         };
         for &index in indices {
-            run.run_node(nodes, index);
+            run.event_node(nodes, index);
         }
         if !run.pending.is_empty() {
             #[cfg(feature = "profiling")]
@@ -130,12 +114,9 @@ pub(super) enum Phase<'a> {
     OwnOrders(&'a InstrumentId),
     Now,
     Clock(&'a [u64]),
-    ClockCleanup,
     /// Settle inputs through each subscriber before its end-of-packet callback.
     BeforeEndOfPacket,
     AfterPacket,
-    /// Reset clocks and packet impulses in the same cleanup pass.
-    CandleCleanup,
     Change,
     /// An input changed during packet cleanup.
     Cleanup,
@@ -143,7 +124,7 @@ pub(super) enum Phase<'a> {
 
 impl Phase<'_> {
     fn is_cleanup(self) -> bool {
-        matches!(self, Self::AfterPacket | Self::Cleanup | Self::CandleCleanup)
+        matches!(self, Self::AfterPacket | Self::Cleanup)
     }
 
     fn feed_kind(self) -> Option<SignalEventKind> {
@@ -232,6 +213,12 @@ impl Run<'_> {
         #[cfg(feature = "profiling")]
         self.record_publication(_phase, start);
         local
+    }
+
+    #[inline]
+    fn event_node(&mut self, nodes: &mut nodes::Nodes, index: usize) {
+        if !self.pending.is_empty() { self.drain(nodes, index); }
+        self.run_node(nodes, index);
     }
 
     #[inline]
@@ -457,11 +444,14 @@ impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
             Phase::BeforeEndOfPacket => signal.on_before_end_of_packet(&call),
             Phase::AfterPacket => signal.on_after_packet(&call),
             Phase::Book(event) => signal.on_book(&call, event),
-            Phase::MultiBook(event) => signal.on_book(&call, &event.as_book_update()),
+            Phase::MultiBook(event) => signal.on_multi_book(&call, event),
             Phase::Trade(event) => signal.on_trade(&call, event),
             Phase::MarketData { event, .. } => signal.on_market_data(&call, event),
             Phase::Now => signal.on_now(&call),
-            Phase::Startup => signal.on_startup(&call),
+            Phase::Startup => {
+                signal.on_startup(&call);
+                false
+            }
             _ => return 0,
         };
         let phase = match run.phase {
@@ -524,7 +514,7 @@ impl SignalNode {
             if run.profile.enabled()
                 && matches!(
                     run.phase,
-                    Phase::Change | Phase::Cleanup | Phase::CandleCleanup
+                    Phase::Change | Phase::Cleanup
                 )
             {
                 run.profile.context_refresh_skipped += 1;
@@ -616,7 +606,6 @@ impl Node for SignalNode {
                 }
                 signal.on_time_clock(ctx)
             }
-            ClockCleanup | CandleCleanup => signal.on_time_clock_cleanup(ctx),
             BeforeEndOfPacket => signal.on_before_end_of_packet(ctx),
             AfterPacket => signal.on_after_packet(ctx),
             Cleanup => signal.on_after_packet_signal_changed(ctx),

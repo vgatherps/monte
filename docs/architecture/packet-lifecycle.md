@@ -82,8 +82,8 @@ startup by `topological_order` in `crates/signals/src/lib.rs`.
 
 What this means in practice:
 
-- Two Signals subscribed to the same feed get its callback in ID order: an
-  `Expression` before a `Midpoint`.
+- Two Signals subscribed to the same feed get its callback in ID order: a
+  `BookField` before a `Midpoint`.
 - Within one type, the order is stable but arbitrary. A parameter change
   changes the hash, which can move a Signal relative to its siblings.
 - A Signal that must see another's new value in the same callback has to
@@ -180,34 +180,28 @@ For each update, `MarketDataEngine`:
 
 1. Looks up the startup-constructed `Feed` for the update's instrument. A
    packet for an undeclared feed is an error.
-2. Applies book state to the `Feed`:
+2. Advances `now_ns` and runs time subscribers, then delivers the raw update
+   to matching market-data subscribers before changing the `Feed`.
+3. Applies the update to the `Feed`:
+   - scalar updates replace the current scalar value;
    - venue snapshots replace the book;
    - single-level book updates adjust one aggregate level;
    - multi-level book updates adjust all touched aggregate levels before any
      signal callback;
    - order-book updates add, change, or cancel order-granularity entries.
-3. For trade updates on venues where public trades lead book updates, applies
+4. For trade updates on venues where public trades lead book updates, applies
    trade impact to the local book before the trade callback. If that changes
    the book, it emits a synthetic book cycle after the trade cycle so
    book-derived signals refresh. Synthetic book cycles are marked on
    `FeedBookUpdate`. See
    [Adjusting Books for Trades](../concepts/market-data.md#adjusting-books-for-trades).
-4. Builds a `FeedBookUpdate`, `FeedMultiLevelBookUpdate`, or `FeedTradeUpdate`
-   holding the update payload and the engine's `Feed` as this step leaves it,
-   borrowed: signals read the feed in place, and nothing copies it.
-5. Dispatches to `SignalGraph`:
-   - `on_book_update` for single-level or order-level book cycles;
-   - `on_multi_level_book_update` for venue snapshots and multi-level book
-     cycles;
-   - `on_trade_update` for trade cycles.
+5. Calls the book, multi-level book, trade or scalar handlers for that
+   instrument. They see the updated `Feed`.
 
-Inside `SignalGraph`, each feed callback has two phases:
-
-1. The graph calls feed subscribers in topological order. Each change
-   updates the value and validity in `SignalContext`.
-2. The graph visits dependents in topological order. A direct `Signal`
-   gets `on_signal_update` for a value change, then `on_signal_valid_update`
-   for a validity change. A `#[signal]` handler runs once even if both changed.
+The graph visits subscribers in dependency order. Before each event handler,
+it runs pending calculations up to and including that Signal. For example,
+a trade handler reading twice the latest trade size sees the current print,
+even when a separate Signal does the multiplication.
 
 A shared calculation runs once for all outputs. Each changed output
 notifies its own readers. Don't rely on the order of those notifications.
@@ -220,8 +214,8 @@ Dirty tracking:
   changes made earlier in it.
 
 Output: one or more `MarketDataEngineCycle`s, each carrying the update it
-applied (`BookCycleUpdate`, `MultiLevelBookCycleUpdate`, or
-`TradeCycleUpdate`: the instrument and payload, without the feed) and the
+applied (`BookCycleUpdate`, `MultiLevelBookCycleUpdate`,
+`TradeCycleUpdate`, or a scalar update: the instrument and payload, without the feed) and the
 ordered `SignalNotification`s emitted while processing it. A multi-level book
 message is one cycle even when it touches many price levels.
 
@@ -300,9 +294,9 @@ packet at that timestamp. When the clock event also fires one of the spec's
 3. EOP samplers run and append a row if any fired. A `ClockSampler` and an
    EOP sampler firing at the same timestamp share one row, with both sampler
    columns set.
-4. `MarketDataEngine::on_time_clock_cleanup` resets the `TimeClock`s to `0.0`.
-5. `MarketDataEngine::on_after_packet` runs normal cleanup, and signal
-   sampling clears its per-packet dirty signal set.
+4. `on_after_packet` resets the fired clocks to `0.0` along with the other
+   impulses. Sampling uses reset notifications for lookaheads, then clears
+   the packet's dirty set.
 
 A `ClockSampler` event that fires no `TimeClock` interval skips that shape:
 
@@ -354,12 +348,11 @@ Consumers:
 
 ## After-Packet
 
-After EOP consumers have read packet-final values, the caller invokes
-`MarketDataEngine::on_after_packet` (for a synthetic time-clock packet, after
-`on_time_clock_cleanup`). Inside `SignalGraph`:
+After EOP consumers read the packet, `on_after_packet` resets impulses
+and advances `PreviousPacket`. The graph handles these changes together:
 
 1. Walk signals in topological order.
-2. Run `#[on(after_packet)]` if a handler ran since the previous cleanup. Direct
+2. Run `#[on(after_packet)]` if a handler ran during this packet. Direct
    implementations use `after_packet_subscribed()` and can opt into
    `after_packet_only_when_updated()`.
 3. Record value and validity changes.

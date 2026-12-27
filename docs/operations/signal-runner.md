@@ -430,8 +430,7 @@ reconnect resyncs cleanly while still blocking duplicate replays.
    both gap-hold releases and silence holds before evaluating outputs once.
    `TimeClock` callbacks prefer draining buffered packets first (up to a bounded
    batch cap so bursts cannot starve clocks), then run `on_time_clock`,
-   `on_before_end_of_packet`, output evaluation, `on_time_clock_cleanup`, and
-   `on_after_packet`.
+   `on_before_end_of_packet`, output evaluation, then `on_after_packet`.
 3. **Per-output transitive Feed validity:** Each output tracks the exact set of
    Feed instruments subscribed by its Signal and transitive Signal dependencies.
    While any of those Feeds is unseeded, stale (late data or silent), gapped

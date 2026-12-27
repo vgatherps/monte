@@ -1291,7 +1291,6 @@ impl MultiSimulationReplayHandler {
             .market_data
             .on_time_clock(tick.timestamp_ns, &tick.time_clock_intervals_ns);
         if self.finish_shared_warmup(tick.timestamp_ns) {
-            self.market_data.on_time_clock_cleanup();
             self.market_data.on_after_packet();
             #[cfg(feature = "profiling")]
             record_profile_counter(&mut self.profile.strategy_time_clock, strategy_start);
@@ -1377,8 +1376,6 @@ impl MultiSimulationReplayHandler {
                 fair_values,
             )?;
         }
-
-        self.market_data.on_time_clock_cleanup();
         self.market_data.on_after_packet();
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.strategy_time_clock, strategy_start);
