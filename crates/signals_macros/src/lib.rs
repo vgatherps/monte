@@ -3,8 +3,8 @@ use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
 use syn::ext::IdentExt;
 use syn::{
-    Error, FnArg, GenericParam, ImplItem, ItemImpl, ItemStruct, LitStr, Result, Type,
-    parse::Parser, parse_macro_input,
+    Error, FnArg, GenericParam, Ident, ImplItem, ItemImpl, ItemStruct, LitStr, Result, Type,
+    parenthesized, parse::Parser, parse_macro_input,
 };
 
 #[proc_macro_attribute]
@@ -85,6 +85,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let mut init = None;
     let mut declared = std::collections::BTreeSet::new();
     let mut handlers = Vec::new();
+    let mut feed_fields = Vec::new();
     for item in &mut block.items {
         let ImplItem::Fn(method) = item else { continue };
         let id = &method.sig.ident;
@@ -111,9 +112,27 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                         return Err(meta.error("implement Signal to combine change and before_end_of_packet"));
                     }
                     match kind.as_str() {
-                        "startup" | "change" | "cleanup" | "before_end_of_packet" | "after_packet" => {}
+                        "startup" | "change" | "cleanup" | "before_end_of_packet" | "now" | "after_packet" => {}
                         "ignore_cleanup" => return Ok(()),
-                        _ => return Err(meta.error("expected startup, change, cleanup, ignore_cleanup, before_end_of_packet or after_packet")),
+                        "book" | "trade" | "market_data" => {
+                            let arg;
+                            parenthesized!(arg in meta.input);
+                            let key: Ident = arg.parse()?;
+                            let filter = if kind == "market_data" {
+                                arg.parse::<syn::Token![,]>()?;
+                                let filter: Ident = arg.parse()?;
+                                Some(quote!(.map(|id| (id, ::monte_signals::MarketDataUpdateFilter::#filter))))
+                            } else {
+                                None
+                            };
+                            if !arg.is_empty() {
+                                return Err(arg.error("unexpected subscription argument"));
+                            }
+                            feed_fields.push(quote! {
+                                #token: ::core::option::Option::<&::monte_signals::prelude::InstrumentId>::from(&self.#key) #filter,
+                            });
+                        }
+                        _ => return Err(meta.error("expected change, cleanup, ignore_cleanup, now, before_end_of_packet, after_packet, book, trade or market_data")),
                     }
                     routes.push(token.clone());
                     Ok(())
@@ -125,8 +144,19 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 return Err(Error::new_spanned(id, "an initializer cannot be a handler"));
             }
             for route in routes {
+                let key = route.to_string();
                 let entry = format_ident!("on_{}", route);
-                let view = match method.sig.inputs.len() {
+                let event = match key.as_str() {
+                    "book" => Some(quote!(::monte_signals::prelude::FeedBookUpdate<'_>)),
+                    "trade" => Some(quote!(::monte_signals::prelude::FeedTradeUpdate<'_>)),
+                    "market_data" => Some(quote!(::monte_signals::prelude::MarketDataUpdate)),
+                    _ => None,
+                };
+                if event.is_some() && !matches!(method.sig.inputs.last(), Some(FnArg::Typed(arg)) if matches!(*arg.ty, Type::Reference(_))) {
+                    return Err(Error::new_spanned(id, "feed handlers take the event by reference as their last argument"));
+                }
+                let n = method.sig.inputs.len() - usize::from(event.is_some());
+                let view = match n {
                     1 => None,
                     2 => {
                         let Some(FnArg::Typed(arg)) = method.sig.inputs.iter().nth(1) else {
@@ -139,12 +169,14 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                         io.get_or_insert(path);
                         Some(quote!(<Self::Io<'_> as ::monte_signals::author::Io<'_>>::view(call),))
                     }
-                    _ => return Err(Error::new_spanned(id, "expected self and optional io")),
+                    _ => return Err(Error::new_spanned(id, "expected self, optional io, and the event if any")),
                 };
+                let arg = event.as_ref().map(|_| quote!(__event));
+                let event = event.map(|ty| quote!(, __event: &#ty));
                 handlers.push(quote! {
                     #[inline(always)]
-                    fn #entry(&mut self, call: &::monte_signals::author::Call<'_>) -> bool {
-                        let () = self.#id(#view);
+                    fn #entry(&mut self, call: &::monte_signals::author::Call<'_> #event) -> bool {
+                        let () = self.#id(#view #arg);
                         true
                     }
                 });
@@ -169,6 +201,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     }
     let io = io.ok_or_else(|| Error::new_spanned(ty, "at least one handler must take io"))?;
     let before = declared.contains("before_end_of_packet");
+    let now = declared.contains("now");
     let after = declared.contains("after_packet");
     let make = match init {
         Some(id) => quote!(Self::#id(__config)),
@@ -183,9 +216,12 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 #make
             }
             const AFTER: bool = #after;
-            fn subscriptions(&self) -> ::monte_signals::author::Subscriptions {
+            fn subscriptions(&self) -> ::monte_signals::author::Subscriptions<'_> {
                 ::monte_signals::author::Subscriptions {
+                    #(#feed_fields)*
                     before: #before,
+                    now: #now,
+                    ..::core::default::Default::default()
                 }
             }
             #(#handlers)*

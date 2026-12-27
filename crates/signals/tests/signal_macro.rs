@@ -1,11 +1,11 @@
 #![forbid(unsafe_code)]
 
-use monte_core::SignalId;
+use monte_core::{Side, SignalId};
+use monte_feed::{Feed, FeedBookLevel, TradeUpdate};
 use monte_signals::{SignalGraph, prelude::*};
 use serde_json::json;
 
-#[derive(Default)]
-struct Pulse;
+struct Pulse { instrument: InstrumentId }
 
 #[derive(Io)]
 struct PulseIo<'a> {
@@ -14,9 +14,26 @@ struct PulseIo<'a> {
 
 #[signal(name = "Pulse")]
 impl Pulse {
-    #[on(before_end_of_packet)]
-    fn fire(&mut self, io: PulseIo<'_>) {
-        io.value.emit(3.0);
+    #[init]
+    fn init(config: &SignalConfig) -> Result<Self, BuildError> {
+        Ok(Self {
+            instrument: required_string_param(config, "instrument")?.into(),
+        })
+    }
+
+    #[on(book(instrument))]
+    fn spread(&mut self, io: PulseIo<'_>, event: &FeedBookUpdate<'_>) {
+        match (event.feed.best_bid(), event.feed.best_ask()) {
+            (Some(bid), Some(ask)) if bid.price > 0.0 && ask.price >= bid.price => {
+                io.value.set((ask.price - bid.price) / (0.5 * (bid.price + ask.price)) * 10_000.0);
+            }
+            _ => io.value.invalidate(),
+        }
+    }
+
+    #[on(trade(instrument))]
+    fn fire(&mut self, io: PulseIo<'_>, event: &FeedTradeUpdate<'_>) {
+        io.value.emit(event.update.size);
     }
 
     #[on(startup, after_packet)]
@@ -58,7 +75,7 @@ fn packet_changes_cross_both_signal_interfaces() {
     registry.register_signal::<Pulse>();
     registry.register_signal::<Total>();
     let configs: Vec<SignalConfig> = serde_json::from_value(json!([
-        {"id":"pulse", "type":"Pulse"},
+        {"id":"pulse", "type":"Pulse", "instrument":"EX.A"},
         {"id":"double", "type":"LinearCombination", "weights":[2.0], "signals":["pulse"]},
         {"id":"sum", "type":"Total", "extra":"double", "terms":["pulse", "pulse"]},
         {"id":"bare", "type":"Total", "terms":["double"]},
@@ -67,16 +84,27 @@ fn packet_changes_cross_both_signal_interfaces() {
     ]))
     .unwrap();
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let mut feed = Feed::from_levels(
+        "EX.A",
+        vec![FeedBookLevel::aggregate(99.0, 1.0)],
+        vec![FeedBookLevel::aggregate(101.0, 1.0)],
+    );
+    graph.apply_feed_subscriptions(&mut feed);
     let value = |graph: &SignalGraph, name: &str| {
         let snapshot = graph.signal_snapshot(&SignalId::from(name)).unwrap();
         assert!(snapshot.is_valid);
         snapshot.value.as_f64().unwrap()
     };
     assert_eq!(value(&graph, "bare"), 0.0);
-    let notes = graph.on_before_end_of_packet();
-    assert_eq!(notes[0].id, SignalId::from("pulse"));
-    assert!(notes[0].update.value_dirty);
-    assert_eq!(value(&graph, "sum"), 12.0);
+    graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
+    assert_eq!(value(&graph, "sum"), 800.0);
+    for time in [2, 3] {
+        let trade = TradeUpdate::new(time, Side::Buy, 101.0, 3.0);
+        let notes = graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
+        assert_eq!(notes[0].id, SignalId::from("pulse"));
+        assert!(notes[0].update.value_dirty);
+        assert_eq!(value(&graph, "sum"), 12.0);
+    }
     graph.on_after_packet();
     assert_eq!(value(&graph, "last"), 6.0);
     assert_eq!(value(&graph, "sum"), 0.0);

@@ -1,6 +1,6 @@
 use crate::{BuildError, Calculation, SignalContext, SignalUpdate, SignalValue};
 pub use monte_config::SignalConfig;
-use monte_core::SignalId;
+use monte_core::{InstrumentId, SignalId};
 use std::any::Any;
 use std::cell::Cell;
 
@@ -356,7 +356,11 @@ impl Now<'_> {
 
 #[doc(hidden)]
 #[derive(Default)]
-pub struct Subscriptions {
+pub struct Subscriptions<'a> {
+    pub book: Option<&'a InstrumentId>,
+    pub trade: Option<&'a InstrumentId>,
+    pub market_data: Option<(&'a InstrumentId, crate::MarketDataUpdateFilter)>,
+    pub now: bool,
     pub before: bool,
 }
 

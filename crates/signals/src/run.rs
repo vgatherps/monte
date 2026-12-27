@@ -359,7 +359,7 @@ struct CalculationNode<C: Calculation, W> {
 
 pub(super) trait Bind {
     fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>);
-    fn subscriptions(&self) -> author::Subscriptions;
+    fn subscriptions(&self) -> author::Subscriptions<'_>;
     fn bind(self: Box<Self>, index: usize, ctx: &SignalContext, storage: &mut Storage, wake: Mixed) -> Box<dyn Node>;
 }
 
@@ -367,7 +367,7 @@ impl<C: Calculation> Bind for Binding<C> {
     fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>) {
         self.visit(visit);
     }
-    fn subscriptions(&self) -> author::Subscriptions {
+    fn subscriptions(&self) -> author::Subscriptions<'_> {
         self.signal.subscriptions()
     }
     fn bind(
@@ -421,6 +421,11 @@ impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
             Phase::Cleanup => signal.on_cleanup(&call),
             Phase::BeforeEndOfPacket => signal.on_before_end_of_packet(&call),
             Phase::AfterPacket => signal.on_after_packet(&call),
+            Phase::Book(event) => signal.on_book(&call, event),
+            Phase::MultiBook(event) => signal.on_book(&call, &event.as_book_update()),
+            Phase::Trade(event) => signal.on_trade(&call, event),
+            Phase::MarketData { event, .. } => signal.on_market_data(&call, event),
+            Phase::Now => signal.on_now(&call),
             Phase::Startup => signal.on_startup(&call),
             _ => return 0,
         };

@@ -59,6 +59,33 @@ pub mod author;
 /// use monte_signals::prelude::*;
 /// #[derive(Io)] struct BadIo<'a> { input: f64, out: Output<'a, f64> }
 /// ```
+/// ```
+/// use monte_signals::prelude::*;
+/// mod counter {
+///     use super::*;
+///     /// Counts updates.
+///     #[derive(Default)]
+///     pub struct Counter {
+///         #[cfg(any())]
+///         disabled: DisabledType,
+///         /// Current count.
+///         pub count: usize,
+///     }
+///     #[derive(Io)]
+///     pub struct CounterIo<'a> {
+///         #[cfg(any())]
+///         unused: Output<'a, DisabledType>,
+///         pub out: Output<'a, f64>,
+///     }
+///     #[signal(name = "Counter")]
+///     impl Counter {
+///         #[on(now)]
+///         fn publish(&mut self, io: CounterIo<'_>) { self.count += 1; super::publish(self, io); }
+///     }
+/// }
+/// fn publish(c: &counter::Counter, io: counter::CounterIo<'_>) { io.out.set(c.count as f64); }
+/// # fn main() {}
+/// ```
 /// ```compile_fail
 /// use monte_signals::author::ValueKind;
 /// ```
@@ -85,6 +112,8 @@ pub mod prelude {
         required_signal_id_array_param, required_signal_id_param, required_string_param,
         required_usize_param,
     };
+    pub use monte_core::InstrumentId;
+    pub use monte_feed::{FeedBookUpdate, FeedTradeUpdate, MarketDataUpdate};
     pub use monte_signals_macros::{Io, signal};
 }
 
@@ -375,13 +404,17 @@ pub trait Calculation: Sized + 'static {
     const NAME: &'static str;
     fn build(config: &SignalConfig) -> Result<Self, BuildError>;
     const AFTER: bool;
-    fn subscriptions(&self) -> author::Subscriptions;
+    fn subscriptions(&self) -> author::Subscriptions<'_>;
 
     fn on_startup(&mut self, _: &author::Call<'_>) -> bool { false }
     fn on_change(&mut self, _: &author::Call<'_>) -> bool { false }
     fn on_cleanup(&mut self, _: &author::Call<'_>) -> bool { false }
     fn on_before_end_of_packet(&mut self, _: &author::Call<'_>) -> bool { false }
     fn on_after_packet(&mut self, _: &author::Call<'_>) -> bool { false }
+    fn on_book(&mut self, _: &author::Call<'_>, _: &FeedBookUpdate<'_>) -> bool { false }
+    fn on_trade(&mut self, _: &author::Call<'_>, _: &FeedTradeUpdate<'_>) -> bool { false }
+    fn on_market_data(&mut self, _: &author::Call<'_>, _: &MarketDataUpdate) -> bool { false }
+    fn on_now(&mut self, _: &author::Call<'_>) -> bool { false }
 }
 
 enum Definition {
@@ -630,7 +663,7 @@ impl SignalGraph {
         });
         let now_subscribers = subscribers(|d| match d {
             Definition::Signal(s) => s.now_subscribed(),
-            Definition::Calculation { .. } => false,
+            Definition::Calculation { calc } => calc.subscriptions().now,
         });
         let time_clock_subscribers =
             subscribers(|d| matches!(d, Definition::Signal(s) if s.time_clock_interval_ns().is_some()));
@@ -1196,7 +1229,14 @@ impl SignalGraph {
                     signal.trade_update_subscriptions(),
                     signal.scalar_update_subscriptions(),
                 ),
-                Definition::Calculation { .. } => continue,
+                Definition::Calculation { calc } => {
+                    let subs = calc.subscriptions();
+                    (
+                        subs.book.map_or(&[][..], std::slice::from_ref),
+                        subs.trade.map_or(&[][..], std::slice::from_ref),
+                        &[][..],
+                    )
+                }
             };
             for instrument in books {
                 subscriptions
@@ -1233,7 +1273,12 @@ impl SignalGraph {
                     signal.market_data_update_subscriptions(),
                     signal.market_data_update_filter(),
                 ),
-                Definition::Calculation { .. } => continue,
+                Definition::Calculation { calc } => {
+                    let Some((instrument, filter)) = calc.subscriptions().market_data else {
+                        continue;
+                    };
+                    (std::slice::from_ref(instrument), filter)
+                }
             };
             if subs.is_empty() || filter.bits() == 0 {
                 continue;
