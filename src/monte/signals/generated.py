@@ -119,6 +119,25 @@ class BookDiff(BookChange):
         })
 
 
+class CandleField(_Node):
+    'Prices and volume of the latest completed candle in historical replay.'
+
+    instrument = Param[str]()
+    open = Output(Number)
+    high = Output(Number)
+    low = Output(Number)
+    close = Output(Number)
+    volume = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('CandleField', {
+            'instrument': _params.string('instrument', instrument),
+        })
+
+
 class Cond(Number):
     'Select between two signals based on a condition signal.'
     _inputs = ('condition', 'signal_if_true', 'signal_if_false')
@@ -190,6 +209,23 @@ class Expression(Number):
         super().__init__('Expression', {
             'expression': _params.string('expression', expression),
             'signals': _signal_list('signals', signals, Number),
+        })
+
+
+class ExternalScalar(Number):
+    "Read a keyed numeric scalar from an instrument's market-data feed."
+
+    instrument = Param[str]()
+    key = Param[str]()
+
+    def __init__(
+        self,
+        instrument: str,
+        key: str,
+    ) -> None:
+        super().__init__('ExternalScalar', {
+            'instrument': _params.string('instrument', instrument),
+            'key': _params.string('key', key),
         })
 
 
@@ -324,6 +360,20 @@ class OFINet(Number):
         })
 
 
+class TimeClock(Number):
+    'Pulse once per clock interval in seconds.'
+
+    interval_seconds = Param[int | float]()
+
+    def __init__(
+        self,
+        interval_seconds: int | float,
+    ) -> None:
+        super().__init__('TimeClock', {
+            'interval_seconds': _params.number('interval_seconds', interval_seconds, gt=0.0),
+        })
+
+
 class TradeAttrImpulse(_Node):
     'Emit the side, price, quantity and signed quantity of each trade.'
 
@@ -450,10 +500,12 @@ __all__ = [
     'AggressorTradeImpulse',
     'BollingerBand',
     'BookDiff',
+    'CandleField',
     'Cond',
     'Constant',
     'EMA',
     'Expression',
+    'ExternalScalar',
     'Hold',
     'ImpliedApy',
     'Invalid',
@@ -461,6 +513,7 @@ __all__ = [
     'OFIAdd',
     'OFICancel',
     'OFINet',
+    'TimeClock',
     'TradeAttrImpulse',
     'TradePacketAccumulatorImpulse',
     'TreeEnsemble',

@@ -40,8 +40,8 @@ def boolean(field: str, value: bool) -> bool:
 
 
 def string(field: str, value: str, choices: tuple[str, ...] = ()) -> str:
-    if not isinstance(value, str):
-        raise ValueError(f"{field} must be a string")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} must be a non-empty string")
     if choices and value not in choices:
         raise ValueError(f"{field} must be one of {', '.join(choices)}")
     return value

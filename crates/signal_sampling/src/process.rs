@@ -12,7 +12,7 @@ use monte_engine::{
     MarketDataPacket,
 };
 use monte_feed::Feed;
-use monte_signals::SignalNotification;
+use monte_signals::{SignalGraph, SignalNotification};
 use anyhow::{Result, bail};
 #[cfg(feature = "profiling")]
 use std::time::Instant;
@@ -50,10 +50,11 @@ impl EventLoopHandler for SampleTableCsvHandler<'_, '_> {
 }
 
 pub(crate) fn sampling_event_loop_clock_config(
+    graph: &SignalGraph,
     config: &SignalSamplingConfig,
     start_ns: Timestamp,
 ) -> Result<EventLoopClockConfig> {
-    let mut clock_config = EventLoopClockConfig::from_signal_configs(&config.signals)?;
+    let mut clock_config = EventLoopClockConfig::from_graph(graph);
     for (sampler_index, sampler_config) in config.samplers.iter().enumerate() {
         let sampler = SamplerNode::from_config(sampler_config)?;
         if let Some(interval_ns) = sampler.clock_interval_ns() {

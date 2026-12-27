@@ -10,7 +10,7 @@ after-packet cleanup.
 
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
-| `interval_seconds` | `int \| float` | required | Must be positive |
+| `interval_seconds` | `int \| float` | required | Must round to a positive `u64` number of nanoseconds |
 
 ## Behavior And Validity
 

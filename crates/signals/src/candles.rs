@@ -6,7 +6,7 @@ impl SignalGraph {
     pub fn validate_tick_inputs(&self, has_feed: impl Fn(&InstrumentId) -> bool) -> Result<(), BuildError> {
         for (index, id) in self.order.iter().enumerate() {
             let subs = self.nodes[index].subscriptions();
-            if subs.candle.is_some() {
+            if !subs.candle.is_empty() {
                 return Err(BuildError::InvalidField {
                     signal: Some(id.clone()), field: "subscription".into(),
                     message: "candle subscriptions require historical candle replay".into(),
@@ -32,7 +32,7 @@ impl SignalGraph {
         for (index, id) in self.order.iter().enumerate() {
             let subs = self.nodes[index].subscriptions();
             if subs.feeds().next().is_some()
-                || subs.candle.is_some_and(|id| id != instrument)
+                || subs.candle.iter().any(|id| id != instrument)
                 || subs.clock.is_some_and(|ns| ns != interval_ns)
             {
                 return Err(BuildError::InvalidField {

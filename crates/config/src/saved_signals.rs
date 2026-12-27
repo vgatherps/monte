@@ -36,6 +36,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let mut aliases = SignalAliases::default();
     let saved = signals.extract_if(.., |s| match s.signal_type.as_deref() {
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse") => s.params.contains_key("attr"),
+        Some("CandleField") => s.params.contains_key("field"),
         Some("BollingerBand") => s.params.contains_key("output"),
         Some("PassiveOFIImpulse") => true,
         _ => false,
@@ -44,7 +45,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let mut nodes = HashMap::new();
     for s in signals.iter() {
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
-            && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet")
+            && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "CandleField" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
         }
@@ -82,7 +83,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             let node = share(ty, Map::from_iter([("diff".into(), diff.to_string().into()), ("power".into(), power)]));
             format!("{node}{output}")
         } else {
-            let key = if name == "BollingerBand" { "output" } else { "attr" };
+            let key = match name { "BollingerBand" => "output", "CandleField" => "field", _ => "attr" };
             let Value::String(output) = params.remove(key).unwrap() else { return Err(invalid(key)) };
             format!("{}.{output}", share(name, params))
         };

@@ -1,90 +1,30 @@
-//! `CandleField` signal.
-//!
-//! Parameters:
-//! - `instrument`: instrument in the historical candle series.
-//! - `field`: `open`, `high`, `low`, `close`, or `volume`.
-//!
-//! Behavior:
-//! - Starts invalid and publishes the selected field at each candle close.
-//! - Zero volume is valid. Equal consecutive values leave the value unchanged.
+use crate::prelude::*;
 
-use monte_config::SignalConfig;
-use monte_core::{Candle, InstrumentId, SignalId};
-
-use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
-    required_string_param,
-};
-
-#[derive(Clone, Debug)]
-struct CandleFieldSignal {
-    id: SignalId,
+#[derive(Params)]
+pub(crate) struct CandleFieldSignal {
     instrument: InstrumentId,
-    read: fn(&Candle) -> f64,
-    value: SignalValue,
-    is_valid: bool,
 }
 
-impl Signal for CandleFieldSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &[]
-    }
-
-    fn candle_instrument(&self) -> Option<&InstrumentId> {
-        Some(&self.instrument)
-    }
-
-    fn on_candle(&mut self, _ctx: &SignalContext, candle: &Candle) -> SignalUpdate {
-        self.set_number_and_validity(Some((self.read)(candle)))
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
+#[derive(Io)]
+pub(crate) struct CandleIo<'a> {
+    open: Output<'a, f64>,
+    high: Output<'a, f64>,
+    low: Output<'a, f64>,
+    close: Output<'a, f64>,
+    volume: Output<'a, f64>,
 }
 
-impl MutableSignalState for CandleFieldSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
+/// Prices and volume of the latest completed candle in historical replay.
+#[signal(name = "CandleField", params = Self)]
+impl CandleFieldSignal {
+    #[on(candle(instrument))]
+    fn update(&mut self, io: CandleIo<'_>, candle: &Candle) {
+        io.open.set(candle.open);
+        io.high.set(candle.high);
+        io.low.set(candle.low);
+        io.close.set(candle.close);
+        io.volume.set(candle.volume);
     }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_candle_field_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let read: fn(&Candle) -> f64 = match required_string_param(config, "field")?.as_str() {
-        "open" => |c| c.open,
-        "high" => |c| c.high,
-        "low" => |c| c.low,
-        "close" => |c| c.close,
-        "volume" => |c| c.volume,
-        other => {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "field".to_owned(),
-                message: format!("unknown candle field {other}"),
-            });
-        }
-    };
-    Ok(Box::new(CandleFieldSignal {
-        id: required_id(config)?,
-        instrument: required_string_param(config, "instrument")?.into(),
-        read,
-        value: SignalValue::Number(0.0),
-        is_valid: false,
-    }))
 }
 
 #[cfg(test)]
@@ -100,7 +40,7 @@ mod tests {
         let config = signal_config(
             "CandleField:v",
             "CandleField",
-            vec![("instrument", "EX.A".into()), ("field", "volume".into())],
+            vec![("instrument", "EX.A".into())],
         );
         let mut graph =
             SignalGraph::from_configs(&[config], &SignalRegistry::with_builtins()).unwrap();
@@ -113,11 +53,11 @@ mod tests {
             volume: 0.,
         };
         assert!(graph.on_candle(&"EX.B".into(), &candle).is_empty());
-        assert!(!graph.is_valid(&"CandleField:v".into()));
+        assert!(!graph.is_valid(&"CandleField:v.volume".into()));
         let instrument = InstrumentId::from("EX.A");
         assert_notification(
             &graph.on_candle(&instrument, &candle),
-            "CandleField:v",
+            "CandleField:v.volume",
             false,
             true,
         );
@@ -125,7 +65,7 @@ mod tests {
         candle.volume = 2.;
         assert_notification(
             &graph.on_candle(&instrument, &candle),
-            "CandleField:v",
+            "CandleField:v.volume",
             true,
             false,
         );

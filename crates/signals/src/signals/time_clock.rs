@@ -1,105 +1,41 @@
-//! `TimeClock` signal.
-//!
-//! Parameters:
-//! - `interval_seconds`: positive clock interval in seconds.
-//!
-//! Behavior:
-//! - Emits `1.0` on each tick of the time clock with its interval; the graph
-//!   routes it no other tick.
-//! - Starts valid at `0.0`.
-//! - Resets to `0.0` during after-packet cleanup.
+use crate::prelude::*;
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
+#[derive(Params)]
+struct Interval {
+    #[param(gt = 0)]
+    interval_seconds: f64,
+}
 
-use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    required_f64_param, required_id,
-};
-
-#[derive(Clone, Debug)]
-struct TimeClockSignal {
-    id: SignalId,
+pub(crate) struct TimeClockSignal {
     interval_ns: u64,
-    value: SignalValue,
-    is_valid: bool,
 }
 
-impl Signal for TimeClockSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &[]
-    }
-
-    fn time_clock_interval_ns(&self) -> Option<u64> {
-        Some(self.interval_ns)
-    }
-
-    fn on_time_clock(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        self.set_number_and_validity(Some(1.0))
-    }
-
-    fn after_packet_subscribed(&self) -> bool { true }
-    fn after_packet_only_when_updated(&self) -> bool { true }
-
-    fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        self.set_number_and_validity(Some(0.0))
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
+#[derive(Io)]
+pub(crate) struct ClockIo<'a> {
+    tick: Output<'a, f64>,
 }
 
-impl MutableSignalState for TimeClockSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
+/// Pulse once per clock interval in seconds.
+#[signal(name = "TimeClock")]
+impl TimeClockSignal {
+    #[init]
+    fn init(params: Interval, config: &SignalConfig) -> Result<Self, BuildError> {
+        let ns = (params.interval_seconds * 1_000_000_000.0).round();
+        if !(1.0..u64::MAX as f64).contains(&ns) {
+            return Err(BuildError::invalid(config, "interval_seconds", "must map to a positive u64 nanosecond interval"));
+        }
+        Ok(Self { interval_ns: ns as u64 })
     }
 
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
+    #[on(clock(interval_ns))]
+    fn pulse(&mut self, io: ClockIo<'_>) {
+        io.tick.set(1.0);
     }
-}
 
-pub(crate) fn build_time_clock_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    Ok(Box::new(TimeClockSignal {
-        id: required_id(config)?,
-        interval_ns: time_clock_interval_ns(config)?,
-        value: SignalValue::Number(0.0),
-        is_valid: true,
-    }))
-}
-
-/// A `TimeClock` config's `interval_seconds` in nanoseconds. The event loop
-/// schedules clocks from this same function, so a tick's interval always
-/// matches the signal it is routed to exactly.
-pub fn time_clock_interval_ns(config: &SignalConfig) -> Result<u64, BuildError> {
-    let interval_seconds = required_f64_param(config, "interval_seconds")?;
-    if !interval_seconds.is_finite() || interval_seconds <= 0.0 {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "interval_seconds".to_owned(),
-            message: "must be positive and finite".to_owned(),
-        });
+    #[on(startup, after_packet)]
+    fn reset(&mut self, io: ClockIo<'_>) {
+        io.tick.set(0.0);
     }
-    let interval_ns = (interval_seconds * 1_000_000_000.0).round();
-    if !interval_ns.is_finite() || interval_ns < 1.0 || interval_ns > u64::MAX as f64 {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "interval_seconds".to_owned(),
-            message: "must map to a positive u64 nanosecond interval".to_owned(),
-        });
-    }
-    Ok(interval_ns as u64)
 }
 
 #[cfg(test)]

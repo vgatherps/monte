@@ -71,7 +71,7 @@ impl HistoricalSignalSamplingRun {
         let graph = &mut market_data.signal_graph;
         let filter = graph.notification_filter(signal_sampling.notification_signals());
         graph.swap_notification_filter(&mut Some(filter));
-        let clock_config = sampling_event_loop_clock_config(&config, start_ns)?;
+        let clock_config = sampling_event_loop_clock_config(graph, &config, start_ns)?;
         #[cfg(feature = "profiling")]
         let signal_sampling = {
             let mut signal_sampling = signal_sampling;

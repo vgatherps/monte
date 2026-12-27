@@ -12,7 +12,7 @@ For end-to-end publishing, archiving, and replay instructions, see the
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID (for example, `EXT_MODEL.MONUSDC` or an existing venue instrument) |
-| `key` | `str` | required | Non-empty scalar key name |
+| `key` | `str` | required | Nonblank scalar key, matched exactly |
 
 ## Behavior And Validity
 

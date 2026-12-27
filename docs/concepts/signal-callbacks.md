@@ -135,13 +135,13 @@ Every callback follows the same topological-order rule; they differ only in
 | Raw, venue-specific update payload *before* local `Feed` state updates | `#[on(market_data(instrument, TRADES))]` or `market_data_update_subscriptions()` + `market_data_update_filter()` | Handler taking `&MarketDataUpdate` or `on_market_data_update` | `AggressorTradeImpulse` |
 | Normalized book state *after* local `Feed` updates | `#[on(book(instrument))]` or `book_update_subscriptions()` | Handler taking `&FeedBookUpdate` or `on_book_update`; direct implementations can override `on_multi_level_book_update` | `Midpoint`, `BookField` |
 | Normalized trade prints | `#[on(trade(instrument))]` or `trade_update_subscriptions()` | Handler taking `&FeedTradeUpdate` or `on_trade_update` | `TradeAttrImpulse`, trade counters |
-| Scalar feed values | `scalar_update_subscriptions()` | `on_scalar_update` | `ExternalScalar` |
-| Completed candles during [historical candle replay](../core-workflow/candle-replay.md) | `candle_instrument()` | `on_candle` | [`CandleField`](../signals/candle-field.md) |
+| Scalar feed values | `#[on(scalar(instrument))]` | Handler taking `&FeedScalarUpdate` | `ExternalScalar` |
+| Completed candles during [historical candle replay](../core-workflow/candle-replay.md) | `#[on(candle(instrument))]` | Handler taking `&Candle` | [`CandleField`](../signals/candle-field.md) |
 | Outputs of other Signals | `Input` or `Inputs` fields, or `dependencies()` and `resolve_dependencies()` | `#[on(change, cleanup)]` or `#[on(change, ignore_cleanup)]`; direct implementations use `on_signal_update` and `on_signal_valid_update` | `Expression`, `LinearCombination`, `Hold`, `EMA` |
 | A packet-final value | `#[on(before_end_of_packet)]` or `before_end_of_packet_subscribed()` | Packet-final handler or `on_before_end_of_packet` | `Accumulator` |
 | Resetting a one-shot impulse *after* consumers read the packet | `#[on(after_packet)]` or `after_packet_subscribed()` (optionally `after_packet_only_when_updated()`) | Reset handler or `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse`, `AggressorTradeImpulse` |
 | Reflecting post-read cleanup resets | Input dependencies | `#[on(change, cleanup)]` or `on_after_packet_signal_changed` | `Expression`, `Cond`, `LinearCombination` |
-| Synthetic periodic timer ticks | `time_clock_interval_ns()` | `on_time_clock`, then `on_after_packet` | `TimeClock` |
+| Synthetic periodic timer ticks | `#[on(clock(interval_ns))]` | Clock handler, then `after_packet` for a pulse | `TimeClock` |
 | Event timestamp whenever it advances | `#[on(now)]` or `now_subscribed()` | Use `now: Now<'a>` and read `io.now.ns()`, or `ctx.now_ns()` in `on_now_changed` | `ImpliedApy`, `Now` |
 | This strategy's own resting orders (live mode only) | `own_resting_order_subscriptions()` | `on_own_resting_orders_update`, reading `ctx.own_resting_orders(instrument)` | `Microprice`, `Midpoint`, and `BookField` with `exclude_own_orders` |
 
@@ -208,6 +208,7 @@ packet. Both walk their subscribed nodes in topological order:
 
 ## Time-Clock Callbacks
 
+The event loop schedules every distinct clock interval in the graph.
 A tick sets each matching `TimeClock` to `1.0`. The graph runs
 `before_end_of_packet`, then Actors and samplers read the results.
 `after_packet` resets the clocks to `0.0` along with the other impulses.

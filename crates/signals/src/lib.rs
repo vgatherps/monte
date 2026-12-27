@@ -121,8 +121,8 @@ pub mod prelude {
         required_signal_id_array_param, required_signal_id_param, required_string_param,
         required_usize_param,
     };
-    pub use monte_core::InstrumentId;
-    pub use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate, MarketDataUpdate};
+    pub use monte_core::{Candle, InstrumentId};
+    pub use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate, MarketDataUpdate};
     pub use monte_signals_macros::{Choice, Io, Params, signal};
 }
 
@@ -155,17 +155,17 @@ use signals::{
     AggressorTradeImpulseSignal, BollingerBandSignal, BookDiffSignal, OfiAddSignal,
     OfiCancelSignal, OfiNetSignal, TradePacketAccumulatorImpulseSignal,
     AccumulatorSignal, TradeAttrImpulseSignal, build_aggregate_signal, build_blockchain_attr_signal,
-    build_book_field_signal, build_candle_field_signal, CondSignal, ConstantSignal,
-    EmaSignal, ExpressionSignal, HoldSignal, ImpliedApySignal, build_external_scalar_signal,
+    build_book_field_signal, CandleFieldSignal, CondSignal, ConstantSignal,
+    EmaSignal, ExpressionSignal, HoldSignal, ImpliedApySignal, ExternalScalarSignal,
     InvalidSignal, LinearCombinationSignal,
     build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
     build_now_signal, build_previous_packet_signal, build_price_for_notional_signal,
-    build_price_for_resting_quantity_signal, build_price_for_size_signal, build_time_clock_signal,
+    build_price_for_resting_quantity_signal, build_price_for_size_signal, TimeClockSignal,
     build_time_lag_signal, build_time_to_expiry_signal,
     build_trade_impact_impulse_signal, TreeEnsembleSignal,
     VolumeClockedEmaSignal, WeightedEmaSignal,
 };
-pub use signals::{PropagationGate, time_clock_interval_ns};
+pub use signals::PropagationGate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ContextRefreshPhase {
@@ -427,6 +427,9 @@ pub trait Calculation: Sized + 'static {
         self.on_book(call, &event.as_book_update())
     }
     fn on_trade(&mut self, _: &author::Call<'_>, _: &FeedTradeUpdate<'_>) -> bool { false }
+    fn on_scalar(&mut self, _: &author::Call<'_>, _: &FeedScalarUpdate<'_>) -> bool { false }
+    fn on_candle(&mut self, _: &author::Call<'_>, _: &Candle) -> bool { false }
+    fn on_clock(&mut self, _: &author::Call<'_>) -> bool { false }
     fn on_market_data(&mut self, _: &author::Call<'_>, _: &MarketDataUpdate) -> bool { false }
     fn on_now(&mut self, _: &author::Call<'_>) -> bool { false }
 }
@@ -510,7 +513,7 @@ impl SignalRegistry {
         registry.register_signal::<ConstantSignal>();
         registry.register_signal::<InvalidSignal>();
         registry.register_signal::<CondSignal>();
-        registry.register("TimeClock", build_time_clock_signal);
+        registry.register_signal::<TimeClockSignal>();
         registry.register_signal::<EmaSignal>();
         registry.register_signal::<WeightedEmaSignal>();
         registry.register_signal::<BollingerBandSignal>();
@@ -521,13 +524,13 @@ impl SignalRegistry {
         registry.register_signal::<HoldSignal>();
         registry.register("PreviousPacket", build_previous_packet_signal);
         registry.register("BookField", build_book_field_signal);
-        registry.register("CandleField", build_candle_field_signal);
+        registry.register_signal::<CandleFieldSignal>();
         registry.register_signal::<BookDiffSignal>();
         registry.register_signal::<OfiAddSignal>();
         registry.register_signal::<OfiCancelSignal>();
         registry.register_signal::<OfiNetSignal>();
         registry.register("BlockchainAttr", build_blockchain_attr_signal);
-        registry.register("ExternalScalar", build_external_scalar_signal);
+        registry.register_signal::<ExternalScalarSignal>();
         registry.register_signal::<TradeAttrImpulseSignal>();
         registry.register_signal::<TradePacketAccumulatorImpulseSignal>();
         registry.register_signal::<AggressorTradeImpulseSignal>();
@@ -651,7 +654,7 @@ pub struct SignalGraph {
     /// Active handlers and direct signals that requested cleanup.
     dirty_after_packet: PendingSignals,
     before_end_of_packet_subscribers: Vec<usize>,
-    time_clock_subscribers: Vec<usize>,
+    time_clock_subscribers: Vec<(usize, u64)>,
     now_subscribers: Vec<usize>,
     candle_subscribers: Vec<usize>,
     own_resting_order_subscribers: Vec<usize>,
@@ -790,8 +793,19 @@ impl SignalGraph {
             Definition::Signal(s) if s.after_packet_subscribed() && !s.after_packet_only_when_updated()));
         let before_end_of_packet_subscribers = subscribers(|d| d.subscriptions().before);
         let now_subscribers = subscribers(|d| d.subscriptions().now);
-        let time_clock_subscribers = subscribers(|d| d.subscriptions().clock.is_some());
-        let candle_subscribers = subscribers(|d| d.subscriptions().candle.is_some());
+        let mut time_clock_subscribers = Vec::new();
+        for (index, id) in order.iter().enumerate() {
+            if let Some(ns) = definitions[id].subscriptions().clock {
+                if ns == 0 {
+                    return Err(BuildError::InvalidField {
+                        signal: Some(id.clone()), field: "clock".into(),
+                        message: "interval must be positive".into(),
+                    });
+                }
+                time_clock_subscribers.push((index, ns));
+            }
+        }
+        let candle_subscribers = subscribers(|d| !d.subscriptions().candle.is_empty());
         let own_resting_order_subscribers = subscribers(|d| !d.subscriptions().own_orders.is_empty());
         let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &definitions, &order);
         let (market_data_update_mask, market_data_update_subscribers) =
@@ -1332,6 +1346,10 @@ impl SignalGraph {
         let mut notifications = Vec::new();
         self.dispatch(Phase::OwnOrders(instrument), &mut notifications);
         notifications
+    }
+
+    pub fn clock_intervals_ns(&self) -> impl Iterator<Item = u64> + '_ {
+        self.time_clock_subscribers.iter().map(|&(_, ns)| ns)
     }
 
     /// A time-clock tick at `now_ns` on which the clocks with

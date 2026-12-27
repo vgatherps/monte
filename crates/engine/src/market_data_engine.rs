@@ -2497,7 +2497,7 @@ mod scalar_feed_tests {
     #[test]
     fn tick_feeds_must_supply_the_subscribed_events() {
         for (signal, reason) in [
-            (json!({"id":"close", "type":"CandleField", "instrument":"EX.A", "field":"close"}),
+            (json!({"id":"close", "type":"CandleField", "instrument":"EX.A"}),
              "historical candle replay"),
             (json!({"id":"price", "type":"ExternalScalar", "instrument":"EX.B", "key":"price"}),
              "missing feed for EX.B"),

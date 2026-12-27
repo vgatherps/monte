@@ -803,14 +803,12 @@ impl<V: LiveVenue> LiveRuntime<V> {
     ) -> Result<Self, CliError> {
         runner.enable_wall_clock_lifecycle_timestamps();
         runner.engine.market_data.record_stale_order_removals();
-        let clock_config = EventLoopClockConfig::from_signal_configs(&config.strategy.signals)
-            .and_then(|clock_config| {
-                clock_config.with_timer_clock(
-                    strategy_control::MARKOUT_TIMER_TOKEN,
-                    strategy_control::MARKOUT_TIMER_INTERVAL_NS,
-                    None,
-                )
-            })
+        let clock_config = EventLoopClockConfig::from_graph(&runner.engine.market_data.signal_graph)
+            .with_timer_clock(
+                strategy_control::MARKOUT_TIMER_TOKEN,
+                strategy_control::MARKOUT_TIMER_INTERVAL_NS,
+                None,
+            )
             .map_err(RuntimeBuildError::from)?;
         Ok(Self {
             runner,

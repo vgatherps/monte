@@ -1,7 +1,6 @@
 use crate::MarketDataPacket;
-use monte_config::SignalConfig;
+use monte_signals::SignalGraph;
 use monte_core::Timestamp;
-use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
 
@@ -39,9 +38,6 @@ pub enum EventLoopConfigError {
         start_ns: Timestamp,
         end_ns: Timestamp,
     },
-    /// A `TimeClock` config whose `interval_seconds` the signal itself would
-    /// reject, with that error.
-    InvalidTimeClock(monte_signals::BuildError),
     InvalidTimerClock {
         token: usize,
         interval_ns: Timestamp,
@@ -57,7 +53,6 @@ impl fmt::Display for EventLoopConfigError {
                     "event loop start_ns {start_ns} must be less than end_ns {end_ns}"
                 )
             }
-            Self::InvalidTimeClock(error) => write!(f, "invalid TimeClock: {error}"),
             Self::InvalidTimerClock { token, interval_ns } => {
                 write!(
                     f,
@@ -118,18 +113,11 @@ enum ScheduledClockKind {
 }
 
 impl EventLoopClockConfig {
-    pub fn from_signal_configs(signals: &[SignalConfig]) -> Result<Self, EventLoopConfigError> {
-        let mut intervals = BTreeSet::new();
-        for signal in signals {
-            if signal.signal_type.as_deref() != Some("TimeClock") {
-                continue;
-            }
-            intervals.insert(time_clock_interval_ns(signal)?);
-        }
-        Ok(Self {
-            time_clock_intervals: intervals.into_iter().collect(),
-            timer_clocks: Vec::new(),
-        })
+    pub fn from_graph(graph: &SignalGraph) -> Self {
+        let mut time_clock_intervals = graph.clock_intervals_ns().collect::<Vec<_>>();
+        time_clock_intervals.sort_unstable();
+        time_clock_intervals.dedup();
+        Self { time_clock_intervals, timer_clocks: Vec::new() }
     }
 
     pub fn with_timer_clock(
@@ -170,6 +158,10 @@ impl ClockTick {
 }
 
 impl VenueEventLoop {
+    pub fn clock_config(&self) -> &EventLoopClockConfig {
+        &self.clock_blueprints
+    }
+
     pub fn new(
         start_ns: Timestamp,
         end_ns: Timestamp,
@@ -426,15 +418,11 @@ pub fn first_clock_tick_after(start_ns: Timestamp, interval_ns: Timestamp) -> Ti
     }
 }
 
-fn time_clock_interval_ns(signal: &SignalConfig) -> Result<Timestamp, EventLoopConfigError> {
-    monte_signals::time_clock_interval_ns(signal).map_err(EventLoopConfigError::InvalidTimeClock)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{MarketDataPacket, MarketDataUpdate};
-    use monte_config::SignalConfig;
+    use monte_signals::prelude::*;
     use monte_core::{Side, SignalId};
     use monte_feed::TradeUpdate;
     use serde_json::{Map, Value};
@@ -537,14 +525,15 @@ mod tests {
     }
 
     #[test]
-    fn time_clock_intervals_are_parsed_and_deduplicated() {
+    fn time_clock_intervals_are_deduplicated() {
         let signals = vec![
             time_clock_signal("TimeClock:a", 0.1),
             time_clock_signal("TimeClock:b", 0.1),
             time_clock_signal("TimeClock:c", 1.0),
         ];
 
-        let config = EventLoopClockConfig::from_signal_configs(&signals).unwrap();
+        let graph = SignalGraph::from_configs(&signals, &SignalRegistry::with_builtins()).unwrap();
+        let config = EventLoopClockConfig::from_graph(&graph);
 
         assert_eq!(config.time_clock_intervals(), &[100_000_000, 1_000_000_000]);
     }
@@ -553,11 +542,28 @@ mod tests {
     /// each tick names only the intervals that fire on it, both at 600 ms.
     #[test]
     fn a_tick_names_the_time_clock_intervals_that_fire_on_it() {
-        let config = EventLoopClockConfig::from_signal_configs(&[
-            time_clock_signal("TimeClock:200ms", 0.2),
-            time_clock_signal("TimeClock:300ms", 0.3),
-        ])
-        .unwrap();
+        #[derive(Params)]
+        struct CustomClock { interval_ns: u64 }
+        #[derive(Io)]
+        struct Tick<'a> { time: Output<'a, Number>, now: Now<'a> }
+        #[signal(name = "CustomClock", params = Self)]
+        impl CustomClock {
+            #[on(clock(interval_ns))]
+            fn tick(&mut self, io: Tick<'_>) {
+                io.time.set(Number::Integer(io.now.ns().into()));
+            }
+        }
+        let mut registry = SignalRegistry::with_builtins();
+        registry.register_signal::<CustomClock>();
+        let custom = |ns: u64| SignalConfig {
+            id: Some("custom".into()), signal_type: Some("CustomClock".into()),
+            params: Map::from_iter([("interval_ns".into(), ns.into())]),
+        };
+        assert!(SignalGraph::from_configs(&[custom(0)], &registry).unwrap_err().to_string().contains("positive"));
+        let mut graph = SignalGraph::from_configs(&[
+            time_clock_signal("TimeClock:200ms", 0.2), custom(300_000_000),
+        ], &registry).unwrap();
+        let config = EventLoopClockConfig::from_graph(&graph);
         let mut event_loop = VenueEventLoop::new(0, 1_300_000_000, config).unwrap();
         let mut ticks = Vec::new();
         struct Ticks<'a>(&'a mut Vec<(Timestamp, Vec<Timestamp>)>);
@@ -577,6 +583,16 @@ mod tests {
             .run_replay(Vec::new(), &mut Ticks(&mut ticks))
             .unwrap();
 
+        for (now, intervals) in &ticks {
+            graph.on_time_clock(*now, intervals);
+            let expected = now / 300_000_000 * 300_000_000;
+            let id = SignalId::from("custom");
+            assert_eq!(graph.is_valid(&id), expected != 0);
+            if expected != 0 {
+                assert_eq!(graph.signal_value(&id), Some(SignalValue::Integer(expected.into())));
+            }
+            graph.on_after_packet();
+        }
         const A: Timestamp = 200_000_000;
         const B: Timestamp = 300_000_000;
         assert_eq!(

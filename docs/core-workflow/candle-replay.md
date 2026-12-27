@@ -28,7 +28,7 @@ path = download_candles(
     end_ns=1_706_745_600_000_000_000,
 )
 
-close = CandleField(instrument, "close")
+close = CandleField(instrument).close
 average = EMA(close, TimeClock(3600), 24)
 replay_candles(
     path,

@@ -66,12 +66,12 @@ impl Param for bool {
 
 impl Param for InstrumentId {
     const KIND: Kind = Kind::Instrument;
-    fn parse(value: &Value) -> Option<Self> { value.as_str().map(Self::from) }
+    fn parse(value: &Value) -> Option<Self> { value.as_str().filter(|s| !s.trim().is_empty()).map(Self::from) }
 }
 
 impl Param for String {
     const KIND: Kind = Kind::String;
-    fn parse(value: &Value) -> Option<Self> { value.as_str().map(str::to_owned) }
+    fn parse(value: &Value) -> Option<Self> { value.as_str().filter(|s| !s.trim().is_empty()).map(str::to_owned) }
 }
 
 impl Param for Vec<f64> {
@@ -115,7 +115,7 @@ impl Rule {
             Kind::Float => "must be a number".into(),
             Kind::Bool => "must be a boolean".into(),
             Kind::Floats => "must be an array of numbers".into(),
-            Kind::Instrument | Kind::String => "must be a string".into(),
+            Kind::Instrument | Kind::String => "must be a non-empty string".into(),
             _ => "invalid value".into(),
         }))?;
         self.check(value).map_err(invalid)?;

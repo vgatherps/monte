@@ -36,10 +36,8 @@ fn compatible(first: &SignalSamplingConfig, other: &SignalSamplingConfig) -> Res
             && end == required_timestamp_ns(other.end_ts.as_ref(), "end_ts")?
             && init_ns_from_config(first, start)? == init_ns_from_config(other, start)?
             && first.feeds == other.feeds
-            && first.feed_settings == other.feed_settings
-            && sampling_event_loop_clock_config(first, start)?
-                == sampling_event_loop_clock_config(other, start)?,
-        "shared sampling requires identical replay times, ordered feeds, feed settings and clock schedules"
+            && first.feed_settings == other.feed_settings,
+        "shared sampling requires identical replay times, ordered feeds and feed settings"
     );
     Ok(())
 }
@@ -88,6 +86,10 @@ pub(crate) fn write_shared(
     }
     {
         let (first, others) = runs.split_first_mut().expect("at least one spec");
+        ensure!(
+            others.iter().all(|run| run.event_loop.clock_config() == first.event_loop.clock_config()),
+            "shared sampling requires identical clock schedules"
+        );
         let mut stream = first
             .replay
             .load_continuous_packet_stream(CONTINUOUS_REPLAY_WINDOW_NS)?;

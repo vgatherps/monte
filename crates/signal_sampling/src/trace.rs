@@ -182,13 +182,13 @@ impl HistoricalSignalTraceRun {
         }
         let signal_labels = signal_labels_from_config(&config);
         let signal_ids = config.output_signals.clone();
+        let mut market_data =
+            MarketDataEngine::from_signal_configs(&config.signals, instruments.clone(), registry)?;
         let event_loop = VenueEventLoop::new(
             init_ns,
             end_ns,
-            EventLoopClockConfig::from_signal_configs(&config.signals)?,
+            EventLoopClockConfig::from_graph(&market_data.signal_graph),
         )?;
-        let mut market_data =
-            MarketDataEngine::from_signal_configs(&config.signals, instruments.clone(), registry)?;
         for id in &signal_ids { market_data.signal_graph.require_column(id, "output_signals")?; }
         for sampler in &config.samplers {
             crate::samplers::SamplerNode::from_config(sampler)?.check_inputs(&market_data)?;

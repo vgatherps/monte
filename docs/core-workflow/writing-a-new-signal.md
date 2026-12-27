@@ -109,11 +109,19 @@ one method when they call for the same work, as in `Double`.
 | `change, ignore_cleanup` | Ignore input resets during cleanup | [EMA](../../crates/signals/src/signals/ema.rs) |
 | `book(instrument)` | After the feed applies a book update; takes `&FeedBookUpdate<'_>` | Read the best bid and ask |
 | `multi_book(instrument)` | Takes `&FeedMultiLevelBookUpdate<'_>` on batches and snapshots. Alone it ignores single levels; without it `book` gets a summary. | Use the same field as `book` |
+| `scalar(instrument)` | A keyed value or invalidation; takes `&FeedScalarUpdate<'_>` | [ExternalScalar](../../crates/signals/src/signals/external_scalar.rs) |
+| `candle(instrument)` | At candle close in historical replay; takes `&Candle` | [CandleField](../../crates/signals/src/signals/candle_field.rs) |
+| `clock(interval_ns)` | Each tick of this positive `u64` nanosecond interval | [TimeClock](../../crates/signals/src/signals/time_clock.rs) |
 | `trade(instrument)` | A normalized trade; takes `&FeedTradeUpdate<'_>` | [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs) |
 | `market_data(instrument, TRADES)` | Before the feed applies a matching raw update; takes `&MarketDataUpdate` | [AggressorTradeImpulse](../../crates/signals/src/signals/aggressor_trade_impulse.rs) |
 | `now` | The timestamp advances, before feed updates | [ImpliedApy](../../crates/signals/src/signals/implied_apy.rs) |
 | `before_end_of_packet` | Once per packet, with settled inputs, before consumers read | [Accumulator](../../crates/signals/src/signals/accumulator.rs) |
 | `after_packet` | After consumers read, if a handler ran since the last cleanup, even without a write | [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs) |
+
+The event loop schedules the intervals declared by the graph. Use
+`after_packet` to reset a pulse after readers see it. Candle replay accepts
+only clocks at the candle interval and candles for the file's instrument.
+Tick replay and live trading reject candle subscriptions.
 
 Pair `change` with `cleanup` or `ignore_cleanup`. Cleanup does not schedule
 another `after_packet`. A handler that needs no inputs
@@ -231,8 +239,8 @@ representation does not make the port a number or text.
 ## Implementing Signal directly
 
 Use the [`Signal` trait](../../crates/signals/src/lib.rs) for callbacks the
-table doesn't cover, such as candles, scalar updates, time clocks, own
-orders, or combining input changes with packet finalization. See
+table doesn't cover, such as own orders
+or combining input changes with packet finalization. See
 [Choosing The Right Callback](../concepts/signal-callbacks.md#choosing-the-right-callback)
 and [TimeLag](../../crates/signals/src/signals/time_lag.rs).
 

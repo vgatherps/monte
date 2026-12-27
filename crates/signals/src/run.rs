@@ -50,7 +50,12 @@ impl SignalGraph {
             Candle(..) => &self.candle_subscribers,
             Now => &self.now_subscribers,
             OwnOrders(_) => &self.own_resting_order_subscribers,
-            Clock(_) => &self.time_clock_subscribers,
+            Clock(intervals) => {
+                for &(index, ns) in &self.time_clock_subscribers {
+                    if intervals.contains(&ns) { run.event_node(nodes, index); }
+                }
+                &[]
+            }
             Book(_) | MultiBook(_) | Trade(_) | Scalar(_) | MarketData { .. } => {
                 let (indices, ids) = match phase {
                     Book(event) => book_targets(event.feed.subscriptions(), self.id),
@@ -437,6 +442,12 @@ impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
             Phase::Book(event) => signal.on_book(&call, event),
             Phase::MultiBook(event) => signal.on_multi_book(&call, event),
             Phase::Trade(event) => signal.on_trade(&call, event),
+            Phase::Scalar(event) => signal.on_scalar(&call, event),
+            Phase::Candle(instrument, candle) => {
+                if !signal.subscriptions().candle.contains(instrument) { return 0; }
+                signal.on_candle(&call, candle)
+            }
+            Phase::Clock(_) => signal.on_clock(&call),
             Phase::MarketData { event, .. } => signal.on_market_data(&call, event),
             Phase::Now => signal.on_now(&call),
             Phase::Startup => {
@@ -585,15 +596,7 @@ impl Node for SignalNode {
                 signal.on_own_resting_orders_update(ctx, instrument)
             }
             Now => signal.on_now_changed(ctx),
-            Clock(intervals) => {
-                if !signal
-                    .time_clock_interval_ns()
-                    .is_some_and(|ns| intervals.contains(&ns))
-                {
-                    return 0;
-                }
-                signal.on_time_clock(ctx)
-            }
+            Clock(_) => signal.on_time_clock(ctx),
             BeforeEndOfPacket => signal.on_before_end_of_packet(ctx),
             AfterPacket => signal.on_after_packet(ctx),
             Cleanup => signal.on_after_packet_signal_changed(ctx),

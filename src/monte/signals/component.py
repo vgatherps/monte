@@ -83,21 +83,6 @@ class PreviousPacket(Number):
 
 
 @dataclass(frozen=True)
-class TimeClock(Number):
-    """Time-based clock signal that ticks at a fixed second interval."""
-
-    def __init__(self, interval_seconds: int | float) -> None:
-        super().__init__(
-            name="TimeClock",
-            params={"interval_seconds": interval_seconds},
-        )
-
-    @property
-    def interval_seconds(self) -> int | float:
-        return self.params["interval_seconds"]
-
-
-@dataclass(frozen=True)
 class Now(Number):
     """Timestamp in integer nanoseconds of the packet or clock event being applied."""
 
@@ -142,6 +127,5 @@ __all__ = [
     "Aggregate",
     "Now",
     "PreviousPacket",
-    "TimeClock",
     "TimeLag",
 ]

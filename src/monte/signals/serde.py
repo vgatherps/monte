@@ -47,6 +47,7 @@ def deserialize_signal_closure(
     aliases: dict[str, str] = {}
     if any(
         spec["type"] == "PassiveOFIImpulse"
+        or (spec["type"] == "CandleField" and "field" in spec)
         or (spec["type"] == "BollingerBand" and "output" in spec)
         or (spec["type"] in ("TradeAttrImpulse", "TradePacketAccumulatorImpulse", "AggressorTradeImpulse") and "attr" in spec)
         for spec in specs.values()

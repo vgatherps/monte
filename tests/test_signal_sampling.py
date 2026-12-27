@@ -128,7 +128,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
                     "  input: Expression(s0+s1)",
                     "    s0: Midpoint(instrument=COINBASE.MONUSD)",
                     "    s1: Constant(value=1)",
-                    "  clock: TimeClock(interval_seconds=1.0)",
+                    "  clock: TimeClock(interval_seconds=1)",
                     "  length: Constant(value=10)",
                 ]
             ),

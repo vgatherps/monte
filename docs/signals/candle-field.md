@@ -1,6 +1,6 @@
 # CandleField
 
-Reads one field of the latest completed candle during
+Publishes the prices and volume of the latest completed candle during
 [historical candle replay](../core-workflow/candle-replay.md).
 
 - **Feed subscription:** none. Candle replay supplies closed candles for `instrument`.
@@ -11,7 +11,8 @@ Reads one field of the latest completed candle during
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID matching the candle file |
-| `field` | `str` | required | `"open"`, `"high"`, `"low"`, `"close"`, or `"volume"` |
+
+Read `.open`, `.high`, `.low`, `.close`, or `.volume` on the same `CandleField`.
 
 ## Behavior And Validity
 
@@ -33,7 +34,7 @@ Reads one field of the latest completed candle during
 ```python
 from monte.signals import CandleField, EMA, PreviousPacket, TimeClock
 
-close = CandleField("BINANCE.BTCUSDT", "close")
+close = CandleField("BINANCE.BTCUSDT").close
 change = close - PreviousPacket(close)
 hourly_average = EMA(close, TimeClock(3600), 24)
 ```
