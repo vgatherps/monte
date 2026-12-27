@@ -30,7 +30,7 @@ use crate::{
     build_strategy_engine_with_prod_strategy_id, kuru2_account_id, open_post_trade_sink,
     process_kuru_market_data_order_fills,
 };
-use monte_signals::{SignalGraph, SignalRegistry};
+use monte_signals::SignalRegistry;
 use monte_strategy::{
     StrategyEngine, StrategyEngineCycle, StrategyEngineOrderEventCycle, StrategyMetrics,
     StrategyMode, StrategyRunner, StrategyRunnerError,
@@ -165,7 +165,13 @@ fn run_with_registry(
     }
     match args.mode {
         CliMode::ValidateOnly => {
-            let graph = SignalGraph::from_configs(&config.strategy.signals, registry)?;
+            // Live adds a markout mark for each traded instrument, which needs its feed.
+            let live = crate::markout_mark::with_markout_mark_signals(&config.strategy)?;
+            let graph = MarketDataEngine::from_signal_configs_and_feeds(
+                &live.signals,
+                &live.feeds,
+                registry,
+            )?.signal_graph;
             graph.check_strategy_references(&config.strategy)?;
             crate::own_order_valuation::warn(&config.strategy, &graph);
             Ok(format!("valid runtime config: {}", args.config_path.to_string_lossy()))
@@ -2099,6 +2105,33 @@ mod tests {
 
         assert_eq!(config.strategy.actors.len(), 1);
         assert_eq!(config.strategy.signals.len(), 1);
+    }
+
+    #[test]
+    fn validate_only_rejects_subscriptions_unavailable_live() {
+        let dir = test_dir("bot-validate-subscriptions");
+        let config = dir.join("runtime.json");
+        let strategy = dir.join("strategy.json");
+        fs::write(&config, crystal_runtime_config_json()).unwrap();
+        let with_signal = |signal: &str| {
+            crystal_strategy_json().replace("\"signals\": [", &format!("\"signals\": [{signal},"))
+        };
+        let mut without_traded_feed: Value = serde_json::from_str(&crystal_strategy_json()).unwrap();
+        without_traded_feed["signals"][0]["instrument"] = "OKX.XAUUSDTP".into();
+        without_traded_feed["feeds"].as_array_mut().unwrap().remove(0);
+        for (json, expected) in [
+            (with_signal(r#"{"id":"Candle:c","type":"Candle","instrument":"CRYSTAL.MONUSDC"}"#), "historical candle replay"),
+            (with_signal(r#"{"id":"Midpoint:m","type":"Midpoint","instrument":"EX.MISSING"}"#), "missing feed for EX.MISSING"),
+            (without_traded_feed.to_string(), "missing feed for CRYSTAL.MONUSDC"),
+        ] {
+            fs::write(&strategy, json).unwrap();
+            let error = run([
+                "--config".to_owned(), config.to_string_lossy().into_owned(),
+                "--strategy".to_owned(), strategy.to_string_lossy().into_owned(),
+                "--validate-only".to_owned(),
+            ]).unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+        }
     }
 
     #[test]
