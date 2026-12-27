@@ -4,7 +4,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 from monte.signals import _params
-from monte.signals.signal import Number, Output, Param, Text, _Node, _input, _signal_list
+from monte.signals.signal import Number, Output, Param, Signal, Text, _Node, _input, _signal_list
+
+
+class BookChange(Signal):
+    pass
 
 
 class Accumulator(Number):
@@ -82,6 +86,36 @@ class BollingerBand(_Node):
             'clock': _input('clock', clock, Number),
             'length': _input('length', length, Number),
             'num_std': _input('num_std', num_std, Number),
+        })
+
+
+class BookDiff(BookChange):
+    'Compare successive books once for all OFI signals on this instrument.'
+    _defaults = {'band_bps': 15, 'unit': 'notional', 'passive_only': True, 'decay_bps': None, 'levels': None}
+
+    instrument = Param[str]()
+    band_bps = Param[int | float]()
+    unit = Param[Literal['notional', 'base', 'normalized']]()
+    passive_only = Param[bool]()
+    decay_bps = Param[int | float | None]()
+    levels = Param[int | None]()
+
+    def __init__(
+        self,
+        instrument: str,
+        band_bps: int | float = 15,
+        unit: Literal['notional', 'base', 'normalized'] = 'notional',
+        passive_only: bool = True,
+        decay_bps: int | float | None = None,
+        levels: int | None = None,
+    ) -> None:
+        super().__init__('BookDiff', {
+            'instrument': _params.string('instrument', instrument),
+            'band_bps': _params.number('band_bps', band_bps, min=0.0),
+            'unit': _params.string('unit', unit, ('notional', 'base', 'normalized')),
+            'passive_only': _params.boolean('passive_only', passive_only),
+            'decay_bps': None if decay_bps is None else _params.number('decay_bps', decay_bps, gt=0.0),
+            'levels': None if levels is None else _params.number('levels', levels, integer=True, min=1.0),
         })
 
 
@@ -227,6 +261,69 @@ class LinearCombination(Number):
         })
 
 
+class OFIAdd(_Node):
+    'Signed additions within the packet, without trade matching.'
+    _defaults = {'power': 1}
+    _inputs = ('diff',)
+
+    diff = Param[BookChange]()
+    power = Param[int | float]()
+    total = Output(Number)
+    queue = Output(Number)
+    reprice = Output(Number)
+
+    def __init__(
+        self,
+        diff: BookChange,
+        power: int | float = 1,
+    ) -> None:
+        super().__init__('OFIAdd', {
+            'diff': _input('diff', diff, BookChange),
+            'power': _params.number('power', power, min=0.0),
+        })
+
+
+class OFICancel(_Node):
+    'Signed removals within the packet, excluding matched trades by default.'
+    _defaults = {'power': 1}
+    _inputs = ('diff',)
+
+    diff = Param[BookChange]()
+    power = Param[int | float]()
+    total = Output(Number)
+    queue = Output(Number)
+    reprice = Output(Number)
+
+    def __init__(
+        self,
+        diff: BookChange,
+        power: int | float = 1,
+    ) -> None:
+        super().__init__('OFICancel', {
+            'diff': _input('diff', diff, BookChange),
+            'power': _params.number('power', power, min=0.0),
+        })
+
+
+class OFINet(Number):
+    'Apply the signed power to each net change before summing it for the packet.'
+    _defaults = {'power': 1}
+    _inputs = ('diff',)
+
+    diff = Param[BookChange]()
+    power = Param[int | float]()
+
+    def __init__(
+        self,
+        diff: BookChange,
+        power: int | float = 1,
+    ) -> None:
+        super().__init__('OFINet', {
+            'diff': _input('diff', diff, BookChange),
+            'power': _params.number('power', power, min=0.0),
+        })
+
+
 class TradeAttrImpulse(_Node):
     'Emit the side, price, quantity and signed quantity of each trade.'
 
@@ -352,6 +449,7 @@ __all__ = [
     'Accumulator',
     'AggressorTradeImpulse',
     'BollingerBand',
+    'BookDiff',
     'Cond',
     'Constant',
     'EMA',
@@ -360,6 +458,9 @@ __all__ = [
     'ImpliedApy',
     'Invalid',
     'LinearCombination',
+    'OFIAdd',
+    'OFICancel',
+    'OFINet',
     'TradeAttrImpulse',
     'TradePacketAccumulatorImpulse',
     'TreeEnsemble',

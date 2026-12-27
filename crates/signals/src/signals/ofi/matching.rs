@@ -1,6 +1,6 @@
-//! Same-packet trade matching for PassiveOFIImpulse. Both arrival orders
-//! publish immediately and revise only the affected transitions on a match.
-use super::{OfiComponent, OfiDelta, Side, apply_power};
+//! Trades and book reductions can arrive in either order in one packet.
+//! On a match, revise just the affected contributions.
+use super::{Side, apply_power};
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
@@ -37,17 +37,20 @@ pub(super) struct Removal {
 }
 
 impl Removal {
-    pub(super) fn selected(self, component: OfiComponent) -> f64 {
-        match component {
-            OfiComponent::Net | OfiComponent::Cancel => self.signed,
-            OfiComponent::QueueCancel if !self.wipe => self.signed,
-            OfiComponent::RepriceCancel if self.wipe => self.signed,
-            _ => 0.,
+    pub(super) fn cancels(self) -> [f64; 3] {
+        if self.wipe {
+            [self.signed, 0., self.signed]
+        } else {
+            [self.signed, self.signed, 0.]
         }
     }
 }
 
-#[derive(Clone, Debug)]
+pub(super) fn add<const N: usize>(a: [f64; N], b: [f64; N]) -> [f64; N] {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+
+#[derive(Clone, Copy, Debug)]
 struct Transition {
     // Includes additions for net. Keep the original denominator even if
     // subsequent callbacks change the depth or the rank of this price.
@@ -67,29 +70,30 @@ impl Transition {
 }
 
 #[derive(Clone, Debug)]
-struct Pending {
+struct Pending<const N: usize> {
     level: Level,
     linked: bool,
     next: usize,
     before: f64,
     transition: usize,
     qty: f64,
-    signed: f64,
+    signed: [f64; N],
 }
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct Packet {
-    transitions: Vec<Transition>,
-    books: PendingLevels,
-    trades: PendingLevels,
+pub(super) struct Packet<const N: usize> {
+    // Match the quantity once. Each output keeps its own weighted residual.
+    transitions: Vec<[Transition; N]>,
+    books: PendingLevels<N>,
+    trades: PendingLevels<N>,
 }
 
 // Append in callback order. Most packets have only one kind of update, so
 // build price queues only when an opposite update actually needs a match.
 // Indices into one reusable buffer avoid allocating a deque per price.
 #[derive(Clone, Debug, Default)]
-struct PendingLevels {
-    parts: Vec<Pending>,
+struct PendingLevels<const N: usize> {
+    parts: Vec<Pending<N>>,
     indexed: usize,
     queues: FxHashMap<Level, Queue>,
 }
@@ -102,7 +106,7 @@ struct Queue {
 
 const END: usize = usize::MAX;
 
-impl PendingLevels {
+impl<const N: usize> PendingLevels<N> {
     fn clear(&mut self) {
         self.parts.clear();
         self.indexed = 0;
@@ -133,15 +137,15 @@ impl PendingLevels {
     fn consume(
         &mut self,
         level: Level,
-        transitions: &mut [Transition],
+        transitions: &mut [[Transition; N]],
         qty: &mut f64,
         before: f64,
         power: f64,
-    ) -> f64 {
+    ) -> [f64; N] {
         if self.parts.is_empty() || *qty == 0. {
-            return 0.;
+            return [0.; N];
         }
-        let mut correction = 0.;
+        let mut correction = [0.; N];
         // A TradeOrder delivers its print immediately after its reduction.
         // Handle that pair directly, keeping any dust at the front of its queue.
         if self.indexed < self.parts.len()
@@ -161,7 +165,7 @@ impl PendingLevels {
         if let Some(q) = self.queues.get_mut(&level) {
             while *qty > 0. {
                 let part = &mut self.parts[q.head];
-                correction += part.consume(transitions, qty, before, power);
+                correction = add(correction, part.consume(transitions, qty, before, power));
                 if part.qty > 0. {
                     break;
                 }
@@ -189,82 +193,91 @@ pub(super) fn consume_quantity(a: &mut f64, b: &mut f64, before: f64) {
     }
 }
 
-impl Pending {
+impl<const N: usize> Pending<N> {
     // Recompute the original transition's signed power on the residual.
     fn consume(
         &mut self,
-        transitions: &mut [Transition],
+        transitions: &mut [[Transition; N]],
         qty: &mut f64,
         before_qty: f64,
         power: f64,
-    ) -> f64 {
-        let event = &mut transitions[self.transition];
-        let before = event.value(power);
+    ) -> [f64; N] {
         let original = self.qty;
         consume_quantity(&mut self.qty, qty, self.before.max(before_qty));
-        let amount = self.signed * ((original - self.qty) / original);
-        event.raw -= amount;
-        self.signed -= amount;
-        if self.qty == 0. && amount != 0. {
-            event.outstanding -= 1;
-            if event.outstanding == 0 {
-                // Even a rounding residue counts as an event at power=0.
-                event.raw = event.fixed;
+        let fraction = (original - self.qty) / original;
+        let events = &mut transitions[self.transition];
+        std::array::from_fn(|i| {
+            let signed = &mut self.signed[i];
+            let event = &mut events[i];
+            let before = event.value(power);
+            let amount = *signed * fraction;
+            event.raw -= amount;
+            *signed -= amount;
+            if self.qty == 0. && amount != 0. {
+                event.outstanding -= 1;
+                if event.outstanding == 0 {
+                    // Even a rounding residue counts as an event at power=0.
+                    event.raw = event.fixed;
+                }
             }
-        }
-
-        event.value(power) - before
+            event.value(power) - before
+        })
     }
 }
 
-impl Packet {
+impl<const N: usize> Packet<N> {
     pub(super) fn clear(&mut self) {
         self.transitions.clear();
         self.books.clear();
         self.trades.clear();
     }
 
+    #[inline(always)]
     pub(super) fn book(
         &mut self,
         removals: &[Removal],
-        component: OfiComponent,
-        delta: OfiDelta,
+        select: fn(Removal) -> [f64; N],
+        raw: [f64; N],
+        fixed: f64,
         denom: f64,
         power: f64,
         paired: Option<Level>,
-    ) -> f64 {
-        let fixed = if component == OfiComponent::Net {
-            delta.add()
-        } else {
-            0.
-        };
-        let mut event = Transition {
-            raw: delta.raw(component),
+    ) -> [f64; N] {
+        let mut events = raw.map(|raw| Transition {
+            raw,
             fixed,
             denom,
             outstanding: 0,
-        };
-        let mut correction = 0.;
+        });
+        let mut correction = [0.; N];
         for &removal in removals {
             let mut qty = removal.qty;
             let linked = Some(removal.level) == paired;
-            let mut signed = removal.selected(component);
+            let mut signed = select(removal);
             if !linked && !self.trades.parts.is_empty() {
-                correction += self.trades.consume(
-                    removal.level,
-                    &mut self.transitions,
-                    &mut qty,
-                    removal.before,
-                    power,
+                correction = add(
+                    correction,
+                    self.trades.consume(
+                        removal.level,
+                        &mut self.transitions,
+                        &mut qty,
+                        removal.before,
+                        power,
+                    ),
                 );
-                let residual = signed * (qty / removal.qty);
-                event.raw -= signed - residual;
-                signed = residual;
+                let fraction = qty / removal.qty;
+                for (event, amount) in events.iter_mut().zip(&mut signed) {
+                    let residual = *amount * fraction;
+                    event.raw -= *amount - residual;
+                    *amount = residual;
+                }
             }
             if qty == 0. {
                 continue;
             }
-            event.outstanding += usize::from(signed != 0.);
+            for (event, amount) in events.iter_mut().zip(signed) {
+                event.outstanding += usize::from(amount != 0.);
+            }
             self.books.parts.push(Pending {
                 level: removal.level,
                 linked,
@@ -275,15 +288,16 @@ impl Packet {
                 signed,
             });
         }
-        if event.outstanding == 0 {
-            event.raw = fixed;
+        for event in &mut events {
+            if event.outstanding == 0 {
+                event.raw = fixed;
+            }
         }
-        let value = event.value(power);
-        self.transitions.push(event);
-        correction + value
+        self.transitions.push(events);
+        add(correction, Self::values(events, power))
     }
 
-    pub(super) fn match_book(&mut self, level: Level, qty: &mut f64, power: f64) -> f64 {
+    pub(super) fn match_book(&mut self, level: Level, qty: &mut f64, power: f64) -> [f64; N] {
         self.books
             .consume(level, &mut self.transitions, qty, 0., power)
     }
@@ -292,17 +306,16 @@ impl Packet {
         &mut self,
         level: Level,
         qty: f64,
-        signed: f64,
+        signed: [f64; N],
         denom: f64,
         power: f64,
-    ) -> f64 {
-        let event = Transition {
-            raw: signed,
+    ) -> [f64; N] {
+        let events = signed.map(|raw| Transition {
+            raw,
             fixed: 0.,
             denom,
-            outstanding: usize::from(signed != 0.),
-        };
-        let value = event.value(power);
+            outstanding: usize::from(raw != 0.),
+        });
         self.trades.parts.push(Pending {
             level,
             linked: false,
@@ -312,8 +325,20 @@ impl Packet {
             qty,
             signed,
         });
-        self.transitions.push(event);
-        value
+        self.transitions.push(events);
+        Self::values(events, power)
+    }
+
+    fn values(events: [Transition; N], power: f64) -> [f64; N] {
+        // Equal amounts share the same denominator and power, so compute them once.
+        let total = events[0].value(power);
+        events.map(|e| {
+            if e.raw == events[0].raw {
+                total
+            } else {
+                e.value(power)
+            }
+        })
     }
 }
 
@@ -351,9 +376,9 @@ mod tests {
                     }
                     // A distinct weight makes the order of consumption observable.
                     let signed = qty * (index + 1) as f64;
-                    events.push(Transition { raw: signed, fixed: 0., denom: 1., outstanding: 1 });
+                    events.push([Transition { raw: signed, fixed: 0., denom: 1., outstanding: 1 }]);
                     pending.parts.push(Pending {
-                        level, linked, next: END, before: qty, transition: index, qty, signed,
+                        level, linked, next: END, before: qty, transition: index, qty, signed: [signed],
                     });
                 } else {
                     let mut remaining = qty;
@@ -367,7 +392,7 @@ mod tests {
                         *available -= matched;
                         if *available == 0. { queue.pop_front(); }
                     }
-                    let actual = pending.consume(level, &mut events, &mut qty, 0., 1.);
+                    let [actual] = pending.consume(level, &mut events, &mut qty, 0., 1.);
                     prop_assert_eq!(qty, remaining);
                     prop_assert!((actual - correction).abs() < 1e-9);
                 }

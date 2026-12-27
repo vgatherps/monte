@@ -98,7 +98,7 @@ Daily changes to **monte**, grouped by merge date. Each day starts at midnight P
 - **Hyperliquid** ignores delayed open updates for fully filled orders ([#907](https://github.com/monad-xyz/monte/pull/907)).
 
 ### Market Data & Signals
-- **[`PassiveOFIImpulse`](signals/passive-ofi-impulse.md)** now matches trades to book reductions at the execution price ([#901](https://github.com/monad-xyz/monte/pull/901)).
+- **[`PassiveOFIImpulse`](signals/ofi.md)** now matches trades to book reductions at the execution price ([#901](https://github.com/monad-xyz/monte/pull/901)).
 - **Recording and replay** preserve recorded quantities through live JSON decoding ([#848](https://github.com/monad-xyz/monte/pull/848)).
 
 ---

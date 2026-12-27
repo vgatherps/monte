@@ -18,8 +18,12 @@ from monte.signal_sampling import (
     TradeSampler,
 )
 from monte.signals import (
+    BookDiff,
     BookField,
     Expression,
+    OFIAdd,
+    OFICancel,
+    OFINet,
     PassiveOFIImpulse,
     TradeAttrImpulse,
     deserialize_signal,
@@ -264,11 +268,11 @@ class PassiveOFISignalSamplingTests(unittest.TestCase):
             passive_only=True,
             decay_bps=5.0,
         )
-        self.assertEqual(sig.band_bps, 15)
-        self.assertEqual(sig.decay_bps, 5)
-        self.assertIsNone(sig.levels)
+        self.assertEqual(sig.diff.band_bps, 15)
+        self.assertEqual(sig.diff.decay_bps, 5)
+        self.assertIsNone(sig.diff.levels)
         self.assertEqual(sig.power, 1.0)
-        rebuilt = deserialize_signal(sig.id, [sig.to_json()])
+        rebuilt = deserialize_signal(sig.id, [node.to_json() for node in sig.closure()])
         self.assertEqual(rebuilt, sig)
 
         sig_l3 = PassiveOFIImpulse(
@@ -279,11 +283,24 @@ class PassiveOFISignalSamplingTests(unittest.TestCase):
             levels=3,
             power=0.5,
         )
-        self.assertEqual(sig_l3.levels, 3)
-        self.assertEqual(sig_l3.power, 0.5)
-        self.assertEqual(sig_l3.component, "queue_cancel")
-        rebuilt_l3 = deserialize_signal(sig_l3.id, [sig_l3.to_json()])
+        diff = BookDiff(INSTRUMENT, band_bps=0, unit="normalized", levels=3)
+        self.assertEqual(sig_l3, OFICancel(diff, power=0.5).queue)
+        rebuilt_l3 = deserialize_signal(sig_l3.id, [node.to_json() for node in sig_l3.closure()])
         self.assertEqual(rebuilt_l3, sig_l3)
+
+    def test_ofi_components_share_one_diff(self) -> None:
+        self.assertEqual(PassiveOFIImpulse(INSTRUMENT).id, OFINet(BookDiff(INSTRUMENT)).id)
+        diff = BookDiff(INSTRUMENT, 20, "base", False, 4, 3)
+        adds, cancels = OFIAdd(diff, 0.75), OFICancel(diff, 0.75)
+        for component, expected in (
+            ("net", OFINet(diff, 0.75)),
+            ("add", adds.total), ("queue_add", adds.queue), ("reprice_add", adds.reprice),
+            ("cancel", cancels.total), ("queue_cancel", cancels.queue), ("reprice_cancel", cancels.reprice),
+        ):
+            actual = PassiveOFIImpulse(INSTRUMENT, 20, "base", component, False, 4, 3, 0.75)
+            self.assertEqual(actual.id, expected.id)
+        with self.assertRaises(TypeError):
+            OFIAdd(TradeAttrImpulse(INSTRUMENT).price)
 
     def test_validation_rejects_bad_levels_power_and_component(self) -> None:
         with self.assertRaises(ValueError):

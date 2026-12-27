@@ -18,6 +18,7 @@ from .component import (
 )
 from .market_update import BlockchainAttr, CandleField, ExternalScalar, MarketDataCounter
 from .generated import *
+from .generated import BookChange
 from .rates import TimeToExpiry
 from .serde import (
     SIGNAL_MODULES_ENV,
@@ -35,6 +36,8 @@ __all__ = [
     "Aggregate",
     "BlockchainAttr",
     "BollingerBand",
+    "BookChange",
+    "BookDiff",
     "BookField",
     "CandleField",
     "Cond",
@@ -52,6 +55,9 @@ __all__ = [
     "Midpoint",
     "Now",
     "Number",
+    "OFIAdd",
+    "OFICancel",
+    "OFINet",
     "PassiveOFIImpulse",
     "PriceForNotional",
     "PriceForRestingQuantity",

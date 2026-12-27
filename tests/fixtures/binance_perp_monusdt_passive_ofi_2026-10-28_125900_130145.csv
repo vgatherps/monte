@@ -1,4 +1,4 @@
-timestamp,EOPSignalSampler:642760c048fa4dc8,best_bid_price_0,best_bid_quantity_0,best_ask_quantity_0,best_ask_price_0,trade_signed_quantity,trade_price,PassiveOFIImpulse:e1cea77759ad5f70,PassiveOFIImpulse:6fab079e9c225a41,PassiveOFIImpulse:b1bc33f89fb61191,PassiveOFIImpulse:511807a8baf29ae1,PassiveOFIImpulse:94c2d7199e25d3cf,PassiveOFIImpulse:1d42efad3a4dc573,PassiveOFIImpulse:8b13e4850af3fee7
+timestamp,EOPSignalSampler:49c3d29b94ba2959,best_bid_price_0,best_bid_quantity_0,best_ask_quantity_0,best_ask_price_0,trade_signed_quantity,trade_price,OFINet:688529668d939484,OFINet:c52c51c763464d32,OFINet:95dabcbd1a3a9493,OFIAdd:688529668d939484.total,OFICancel:688529668d939484.total,OFICancel:688529668d939484.queue,OFICancel:688529668d939484.reprice
 1793192340236077368,1,0.02119,155461,71628,0.0212,0,0,5632.36732,0.341838441793651,2852.13757,3120.09039,2512.27693,2512.27693,0
 1793192340341667515,1,0.02119,155461,63266,0.0212,0,0,-2829.04181,-0.0607016928743433,177.2744,0,-2829.04181,-2829.04181,0
 1793192340447474201,1,0.02119,135256,63266,0.0212,0,0,1369.56967,0.0310475694245387,-428.14395,2106.4569,-736.88723,-736.88723,0
