@@ -25,7 +25,7 @@ use crate::prelude::*;
 
 #[derive(Params)]
 struct ApyParams {
-    #[param(gt = 0)]
+    #[param(gt = 0, lt = (u64::MAX / NS_PER_SECOND + 1) as f64)]
     expiry_s: u64,
     #[param(default = false)]
     is_yt_price: bool,
@@ -47,10 +47,8 @@ pub(crate) struct ApyIo<'a> {
 #[signal(name = "ImpliedApy")]
 impl ImpliedApySignal {
     #[init]
-    fn init(params: ApyParams, config: &SignalConfig) -> Result<Self, BuildError> {
-        let expiry_ns = params.expiry_s.checked_mul(NS_PER_SECOND)
-            .ok_or_else(|| BuildError::invalid(config, "expiry_s", "expiry_s overflows u64 nanoseconds"))?;
-        Ok(Self { expiry_ns, is_yt_price: params.is_yt_price })
+    fn init(params: ApyParams) -> Result<Self, BuildError> {
+        Ok(Self { expiry_ns: params.expiry_s * NS_PER_SECOND, is_yt_price: params.is_yt_price })
     }
 
     #[on(now, change, cleanup)]
@@ -234,6 +232,7 @@ mod tests {
             vec![expiry.clone()],
             vec![input.clone()],
             vec![input.clone(), ("expiry_s", Value::from(0))],
+            vec![input.clone(), ("expiry_s", Value::from(u64::MAX / NS_PER_SECOND + 1))],
             vec![input, expiry, ("is_yt_price", Value::from("yes"))],
         ] {
             let config = signal_config("ImpliedApy:test", "ImpliedApy", params);

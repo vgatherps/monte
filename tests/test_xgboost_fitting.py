@@ -344,6 +344,30 @@ class XgboostFittingTests(unittest.TestCase):
         t_neg = {**t_pos, "split_conditions": [-0.0, -0.5, 0.5]}
         self.assertEqual(TreeEnsemble([s0], [t_pos]).id, TreeEnsemble([s0], [t_neg]).id)
 
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            TreeEnsemble(
+                [s0],
+                [
+                    {
+                        "split_indices": [0, 0],
+                        "split_conditions": [0.0, 0.0],
+                        "left_children": [1, 0],
+                        "right_children": [1, 0],
+                        "default_left": [True, True],
+                    }
+                ],
+            )
+
+        for malformed, error in [
+            ({key: [] for key in t_pos}, "at least one node"),
+            ({"default_left": [True]}, "equal lengths"),
+            ({"left_children": [3, -1, -1]}, "child indices"),
+            ({"right_children": [-1, -1, -1]}, "child indices"),
+            ({"split_indices": [1, 0, 0]}, "split_index"),
+        ]:
+            with self.subTest(malformed=malformed), self.assertRaisesRegex(ValueError, error):
+                TreeEnsemble([s0], [t_pos | malformed])
+
         with self.assertRaisesRegex(ValueError, "f32"):
             TreeEnsemble(
                 [s0],

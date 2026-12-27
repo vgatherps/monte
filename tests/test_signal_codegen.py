@@ -146,6 +146,23 @@ class SignalCodegenTests(unittest.TestCase):
                 self.assertEqual(json.dumps(Constant(value).to_json()["value"]), json.dumps(value))
         self.assertIsInstance(Constant(float(2**53 - 1)).value, int)
 
+    def test_model_constructors_validate_during_build_and_deserialization(self):
+        with self.assertRaisesRegex(ValueError, "same length"):
+            LinearCombination([0.5], [1, 2])
+        for model in (LinearCombination([1], [2]), TreeEnsemble([1], [])):
+            with self.subTest(model=model.name):
+                self.assertIs(registered_signal_types()[model.name], type(model))
+                specs = [node.to_json() for node in model.closure()]
+                self.assertIsInstance(deserialize_signal(model.id, specs), type(model))
+                specs[-1]["signals"] = []
+                if isinstance(model, TreeEnsemble):
+                    specs[-1]["trees"] = [{
+                        "split_indices": [0], "split_conditions": [0], "default_left": [True],
+                        "left_children": [0], "right_children": [0],
+                    }]
+                with self.assertRaisesRegex(ValueError, "same length|split_index"):
+                    deserialize_signal(model.id, specs)
+
     def test_model_iterables_preserve_ids_without_accepting_mappings(self):
         inputs = [Constant(1)]
         tree = {"split_indices": [0], "split_conditions": [2.0], "left_children": [-1],

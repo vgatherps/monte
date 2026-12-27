@@ -7,7 +7,7 @@ import os
 import subprocess
 from typing import Any, Callable, TypeVar, overload
 
-from . import generated
+from . import component, generated
 from .signal import Number, Signal, Text, _Node, require
 from monte._hashing import canonical_json_digest
 
@@ -15,7 +15,7 @@ SIGNAL_MODULES_ENV = "MONTE_SIGNAL_MODULES"
 _Constructor = Callable[..., _Node]
 _ConstructorT = TypeVar("_ConstructorT", bound=_Constructor)
 _BUILTINS: dict[str, _Constructor] = {
-    name: getattr(generated, name) for name in generated.__all__
+    name: getattr(component, name, getattr(generated, name)) for name in generated.__all__
 }
 _CUSTOM_SIGNAL_TYPES: dict[str, _Constructor] = {}
 _IMPORTED_SIGNAL_MODULES: set[str] = set()

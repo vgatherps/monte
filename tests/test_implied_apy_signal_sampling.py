@@ -233,6 +233,8 @@ class ImpliedApySignalSamplingTests(unittest.TestCase):
             TimeToExpiry(0)
         with self.assertRaisesRegex(ValueError, "expiry_s"):
             TimeToExpiry(2**64 // 1_000_000_000 + 1)
+        with self.assertRaisesRegex(ValueError, "expiry_s"):
+            ImpliedApy(pt_mid, 2**64 // 1_000_000_000 + 1)
         with self.assertRaises(ValueError):
             TimeToExpiry(True)  # type: ignore[arg-type]
         with self.assertRaises(ValueError):

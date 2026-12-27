@@ -329,7 +329,7 @@ class ImpliedApy(Number):
     ) -> None:
         super().__init__('ImpliedApy', {
             'input': _input('input', input, Number),
-            'expiry_s': _params.number('expiry_s', expiry_s, integer=True, min=0, gt=0),
+            'expiry_s': _params.number('expiry_s', expiry_s, integer=True, min=0, gt=0, lt=18446744074),
             'is_yt_price': _params.boolean('is_yt_price', is_yt_price),
         })
 
