@@ -143,7 +143,7 @@ Every callback follows the same topological-order rule; they differ only in
 | Reflecting post-read cleanup resets | Input dependencies | `#[on(change, cleanup)]` or `on_after_packet_signal_changed` | `Expression`, `Cond`, `LinearCombination` |
 | Synthetic periodic timer ticks | `#[on(clock(interval_ns))]` | Clock handler, then `after_packet` for a pulse | `TimeClock` |
 | Event timestamp whenever it advances | `#[on(now)]` or `now_subscribed()` | Use `now: Now<'a>` and read `io.now.ns()`, or `ctx.now_ns()` in `on_now_changed` | `ImpliedApy`, `Now` |
-| This strategy's own resting orders (live mode only) | `own_resting_order_subscriptions()` | `on_own_resting_orders_update`, reading `ctx.own_resting_orders(instrument)` | `Microprice`, `Midpoint`, and `BookField` with `exclude_own_orders` |
+| This strategy's resting orders (live strategies only) | `#[on(own_orders(instrument, [bids, asks]))]` | Read `io.orders.get(instrument)` or `io.orders.level(instrument, side, index)` on an `OwnOrders` field | `Microprice` and `Midpoint` with `exclude_own_orders` |
 
 ## Market-Data Callbacks
 
@@ -177,14 +177,15 @@ It calls `change` once per propagation pass for either kind of change.
 Use `get()` for the current value or `fired()` for a valid value that
 notified in this pass. During cleanup, `EMA` ignores resets and
 `BollingerBand` refreshes its outputs without taking another sample.
+`TimeLag` records its input in `#[on(change, cleanup)]` and publishes the
+lagged observation in `#[on(now)]`.
 
 Direct `Signal` implementations declare `dependencies()` and resolve each
 `Dependency` in `resolve_dependencies()`. In one visit the graph calls
 `on_signal_update` for a value change, then `on_signal_valid_update` for a
-validity change. `TimeLag` reads its input on these updates.
+validity change.
 
 ## Packet-Tail Callbacks
-
 Because a single packet can contain multiple updates (and multiple callback
 waves), `SignalGraph` provides two batch-level hooks at the end of every
 packet. Both walk their subscribed nodes in topological order:

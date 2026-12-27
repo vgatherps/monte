@@ -256,10 +256,9 @@ representation does not make the port a number or text.
 
 ## Implementing Signal directly
 
-Use the [`Signal` trait](../../crates/signals/src/lib.rs) for callbacks the
-table doesn't cover. See
-[Choosing The Right Callback](../concepts/signal-callbacks.md#choosing-the-right-callback)
-and [TimeLag](../../crates/signals/src/signals/time_lag.rs).
+Some built-ins still implement the [`Signal` trait](../../crates/signals/src/lib.rs)
+directly. See [Aggregate](../../crates/signals/src/signals/aggregate.rs) and
+[Choosing The Right Callback](../concepts/signal-callbacks.md#choosing-the-right-callback).
 
 - Write `fn build_<name>_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError>`.
   Read the ID with `required_id(config)?` and return it from `id()`.
