@@ -31,7 +31,7 @@ Key takeaways:
 | **Train / serve parity** | Poor — subtle differences in timestamps, fills, or rounding creep in during rewrites | Moderate — live and sim match only if every strategy is carefully kept in sync | Exact — one serialized graph runs in sampling, simulation, and live |
 | **Regime filters** | Often live in a notebook filter and get forgotten in prod | Scattered `if` checks duplicated across strategies | Signals in the graph (`Cond`, spread/staleness guards) enforced everywhere |
 | **Shared computation** | N/A offline; often duplicated in prod | Every strategy recomputes its own midpoints, EMAs, and trade flow | Content-hashed nodes are instantiated and computed once |
-| **Callback ordering** | Vectorized columns hide event-order bugs | Fragile — depends on manual call order inside `on_book` / `on_trade` | Topological sort over explicit `dependencies()` |
+| **Callback ordering** | Vectorized columns hide event-order bugs | Fragile — depends on manual call order inside `on_book` / `on_trade` | Each Signal runs after the Signals that supply its inputs |
 | **Missing / stale data** | `NaN`s handled ad hoc in pandas | Easy to accidentally trade on a stale float or `0.0` | Explicit `(value, is_valid)` pair checked by every consumer |
 | **Iteration speed** | Fast to prototype, slow and risky to ship | Slow — every experiment requires editing and rebuilding strategy code | Fast — compose existing Rust primitives from Python without recompiling |
 

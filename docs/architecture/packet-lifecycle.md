@@ -65,10 +65,10 @@ The lifecycle is split by who may observe which state:
 Every phase below that says "in topological order" uses one order, fixed at
 startup by `topological_order` in `crates/signals/src/lib.rs`.
 
-- **Only Signals are ordered.** The graph holds the Signals built from the
-  config's `signals` list, and its edges are their `dependencies()`. Actors,
-  samplers, and global position projectors are outside it; they read the
-  graph after it settles and never feed back into it.
+- **Only Signals are ordered.** Each entry in the config's `signals` list is
+  a node. Each input connects an output of another node to that Signal.
+  Actors, samplers, and global position projectors read the graph after it
+  settles and never feed back into it.
 - **Dependencies come first.** A depth-first walk puts every Signal after
   everything it depends on, visiting a Signal's own dependencies in the order
   it declares them. A cycle or a missing dependency is a startup error.
