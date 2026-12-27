@@ -159,7 +159,7 @@ use signals::{
     EmaSignal, ExpressionSignal, HoldSignal, ImpliedApySignal, ExternalScalarSignal,
     InvalidSignal, LinearCombinationSignal,
     build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
-    build_now_signal, build_previous_packet_signal, build_price_for_notional_signal,
+    build_now_signal, PreviousPacketSignal, build_price_for_notional_signal,
     build_price_for_resting_quantity_signal, build_price_for_size_signal, TimeClockSignal,
     build_time_lag_signal, build_time_to_expiry_signal,
     build_trade_impact_impulse_signal, TreeEnsembleSignal,
@@ -522,7 +522,7 @@ impl SignalRegistry {
         registry.register_signal::<AccumulatorSignal>();
         registry.register("Aggregate", build_aggregate_signal);
         registry.register_signal::<HoldSignal>();
-        registry.register("PreviousPacket", build_previous_packet_signal);
+        registry.register_signal::<PreviousPacketSignal>();
         registry.register("BookField", build_book_field_signal);
         registry.register_signal::<CandleSignal>();
         registry.register_signal::<BookDiffSignal>();

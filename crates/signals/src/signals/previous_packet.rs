@@ -1,119 +1,28 @@
-//! `PreviousPacket` signal.
-//!
-//! Parameters:
-//! - `input_signal`: signal id whose packet-final value should be exposed one
-//!   packet later.
-//!
-//! Behavior:
-//! - Depends on `input_signal`.
-//! - Starts invalid because no packet has completed yet.
-//! - Captures the input value during every pre-reset end-of-packet phase
-//!   without changing its exposed value.
-//! - Also captures dependency changes during pre-reset end-of-packet
-//!   propagation so downstream computed values are sampled after recompute.
-//! - During after-packet cleanup, publishes the last captured pre-cleanup value.
-//! - Ignores after-packet dependency changes so impulse resets do not replace
-//!   the captured packet-final value.
+use crate::prelude::*;
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
-
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    required_id, required_signal_id_param,
-};
-
-#[derive(Clone, Debug)]
-struct PreviousPacketSignal {
-    id: SignalId,
-    input_signal: Dependency,
-    dependencies: Vec<SignalId>,
-    value: SignalValue,
-    is_valid: bool,
-    pending_value: SignalValue,
-    pending_is_valid: bool,
+#[derive(Default)]
+pub(crate) struct PreviousPacketSignal {
+    pending: Option<Number>,
 }
 
-impl Signal for PreviousPacketSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn after_packet_subscribed(&self) -> bool {
-        true
-    }
-
-    fn before_end_of_packet_subscribed(&self) -> bool {
-        true
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.input_signal.resolve(ctx);
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.capture_pending(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.capture_pending(ctx)
-    }
-
-    fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.capture_pending(ctx)
-    }
-
-    fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        let next = self.pending_is_valid.then(|| self.pending_value.clone());
-        self.set_value_and_validity(next)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
+#[derive(Io)]
+pub(crate) struct PreviousPacketIo<'a> {
+    input_signal: Input<'a, Number>,
+    previous: Output<'a, Number>,
 }
 
+/// Read the input's packet-final value one packet later.
+#[signal(name = "PreviousPacket")]
 impl PreviousPacketSignal {
-    fn capture_pending(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let snapshot = ctx.dependency_snapshot(&self.input_signal);
-        self.pending_value = snapshot.value.clone();
-        self.pending_is_valid = snapshot.is_valid;
-        SignalUpdate::none()
-    }
-}
-
-impl MutableSignalState for PreviousPacketSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
+    #[on(change, ignore_cleanup, before_end_of_packet)]
+    fn capture(&mut self, io: PreviousPacketIo<'_>) {
+        self.pending = io.input_signal.get();
     }
 
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
+    #[on(after_packet)]
+    fn publish(&mut self, io: PreviousPacketIo<'_>) {
+        io.previous.set_or_invalidate(self.pending);
     }
-}
-
-pub(crate) fn build_previous_packet_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let input_signal = required_signal_id_param(config, "input_signal")?;
-
-    Ok(Box::new(PreviousPacketSignal {
-        id: required_id(config)?,
-        dependencies: vec![input_signal.clone()],
-        input_signal: Dependency::new(input_signal),
-        value: SignalValue::default(),
-        is_valid: false,
-        pending_value: SignalValue::default(),
-        pending_is_valid: false,
-    }))
 }
 
 #[cfg(test)]
@@ -123,7 +32,7 @@ mod tests {
         SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},
     };
-    use monte_core::Side;
+    use monte_core::{Side, SignalId};
     use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
     use serde_json::Value;
 

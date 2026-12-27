@@ -123,7 +123,12 @@ The event loop schedules the intervals declared by the graph. Use
 only clocks at the candle interval and candles for the file's instrument.
 Tick replay and live trading reject candle subscriptions.
 
-Pair `change` with `cleanup` or `ignore_cleanup`. Cleanup does not schedule
+Pair `change` with `cleanup` or `ignore_cleanup`. When a Signal also handles
+`before_end_of_packet`, its `change` handler runs first if any inputs still
+need to settle. [PreviousPacket](../../crates/signals/src/signals/previous_packet.rs)
+captures the final value and publishes it in `after_packet`.
+
+Cleanup does not schedule
 another `after_packet`. A handler that needs no inputs
 or outputs can omit `io`. Feed handlers take the update last.
 `instrument` names an `InstrumentId` field, or an
@@ -239,8 +244,7 @@ representation does not make the port a number or text.
 ## Implementing Signal directly
 
 Use the [`Signal` trait](../../crates/signals/src/lib.rs) for callbacks the
-table doesn't cover, such as own orders
-or combining input changes with packet finalization. See
+table doesn't cover, such as own orders. See
 [Choosing The Right Callback](../concepts/signal-callbacks.md#choosing-the-right-callback)
 and [TimeLag](../../crates/signals/src/signals/time_lag.rs).
 

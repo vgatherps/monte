@@ -142,9 +142,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                     if !declared.insert(kind.clone()) {
                         return Err(meta.error("duplicate handler kind"));
                     }
-                    if declared.contains("change") && declared.contains("before_end_of_packet") {
-                        return Err(meta.error("implement Signal to combine change and before_end_of_packet"));
-                    }
                     let event = match kind.as_str() {
                         "startup" | "change" | "cleanup" | "before_end_of_packet" | "now" | "after_packet" => None,
                         "ignore_cleanup" => return Ok(()),

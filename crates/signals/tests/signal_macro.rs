@@ -471,12 +471,12 @@ fn value_types_are_checked_when_the_graph_is_built() {
     let quote = json!({"type":"Quotes", "id":"src"});
     let spread = |reference: &str| json!({"type":"Spread", "id":"dst", "touch":reference, "others":[], "mid":"src.mid"});
     let total = |reference: &str| json!({"type":"Total", "id":"dst", "terms":[reference]});
-    let old = json!({"type":"PreviousPacket", "id":"dst", "input_signal":"src.touch"});
+    let previous = json!({"type":"PreviousPacket", "id":"dst", "input_signal":"src.touch"});
     for (reference, reader, key, expected, actual) in [
         ("src.touch", total("src.touch"), "terms", "number", Touch::NAME),
         ("src.mid", spread("src.mid"), "touch", Touch::NAME, "number"),
         ("src.price", spread("src.price"), "touch", Touch::NAME, Print::NAME),
-        ("src.touch", old, "src.touch", "number", Touch::NAME),
+        ("src.touch", previous, "input_signal", "number", Touch::NAME),
     ] {
         let err = build(quote.clone(), reader).unwrap_err();
         assert_eq!(err.to_string(), format!(

@@ -65,24 +65,6 @@ class Aggregate(Number):
 
 
 @dataclass(frozen=True)
-class PreviousPacket(Number):
-    """Emit the input signal's value from the previous packet."""
-
-    _inputs = ("input_signal",)
-
-    def __init__(self, input_signal: Number | float) -> None:
-        input_signal = _input("input_signal", input_signal, Number)
-        super().__init__(
-            name="PreviousPacket",
-            params={"input_signal": input_signal},
-        )
-
-    @property
-    def input_signal(self) -> Number:
-        return self.params["input_signal"]
-
-
-@dataclass(frozen=True)
 class Now(Number):
     """Timestamp in integer nanoseconds of the packet or clock event being applied."""
 
@@ -126,6 +108,5 @@ class TimeLag(Number):
 __all__ = [
     "Aggregate",
     "Now",
-    "PreviousPacket",
     "TimeLag",
 ]

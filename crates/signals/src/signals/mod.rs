@@ -56,7 +56,7 @@ pub(crate) use microprice::build_microprice_signal;
 pub(crate) use midpoint::build_midpoint_signal;
 pub(crate) use now::build_now_signal;
 pub(crate) use ofi::{BookDiffSignal, OfiAddSignal, OfiCancelSignal, OfiNetSignal};
-pub(crate) use previous_packet::build_previous_packet_signal;
+pub(crate) use previous_packet::PreviousPacketSignal;
 pub(crate) use price_for_notional::build_price_for_notional_signal;
 pub(crate) use price_for_resting_quantity::build_price_for_resting_quantity_signal;
 pub(crate) use price_for_size::build_price_for_size_signal;

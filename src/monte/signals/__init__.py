@@ -12,7 +12,6 @@ from .book import (
 from .component import (
     Aggregate,
     Now,
-    PreviousPacket,
     TimeLag,
 )
 from .market_update import BlockchainAttr, CandleField, MarketDataCounter

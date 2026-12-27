@@ -360,6 +360,21 @@ class OFINet(Number):
         })
 
 
+class PreviousPacket(Number):
+    "Read the input's packet-final value one packet later."
+    _inputs = ('input_signal',)
+
+    input_signal = Param[Number]()
+
+    def __init__(
+        self,
+        input_signal: Number | float,
+    ) -> None:
+        super().__init__('PreviousPacket', {
+            'input_signal': _input('input_signal', input_signal, Number),
+        })
+
+
 class TimeClock(Number):
     'Pulse once per clock interval in seconds.'
 
@@ -513,6 +528,7 @@ __all__ = [
     'OFIAdd',
     'OFICancel',
     'OFINet',
+    'PreviousPacket',
     'TimeClock',
     'TradeAttrImpulse',
     'TradePacketAccumulatorImpulse',
