@@ -1,4 +1,4 @@
-# PriceForSize
+# PricesForSize
 
 Average fill price (VWAP — Volume-Weighted Average Price) to execute a target
 base quantity (amount of the base asset, e.g. `10,000` MON on `MONUSD`) against
@@ -6,7 +6,7 @@ an instrument's aggregate order book.
 
 Walking through real book depth filters out tiny top-of-book noise orders that
 can distort [`Midpoint`](midpoint.md), showing what a fixed base clip actually
-costs to execute. Use `PriceForSize` when you want a fixed number of base units
+costs to execute. Use `PricesForSize` when you want a fixed number of base units
 (for example, matching a fixed strategy order size), and
 [`PriceForNotional`](price-for-notional.md) when you want a fixed quote/dollar
 value that stays invariant across price levels.
@@ -20,21 +20,20 @@ value that stays invariant across price levels.
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID |
 | `target_qty` | `int \| float` | required | Must be positive (base units) |
-| `metric` | `str` | `"mean"` | `"bid"`, `"ask"`, or `"mean"` |
 | `invalid_if_out_of_size` | `bool` | `true` | If `true`, becomes invalid when displayed depth is insufficient |
 | `max_depth_bps` | `int \| float \| None` | `None` | Optional; must be finite and non-negative |
 
 ## Behavior And Validity
 
 - Starts invalid until the first book update for `instrument`.
-- **`metric`:**
+- **Outputs:**
   - `bid`: walks aggregate bid depth and emits the average fill price to sell
     `target_qty`.
   - `ask`: walks aggregate ask depth and emits the average fill price to buy
     `target_qty`.
   - `mean`: emits the average of the `bid` and `ask` VWAP prices.
 - **AMM pool levels:** levels drawn from an AMM pool (UNIV3, UNIV4, SLIPSTREAM) carry the
-  curve range they cover, and `PriceForSize` prices them along the curve
+  curve range they cover, and `PricesForSize` prices them along the curve
   (exactly what the pool charges for that portion) rather than at the level's
   far-edge price.
 - **Depth limits (`max_depth_bps`, in basis points where `1 bps = 0.01%`):**
@@ -56,15 +55,18 @@ value that stays invariant across price levels.
 
 ## Python Usage
 
-```python
-from monte.signals import PriceForSize
+Read `.bid`, `.ask` or `.mean` from the same node. The mean is valid only
+when both sides are valid. `PriceForSize(..., metric="mean")` still returns the
+same output.
 
-pfs = PriceForSize(
+```python
+from monte.signals import PricesForSize
+
+pfs = PricesForSize(
     "COINBASE.MONUSD",
     target_qty=10_000,
-    metric="mean",
     max_depth_bps=25,
-)
+).mean
 ```
 
 ## FitSignal

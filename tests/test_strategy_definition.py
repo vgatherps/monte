@@ -77,14 +77,7 @@ class StrategyDefinitionTests(unittest.TestCase):
                     },
                 ],
                 "signals": [
-                    {
-                        "id": coinbase.id,
-                        "type": "PriceForSize",
-                        "instrument": "COINBASE.MONUSD",
-                        "target_qty": 10000,
-                        "metric": "mean",
-                        "invalid_if_out_of_size": True,
-                    },
+                    coinbase.to_json(),
                     {
                         "id": okx.id,
                         "type": "Midpoint",

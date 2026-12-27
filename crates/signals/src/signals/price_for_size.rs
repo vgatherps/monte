@@ -1,89 +1,29 @@
-//! `PriceForSize` signal.
-//!
-//! Parameters:
-//! - `instrument`: feed instrument to observe.
-//! - `target_qty`: positive quantity to walk through aggregate book depth.
-//! - `metric`: `mean`, `bid`, or `ask`. Defaults to `mean` for older configs.
-//! - `invalid_if_out_of_size`: if `true`, insufficient displayed depth makes
-//!   the signal invalid. Defaults to `true`.
-//! - `max_depth_bps`: optional non-negative limit, in basis points from the
-//!   best level on the walked side. Omitted walks the whole displayed book.
-//!
-//! Behavior:
-//! - Subscribes to book updates for `instrument`.
-//! - `mean` walks bid depth to price a sale of `target_qty`, walks ask depth to
-//!   price a purchase of `target_qty`, and emits the average of those two VWAP
-//!   prices. It is invalid unless both sides have enough displayed quantity.
-//! - `bid` walks only bid depth and emits the average fill price to sell
-//!   `target_qty`.
-//! - `ask` walks only ask depth and emits the average fill price to buy
-//!   `target_qty`.
-//! - When `invalid_if_out_of_size` is `false`, the outermost available level on
-//!   a non-empty side is treated as having all remaining size.
-//! - With `max_depth_bps`, levels priced beyond the limit are ignored, so stray
-//!   far-away orders cannot drag the average. Depth missing inside the limit
-//!   makes the signal invalid, or with `invalid_if_out_of_size = false` is
-//!   priced at the limit price, matching `PriceForRestingQuantity`.
-
-use monte_config::SignalConfig;
+use super::book_price::PriceIo;
+use crate::prelude::*;
 use monte_core::Side;
-use monte_feed::Feed;
 
-use super::book_price::{BookPriceSignal, BookSidePricer, book_price_metric};
-use crate::{
-    BuildError, Signal, SignalContext, optional_bool_param, optional_f64_param, required_f64_param,
-};
-
-#[derive(Clone, Debug)]
-struct SizePricer {
+#[derive(Params)]
+pub(crate) struct PricesForSizeSignal {
+    instrument: InstrumentId,
+    #[param(gt = 0)]
     target_qty: f64,
+    #[param(default = true)]
     invalid_if_out_of_size: bool,
+    #[param(min = 0)]
     max_depth_bps: Option<f64>,
 }
 
-impl BookSidePricer for SizePricer {
-    fn price(&self, ctx: &SignalContext, feed: &Feed, side: Side) -> Option<f64> {
-        ctx.price_for_size(
-            feed,
-            side,
-            self.target_qty,
-            self.invalid_if_out_of_size,
-            self.max_depth_bps,
-        )
+/// Bid, ask and mean execution prices for a base quantity.
+#[signal(name = "PricesForSize", params = Self)]
+impl PricesForSizeSignal {
+    #[on(book(instrument))]
+    fn update(&mut self, io: PriceIo<'_>, event: &FeedBookUpdate<'_>) {
+        let pricing = io.pricing;
+        let price = |side| pricing.price_for_size(
+            event.feed, side, self.target_qty, self.invalid_if_out_of_size, self.max_depth_bps,
+        );
+        io.publish(price(Side::Buy), price(Side::Sell));
     }
-}
-
-pub(crate) fn build_price_for_size_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let target_qty = required_f64_param(config, "target_qty")?;
-    if target_qty <= 0.0 {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "target_qty".to_owned(),
-            message: "must be positive".to_owned(),
-        });
-    }
-    let metric = book_price_metric(config)?;
-    let invalid_if_out_of_size = optional_bool_param(config, "invalid_if_out_of_size", true)?;
-    let max_depth_bps = optional_f64_param(config, "max_depth_bps")?;
-    if max_depth_bps.is_some_and(|value| value < 0.0) {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "max_depth_bps".to_owned(),
-            message: "must be non-negative".to_owned(),
-        });
-    }
-
-    Ok(Box::new(BookPriceSignal::build(
-        config,
-        metric,
-        SizePricer {
-            target_qty,
-            invalid_if_out_of_size,
-            max_depth_bps,
-        },
-    )?))
 }
 
 #[cfg(test)]
@@ -97,34 +37,15 @@ mod tests {
     use serde_json::Value;
 
     #[test]
-    fn price_for_size_metric_selects_bid_ask_or_mean_fill_price() {
+    fn price_for_size_publishes_bid_ask_and_mean_fill_price() {
         let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
-                    "PriceForSize:bid",
-                    "PriceForSize",
+                    "prices",
+                    "PricesForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(7)),
-                        ("metric", Value::String("bid".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "PriceForSize:ask",
-                    "PriceForSize",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("target_qty", Value::from(7)),
-                        ("metric", Value::String("ask".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "PriceForSize:mean",
-                    "PriceForSize",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("target_qty", Value::from(7)),
-                        ("metric", Value::String("mean".to_owned())),
                     ],
                 ),
             ],
@@ -139,36 +60,18 @@ mod tests {
             vec![(10.0, 5.0), (11.0, 2.0)],
         );
 
-        assert_signal_number_close(&runtime, "PriceForSize:bid", 61.0 / 7.0);
-        assert_signal_number_close(&runtime, "PriceForSize:ask", 72.0 / 7.0);
-        assert_signal_number_close(&runtime, "PriceForSize:mean", 133.0 / 14.0);
+        assert_signal_number_close(&runtime, "prices.bid", 61.0 / 7.0);
+        assert_signal_number_close(&runtime, "prices.ask", 72.0 / 7.0);
+        assert_signal_number_close(&runtime, "prices.mean", 133.0 / 14.0);
     }
 
     #[test]
-    fn price_for_size_single_side_metrics_only_require_the_selected_side() {
+    fn price_for_size_outputs_have_independent_validity() {
         let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
-                    "PriceForSize:bid",
-                    "PriceForSize",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("target_qty", Value::from(7)),
-                        ("metric", Value::String("bid".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "PriceForSize:ask",
-                    "PriceForSize",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("target_qty", Value::from(7)),
-                        ("metric", Value::String("ask".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "PriceForSize:mean",
-                    "PriceForSize",
+                    "prices",
+                    "PricesForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(7)),
@@ -186,9 +89,9 @@ mod tests {
             vec![(10.0, 1.0)],
         );
 
-        assert!(runtime.is_valid(&SignalId::from("PriceForSize:bid")));
-        assert!(!runtime.is_valid(&SignalId::from("PriceForSize:ask")));
-        assert!(!runtime.is_valid(&SignalId::from("PriceForSize:mean")));
+        assert!(runtime.is_valid(&SignalId::from("prices.bid")));
+        assert!(!runtime.is_valid(&SignalId::from("prices.ask")));
+        assert!(!runtime.is_valid(&SignalId::from("prices.mean")));
     }
 
     #[test]
@@ -196,28 +99,8 @@ mod tests {
         let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
-                    "PriceForSize:bid",
-                    "PriceForSize",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("target_qty", Value::from(100)),
-                        ("metric", Value::String("bid".to_owned())),
-                        ("invalid_if_out_of_size", Value::Bool(false)),
-                    ],
-                ),
-                signal_config(
-                    "PriceForSize:ask",
-                    "PriceForSize",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("target_qty", Value::from(100)),
-                        ("metric", Value::String("ask".to_owned())),
-                        ("invalid_if_out_of_size", Value::Bool(false)),
-                    ],
-                ),
-                signal_config(
-                    "PriceForSize:mean",
-                    "PriceForSize",
+                    "prices",
+                    "PricesForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(100)),
@@ -236,24 +119,24 @@ mod tests {
             vec![(10.0, 1.0)],
         );
 
-        assert_signal_number_close(&runtime, "PriceForSize:bid", 8.05);
-        assert_signal_number_close(&runtime, "PriceForSize:ask", 10.0);
-        assert_signal_number_close(&runtime, "PriceForSize:mean", 9.025);
-        assert!(runtime.is_valid(&SignalId::from("PriceForSize:bid")));
-        assert!(runtime.is_valid(&SignalId::from("PriceForSize:ask")));
-        assert!(runtime.is_valid(&SignalId::from("PriceForSize:mean")));
+        assert_signal_number_close(&runtime, "prices.bid", 8.05);
+        assert_signal_number_close(&runtime, "prices.ask", 10.0);
+        assert_signal_number_close(&runtime, "prices.mean", 9.025);
+        assert!(runtime.is_valid(&SignalId::from("prices.bid")));
+        assert!(runtime.is_valid(&SignalId::from("prices.ask")));
+        assert!(runtime.is_valid(&SignalId::from("prices.mean")));
     }
 
     #[test]
     fn price_for_size_rejects_invalid_parameters() {
         for (field, value, message) in [
-            ("metric", "mid", "must be 'bid', 'ask', or 'mean'"),
+            ("metric", "mid", "unknown setting; reference an output by name: bid, ask, mean"),
             ("invalid_if_out_of_size", "false", "must be a boolean"),
         ] {
             let error = SignalGraph::from_configs(
                 &[signal_config(
-                    "PriceForSize:depth",
-                    "PriceForSize",
+                    "depth",
+                    "PricesForSize",
                     vec![
                         ("instrument", Value::from("EX.A")),
                         ("target_qty", Value::from(7)),
@@ -267,7 +150,7 @@ mod tests {
             assert_eq!(
                 error,
                 BuildError::InvalidField {
-                    signal: Some(SignalId::from("PriceForSize:depth")),
+                    signal: Some(SignalId::from("depth")),
                     field: field.to_owned(),
                     message: message.to_owned(),
                 }
@@ -281,52 +164,47 @@ mod tests {
         let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
-                    "PriceForSize:unbounded",
-                    "PriceForSize",
+                    "unbounded",
+                    "PricesForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(1)),
-                        ("metric", Value::String("bid".to_owned())),
                     ],
                 ),
                 signal_config(
-                    "PriceForSize:limited",
-                    "PriceForSize",
+                    "limited",
+                    "PricesForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(1)),
-                        ("metric", Value::String("bid".to_owned())),
                         ("invalid_if_out_of_size", Value::Bool(false)),
                         ("max_depth_bps", Value::from(50)),
                     ],
                 ),
                 signal_config(
-                    "PriceForSize:limited_strict",
-                    "PriceForSize",
+                    "limited_strict",
+                    "PricesForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(1)),
-                        ("metric", Value::String("bid".to_owned())),
                         ("max_depth_bps", Value::from(50)),
                     ],
                 ),
                 signal_config(
-                    "PriceForSize:limited_in_size",
-                    "PriceForSize",
+                    "limited_in_size",
+                    "PricesForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(0.4)),
-                        ("metric", Value::String("bid".to_owned())),
                         ("max_depth_bps", Value::from(50)),
                     ],
                 ),
                 signal_config(
-                    "PriceForSize:limited_short_book",
-                    "PriceForSize",
+                    "limited_short_book",
+                    "PricesForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(20)),
-                        ("metric", Value::String("ask".to_owned())),
                         ("invalid_if_out_of_size", Value::Bool(false)),
                         ("max_depth_bps", Value::from(50)),
                     ],
@@ -344,25 +222,24 @@ mod tests {
         );
 
         // The stray bid counts as depth, so the unbounded walk stays valid.
-        assert_signal_number_close(&runtime, "PriceForSize:unbounded", 50.0 + 0.5 * 0.02);
-        assert!(runtime.is_valid(&SignalId::from("PriceForSize:unbounded")));
-        assert_signal_number_close(&runtime, "PriceForSize:limited", 50.0 + 0.5 * 99.5);
-        assert!(!runtime.is_valid(&SignalId::from("PriceForSize:limited_strict")));
-        assert_signal_number_close(&runtime, "PriceForSize:limited_in_size", 100.0);
+        assert_signal_number_close(&runtime, "unbounded.bid", 50.0 + 0.5 * 0.02);
+        assert!(runtime.is_valid(&SignalId::from("unbounded.bid")));
+        assert_signal_number_close(&runtime, "limited.bid", 50.0 + 0.5 * 99.5);
+        assert!(!runtime.is_valid(&SignalId::from("limited_strict.bid")));
+        assert_signal_number_close(&runtime, "limited_in_size.bid", 100.0);
         // The ask book ends inside the limit, so the shortfall uses its last level.
-        assert_signal_number_close(&runtime, "PriceForSize:limited_short_book", 101.0);
+        assert_signal_number_close(&runtime, "limited_short_book.ask", 101.0);
     }
 
     #[test]
     fn price_for_size_rejects_negative_max_depth_bps() {
         let error = SignalGraph::from_configs(
             &[signal_config(
-                "PriceForSize:depth",
-                "PriceForSize",
+                "depth",
+                "PricesForSize",
                 vec![
                     ("instrument", Value::String("EX.A".to_owned())),
                     ("target_qty", Value::from(7)),
-                    ("metric", Value::String("bid".to_owned())),
                     ("max_depth_bps", Value::from(-1)),
                 ],
             )],
@@ -373,9 +250,9 @@ mod tests {
         assert_eq!(
             error,
             BuildError::InvalidField {
-                signal: Some(SignalId::from("PriceForSize:depth")),
+                signal: Some(SignalId::from("depth")),
                 field: "max_depth_bps".to_owned(),
-                message: "must be non-negative".to_owned(),
+                message: "must be at least 0".to_owned(),
             }
         );
     }

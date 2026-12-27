@@ -1,0 +1,33 @@
+{
+  "signals": [
+    {
+      "id": "PriceForSize:fbe44257fd193bae",
+      "type": "PriceForSize",
+      "instrument": "COINBASE.MONUSD",
+      "target_qty": 100,
+      "metric": "bid",
+      "invalid_if_out_of_size": true
+    },
+    {
+      "id": "PriceForSize:b3c058c11d07a824",
+      "type": "PriceForSize",
+      "instrument": "COINBASE.MONUSD",
+      "target_qty": 100,
+      "metric": "ask",
+      "invalid_if_out_of_size": true
+    },
+    {
+      "id": "PriceForSize:b199080f6b4274b8",
+      "type": "PriceForSize",
+      "instrument": "COINBASE.MONUSD",
+      "target_qty": 100,
+      "metric": "mean",
+      "invalid_if_out_of_size": true
+    }
+  ],
+  "output_signals": [
+    "PriceForSize:fbe44257fd193bae",
+    "PriceForSize:b3c058c11d07a824",
+    "PriceForSize:b199080f6b4274b8"
+  ]
+}

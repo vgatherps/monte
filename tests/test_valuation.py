@@ -34,6 +34,9 @@ from monte.signals import (
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
+    PricesForNotional,
+    PricesForRestingQuantity,
+    PricesForSize,
     TimeClock,
     TradeAttrImpulse,
     TradePacketAccumulatorImpulse,
@@ -171,6 +174,9 @@ class SignalSerializationTests(unittest.TestCase):
         instrument = "COINBASE.MONUSD"
         trade = TradeAttrImpulse(instrument)
         nodes = {
+            "PriceForSize": PricesForSize(instrument, 100),
+            "PriceForNotional": PricesForNotional(instrument, 100),
+            "PriceForRestingQuantity": PricesForRestingQuantity(instrument, 100),
             "TradeAttrImpulse": trade,
             "TradePacketAccumulatorImpulse": TradePacketAccumulatorImpulse(instrument),
             "AggressorTradeImpulse": AggressorTradeImpulse(instrument),
@@ -190,7 +196,7 @@ class SignalSerializationTests(unittest.TestCase):
                     elif name == "BlockchainAttr":
                         expected = BlockchainAttr(instrument, spec["attr"])
                     else:
-                        expected = getattr(nodes[name], spec.get("attr") or spec["output"])
+                        expected = getattr(nodes[name], spec.get("attr") or spec.get("metric") or spec["output"])
                     self.assertEqual(loaded[ref].id, expected.id)
                     self.assertEqual(loaded[ref].to_json(), expected.to_json())
                 if name in nodes or name == "BlockchainAttr":

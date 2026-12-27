@@ -36,7 +36,7 @@ from monte.signals import (
     BookField,
     Expression,
     MarketDataCounter,
-    PriceForNotional,
+    PricesForNotional,
     Number,
     TimeClock,
     TradePacketAccumulatorImpulse,
@@ -216,21 +216,8 @@ def market_stats_signals(
         "sell_notional": window(packet.sell_notional, "sum"),
         "avg_bbo_spread_bps": spread_bps(bid, ask),
         **{
-            f"spread_bps_{target}": spread_bps(
-                PriceForNotional(
-                    instrument=instrument,
-                    target_notional=target,
-                    metric="bid",
-                    invalid_if_out_of_size=True,
-                ),
-                PriceForNotional(
-                    instrument=instrument,
-                    target_notional=target,
-                    metric="ask",
-                    invalid_if_out_of_size=True,
-                ),
-            )
-            for target in TARGET_NOTIONALS
+            f"spread_bps_{prices.target_notional}": spread_bps(prices.bid, prices.ask)
+            for prices in (PricesForNotional(instrument, target) for target in TARGET_NOTIONALS)
         },
         "start_price": window(Expression(MIDPOINT_EXPRESSION, [bid, ask]), "first", clock),
         "min_trade_price": window(packet.min_price, "min"),

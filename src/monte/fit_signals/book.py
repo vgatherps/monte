@@ -11,6 +11,7 @@ from monte.signals import (
     Invalid,
     Microprice,
     Midpoint,
+    Number,
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
@@ -93,7 +94,7 @@ class PriceForNotionalFitSignal(FitSignal):
             return f"pfn_{self.notional}{depth}_{self.instrument}"
         return f"pfn_{self.metric}_{self.notional}{depth}_{self.instrument}"
 
-    def get_signal(self) -> PriceForNotional:
+    def get_signal(self) -> Number:
         return PriceForNotional(
             self.instrument,
             self.notional,
@@ -122,7 +123,7 @@ class PriceForSizeFitSignal(FitSignal):
             return f"pfs_{self.quantity}{depth}_{self.instrument}"
         return f"pfs_{self.metric}_{self.quantity}{depth}_{self.instrument}"
 
-    def get_signal(self) -> PriceForSize:
+    def get_signal(self) -> Number:
         return PriceForSize(
             self.instrument,
             self.quantity,
@@ -152,7 +153,7 @@ class PriceForRestingQuantityFitSignal(FitSignal):
             f"{suffix}_{self.instrument}"
         )
 
-    def get_signal(self) -> PriceForRestingQuantity:
+    def get_signal(self) -> Number:
         return PriceForRestingQuantity(
             self.instrument,
             max_depth_bps=self.max_depth_bps,

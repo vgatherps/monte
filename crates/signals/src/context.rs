@@ -1,6 +1,6 @@
 use crate::book_pricing::BookPricingCache;
 use crate::own_orders::{AdjustedBook, OwnRestingOrders};
-use monte_core::{InstrumentId, Side, SignalId};
+use monte_core::{InstrumentId, SignalId};
 use monte_feed::Feed;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -122,7 +122,7 @@ pub struct SignalContext {
     /// This strategy's orders the venue's book shows, by instrument; see
     /// `SignalGraph::set_own_resting_orders`. Empty outside a live strategy.
     own_resting_orders: BTreeMap<InstrumentId, OwnRestingOrders>,
-    book_pricing_cache: RefCell<BookPricingCache>,
+    pub(crate) book_pricing_cache: RefCell<BookPricingCache>,
 }
 
 impl SignalContext {
@@ -280,58 +280,6 @@ impl SignalContext {
         }
     }
 
-    pub fn price_for_size(
-        &self,
-        feed: &Feed,
-        side: Side,
-        target_qty: f64,
-        invalid_if_out_of_size: bool,
-        max_depth_bps: Option<f64>,
-    ) -> Option<f64> {
-        self.book_pricing_cache.borrow_mut().price_for_size(
-            feed,
-            side,
-            target_qty,
-            invalid_if_out_of_size,
-            max_depth_bps,
-        )
-    }
-
-    pub fn price_for_notional(
-        &self,
-        feed: &Feed,
-        side: Side,
-        target_notional: f64,
-        invalid_if_out_of_size: bool,
-        max_depth_bps: Option<f64>,
-    ) -> Option<f64> {
-        self.book_pricing_cache.borrow_mut().price_for_notional(
-            feed,
-            side,
-            target_notional,
-            invalid_if_out_of_size,
-            max_depth_bps,
-        )
-    }
-
-    pub fn resting_quantity(&self, feed: &Feed, side: Side, levels: usize) -> Option<f64> {
-        self.book_pricing_cache
-            .borrow_mut()
-            .resting_quantity(feed, side, levels)
-    }
-
-    pub fn price_for_resting_quantity(
-        &self,
-        feed: &Feed,
-        resting_side: Side,
-        levels: usize,
-        max_size: Option<f64>,
-        max_depth_bps: f64,
-    ) -> Option<f64> {
-        self.book_pricing_cache
-            .borrow_mut()
-            .price_for_resting_quantity(feed, resting_side, levels, max_size, max_depth_bps)
-    }
 }
 
 #[cfg(test)]

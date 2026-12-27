@@ -2417,8 +2417,8 @@ mod packet_signal_notifications_tests {
              "side": "bid", "field": "price", "level": 0},
             {"id": "AskQty", "type": "BookField", "instrument": BYBIT,
              "side": "ask", "field": "quantity", "level": 0},
-            {"id": "Pfn", "type": "PriceForNotional", "instrument": BYBIT,
-             "target_notional": 50, "metric": "mean", "invalid_if_out_of_size": false},
+            {"id": "Pfn", "type": "PricesForNotional", "instrument": BYBIT,
+             "target_notional": 50, "invalid_if_out_of_size": false},
         ]))
         .expect("signals");
         let feeds: Vec<FeedConfig> =

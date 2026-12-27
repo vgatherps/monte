@@ -1,6 +1,7 @@
 use crate::{BuildError, Calculation, SignalContext, SignalUpdate, SignalValue};
 pub use monte_config::SignalConfig;
-use monte_core::{InstrumentId, SignalId};
+use monte_core::{InstrumentId, Side, SignalId};
+use monte_feed::Feed;
 use serde::Serialize;
 use std::any::{Any, TypeId};
 use std::cell::Cell;
@@ -507,6 +508,68 @@ impl<'a, T: ValueKind> Inputs<'a, T> {
     pub fn get(self, index: usize) -> Option<T::Read<'a>> { self.at(*self.slots.get(index)?) }
     pub fn iter(self) -> impl ExactSizeIterator<Item = Option<T::Read<'a>>> {
         self.slots.iter().map(move |&s| self.at(s))
+    }
+}
+
+/// Shared depth calculations for the current book update.
+#[derive(Clone, Copy)]
+pub struct BookPricing<'a>(&'a SignalContext);
+impl<'a> Port<'a> for BookPricing<'a> {
+    const SPEC: Spec = Spec::new(Kind::Context, ValueType::Number);
+    fn view(call: &'a Call<'a>, _: usize) -> Self { Self(call.ctx) }
+}
+impl BookPricing<'_> {
+    pub fn price_for_size(
+        &self,
+        feed: &Feed,
+        side: Side,
+        target_qty: f64,
+        invalid_if_out_of_size: bool,
+        max_depth_bps: Option<f64>,
+    ) -> Option<f64> {
+        self.0.book_pricing_cache.borrow_mut().price_for_size(
+            feed,
+            side,
+            target_qty,
+            invalid_if_out_of_size,
+            max_depth_bps,
+        )
+    }
+
+    pub fn price_for_notional(
+        &self,
+        feed: &Feed,
+        side: Side,
+        target_notional: f64,
+        invalid_if_out_of_size: bool,
+        max_depth_bps: Option<f64>,
+    ) -> Option<f64> {
+        self.0.book_pricing_cache.borrow_mut().price_for_notional(
+            feed,
+            side,
+            target_notional,
+            invalid_if_out_of_size,
+            max_depth_bps,
+        )
+    }
+
+    pub fn resting_quantity(&self, feed: &Feed, side: Side, levels: usize) -> Option<f64> {
+        self.0.book_pricing_cache
+            .borrow_mut()
+            .resting_quantity(feed, side, levels)
+    }
+
+    pub fn price_for_resting_quantity(
+        &self,
+        feed: &Feed,
+        resting_side: Side,
+        levels: usize,
+        max_size: Option<f64>,
+        max_depth_bps: f64,
+    ) -> Option<f64> {
+        self.0.book_pricing_cache
+            .borrow_mut()
+            .price_for_resting_quantity(feed, resting_side, levels, max_size, max_depth_bps)
     }
 }
 

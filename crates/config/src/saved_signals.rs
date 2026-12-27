@@ -40,7 +40,8 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let mut aliases = SignalAliases::default();
     let saved = signals.extract_if(.., |s| match s.signal_type.as_deref() {
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse") => s.params.contains_key("attr"),
-        Some("CandleField" | "BlockchainAttr" | "PassiveOFIImpulse") => true,
+        Some("PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
+            | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse") => true,
         Some("BollingerBand") => s.params.contains_key("output"),
         _ => false,
     }).collect::<Vec<_>>();
@@ -48,7 +49,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let mut nodes = HashMap::new();
     for s in signals.iter() {
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
-            && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "Candle" | "Blockchain" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet")
+            && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "Candle" | "Blockchain" | "PricesForSize" | "PricesForNotional" | "PricesForRestingQuantity" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
         }
@@ -69,7 +70,16 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 node
             }).clone()
         };
-        let reference = if name == "PassiveOFIImpulse" {
+        let reference = if let Some(kind) = name.strip_prefix("PriceFor") {
+            if kind == "RestingQuantity" {
+                if params.get("levels").and_then(Value::as_u64) == Some(1) { params.remove("levels"); }
+            } else if params.get("invalid_if_out_of_size") == Some(&Value::Bool(true)) {
+                params.remove("invalid_if_out_of_size");
+            }
+            let metric = params.remove("metric").unwrap_or_else(|| "mean".into());
+            let Some(output @ ("bid" | "ask" | "mean")) = metric.as_str() else { return Err(invalid("metric")) };
+            format!("{}.{output}", share(&format!("PricesFor{kind}"), params))
+        } else if name == "PassiveOFIImpulse" {
             let component = params.remove("component").unwrap_or_else(|| "net".into());
             let (ty, output) = match component.as_str() {
                 Some("net") => ("OFINet", ""),

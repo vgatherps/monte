@@ -114,7 +114,7 @@ pub mod params;
 /// }
 /// ```
 pub mod prelude {
-    pub use crate::author::{Input, Inputs, Now, Number, Output, OwnOrders, SignalConfig, Value};
+    pub use crate::author::{BookPricing, Input, Inputs, Now, Number, Output, OwnOrders, SignalConfig, Value};
     pub use crate::{
         BuildError, MarketDataUpdateFilter, SignalRegistry, SignalValue, optional_bool_param, optional_f64_param,
         optional_usize_param, required_f64_array_param, required_f64_param,
@@ -159,8 +159,8 @@ use signals::{
     EmaSignal, ExpressionSignal, HoldSignal, ImpliedApySignal, ExternalScalarSignal,
     InvalidSignal, LinearCombinationSignal,
     build_market_data_counter_signal, MicropriceSignal, MidpointSignal,
-    NowSignal, PreviousPacketSignal, build_price_for_notional_signal,
-    build_price_for_resting_quantity_signal, build_price_for_size_signal, TimeClockSignal,
+    NowSignal, PreviousPacketSignal, PricesForNotionalSignal,
+    PricesForRestingQuantitySignal, PricesForSizeSignal, TimeClockSignal,
     TimeLagSignal, TimeToExpirySignal,
     build_trade_impact_impulse_signal, TreeEnsembleSignal,
     VolumeClockedEmaSignal, WeightedEmaSignal,
@@ -504,12 +504,9 @@ impl SignalRegistry {
         let mut registry = Self::new();
         registry.register_signal::<MidpointSignal>();
         registry.register_signal::<MicropriceSignal>();
-        registry.register("PriceForSize", build_price_for_size_signal);
-        registry.register("PriceForNotional", build_price_for_notional_signal);
-        registry.register(
-            "PriceForRestingQuantity",
-            build_price_for_resting_quantity_signal,
-        );
+        registry.register_signal::<PricesForSizeSignal>();
+        registry.register_signal::<PricesForNotionalSignal>();
+        registry.register_signal::<PricesForRestingQuantitySignal>();
         registry.register_signal::<LinearCombinationSignal>();
         registry.register_signal::<ConstantSignal>();
         registry.register_signal::<InvalidSignal>();

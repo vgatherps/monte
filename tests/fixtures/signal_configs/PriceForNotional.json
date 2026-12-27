@@ -1,0 +1,33 @@
+{
+  "signals": [
+    {
+      "id": "PriceForNotional:a54953ae2cc7db4f",
+      "type": "PriceForNotional",
+      "instrument": "COINBASE.MONUSD",
+      "target_notional": 100,
+      "metric": "bid",
+      "invalid_if_out_of_size": true
+    },
+    {
+      "id": "PriceForNotional:1c3a07375448a05a",
+      "type": "PriceForNotional",
+      "instrument": "COINBASE.MONUSD",
+      "target_notional": 100,
+      "metric": "ask",
+      "invalid_if_out_of_size": true
+    },
+    {
+      "id": "PriceForNotional:6fa53d91ac41d310",
+      "type": "PriceForNotional",
+      "instrument": "COINBASE.MONUSD",
+      "target_notional": 100,
+      "metric": "mean",
+      "invalid_if_out_of_size": true
+    }
+  ],
+  "output_signals": [
+    "PriceForNotional:a54953ae2cc7db4f",
+    "PriceForNotional:1c3a07375448a05a",
+    "PriceForNotional:6fa53d91ac41d310"
+  ]
+}

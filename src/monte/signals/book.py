@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import isfinite
 
-from .generated import BookDiff, OFIAdd, OFICancel, OFINet
+from .generated import BookDiff, OFIAdd, OFICancel, OFINet, PricesForNotional, PricesForRestingQuantity, PricesForSize
 from .signal import Number
 
 
@@ -71,184 +70,40 @@ class BookField(Number):
         return bool(self.params.get("exclude_own_orders", False))
 
 
-def _finite_number(value: object) -> bool:
-    return (isinstance(value, int) and not isinstance(value, bool)) or (
-        isinstance(value, float) and isfinite(value)
-    )
+def _price(prices: PricesForSize | PricesForNotional | PricesForRestingQuantity, metric: str) -> Number:
+    if metric not in prices._outputs:
+        raise ValueError("metric must be 'bid', 'ask', or 'mean'")
+    return getattr(prices, metric)
 
 
-def _validated_depth_bps(max_depth_bps: int | float) -> int | float:
-    if not _finite_number(max_depth_bps) or max_depth_bps < 0:
-        raise ValueError("max_depth_bps must be a non-negative number")
-    # 100.0 and 100 are the same limit, so give them the same signal id.
-    if isinstance(max_depth_bps, float) and max_depth_bps.is_integer():
-        return int(max_depth_bps)
-    return max_depth_bps
+def PriceForSize(
+    instrument: str,
+    target_qty: int | float,
+    metric: str = "mean",
+    invalid_if_out_of_size: bool = True,
+    max_depth_bps: int | float | None = None,
+) -> Number:
+    return _price(PricesForSize(instrument, target_qty, invalid_if_out_of_size, max_depth_bps), metric)
 
 
-@dataclass(frozen=True)
-class PriceForSize(Number):
-    """Book-derived price required to execute a target base quantity."""
-
-    _label_defaults = {"metric": "mean", "invalid_if_out_of_size": True}
-
-    def __init__(
-        self,
-        instrument: str,
-        target_qty: int | float,
-        metric: str = "mean",
-        invalid_if_out_of_size: bool = True,
-        max_depth_bps: int | float | None = None,
-    ) -> None:
-        if metric not in {"bid", "ask", "mean"}:
-            raise ValueError("metric must be 'bid', 'ask', or 'mean'")
-        if not isinstance(invalid_if_out_of_size, bool):
-            raise ValueError("invalid_if_out_of_size must be a bool")
-        params = {
-            "instrument": instrument,
-            "target_qty": target_qty,
-            "metric": metric,
-            "invalid_if_out_of_size": invalid_if_out_of_size,
-        }
-        # Omitted when None so existing signal ids are unchanged.
-        if max_depth_bps is not None:
-            params["max_depth_bps"] = _validated_depth_bps(max_depth_bps)
-        super().__init__(name="PriceForSize", params=params)
-
-    @property
-    def instrument(self) -> str:
-        return str(self.params["instrument"])
-
-    @property
-    def target_qty(self) -> int | float:
-        return self.params["target_qty"]
-
-    @property
-    def metric(self) -> str:
-        return str(self.params["metric"])
-
-    @property
-    def invalid_if_out_of_size(self) -> bool:
-        return bool(self.params["invalid_if_out_of_size"])
-
-    @property
-    def max_depth_bps(self) -> int | float | None:
-        return self.params.get("max_depth_bps")
+def PriceForNotional(
+    instrument: str,
+    target_notional: int | float,
+    metric: str = "mean",
+    invalid_if_out_of_size: bool = True,
+    max_depth_bps: int | float | None = None,
+) -> Number:
+    return _price(PricesForNotional(instrument, target_notional, invalid_if_out_of_size, max_depth_bps), metric)
 
 
-@dataclass(frozen=True)
-class PriceForNotional(Number):
-    """Book-derived price required to execute a target quote notional."""
-
-    _label_defaults = {"metric": "mean", "invalid_if_out_of_size": True}
-
-    def __init__(
-        self,
-        instrument: str,
-        target_notional: int | float,
-        metric: str = "mean",
-        invalid_if_out_of_size: bool = True,
-        max_depth_bps: int | float | None = None,
-    ) -> None:
-        if metric not in {"bid", "ask", "mean"}:
-            raise ValueError("metric must be 'bid', 'ask', or 'mean'")
-        if not isinstance(invalid_if_out_of_size, bool):
-            raise ValueError("invalid_if_out_of_size must be a bool")
-        params = {
-            "instrument": instrument,
-            "target_notional": target_notional,
-            "metric": metric,
-            "invalid_if_out_of_size": invalid_if_out_of_size,
-        }
-        # Omitted when None so existing signal ids are unchanged.
-        if max_depth_bps is not None:
-            params["max_depth_bps"] = _validated_depth_bps(max_depth_bps)
-        super().__init__(name="PriceForNotional", params=params)
-
-    @property
-    def instrument(self) -> str:
-        return str(self.params["instrument"])
-
-    @property
-    def target_notional(self) -> int | float:
-        return self.params["target_notional"]
-
-    @property
-    def metric(self) -> str:
-        return str(self.params["metric"])
-
-    @property
-    def invalid_if_out_of_size(self) -> bool:
-        return bool(self.params["invalid_if_out_of_size"])
-
-    @property
-    def max_depth_bps(self) -> int | float | None:
-        return self.params.get("max_depth_bps")
-
-
-@dataclass(frozen=True)
-class PriceForRestingQuantity(Number):
-    """Book-derived price inferred from resting quantity across book levels."""
-
-    _label_defaults = {"metric": "mean", "levels": 1}
-
-    def __init__(
-        self,
-        instrument: str,
-        max_depth_bps: int | float,
-        metric: str = "mean",
-        levels: int = 1,
-        max_size: int | float | None = None,
-    ) -> None:
-        if metric not in {"bid", "ask", "mean"}:
-            raise ValueError("metric must be 'bid', 'ask', or 'mean'")
-        if not isinstance(levels, int) or isinstance(levels, bool) or levels <= 0:
-            raise ValueError("levels must be a positive integer")
-        if (
-            not isinstance(max_depth_bps, int | float)
-            or isinstance(max_depth_bps, bool)
-            or max_depth_bps < 0
-        ):
-            raise ValueError("max_depth_bps must be a non-negative number")
-        if max_size is not None and (
-            not isinstance(max_size, int | float)
-            or isinstance(max_size, bool)
-            or max_size <= 0
-        ):
-            raise ValueError("max_size must be a positive number")
-        params = {
-            "instrument": instrument,
-            "metric": metric,
-            "levels": levels,
-            "max_depth_bps": max_depth_bps,
-        }
-        if max_size is not None:
-            params["max_size"] = max_size
-        super().__init__(
-            name="PriceForRestingQuantity",
-            params=params,
-        )
-
-    @property
-    def instrument(self) -> str:
-        return str(self.params["instrument"])
-
-    @property
-    def metric(self) -> str:
-        return str(self.params["metric"])
-
-    @property
-    def levels(self) -> int:
-        return int(self.params["levels"])
-
-    @property
-    def max_depth_bps(self) -> int | float:
-        return self.params["max_depth_bps"]
-
-    @property
-    def max_size(self) -> int | float | None:
-        value = self.params.get("max_size")
-        return None if value is None else value
+def PriceForRestingQuantity(
+    instrument: str,
+    max_depth_bps: int | float,
+    metric: str = "mean",
+    levels: int = 1,
+    max_size: int | float | None = None,
+) -> Number:
+    return _price(PricesForRestingQuantity(instrument, max_depth_bps, levels, max_size), metric)
 
 
 def PassiveOFIImpulse(
@@ -276,7 +131,4 @@ def PassiveOFIImpulse(
 
 __all__ = [
     "BookField",
-    "PriceForNotional",
-    "PriceForRestingQuantity",
-    "PriceForSize",
 ]

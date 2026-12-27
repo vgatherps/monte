@@ -1,4 +1,4 @@
-timestamp,BookSampler:4494fc303cf1775c,TradeSampler:9a5dbb6bfad08bab,best_bid_price_0,best_bid_quantity_0,best_ask_quantity_0,best_ask_price_0,trade_signed_quantity,trade_price,best_bid_price_1,best_bid_quantity_1,best_ask_quantity_1,best_ask_price_1,best_bid_price_4,best_bid_quantity_4,best_ask_quantity_4,best_ask_price_4,PriceForNotional:c9507a1f0dc74e2a
+timestamp,BookSampler:4494fc303cf1775c,TradeSampler:9a5dbb6bfad08bab,best_bid_price_0,best_bid_quantity_0,best_ask_quantity_0,best_ask_price_0,trade_signed_quantity,trade_price,best_bid_price_1,best_bid_quantity_1,best_ask_quantity_1,best_ask_price_1,best_bid_price_4,best_bid_quantity_4,best_ask_quantity_4,best_ask_price_4,PricesForNotional:e7ca620601b4ab93.mean
 1782225375015117000,1,0,0.02022,436583.3,193454.3,0.02025,0,0,0.02021,545760.4,4506,0.02026,0.02017,411965,495857.9,0.0203,0.0202493619767957
 1782225375064096000,1,0,0.02022,194942.9,193717.4,0.02025,0,0,0.02021,304644.6,4506,0.02026,0.02017,411965,18855.2,0.02031,0.0202469358066898
 1782225376114139000,1,0,0.02022,194942.9,2055.4,0.02025,0,0,0.02021,659481.1,4506,0.02026,0.02017,411965,18855.2,0.02031,0.020256652733042

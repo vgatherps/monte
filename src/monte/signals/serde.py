@@ -46,7 +46,8 @@ def deserialize_signal_closure(
     originals = specs = _index_specs(signal_specs)
     aliases: dict[str, str] = {}
     if any(
-        spec["type"] in ("PassiveOFIImpulse", "CandleField", "BlockchainAttr")
+        spec["type"] in ("PassiveOFIImpulse", "CandleField", "BlockchainAttr",
+                            "PriceForSize", "PriceForNotional", "PriceForRestingQuantity")
         or (spec["type"] == "BollingerBand" and "output" in spec)
         or (spec["type"] in ("TradeAttrImpulse", "TradePacketAccumulatorImpulse", "AggressorTradeImpulse") and "attr" in spec)
         for spec in specs.values()

@@ -31,8 +31,8 @@ const VALID_STRATEGY: &str = r#"
       ],
       "signals": [
         {
-          "id": "PriceForSize:coinbase",
-          "type": "PriceForSize",
+          "id": "PricesForSize:coinbase",
+          "type": "PricesForSize",
           "instrument": "COINBASE.MONUSD",
           "target_qty": 10000
         },
@@ -45,7 +45,7 @@ const VALID_STRATEGY: &str = r#"
           "id": "LinearCombination:fair",
           "type": "LinearCombination",
           "weights": [0.8, 0.2],
-          "signals": ["PriceForSize:coinbase", "Midpoint:okx"]
+          "signals": ["PricesForSize:coinbase.mean", "Midpoint:okx"]
         }
       ],
       "feeds": [
@@ -205,8 +205,8 @@ fn rejects_invalid_strategy_configs() {
         ),
         (
             "rejects_duplicate_signal_ids",
-            VALID_STRATEGY.replace("Midpoint:okx", "PriceForSize:coinbase"),
-            Validation("duplicate signal id PriceForSize:coinbase"),
+            VALID_STRATEGY.replace("Midpoint:okx", "PricesForSize:coinbase"),
+            Validation("duplicate signal id PricesForSize:coinbase"),
         ),
         (
             "rejects_side_valuations_on_an_aggressor",
@@ -450,7 +450,7 @@ fn reads_strategy_files_written_with_the_old_pnl_mark_names() {
 fn rejects_an_old_and_a_new_name_for_the_same_setting() {
     let both = VALID_STRATEGY.replace(
         "      \"pnl_monitor_params\": {",
-        "      \"pnl_mark_signal\": \"Midpoint:okx\",\n      \"pnl_valuation\": \"PriceForSize:coinbase\",\n      \"pnl_monitor_params\": {",
+        "      \"pnl_mark_signal\": \"Midpoint:okx\",\n      \"pnl_valuation\": \"PricesForSize:coinbase.mean\",\n      \"pnl_monitor_params\": {",
     );
 
     assert!(StrategyConfig::from_json(&both).is_err());
@@ -804,7 +804,7 @@ fn rejects_invalid_runtime_and_venue_configs() {
 fn parses_quoter_side_valuations() {
     let json = VALID_STRATEGY.replacen(
         "\"valuation\": \"LinearCombination:fair\",",
-        "\"valuation\": \"LinearCombination:fair\", \"bid_valuation\": \"Midpoint:okx\", \"ask_valuation\": \"PriceForSize:coinbase\",",
+        "\"valuation\": \"LinearCombination:fair\", \"bid_valuation\": \"Midpoint:okx\", \"ask_valuation\": \"PricesForSize:coinbase.mean\",",
         1,
     );
     let config = StrategyConfig::from_json(&json).unwrap();
@@ -815,7 +815,7 @@ fn parses_quoter_side_valuations() {
     );
     assert_eq!(
         config.actors[0].fields().ask_valuation,
-        Some(&SignalId::from("PriceForSize:coinbase"))
+        Some(&SignalId::from("PricesForSize:coinbase.mean"))
     );
     assert_eq!(config.actors[1].fields().bid_valuation, None);
 }
@@ -1170,15 +1170,15 @@ fn parses_valid_signal_sampling_json() {
             {
               "id": "EOPSignalSampler:coinbase_move",
               "type": "EOPSignalSampler",
-              "input_signal": "PriceForSize:coinbase",
+              "input_signal": "PricesForSize:coinbase.mean",
               "threshold": "Constant:threshold",
               "mode": "relative"
             }
           ],
           "signals": [
             {
-              "id": "PriceForSize:coinbase",
-              "type": "PriceForSize",
+              "id": "PricesForSize:coinbase",
+              "type": "PricesForSize",
               "instrument": "COINBASE.MONUSD",
               "target_qty": 1000
             },
@@ -1220,7 +1220,7 @@ fn parses_valid_signal_sampling_json() {
     );
     assert_eq!(
         config.signals[0].id,
-        Some(SignalId::from("PriceForSize:coinbase"))
+        Some(SignalId::from("PricesForSize:coinbase"))
     );
     assert_eq!(config.signals.len(), 3);
     assert_eq!(

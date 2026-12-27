@@ -651,7 +651,7 @@ fn book_sampler_samples_price_for_resting_quantity_signals() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,BookSampler:any,PriceForRestingQuantity:bid_l2,PriceForRestingQuantity:ask_l2,PriceForRestingQuantity:mean_l2,PriceForRestingQuantity:ask_l1\n100,1,8.625,10.75,9.6875,10.6\n"
+        "timestamp,BookSampler:any,PricesForRestingQuantity:bid_l2.bid,PricesForRestingQuantity:bid_l2.ask,PricesForRestingQuantity:bid_l2.mean,PricesForRestingQuantity:ask_l1.ask\n100,1,8.625,10.75,9.6875,10.6\n"
     );
 }
 

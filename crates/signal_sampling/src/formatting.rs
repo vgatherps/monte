@@ -54,48 +54,11 @@ fn trace_signal_label(signal: &SignalConfig) -> String {
         .and_then(JsonValue::as_str)
         .unwrap_or("");
     match signal_type {
-        "PriceForSize" => {
-            let target_qty = signal
-                .params
-                .get("target_qty")
-                .map(json_label_value)
-                .unwrap_or_else(|| "?".to_owned());
-            let metric = signal
-                .params
-                .get("metric")
-                .and_then(JsonValue::as_str)
-                .unwrap_or("mean");
-            format!("PriceForSize({instrument}, target_qty={target_qty}, metric={metric})")
-        }
-        "PriceForNotional" => {
-            let target_notional = signal
-                .params
-                .get("target_notional")
-                .map(json_label_value)
-                .unwrap_or_else(|| "?".to_owned());
-            let metric = signal
-                .params
-                .get("metric")
-                .and_then(JsonValue::as_str)
-                .unwrap_or("mean");
-            format!(
-                "PriceForNotional({instrument}, target_notional={target_notional}, metric={metric})"
-            )
-        }
         "Midpoint" if !instrument.is_empty() => format!("Midpoint({instrument})"),
         _ => signal_column(signal, None),
     }
 }
 
-fn json_label_value(value: &JsonValue) -> String {
-    match value {
-        JsonValue::String(value) => value.clone(),
-        JsonValue::Number(value) => value.to_string(),
-        JsonValue::Bool(value) => value.to_string(),
-        JsonValue::Null => "null".to_owned(),
-        JsonValue::Array(_) | JsonValue::Object(_) => value.to_string(),
-    }
-}
 pub(crate) fn timestamp_iso(timestamp_ns: Timestamp) -> String {
     let seconds = (timestamp_ns / 1_000_000_000) as i64;
     let nanos = (timestamp_ns % 1_000_000_000) as u32;
