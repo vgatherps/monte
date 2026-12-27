@@ -3,7 +3,8 @@
 use crate::{ActorConfig, ConfigError, PnlMarkSignalConfig, SignalConfig, StrategyConfig, ValidationError};
 use monte_core::SignalId;
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap, HashSet, hash_map::Entry};
 
 #[derive(Default, serde::Serialize)]
 pub struct SignalAliases(BTreeMap<String, SignalId>);
@@ -46,6 +47,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         _ => false,
     }).collect::<Vec<_>>();
     if saved.is_empty() { return Ok(aliases); }
+    let mut ids: HashSet<_> = signals.iter().chain(&saved).filter_map(|s| s.id.clone()).collect();
     let mut nodes = HashMap::new();
     for s in signals.iter() {
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
@@ -64,16 +66,26 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         let id = id.ok_or_else(|| invalid("id"))?;
         let name = signal_type.as_deref().unwrap();
         let mut share = |ty: &str, params: Map<String, Value>| {
-            nodes.entry((ty.to_owned(), params)).or_insert_with_key(|(kind, settings)| {
-                let node = if ty == name { id.clone() } else {
-                    let suffix = id.as_str().strip_prefix(name).and_then(|s| s.strip_prefix(':')).unwrap_or(id.as_str());
-                    SignalId::from(format!("{ty}:{suffix}"))
-                };
-                signals.push(SignalConfig {
-                    id: Some(node.clone()), signal_type: Some(kind.clone()), params: settings.clone(),
-                });
-                node
-            }).clone()
+            let entry = match nodes.entry((ty.to_owned(), params)) {
+                Entry::Occupied(entry) => return Ok(entry.get().clone()),
+                Entry::Vacant(entry) => entry,
+            };
+            // The same reader can occur in several cases with different saved outputs.
+            // serde_json::Map orders keys, including the ones in nested settings.
+            let hash = Sha256::digest(serde_json::to_vec(entry.key())?);
+            let suffix = u64::from_be_bytes(hash[..8].try_into().unwrap());
+            let node = SignalId::from(format!("{ty}:{suffix:016x}"));
+            if !ids.insert(node.clone()) {
+                return Err(ConfigError::Validation(vec![ValidationError::new(
+                    "signals", format!("conflicting signal id {node}"),
+                )]));
+            }
+            let (kind, settings) = entry.key();
+            signals.push(SignalConfig {
+                id: Some(node.clone()), signal_type: Some(kind.clone()), params: settings.clone(),
+            });
+            entry.insert(node.clone());
+            Ok(node)
         };
         let reference = if name == "BookField" {
             let side = params.remove("side");
@@ -90,7 +102,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 "near_price" | "far_price" => "BookCurve",
                 _ => return Err(invalid("field")),
             };
-            format!("{}.{side}_{field}", share(kind, params))
+            format!("{}.{side}_{field}", share(kind, params)?)
         } else if let Some(kind) = name.strip_prefix("PriceFor") {
             if kind == "RestingQuantity" {
                 if params.get("levels").and_then(Value::as_u64) == Some(1) { params.remove("levels"); }
@@ -99,7 +111,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             }
             let metric = params.remove("metric").unwrap_or_else(|| "mean".into());
             let Some(output @ ("bid" | "ask" | "mean")) = metric.as_str() else { return Err(invalid("metric")) };
-            format!("{}.{output}", share(&format!("PricesFor{kind}"), params))
+            format!("{}.{output}", share(&format!("PricesFor{kind}"), params)?)
         } else if name == "PassiveOFIImpulse" {
             let component = params.remove("component").unwrap_or_else(|| "net".into());
             let (ty, output) = match component.as_str() {
@@ -113,8 +125,8 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 _ => return Err(invalid("component")),
             };
             let power = params.remove("power").unwrap_or_else(|| 1.into());
-            let diff = share("BookDiff", params);
-            let node = share(ty, Map::from_iter([("diff".into(), diff.to_string().into()), ("power".into(), power)]));
+            let diff = share("BookDiff", params)?;
+            let node = share(ty, Map::from_iter([("diff".into(), diff.to_string().into()), ("power".into(), power)]))?;
             format!("{node}{output}")
         } else if name == "TradeImpactImpulse" {
             let metric = params.remove("metric").unwrap_or_else(|| "signed_power_notional".into());
@@ -123,7 +135,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 Some("impact_bps") => "TradeImpactBpsImpulse",
                 _ => return Err(invalid("metric")),
             };
-            share(ty, params).to_string()
+            share(ty, params)?.to_string()
         } else {
             let key = match name {
                 "BollingerBand" => "output",
@@ -145,7 +157,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 }),
                 _ => (name, output.as_str()),
             };
-            format!("{}.{output}", share(ty, params))
+            format!("{}.{output}", share(ty, params)?)
         };
         aliases.0.insert(id.to_string(), reference.into());
     }

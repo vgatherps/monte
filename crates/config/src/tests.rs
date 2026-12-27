@@ -82,13 +82,49 @@ fn saved_valuations_and_marks_follow_each_output() {
     for mark in [serde_json::json!("TradeAttrImpulse:p"), serde_json::json!({"KURU2.MONUSDC":"TradeAttrImpulse:p"})] {
         strategy["pnl_mark_signal"] = mark;
         let config = StrategyConfig::from_json(&strategy.to_string()).unwrap();
-        let price = SignalId::from("TradeAttrImpulse:p.price");
+        let id = config.signals[0].id.as_ref().unwrap();
+        let price = SignalId::from(format!("{id}.price"));
         assert!(config.actors.iter().all(|actor| actor.valuation() == &price));
         let q = config.actors[0].as_quoter().unwrap();
-        assert_eq!(q.bid_valuation, Some("TradeAttrImpulse:p.quantity".into()));
+        assert_eq!(q.bid_valuation, Some(format!("{id}.quantity").into()));
         assert_eq!(q.ask_valuation, Some(price.clone()));
         assert_eq!(config.pnl_mark_signal.unwrap().signal_ids()[0].1, &price);
     }
+}
+
+#[test]
+fn shared_saved_signals_keep_the_same_id_across_strategy_cases() {
+    let case = |outputs: &[&str]| {
+        let mut strategy: Value = serde_json::from_str(VALID_STRATEGY).unwrap();
+        let mut signals = vec![serde_json::json!({
+            "type":"LinearCombination","id":"LinearCombination:fair",
+            "weights":[1],"signals":["TradeAttrImpulse:price"]
+        })];
+        signals.extend(outputs.iter().map(|attr| serde_json::json!({
+            "type":"TradeAttrImpulse","id":format!("TradeAttrImpulse:{attr}"),
+            "instrument":"KURU2.MONUSDC","attr":attr
+        })));
+        strategy["signals"] = Value::Array(signals);
+        StrategyConfig::from_json(&strategy.to_string()).unwrap().signals
+    };
+    let expected = case(&["price", "quantity"]);
+    assert_eq!(expected, case(&["quantity", "price"]));
+    assert_eq!(expected, case(&["side", "price"]));
+    assert_eq!(expected, case(&["price"]));
+    let id = expected[1].id.as_ref().unwrap();
+    assert_eq!(expected[0].params["signals"][0], format!("{id}.price"));
+}
+
+#[test]
+fn saved_output_cannot_replace_a_different_signal_with_the_same_id() {
+    let saved = serde_json::json!({
+        "type":"TradeAttrImpulse", "id":"TradeAttrImpulse:p", "instrument":"EX.A", "attr":"price"
+    });
+    let mut signals: Vec<SignalConfig> = serde_json::from_value(serde_json::json!([saved])).unwrap();
+    upgrade_signals(&mut signals).unwrap();
+    signals[0].params.insert("instrument".into(), "EX.B".into());
+    signals.push(serde_json::from_value(saved).unwrap());
+    assert_validation_message_contains(upgrade_signals(&mut signals), "conflicting signal id");
 }
 
 #[test]
@@ -113,8 +149,9 @@ fn saved_sampling_resolves_forward_references_and_extension_inputs() {
              "threshold_signal":"TradeAttrImpulse:q","observation_signal":"TradeAttrImpulse:p"}
         ]
     }"#).unwrap();
-    let (price, qty) = ("TradeAttrImpulse:p.price", "TradeAttrImpulse:p.quantity");
-    assert_eq!(config.output_signals, [SignalId::from(qty), SignalId::from(price)]);
+    let id = config.signals[2].id.as_ref().unwrap();
+    let (price, qty) = (format!("{id}.price"), format!("{id}.quantity"));
+    assert_eq!(config.output_signals, [SignalId::from(qty.as_str()), SignalId::from(price.as_str())]);
     assert_eq!(config.signals[0].params["input_signal"], price);
     assert_eq!(config.signals[0].params["update_signal"], qty);
     assert_eq!(config.signals[1].params["source"], qty);
