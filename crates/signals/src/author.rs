@@ -1,8 +1,19 @@
 use crate::{BuildError, Calculation, SignalContext, SignalUpdate, SignalValue};
 pub use monte_config::SignalConfig;
 use monte_core::{InstrumentId, SignalId};
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::cell::Cell;
+
+/// Opt a Rust type into `Input<T>` and `Output<T>`.
+pub trait CustomValue: 'static { const NAME: &'static str; }
+
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct ValueType {
+    pub(crate) id: TypeId,
+    pub(crate) name: &'static str,
+    commit: fn(&mut dyn Any, bool) -> bool,
+}
 
 impl ValueKind for f64 {
     type Cell = Cell<f64>;
@@ -21,6 +32,7 @@ impl ValueKind for f64 {
         // SAFETY: the checked ordinal selects a graph-owned, resolved offset.
         unsafe { call.numbers.get_unchecked(index) }
     }
+    const TYPE: Option<ValueType> = None;
     #[inline(always)]
     fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
         if !self.is_finite() { return out.invalidate(); }
@@ -41,6 +53,7 @@ impl ValueKind for SignalValue {
     }
     fn cell<'a>(call: &'a Call<'a>, ordinal: usize) -> &'a Self::Cell { call.extra(ordinal) }
     const TEXT: bool = true;
+    const TYPE: Option<ValueType> = None;
     #[inline(always)]
     fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
         if matches!(self, Self::Number(n) if !n.is_finite()) { return out.invalidate(); }
@@ -52,10 +65,48 @@ impl ValueKind for SignalValue {
     }
 }
 
+// Keep the published value until the handler returns. A later write can undo a set.
+struct Versions<T> { current: Option<T>, next: Option<T> }
+
+impl<T: CustomValue> ValueKind for T {
+    type Cell = Cell<Value>;
+    type Read<'a> = &'a T;
+    type Source<'a> = &'a Call<'a>;
+    fn source<'a>(call: &'a Call<'a>) -> Self::Source<'a> { call }
+    fn read(input: Resolved<'_, Self>) -> Option<&T> {
+        input.source.ctx.snapshot_by_index(input.index).filter(|s| s.is_valid)?;
+        input.source.inputs.get(input.index)?.as_ref()?.downcast_ref::<Versions<T>>()?.current.as_ref()
+    }
+    fn cell<'a>(call: &'a Call<'a>, ordinal: usize) -> &'a Self::Cell { call.extra(ordinal) }
+    const TYPE: Option<ValueType> = Some(ValueType {
+        id: TypeId::of::<T>(), name: T::NAME,
+        commit: |data, valid| {
+            let v = data.downcast_mut::<Versions<T>>().unwrap();
+            let Some(next) = v.next.take() else { return false };
+            if valid { v.current = Some(next); }
+            valid
+        },
+    });
+    #[inline(always)]
+    fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
+        let cell = out.cell.unwrap();
+        let mut data = cell.take().unwrap_or_else(|| Box::new(Versions::<T> { current: None, next: None }));
+        let v = data.downcast_mut::<Versions<T>>().unwrap();
+        if equal.is_some_and(|eq| v.current.as_ref().is_some_and(|old| eq(old, &self))) {
+            v.next = None;
+        } else {
+            v.next = Some(self);
+        }
+        cell.set(Some(data));
+        out.flags.set(if equal.is_some() { VALID } else { VALID | EMITTED });
+    }
+}
+
 #[doc(hidden)]
 #[derive(Clone, Copy)]
 pub struct Spec {
     pub(crate) key: &'static str,
+    pub(crate) value: Option<ValueType>,
     kind: Kind,
     text: bool,
     default: bool,
@@ -65,8 +116,8 @@ pub struct Spec {
 enum Kind { One, Optional, List, Now, Output }
 
 impl Spec {
-    const fn new(kind: Kind) -> Self {
-        Self { key: "", kind, text: false, default: false }
+    const fn new(kind: Kind, value: Option<ValueType>) -> Self {
+        Self { key: "", value, kind, text: false, default: false }
     }
     pub const fn named(self, key: &'static str, default: bool) -> Self {
         assert!(self.is_output() || !default, "expected an output");
@@ -120,7 +171,7 @@ pub(crate) type Slots<C> = <Ports<C> as Io<'static>>::Slots;
 
 // A hand-written Io may choose the array length, but only the graph fills it.
 mod layout {
-    use super::{Call, Cell, Output, Resolved};
+    use super::{Call, Cell, Output, Resolved, ValueType};
 
     pub trait ValueKind: Sized + 'static {
         type Cell;
@@ -130,6 +181,7 @@ mod layout {
         fn read(input: Resolved<'_, Self>) -> Option<Self::Read<'_>>;
         fn cell<'a>(call: &'a Call<'a>, ordinal: usize) -> &'a Self::Cell;
         const TEXT: bool = false;
+        const TYPE: Option<ValueType>;
         fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>);
     }
 
@@ -153,7 +205,7 @@ mod layout {
 pub(crate) use layout::Array;
 use layout::ValueKind;
 
-pub(crate) type InputVisitor<'a> = dyn FnMut(&SignalId) + 'a;
+pub(crate) type InputVisitor<'a> = dyn FnMut(&str, &SignalId, Option<ValueType>) + 'a;
 pub(crate) const UNUSED: usize = usize::MAX;
 
 pub(crate) struct Binding<C: Calculation> {
@@ -164,8 +216,8 @@ pub(crate) struct Binding<C: Calculation> {
 
 impl<C: Calculation> Binding<C> {
     pub fn visit(&self, visit: &mut InputVisitor<'_>) {
-        for ids in &self.inputs {
-            for id in ids { visit(id); }
+        for (spec, ids) in Ports::<C>::inputs().zip(&self.inputs) {
+            for id in ids { visit(spec.key, id, spec.value); }
         }
     }
 
@@ -257,7 +309,11 @@ impl Storage {
         let mut update = SignalUpdate { validity_changed: snapshot.is_valid != valid,
             value_dirty: valid && bits & EMITTED != 0 };
         snapshot.is_valid = valid;
-        if !valid {
+        if let Some(custom) = spec.value {
+            if let Some(data) = self.values[index].as_deref_mut() {
+                update.value_dirty = (custom.commit)(data, valid);
+            }
+        } else if !valid {
             n.set(f64::NAN);
         } else if spec.text {
             let value = self.values[index].as_mut().unwrap().downcast_mut::<SignalValue>().unwrap();
@@ -322,7 +378,7 @@ impl Input<'_, f64> {
 }
 
 impl<'a, T: ValueKind> Port<'a> for Input<'a, T> {
-    const SPEC: Spec = Spec::new(Kind::One);
+    const SPEC: Spec = Spec::new(Kind::One, T::TYPE);
     #[inline(always)]
     fn view(call: &'a Call<'a>, ordinal: usize) -> Self {
         let slot = Resolved { source: T::source(call), index: call.slots[ordinal] as usize };
@@ -331,7 +387,7 @@ impl<'a, T: ValueKind> Port<'a> for Input<'a, T> {
 }
 
 impl<'a, T: ValueKind> Port<'a> for Option<Input<'a, T>> {
-    const SPEC: Spec = Spec::new(Kind::Optional);
+    const SPEC: Spec = Spec::new(Kind::Optional, T::TYPE);
     fn view(call: &'a Call<'a>, ordinal: usize) -> Self {
         let input = Input::view(call, ordinal);
         (input.slot.index < call.ctx.snapshots.len()).then_some(input)
@@ -344,7 +400,7 @@ pub struct Inputs<'a, T: ValueKind> {
 }
 
 impl<'a, T: ValueKind> Port<'a> for Inputs<'a, T> {
-    const SPEC: Spec = Spec::new(Kind::List);
+    const SPEC: Spec = Spec::new(Kind::List, T::TYPE);
     fn view(call: &'a Call<'a>, ordinal: usize) -> Self {
         let start = call.slots[ordinal] as usize;
         let len = call.slots[ordinal + 1] as usize;
@@ -369,7 +425,7 @@ impl<'a, T: ValueKind> Inputs<'a, T> {
 #[derive(Clone, Copy)]
 pub struct Now<'a>(&'a SignalContext);
 impl<'a> Port<'a> for Now<'a> {
-    const SPEC: Spec = Spec::new(Kind::Now);
+    const SPEC: Spec = Spec::new(Kind::Now, None);
     fn view(call: &'a Call<'a>, _: usize) -> Self { Self(call.ctx) }
 }
 impl Now<'_> {
@@ -403,7 +459,7 @@ copy_port!(Inputs);
 copy_port!(Output);
 
 impl<'a, T: ValueKind> Port<'a> for Output<'a, T> {
-    const SPEC: Spec = Spec { text: T::TEXT, ..Spec::new(Kind::Output) };
+    const SPEC: Spec = Spec { text: T::TEXT, ..Spec::new(Kind::Output, T::TYPE) };
     #[inline(always)]
     fn view(call: &'a Call<'a>, ordinal: usize) -> Self {
         let index = call.slots[ordinal] as usize;

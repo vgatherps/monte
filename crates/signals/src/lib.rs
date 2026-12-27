@@ -105,7 +105,7 @@ pub mod author;
 /// }
 /// ```
 pub mod prelude {
-    pub use crate::author::{Input, Inputs, Now, Output, SignalConfig};
+    pub use crate::author::{CustomValue, Input, Inputs, Now, Output, SignalConfig};
     pub use crate::{
         BuildError, SignalRegistry, SignalValue, optional_bool_param, optional_f64_param,
         optional_usize_param, required_f64_array_param, required_f64_param,
@@ -441,6 +441,7 @@ enum Constructor {
 #[derive(Clone, Default)]
 pub struct SignalRegistry {
     constructors: BTreeMap<String, Constructor>,
+    custom_types: BTreeMap<&'static str, std::any::TypeId>,
 }
 
 impl SignalRegistry {
@@ -502,6 +503,11 @@ impl SignalRegistry {
                 "{}: output selector {key:?} conflicts with an input of the same name",
                 C::NAME,
             );
+        }
+        for ty in Ports::<C>::PORTS.iter().filter_map(|p| p.value) {
+            assert!(!matches!(ty.name, "number" | "scalar"), "reserved value type {:?}", ty.name);
+            assert_eq!(*self.custom_types.entry(ty.name).or_insert(ty.id), ty.id,
+                "different custom types share the name {:?}", ty.name);
         }
         self.constructors.insert(
             C::NAME.into(),
@@ -614,6 +620,43 @@ pub struct SignalGraph {
     profile: SignalGraphProfile,
 }
 
+fn check_input_types(
+    definitions: &BTreeMap<SignalId, Definition<'_>>,
+    dependencies: &BTreeMap<SignalId, Vec<SignalId>>,
+) -> Result<(), BuildError> {
+    let name = |ty: Option<author::ValueType>| ty.map_or("a number or text", |t| t.name);
+    for (id, deps) in dependencies {
+        let mut error = None;
+        let mut check = |key: &str, dep: &SignalId, expected: Option<author::ValueType>| {
+            if error.is_some() {
+                return;
+            }
+            let actual = match &definitions[dep] {
+                Definition::Calculation { calc, output, .. } => calc.outputs()[*output].value,
+                Definition::Signal(_) => None,
+            };
+            if actual.map(|t| t.id) != expected.map(|t| t.id) {
+                error = Some(BuildError::InvalidField {
+                    signal: Some(id.clone()),
+                    field: key.into(),
+                    message: format!("needs {}, but {dep} outputs {}", name(expected), name(actual)),
+                });
+            }
+        };
+        if let Definition::Calculation { calc, .. } = &definitions[id] {
+            calc.visit_inputs(&mut check);
+        } else {
+            for dep in deps {
+                check(dep.as_str(), dep, None);
+            }
+        }
+        if let Some(error) = error {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
 // Keep the first calculation in graph order; only it needs subscriptions.
 fn bind_groups(
     entries: &mut BTreeMap<SignalId, Definition<'_>>,
@@ -690,7 +733,7 @@ impl SignalGraph {
             let mut inputs = Vec::new();
             match definition {
                 Definition::Signal(signal) => inputs.extend_from_slice(signal.dependencies()),
-                Definition::Calculation { calc, .. } => calc.visit_inputs(&mut |id| inputs.push(id.clone())),
+                Definition::Calculation { calc, .. } => calc.visit_inputs(&mut |_, id, _| inputs.push(id.clone())),
             }
             dependencies.insert(id.clone(), inputs);
         }
@@ -705,6 +748,7 @@ impl SignalGraph {
             }
         }
 
+        check_input_types(&definitions, &dependencies)?;
         let order = topological_order(&dependencies)?;
         let mut context = Self::build_context(&definitions, &order, Self::build_signal_indices(&order));
         let mut storage = author::Storage::new(order.len());
@@ -1385,7 +1429,14 @@ impl SignalGraph {
             .iter()
             .map(|id| match &definitions[id] {
                 Definition::Signal(signal) => signal.snapshot(),
-                Definition::Calculation { .. } => SignalSnapshot { value: SignalValue::default(), is_valid: false },
+                Definition::Calculation { calc, output, .. } => {
+                    let spec = &calc.outputs()[*output];
+                    let value = match spec.value {
+                        Some(ty) => SignalValue::Text(ty.name.into()),
+                        None => SignalValue::default(),
+                    };
+                    SignalSnapshot { value, is_valid: false }
+                }
             })
             .collect();
         SignalContext::new(signal_indices, snapshots)
