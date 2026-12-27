@@ -505,6 +505,44 @@ fn custom_signal_types_build_from_config() {
 }
 
 #[test]
+fn trade_handlers_price_the_book_after_trade_impact() {
+    use crate::prelude::{BookPricing, Params};
+    use monte_feed::TradeUpdate;
+
+    #[derive(Params)]
+    struct TradeAsk { instrument: InstrumentId }
+    #[derive(Io)]
+    struct TradeAskIo<'a> { pricing: BookPricing<'a>, ask: Output<'a, f64> }
+    #[signal(name = "TradeAsk", params = Self)]
+    impl TradeAsk {
+        #[on(trade(instrument))]
+        fn trade(&mut self, io: TradeAskIo<'_>, event: &FeedTradeUpdate<'_>) {
+            io.ask.set_or_invalidate(io.pricing.price_for_size(event.feed, Side::Sell, 1., true, None));
+        }
+    }
+
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<TradeAsk>();
+    let configs = [
+        signal_config("prices", "PricesForSize", vec![("instrument", "EX.A".into()), ("target_qty", 1.into())]),
+        signal_config("trade", "TradeAsk", vec![("instrument", "EX.A".into())]),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let mut feed = Feed::from_levels(
+        "EX.A",
+        vec![FeedBookLevel::aggregate(9., 2.)],
+        vec![FeedBookLevel::aggregate(10., 1.), FeedBookLevel::aggregate(11., 2.)],
+    );
+    graph.apply_feed_subscriptions(&mut feed);
+    graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&feed, 1));
+    assert_eq!(graph.signal_value(&"prices.ask".into()), Some(10.0.into()));
+    let trade = TradeUpdate::new(2, Side::Buy, 10., 1.);
+    assert!(feed.apply_trade_impact(&trade));
+    graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
+    assert_eq!(graph.signal_value(&"trade".into()), Some(11.0.into()));
+}
+
+#[test]
 fn silent_feed_handlers_reset_once_per_packet_in_dependency_order() {
     use serde_json::json;
 
