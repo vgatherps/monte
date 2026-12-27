@@ -129,9 +129,9 @@ The phases are in
 
 | | Feed subscription | Dependency |
 | --- | --- | --- |
-| Declared by | `book_update_subscriptions()`, `trade_update_subscriptions()` | `dependencies()` |
+| Declared by | `#[on(book(instrument))]`, `#[on(trade(instrument))]` | `Input` fields on the signal's `Io` struct |
 | Signal kind | **Source** Signal | **Derived** Signal |
-| Called with | The raw book or trade update for those instruments | Nothing raw: it reads other Signals' outputs from `SignalContext` |
+| Handler reads | The raw book or trade update | Other Signals' outputs through the `Input` fields in `#[on(change)]` |
 
 Dependencies are used to:
 
@@ -139,7 +139,7 @@ Dependencies are used to:
 - topologically sort the graph: if `B` depends on `A`, `A` is always visited
   before `B` within a propagation pass. Unrelated Signals run in Signal ID
   order; see [Signal Order](../architecture/packet-lifecycle.md#signal-order).
-- schedule the dependent when an input returns dirty flags.
+- schedule the dependent when an input changes value or validity, or emits another occurrence.
 
 How the two interact:
 

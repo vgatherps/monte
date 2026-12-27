@@ -39,7 +39,7 @@ Most configured objects use this shape:
   "id": "LinearCombination:...",
   "type": "LinearCombination",
   "weights": [0.8, 0.2],
-  "signals": ["PriceForNotional:...", "Midpoint:..."]
+  "signals": ["PricesForNotional:quote.mean", "Midpoint:..."]
 }
 ```
 
