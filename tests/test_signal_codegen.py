@@ -124,6 +124,12 @@ class SignalCodegenTests(unittest.TestCase):
         floats = LinearCombination([1.0, -2.0], [20.0, 0.5])
         self.assertEqual(integers.id, floats.id)
 
+    def test_large_floats_keep_their_json_representation(self):
+        for value in (1e300, -1e300, float(2**53), -float(2**53)):
+            with self.subTest(value=value):
+                self.assertEqual(json.dumps(Constant(value).to_json()["value"]), json.dumps(value))
+        self.assertIsInstance(Constant(float(2**53 - 1)).value, int)
+
     def test_model_iterables_preserve_ids_without_accepting_mappings(self):
         inputs = [Constant(1)]
         tree = {"split_indices": [0], "split_conditions": [2.0], "left_children": [-1],

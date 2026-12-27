@@ -21,7 +21,7 @@ def number(
     if isinstance(value, float):
         if not math.isfinite(value):
             raise ValueError(f"{field} must be finite")
-        if value.is_integer():
+        if abs(value) < 2**53 and value.is_integer():
             value = int(value)
     if min is not None and value < min:
         raise ValueError(f"{field} must be at least {min}")

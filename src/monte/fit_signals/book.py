@@ -25,7 +25,7 @@ BOOK_WALK_MAX_DEPTH_BPS = 25
 
 def name_number(value: int | float) -> int | float:
     """`value` as it appears in a fit signal name: 100.0 and 100 name the same."""
-    if isinstance(value, float) and value.is_integer():
+    if isinstance(value, float) and abs(value) < 2**53 and value.is_integer():
         return int(value)
     return value
 
