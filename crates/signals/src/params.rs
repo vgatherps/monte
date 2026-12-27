@@ -3,6 +3,11 @@ use monte_core::InstrumentId;
 pub use serde::{Serialize, Serializer};
 pub use serde_json::Value;
 
+pub(crate) fn array<'a>(config: &'a SignalConfig, field: &str) -> Result<&'a [Value], BuildError> {
+    let value = config.params.get(field).ok_or_else(|| BuildError::missing(config, field))?;
+    value.as_array().map(Vec::as_slice).ok_or_else(|| BuildError::invalid(config, field, "must be an array"))
+}
+
 /// Limits apply to individual numbers, not lists.
 /// ```compile_fail
 /// use monte_signals::prelude::*;

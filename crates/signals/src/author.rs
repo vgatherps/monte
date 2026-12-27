@@ -346,11 +346,20 @@ pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<Binding<C>,
     let signal = C::build(config)?;
     let inputs = Ports::<C>::inputs().map(|spec| {
         let key = spec.key;
-        match spec.kind {
-            Kind::List => crate::required_signal_id_array_param(config, key),
-            Kind::Optional if config.params.get(key).is_none_or(serde_json::Value::is_null) => Ok(vec![]),
-            Kind::Optional if !config.params[key].is_string() => Err(BuildError::invalid(config, key, "must be a signal id string or null")),
-            _ => crate::required_signal_id_param(config, key).map(|id| vec![id]),
+        if matches!(spec.kind, Kind::List) {
+            return crate::params::array(config, key)?.iter().map(|v| {
+                v.as_str().map(SignalId::from)
+                    .ok_or_else(|| BuildError::invalid(config, key, "array values must be signal id strings"))
+            }).collect();
+        }
+        let optional = matches!(spec.kind, Kind::Optional);
+        match config.params.get(key) {
+            None | Some(serde_json::Value::Null) if optional => Ok(Vec::new()),
+            None => Err(BuildError::missing(config, key)),
+            Some(serde_json::Value::String(id)) => Ok(vec![SignalId::from(id.as_str())]),
+            _ => Err(BuildError::invalid(config, key, if optional {
+                "must be a signal id string or null"
+            } else { "must be a signal id string" })),
         }
     }).collect::<Result<_, _>>()?;
     Ok(Binding { signal, inputs })
@@ -635,22 +644,6 @@ pub struct Subscriptions<'a> {
 }
 
 impl<'a> Subscriptions<'a> {
-    pub(crate) fn direct(signal: &'a dyn crate::Signal) -> Self {
-        Self {
-            book: signal.book_update_subscriptions(),
-            trade: signal.trade_update_subscriptions(),
-            scalar: signal.scalar_update_subscriptions(),
-            market_data: Some((signal.market_data_update_subscriptions(), signal.market_data_update_filter())),
-            own_orders: Some((signal.own_resting_order_subscriptions(), signal.adjusted_depth())),
-            single_book: true,
-            candle: signal.candle_instrument().map_or(&[], std::slice::from_ref),
-            clock: signal.time_clock_interval_ns(),
-            now: signal.now_subscribed(),
-            change: true,
-            before: signal.before_end_of_packet_subscribed(),
-        }
-    }
-
     pub(crate) fn feeds(&self) -> impl Iterator<Item = &'a InstrumentId> {
         let raw = self.market_data.map_or(&[][..], |(instruments, _)| instruments);
         let own = self.own_orders.map_or(&[][..], |(instruments, _)| instruments);

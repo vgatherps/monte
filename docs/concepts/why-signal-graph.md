@@ -60,7 +60,7 @@ A Signal compresses high-dimensional, streaming market data (every level of mult
 When Signals are small, single-purpose nodes:
 
 - **Most research ideas need zero Rust changes.** Cross-venue fair values, spread-adjusted signals, EMA-smoothed impulses, and regime switches are composed directly in Python from existing library Signals (`Midpoint`, `Microprice`, `PriceForSize`, `EMA`, `LinearCombination`, `Expression`, `Cond`, `Hold`).
-- **Custom Rust is reserved for genuine new state.** When an idea needs custom streaming state or raw venue-specific metadata (such as reconstructing multi-print sweeps via `Signal::on_market_data_update`), you write one focused, reusable Rust `Signal` instead of burying that state inside a single strategy.
+- **Custom Rust is reserved for genuine new state.** When an idea needs custom streaming state or raw venue-specific metadata (such as reconstructing multi-print sweeps via a `market_data` handler), you write one focused, reusable Rust `Signal` instead of burying that state inside a single strategy.
 - **Every intermediate node is inspectable.** Because sub-Signals are named nodes in the graph, you can sample any intermediate feature in `signal_sampling` or inspect it in `Signal Viewer` without adding temporary logging code.
 
 ## 3. Deduplication and Minimal Hot-Path Work

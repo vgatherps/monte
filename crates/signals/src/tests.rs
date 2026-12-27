@@ -1,132 +1,38 @@
 use super::test_support::{apply_book, apply_book_from_levels, assert_notification, signal_config};
 use super::*;
+use crate::prelude::{Input, Output, signal};
+use monte_signals_macros::Io;
 use monte_core::Side;
 use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
 use std::collections::BTreeSet;
 
 #[test]
-fn mixed_graph_matches_split_callbacks_across_filtered_packet_cutoffs() {
+fn filtered_diamond_propagates_once_across_multiple_pending_words() {
     use serde_json::json;
 
-    struct Probe {
-        id: SignalId,
-        inputs: Vec<SignalId>,
-        responses: u64,
-        value: f64,
-        valid: bool,
+    let mut configs = vec![signal_config("mid", "Midpoint", vec![("instrument", json!("EX.A"))])];
+    // Each layer fills another mask word. The last signal also reads the root.
+    for i in 0..=130 {
+        let inputs = match i {
+            0..64 => vec!["mid".to_owned()],
+            64 => vec!["node:000".to_owned(), "node:063".to_owned()],
+            65..130 => vec!["node:064".to_owned()],
+            _ => vec!["mid".to_owned(), "node:129".to_owned()],
+        };
+        let expression = if inputs.len() == 2 { "s0+s1" } else { "s0" };
+        configs.push(signal_config(&format!("node:{i:03}"), "Expression", vec![
+            ("signals", json!(inputs)), ("expression", json!(expression)),
+        ]));
     }
-
-    impl Probe {
-        fn respond(&mut self) -> SignalUpdate {
-            let update = SignalUpdate {
-                value_dirty: self.responses & 1 != 0,
-                validity_changed: self.responses & 2 != 0,
-            };
-            self.responses >>= 2;
-            if update.value_dirty {
-                self.value += 1.0;
-            }
-            self.valid ^= update.validity_changed;
-            update
-        }
-    }
-
-    impl Signal for Probe {
-        fn id(&self) -> &SignalId { &self.id }
-        fn dependencies(&self) -> &[SignalId] { &self.inputs }
-        fn value(&self) -> SignalValue { SignalValue::Number(self.value) }
-        fn is_valid(&self) -> bool { self.valid }
-        fn before_end_of_packet_subscribed(&self) -> bool { true }
-        fn after_packet_subscribed(&self) -> bool { true }
-        fn on_before_end_of_packet(&mut self, _: &SignalContext) -> SignalUpdate {
-            self.respond()
-        }
-        fn on_after_packet(&mut self, _: &SignalContext) -> SignalUpdate {
-            self.respond()
-        }
-        fn on_signal_update(&mut self, _: &SignalContext) -> SignalUpdate {
-            self.respond()
-        }
-        fn on_signal_valid_update(&mut self, _: &SignalContext) -> SignalUpdate {
-            self.respond()
-        }
-        fn on_after_packet_signal_changed(&mut self, _: &SignalContext) -> SignalUpdate {
-            self.respond()
-        }
-    }
-
-    struct Direct { id: SignalId, input: SignalId, value: SignalValue, valid: bool }
-    impl MutableSignalState for Direct {
-        fn value_mut(&mut self) -> &mut SignalValue { &mut self.value }
-        fn valid_mut(&mut self) -> &mut bool { &mut self.valid }
-    }
-    impl Signal for Direct {
-        fn id(&self) -> &SignalId { &self.id }
-        fn dependencies(&self) -> &[SignalId] { std::slice::from_ref(&self.input) }
-        fn value(&self) -> SignalValue { self.value.clone() }
-        fn is_valid(&self) -> bool { self.valid }
-        fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-            let input = ctx.snapshot(&self.input).unwrap();
-            self.set_value_and_validity(input.is_valid.then(|| input.value.clone()))
-        }
-        fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-            self.on_signal_update(ctx)
-        }
-        fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-            self.on_signal_update(ctx)
-        }
-    }
-
-    let mut registry = SignalRegistry::with_builtins();
-    registry.register("Direct", |config| Ok(Box::new(Direct {
-        id: required_id(config)?, input: required_signal_id_param(config, "input")?,
-        value: SignalValue::default(), valid: false,
-    })));
-    registry.register("Probe", |config| {
-        Ok(Box::new(Probe {
-            id: required_id(config)?,
-            inputs: required_signal_id_array_param(config, "signals")?,
-            responses: 0x7654_321f,
-            value: 0.0,
-            valid: false,
-        }))
-    });
-    let id = |i| format!("probe:{i:03}");
-    let run = |mixed: bool| {
-        let configs = (0..=130).map(|i| {
-            let inputs = match i {
-                0 => vec![],
-                1 => vec![id(0)],
-                65 => vec![id(1), id(64)],
-                130 => vec![id(1), id(129)],
-                2..=64 => vec![id(1)],
-                _ => vec![id(65)],
-            };
-            let mut params = vec![("signals", json!(inputs))];
-            let kind = if matches!(i, 0 | 65 | 130) {
-                "Probe"
-            } else if mixed {
-                params.push(("expression", json!("s0")));
-                "Expression"
-            } else {
-                params = vec![("input", json!(inputs[0]))];
-                "Direct"
-            };
-            signal_config(&id(i), kind, params)
-        }).collect::<Vec<_>>();
-        let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
-        let ids = [1, 63, 65, 66, 130].map(|i| SignalId::from(id(i).as_str()));
-        let mut filter = Some(graph.notification_filter(ids.iter()));
-        graph.swap_notification_filter(&mut filter);
-        let mut trace = Vec::new();
-        for _ in 0..4 {
-            trace.push(graph.on_before_end_of_packet());
-            trace.push(graph.on_after_packet());
-        }
-        let snapshots = ids.map(|id| graph.signal_snapshot(&id).unwrap().clone());
-        (trace, snapshots)
-    };
-    assert_eq!(run(true), run(false));
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let last = SignalId::from("node:130");
+    let mut filter = Some(graph.notification_filter(std::iter::once(&last)));
+    graph.swap_notification_filter(&mut filter);
+    let updates = apply_book(&mut graph, "EX.A", 10., 12.);
+    assert_eq!(notification_summary(&updates), [("node:130".to_owned(), true, true)]);
+    assert_eq!(graph.signal_value(&last), Some(33.0.into()));
+    let updates = apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]);
+    assert_eq!(notification_summary(&updates), [("node:130".to_owned(), false, true)]);
 }
 
 #[test]
@@ -316,95 +222,6 @@ fn value_dirty_bits_set_during_signal_update_trigger_downstream_signals() {
     assert_eq!(
         runtime.signal_value(&SignalId::from("LinearCombination:downstream")),
         Some(SignalValue::Number(11.0))
-    );
-}
-
-#[test]
-fn signal_value_callbacks_run_before_signal_validity_callbacks() {
-    let mut registry = SignalRegistry::with_builtins();
-    registry.register("PhaseProbe", build_phase_probe_signal);
-    let configs = [
-        signal_config(
-            "Midpoint:a",
-            "Midpoint",
-            vec![("instrument", Value::String("EX.A".to_owned()))],
-        ),
-        signal_config(
-            "PhaseProbe:probe",
-            "PhaseProbe",
-            vec![(
-                "signals",
-                Value::Array(vec![Value::String("Midpoint:a".to_owned())]),
-            )],
-        ),
-        signal_config(
-            "LinearCombination:downstream",
-            "LinearCombination",
-            vec![
-                ("weights", Value::Array(vec![Value::from(1.0)])),
-                (
-                    "signals",
-                    Value::Array(vec![Value::String("PhaseProbe:probe".to_owned())]),
-                ),
-            ],
-        ),
-    ];
-    let mut runtime = SignalGraph::from_configs(&configs, &registry).unwrap();
-
-    let updates = apply_book(&mut runtime, "EX.A", 10.0, 12.0);
-
-    assert_eq!(
-        notification_summary(&updates),
-        vec![
-            ("Midpoint:a".to_owned(), true, true),
-            ("PhaseProbe:probe".to_owned(), true, true),
-            ("PhaseProbe:probe".to_owned(), true, false),
-            ("LinearCombination:downstream".to_owned(), true, true),
-        ]
-    );
-    assert_eq!(
-        runtime.signal_value(&SignalId::from("LinearCombination:downstream")),
-        Some(SignalValue::Number(11.0))
-    );
-}
-
-#[test]
-fn after_packet_subscribers_run_in_topological_order() {
-    let mut registry = SignalRegistry::with_builtins();
-    registry.register("AfterPacketProbe", build_after_packet_probe_signal);
-    let configs = [
-        signal_config(
-            "AfterPacketProbe:root",
-            "AfterPacketProbe",
-            vec![("signals", Value::Array(Vec::new()))],
-        ),
-        signal_config(
-            "AfterPacketProbe:child",
-            "AfterPacketProbe",
-            vec![(
-                "signals",
-                Value::Array(vec![Value::String("AfterPacketProbe:root".to_owned())]),
-            )],
-        ),
-    ];
-    let mut runtime = SignalGraph::from_configs(&configs, &registry).unwrap();
-
-    let updates = runtime.on_after_packet();
-
-    assert_eq!(
-        notification_summary(&updates),
-        vec![
-            ("AfterPacketProbe:root".to_owned(), true, true),
-            ("AfterPacketProbe:child".to_owned(), true, true),
-        ]
-    );
-    assert_eq!(
-        runtime.signal_value(&SignalId::from("AfterPacketProbe:root")),
-        Some(SignalValue::Number(1.0))
-    );
-    assert_eq!(
-        runtime.signal_value(&SignalId::from("AfterPacketProbe:child")),
-        Some(SignalValue::Number(2.0))
     );
 }
 
@@ -647,123 +464,6 @@ fn sample_runtime() -> SignalGraph {
     SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
 }
 
-#[derive(Clone, Debug)]
-struct PhaseProbeSignal {
-    id: SignalId,
-    dependencies: Vec<SignalId>,
-    value: SignalValue,
-    is_valid: bool,
-}
-
-impl Signal for PhaseProbeSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn on_signal_update(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        self.set_value(1.0)
-    }
-
-    fn on_signal_valid_update(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        self.set_value(self.value.as_f64().unwrap_or(0.0) + 10.0)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
-#[derive(Clone, Debug)]
-struct AfterPacketProbeSignal {
-    id: SignalId,
-    dependencies: Vec<SignalId>,
-    value: SignalValue,
-    is_valid: bool,
-}
-
-impl Signal for AfterPacketProbeSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn after_packet_subscribed(&self) -> bool {
-        true
-    }
-
-    fn on_after_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let dependency_value = self
-            .dependencies
-            .first()
-            .and_then(|dependency| ctx.number(dependency))
-            .unwrap_or(0.0);
-        self.set_value(dependency_value + 1.0)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
-impl AfterPacketProbeSignal {
-    fn set_value(&mut self, value: f64) -> SignalUpdate {
-        let old_value = self.value.clone();
-        let old_validity = self.is_valid;
-        self.value = SignalValue::Number(value);
-        self.is_valid = true;
-        SignalUpdate {
-            value_dirty: old_value != self.value,
-            validity_changed: old_validity != self.is_valid,
-        }
-    }
-}
-
-impl PhaseProbeSignal {
-    fn set_value(&mut self, value: f64) -> SignalUpdate {
-        let old_value = self.value.clone();
-        let old_validity = self.is_valid;
-        self.value = SignalValue::Number(value);
-        self.is_valid = true;
-        SignalUpdate {
-            value_dirty: old_value != self.value,
-            validity_changed: old_validity != self.is_valid,
-        }
-    }
-}
-
-fn build_phase_probe_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    Ok(Box::new(PhaseProbeSignal {
-        id: required_id(config)?,
-        dependencies: required_signal_id_array_param(config, "signals")?,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
-}
-
-fn build_after_packet_probe_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    Ok(Box::new(AfterPacketProbeSignal {
-        id: required_id(config)?,
-        dependencies: required_signal_id_array_param(config, "signals")?,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
-}
-
 fn notification_summary(notifications: &[SignalNotification]) -> Vec<(String, bool, bool)> {
     notifications
         .iter()
@@ -779,30 +479,17 @@ fn notification_summary(notifications: &[SignalNotification]) -> Vec<(String, bo
 
 #[test]
 fn custom_signal_types_build_from_config() {
-    struct CustomSignal {
-        id: SignalId,
+    #[derive(Default)]
+    struct CustomSignal;
+    #[derive(Io)]
+    struct CustomIo<'a> { value: Output<'a, f64> }
+    #[signal(name = "PrivateAlpha")]
+    impl CustomSignal {
+        #[on(startup)]
+        fn start(&mut self, io: CustomIo<'_>) { io.value.set(42.0); }
     }
-    impl Signal for CustomSignal {
-        fn id(&self) -> &SignalId {
-            &self.id
-        }
-        fn dependencies(&self) -> &[SignalId] {
-            &[]
-        }
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(42.0)
-        }
-        fn is_valid(&self) -> bool {
-            true
-        }
-    }
-
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("PrivateAlpha", |config| {
-        Ok(Box::new(CustomSignal {
-            id: required_id(config)?,
-        }))
-    });
+    registry.register_signal::<CustomSignal>();
 
     let json = r#"{
         "samplers": [],
@@ -818,63 +505,34 @@ fn custom_signal_types_build_from_config() {
 }
 
 #[test]
-fn silent_feed_updates_can_request_one_cleanup_per_packet() {
-    struct Probe {
-        id: SignalId,
-        instrument: InstrumentId,
-        pending: bool,
-        calls: usize,
-    }
+fn silent_feed_handlers_reset_once_per_packet_in_dependency_order() {
+    use serde_json::json;
 
-    impl Signal for Probe {
-        fn id(&self) -> &SignalId {
-            &self.id
+    struct Probe { instrument: InstrumentId, pending: bool, calls: f64 }
+    #[derive(Io)]
+    struct ProbeIo<'a> { previous: Option<Input<'a, f64>>, count: Output<'a, f64> }
+    #[signal(name = "Probe")]
+    impl Probe {
+        #[init]
+        fn init() -> Result<Self, BuildError> {
+            Ok(Self { instrument: "EX.A".into(), pending: false, calls: 0.0 })
         }
-        fn dependencies(&self) -> &[SignalId] {
-            &[]
-        }
-        fn book_update_subscriptions(&self) -> &[InstrumentId] {
-            std::slice::from_ref(&self.instrument)
-        }
-        fn after_packet_subscribed(&self) -> bool {
-            true
-        }
-        fn after_packet_only_when_updated(&self) -> bool {
-            true
-        }
-        fn needs_after_packet_cleanup(&self) -> bool {
-            self.pending
-        }
-        fn on_book_update(&mut self, _: &SignalContext, event: &FeedBookUpdate) -> SignalUpdate {
-            self.pending = event.is_synthetic;
-            SignalUpdate::none()
-        }
-        fn on_after_packet(&mut self, _: &SignalContext) -> SignalUpdate {
-            self.pending = false;
-            self.calls += 1;
-            SignalUpdate {
-                value_dirty: true,
-                validity_changed: false,
+        #[on(book(instrument))]
+        fn book(&mut self, event: &FeedBookUpdate<'_>) { self.pending |= event.is_synthetic; }
+        #[on(after_packet)]
+        fn reset(&mut self, io: ProbeIo<'_>) {
+            if std::mem::take(&mut self.pending) {
+                self.calls += 1.;
+                io.count.set(self.calls + io.previous.and_then(Input::get).unwrap_or(0.));
             }
         }
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(self.calls as f64)
-        }
-        fn is_valid(&self) -> bool {
-            true
-        }
     }
-
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("Probe", |config| {
-        Ok(Box::new(Probe {
-            id: required_id(config)?,
-            instrument: InstrumentId::from("EX.A"),
-            pending: false,
-            calls: 0,
-        }))
-    });
-    let configs = [signal_config("Probe:a", "Probe", vec![])];
+    registry.register_signal::<Probe>();
+    let configs = [
+        signal_config("child", "Probe", vec![("previous", json!("root"))]),
+        signal_config("root", "Probe", vec![]),
+    ];
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
     let mut feed = Feed::new("EX.A");
     graph.apply_feed_subscriptions(&mut feed);
@@ -891,88 +549,34 @@ fn silent_feed_updates_can_request_one_cleanup_per_packet() {
                     .is_empty()
             );
         }
-        assert_eq!(graph.on_after_packet().len(), 1);
+        let cleanup = graph.on_after_packet();
+        assert_eq!(notification_summary(&cleanup), [
+            ("root".to_owned(), true, true), ("child".to_owned(), true, true),
+        ]);
+        assert_eq!(graph.signal_value(&"root".into()), Some(1.0.into()));
+        assert_eq!(graph.signal_value(&"child".into()), Some(2.0.into()));
         assert!(graph.on_after_packet().is_empty());
-        assert_eq!(
-            graph.signal_value(&SignalId::from("Probe:a")),
-            Some(SignalValue::Number(1.0))
-        );
     }
 }
 
 #[test]
-fn after_packet_only_when_updated_runs_when_dirtied_by_dependency_propagation() {
-    struct DepResetImpulse {
-        id: SignalId,
-        deps: Vec<SignalId>,
-        value: f64,
-        after_packet_calls: usize,
+fn a_dependency_change_schedules_an_after_packet_reset() {
+    #[derive(Default)]
+    struct DepResetImpulse;
+    #[derive(Io)]
+    struct ResetIo<'a> { input: Input<'a, f64>, pulse: Output<'a, f64> }
+    #[signal(name = "DepResetImpulse")]
+    impl DepResetImpulse {
+        #[on(change, ignore_cleanup)]
+        fn changed(&mut self, io: ResetIo<'_>) { io.pulse.emit_or_invalidate(io.input.get()); }
+        #[on(after_packet)]
+        fn reset(&mut self, io: ResetIo<'_>) { io.pulse.set(0.0); }
     }
-
-    impl Signal for DepResetImpulse {
-        fn id(&self) -> &SignalId {
-            &self.id
-        }
-        fn dependencies(&self) -> &[SignalId] {
-            &self.deps
-        }
-        fn after_packet_subscribed(&self) -> bool {
-            true
-        }
-        fn after_packet_only_when_updated(&self) -> bool {
-            true
-        }
-        fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-            if let Some(SignalValue::Number(v)) = ctx.snapshot(&self.deps[0]).map(|s| &s.value) {
-                self.value = *v;
-                return SignalUpdate {
-                    value_dirty: true,
-                    validity_changed: false,
-                };
-            }
-            SignalUpdate::none()
-        }
-        fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-            self.after_packet_calls += 1;
-            self.value = 0.0;
-            SignalUpdate {
-                value_dirty: true,
-                validity_changed: false,
-            }
-        }
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(self.value)
-        }
-        fn is_valid(&self) -> bool {
-            true
-        }
-    }
-
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("DepResetImpulse", |config| {
-        Ok(Box::new(DepResetImpulse {
-            id: required_id(config)?,
-            deps: required_signal_id_array_param(config, "signals")?,
-            value: 0.0,
-            after_packet_calls: 0,
-        }))
-    });
-
-    let mut mid_params = serde_json::Map::new();
-    mid_params.insert("instrument".to_owned(), serde_json::json!("EX.A"));
-    let mut dep_params = serde_json::Map::new();
-    dep_params.insert("signals".to_owned(), serde_json::json!(["mid"]));
-    let configs = vec![
-        SignalConfig {
-            id: Some(SignalId::from("mid")),
-            signal_type: Some("Midpoint".to_owned()),
-            params: mid_params,
-        },
-        SignalConfig {
-            id: Some(SignalId::from("dep_imp")),
-            signal_type: Some("DepResetImpulse".to_owned()),
-            params: dep_params,
-        },
+    registry.register_signal::<DepResetImpulse>();
+    let configs = [
+        signal_config("mid", "Midpoint", vec![("instrument", "EX.A".into())]),
+        signal_config("dep_imp", "DepResetImpulse", vec![("input", "mid".into())]),
     ];
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
     test_support::apply_book(&mut graph, "EX.A", 99.0, 101.0);

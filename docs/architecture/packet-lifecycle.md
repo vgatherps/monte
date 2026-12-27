@@ -322,7 +322,7 @@ The caller invokes `MarketDataEngine::on_before_end_of_packet` after a
 packet's updates are processed, or, for a synthetic time-clock packet, after
 `on_time_clock` and before sampling the clock row. Inside `SignalGraph`:
 
-1. Visit `#[on(before_end_of_packet)]` handlers and direct subscribers in graph order.
+1. Visit `#[on(before_end_of_packet)]` handlers in graph order.
 2. Settle each subscriber's inputs before calling it.
 3. Propagate its output changes to readers before consumers sample the graph.
 
@@ -352,12 +352,9 @@ After EOP consumers read the packet, `on_after_packet` resets impulses
 and advances `PreviousPacket`. The graph handles these changes together:
 
 1. Walk signals in topological order.
-2. Run `#[on(after_packet)]` if a handler ran during this packet. Direct
-   implementations use `after_packet_subscribed()` and can opt into
-   `after_packet_only_when_updated()`.
+2. Run `#[on(after_packet)]` if a handler ran during this packet.
 3. Record value and validity changes.
-4. Recompute dependents of changed cleanup signals with
-   `on_after_packet_signal_changed`. With `#[signal]`, `#[on(change, cleanup)]`
+4. Recompute dependents of changed cleanup signals. `#[on(change, cleanup)]`
    runs the same handler again. A separate `#[on(cleanup)]` can refresh
    outputs without resampling. `ignore_cleanup` skips these changes.
 

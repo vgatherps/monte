@@ -1,38 +1,5 @@
 //! The signals a propagation still has to run, by index in topological order.
 
-use crate::SignalUpdate;
-
-/// Old-style signals receive separate callbacks for value and validity changes.
-#[derive(Clone, Copy, Default)]
-pub(super) struct Reasons {
-    value: u64,
-    validity: u64,
-}
-
-impl Reasons {
-    #[inline]
-    pub(super) fn add(&mut self, mask: u64, update: SignalUpdate) {
-        if update.value_dirty {
-            self.value |= mask;
-        }
-        if update.validity_changed {
-            self.validity |= mask;
-        }
-    }
-
-    #[inline]
-    pub(super) fn take(&mut self, index: usize) -> SignalUpdate {
-        let bit = 1u64 << (index % 64);
-        let update = SignalUpdate {
-            value_dirty: self.value & bit != 0,
-            validity_changed: self.validity & bit != 0,
-        };
-        self.value &= !bit;
-        self.validity &= !bit;
-        update
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PendingSignals {
     words: Vec<u64>,

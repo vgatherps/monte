@@ -93,7 +93,6 @@ pub fn format_profile_ns(ns: u128) -> String {
 pub struct SignalProfile {
     pub feed_callbacks: TimedCounter,
     pub signal_updates: TimedCounter,
-    pub signal_valid_updates: TimedCounter,
     pub after_packet_callbacks: TimedCounter,
     pub after_packet_signal_changes: TimedCounter,
 }
@@ -121,14 +120,9 @@ pub struct SignalEventPhaseProfile {
     pub dependency_order_clone: TimedCounter,
     pub dependency_clone: TimedCounter,
     pub dependency_dirty_check: TimedCounter,
-    pub dependency_value_context_build: TimedCounter,
     pub dependency_value_callback: TimedCounter,
     pub dependency_value_context_refresh: TimedCounter,
     pub dependency_value_record_update: TimedCounter,
-    pub dependency_valid_context_build: TimedCounter,
-    pub dependency_valid_callback: TimedCounter,
-    pub dependency_valid_context_refresh: TimedCounter,
-    pub dependency_valid_record_update: TimedCounter,
 }
 
 #[cfg(feature = "profiling")]
@@ -142,7 +136,6 @@ pub struct SignalGraphProfile {
     pub after_packets: TimedCounter,
     pub feed_callbacks: TimedCounter,
     pub signal_updates: TimedCounter,
-    pub signal_valid_updates: TimedCounter,
     pub after_packet_callbacks: TimedCounter,
     pub after_packet_signal_changes: TimedCounter,
     pub context_refresh: TimedCounter,
@@ -192,11 +185,6 @@ impl SignalGraphProfile {
     pub(crate) fn record_signal_update(&mut self, id: &SignalId, elapsed: Duration) {
         self.signal_updates.record(elapsed);
         self.signal_profile(id).signal_updates.record(elapsed);
-    }
-
-    pub(crate) fn record_signal_valid_update(&mut self, id: &SignalId, elapsed: Duration) {
-        self.signal_valid_updates.record(elapsed);
-        self.signal_profile(id).signal_valid_updates.record(elapsed);
     }
 
     pub(crate) fn record_after_packet_callback(&mut self, id: &SignalId, elapsed: Duration) {

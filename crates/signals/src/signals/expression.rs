@@ -246,7 +246,7 @@ fn sign_value(value: f64) -> f64 {
 impl ExpressionSignal {
     #[init]
     fn parse(params: ExpressionParams, config: &SignalConfig) -> Result<Self, BuildError> {
-        let count = crate::required_array(config, "signals")?.len();
+        let count = crate::params::array(config, "signals")?.len();
         let invalid = |message| BuildError::invalid(config, "expression", message);
         let expression = parse_expression(&params.expression).map_err(invalid)?;
         if let Some(index) = expression.max_var_index()

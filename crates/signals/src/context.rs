@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 /// Each signal's index in the graph, looked up on every cycle by the
 /// strategy's valuations and on every book update. Hashed rather than kept in
 /// a tree: a tree lookup compares the id against a dozen keys, and ids of one
-/// type share a long prefix (`PriceForNotional:`), so each comparison reads
+/// type share a long prefix (`PricesForNotional:`), so each comparison reads
 /// most of both strings. Nothing iterates it, so its order never shows.
 pub(crate) type SignalIndices = rustc_hash::FxHashMap<SignalId, usize>;
 
@@ -71,33 +71,6 @@ pub struct SignalSnapshot {
     pub is_valid: bool,
 }
 
-/// A signal's read of another signal: the dependency's id and, once the graph
-/// is built, its index in the `SignalContext`. Reading through the index costs
-/// a `Vec` access instead of an id lookup, which matters because ids sharing
-/// long prefixes (`Expression:...`) make each map comparison a long `memcmp`.
-#[derive(Clone, Debug)]
-pub struct Dependency {
-    pub(crate) id: SignalId,
-    pub(crate) index: usize,
-}
-
-impl Dependency {
-    pub fn new(id: SignalId) -> Self {
-        Self {
-            id,
-            index: usize::MAX,
-        }
-    }
-
-    /// Panics if `ctx` has no signal with this id. The graph checks that every
-    /// dependency exists before it resolves any.
-    pub fn resolve(&mut self, ctx: &SignalContext) {
-        self.index = ctx
-            .signal_index(&self.id)
-            .unwrap_or_else(|| panic!("dependency {:?} is not in the signal graph", self.id));
-    }
-}
-
 #[derive(Debug)]
 pub struct SignalContext {
     pub(super) signal_indices: SignalIndices,
@@ -111,13 +84,6 @@ pub struct SignalContext {
     /// wall clock. It holds one value from a packet's first update through its
     /// after-packet cleanup. `0` until the first event.
     now_ns: u64,
-    /// Monotonic counter bumped at the start of each dependency propagation
-    /// pass so signals that implement both `on_signal_update` and
-    /// `on_signal_valid_update` can run at most once per propagation pass.
-    propagation_id: u64,
-    // Identical prints can arrive within a packet, even without an intervening
-    // dependency propagation. Give each feed callback dispatch its own identity.
-    pub(crate) feed_event_id: u64,
     pub(crate) adjusted_books: BTreeMap<InstrumentId, AdjustedBook>,
     /// This strategy's orders the venue's book shows, by instrument; see
     /// `SignalGraph::set_own_resting_orders`. Empty outside a live strategy.
@@ -134,22 +100,10 @@ impl SignalContext {
                 .chain([Cell::new(f64::NAN)]).collect(),
             snapshots,
             now_ns: 0,
-            propagation_id: 0,
-            feed_event_id: 0,
             adjusted_books: BTreeMap::new(),
             own_resting_orders: BTreeMap::new(),
             book_pricing_cache: RefCell::new(BookPricingCache::default()),
         }
-    }
-
-    pub(crate) fn advance_feed_event_id(&mut self) {
-        self.feed_event_id = self.feed_event_id.wrapping_add(1);
-    }
-
-    /// Identifies a feed callback dispatch within this graph. Subscribers to
-    /// the same dispatch see the same ID, even when timestamps repeat across events.
-    pub fn feed_event_id(&self) -> u64 {
-        self.feed_event_id
     }
 
     fn capture_book(&mut self, feed: &Feed) {
@@ -164,14 +118,6 @@ impl SignalContext {
 
     pub(crate) fn set_now_ns(&mut self, now_ns: u64) {
         self.now_ns = now_ns;
-    }
-
-    pub fn propagation_id(&self) -> u64 {
-        self.propagation_id
-    }
-
-    pub(crate) fn advance_propagation_id(&mut self) {
-        self.propagation_id = self.propagation_id.wrapping_add(1);
     }
 
     /// This strategy's orders the venue's book shows on `instrument`; empty
@@ -201,28 +147,12 @@ impl SignalContext {
         true
     }
 
-    pub(crate) fn update_snapshot(&mut self, index: usize, snapshot: SignalSnapshot) {
-        debug_assert!(
-            !snapshot.is_valid
-                || !matches!(snapshot.value, SignalValue::Number(value) if !value.is_finite()),
-            "valid signal snapshot at index {index} has non-finite value: {:?}",
-            snapshot.value
-        );
-        self.numeric[index].set(Self::numeric_value(&snapshot));
-        self.snapshots[index] = snapshot;
-    }
-
     pub(crate) fn numeric_value(snapshot: &SignalSnapshot) -> f64 {
         if snapshot.is_valid {
             snapshot.value.as_f64().unwrap_or(f64::NAN)
         } else {
             f64::NAN
         }
-    }
-
-    #[inline]
-    pub(crate) fn numeric_or_nan(&self, dependency: &Dependency) -> f64 {
-        self.numeric[dependency.index].get()
     }
 
     pub fn snapshot(&self, id: &SignalId) -> Option<&SignalSnapshot> {
@@ -239,79 +169,12 @@ impl SignalContext {
         self.snapshots.get(index)
     }
 
-    /// Panics if `dependency` was never resolved.
-    pub fn dependency_snapshot(&self, dependency: &Dependency) -> &SignalSnapshot {
-        &self.snapshots[dependency.index]
-    }
-
-    pub fn dependency_is_valid(&self, dependency: &Dependency) -> bool {
-        self.dependency_snapshot(dependency).is_valid
-    }
-
-    /// The dependency's numeric value if it is valid, else `None`.
-    pub fn valid_number(&self, dependency: &Dependency) -> Option<f64> {
-        let snapshot = self.dependency_snapshot(dependency);
-        snapshot.is_valid.then(|| snapshot.value.as_f64()).flatten()
-    }
-
-    /// The dependency's numeric value if it is valid and finite, else `None`.
-    pub fn valid_finite_number(&self, dependency: &Dependency) -> Option<f64> {
-        let value = self.numeric_or_nan(dependency);
-        value.is_finite().then_some(value)
-    }
-
-    pub fn number(&self, id: &SignalId) -> Option<f64> {
-        self.snapshot(id)
-            .and_then(|snapshot| snapshot.value.as_f64())
-    }
-
-    pub fn is_valid(&self, id: &SignalId) -> bool {
-        self.snapshot(id)
-            .map(|snapshot| snapshot.is_valid)
-            .unwrap_or(false)
-    }
-
     #[inline]
     pub(crate) fn prepare_book_update(&mut self, feed: &Feed) {
         self.book_pricing_cache.get_mut().clear();
         // Keep the instrument lookup off the path for graphs that read only the feed.
         if !self.adjusted_books.is_empty() {
             self.capture_book(feed);
-        }
-    }
-
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numeric_reads_match_snapshots_across_updates() {
-        let mut input = Dependency::new("test".into());
-        let mut ctx = SignalContext::new(
-            [(input.id.clone(), 0)].into_iter().collect(),
-            vec![SignalSnapshot {
-                value: SignalValue::Integer(42),
-                is_valid: true,
-            }],
-        );
-        input.resolve(&ctx);
-        assert_eq!(ctx.valid_finite_number(&input), Some(42.0));
-        for (value, is_valid) in [
-            (SignalValue::Text("missing".into()), true),
-            (SignalValue::Number(1.0), false),
-            (SignalValue::Number(f64::NAN), false),
-            (SignalValue::Integer(i128::MAX), true),
-            (SignalValue::Number(-0.0), true),
-        ] {
-            ctx.update_snapshot(0, SignalSnapshot { value, is_valid });
-            assert_eq!(
-                ctx.valid_finite_number(&input).map(f64::to_bits),
-                ctx.valid_number(&input)
-                    .filter(|n| n.is_finite())
-                    .map(f64::to_bits)
-            );
         }
     }
 }

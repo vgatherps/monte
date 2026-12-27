@@ -12,7 +12,7 @@ pinning its behavior with a signal sampling test.
 
 | Step | Where |
 | --- | --- |
-| 1. Use `#[signal]` or implement `Signal` | `crates/signals/src/` |
+| 1. Use `#[signal]` | `crates/signals/src/` |
 | 2. Register in `SignalRegistry` | `crates/signals/src/lib.rs` |
 | 3. Generate the Python class | `src/monte/signals/` |
 | 4. Document parameters & behavior | `docs/signals/<name>.md`, [Signal Library](../signals/README.md), and `apps/docs/.vitepress/config.mts` |
@@ -29,7 +29,6 @@ Read [Signals](../concepts/signals.md) first. Callback rules:
 - [Rust Shape](#rust-shape)
 - [Sharing Computation Across Outputs](#sharing-computation-across-outputs)
 - [Dependencies](#dependencies)
-- [Implementing Signal directly](#implementing-signal-directly)
 - [Python Wrapper](#python-wrapper)
 - [Common Mistakes](#common-mistakes)
 - [Documenting the Signal](#documenting-the-signal)
@@ -259,25 +258,6 @@ read the value. To use it in sampling or the runner, define
 `const COLUMN: Option<fn(&Self) -> SignalValue>` on `Value`. A column
 representation does not make the port a number or text.
 
-## Implementing Signal directly
-
-Some built-ins still implement the [`Signal` trait](../../crates/signals/src/lib.rs)
-directly. See [Aggregate](../../crates/signals/src/signals/aggregate.rs) and
-[Choosing The Right Callback](../concepts/signal-callbacks.md#choosing-the-right-callback).
-
-- Write `fn build_<name>_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError>`.
-  Read the ID with `required_id(config)?` and return it from `id()`.
-- List every parent in `dependencies()`. Store each as `Dependency::new(id)`
-  and call `self.input.resolve(ctx)` for each in `resolve_dependencies()`.
-  Read a number with `ctx.valid_finite_number(&self.input)` or a full
-  snapshot with `ctx.dependency_snapshot(&self.input)`.
-- Override the subscriptions and callbacks you need. Return precise
-  [dirty flags](../concepts/signal-callbacks.md#dirty-flags). `snapshot()`
-  reads `value()` and `is_valid()` by default. Implement `MutableSignalState`
-  to use `set_number_and_validity`.
-- Register the constructor with `registry.register`. Each `Signal` built
-  this way has one output.
-
 ## Python Wrapper
 
 After registering your signal, generate its Python class from the registry.
@@ -344,8 +324,7 @@ Python example with `PYTHONPATH=src`, build with
 
 1. Add the implementation under `crates/signals/src/signals/<name>.rs`, and
    declare it in `crates/signals/src/signals/mod.rs`:
-   `mod <name>;` and `pub(crate) use <name>::MySignal;`. For a direct
-   implementation, re-export the constructor or factory instead.
+   `mod <name>;` and `pub(crate) use <name>::MySignal;`.
 2. Register the type name in `SignalRegistry::with_builtins()`
    (`crates/signals/src/lib.rs`).
 3. Declare the inputs, handlers and output validity rules.

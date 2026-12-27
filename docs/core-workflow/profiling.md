@@ -111,10 +111,9 @@ Which large top-level total points where:
 | --- | --- |
 | `replay_load_total`, `historical_replay.avro_read`, `historical_replay.packet_normalize` | Data loading or normalization. |
 | `market_data_update`, `feed_apply`, `feed_mutate` | Book maintenance. |
-| `signal_graph_book`, `signal_graph_trade`, `feed_callbacks`, `signal_updates`, `signal_valid_updates` | Signal graph computation. |
+| `signal_graph_book`, `signal_graph_trade`, `feed_callbacks`, `signal_updates` | Signal graph computation. |
 | `sampling_update`, `sampler_cycle`, `sampler_end_of_packet`, `event_clock_lookaheads`, `signal_lookaheads`, `lookahead_instantiate` | Sampling or lookahead work. |
 | `append_rows`, `row_signal_snapshots`, `csv_total`, `csv_rows` | Row materialization or output writing. |
-
 The `signals:` block is usually the fastest way to find an expensive valuation:
 it attributes callback time by signal id, split into feed callbacks, dependency
 updates, validity updates, and after-packet callbacks.

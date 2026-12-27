@@ -94,7 +94,6 @@ impl AccumulatorSignal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Signal, required_id};
     use monte_config::SignalConfig;
     use monte_core::SignalId;
     use crate::{
@@ -319,37 +318,17 @@ mod tests {
 
     #[test]
     fn nan_snap_or_reset_invalidates_strict_accumulator() {
-        #[derive(Clone, Debug)]
-        struct FixedSignal {
-            id: SignalId,
-            value: f64,
+        #[derive(Default)]
+        struct TestNan;
+        #[derive(Io)]
+        struct NanIo<'a> { value: Output<'a, f64> }
+        #[signal(name = "TestNaN")]
+        impl TestNan {
+            #[on(startup)]
+            fn start(&mut self, io: NanIo<'_>) { io.value.set(f64::NAN); }
         }
-
-        impl Signal for FixedSignal {
-            fn id(&self) -> &SignalId {
-                &self.id
-            }
-
-            fn dependencies(&self) -> &[SignalId] {
-                &[]
-            }
-
-            fn value(&self) -> SignalValue {
-                SignalValue::Number(self.value)
-            }
-
-            fn is_valid(&self) -> bool {
-                true
-            }
-        }
-
         let mut registry = SignalRegistry::with_builtins();
-        registry.register("TestNaN", |config| {
-            Ok(Box::new(FixedSignal {
-                id: required_id(config)?,
-                value: f64::NAN,
-            }))
-        });
+        registry.register_signal::<TestNan>();
 
         let mut runtime = SignalGraph::from_configs(
             &[

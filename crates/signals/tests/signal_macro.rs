@@ -266,7 +266,7 @@ fn foreign_feed_runs_each_signal_in_subscription_order() {
 }
 
 #[test]
-fn packet_changes_cross_both_signal_interfaces() {
+fn packet_changes_propagate_through_impulses_expressions_and_resets() {
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<Pulse>();
     registry.register_signal::<Total>();

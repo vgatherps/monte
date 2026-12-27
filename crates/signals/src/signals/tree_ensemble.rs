@@ -237,8 +237,8 @@ impl crate::params::Params for Trees {
     }
 
     fn parse(config: &SignalConfig) -> Result<Self, BuildError> {
-        let num_features = crate::required_array(config, "signals")?.len();
-        let trees_array = crate::required_array(config, "trees")?;
+        let num_features = crate::params::array(config, "signals")?.len();
+        let trees_array = crate::params::array(config, "trees")?;
         let mut nodes = Vec::new();
         let mut tree_roots = Vec::with_capacity(trees_array.len());
 

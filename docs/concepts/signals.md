@@ -144,15 +144,15 @@ Dependencies are used to:
 How the two interact:
 
 - **They are independent.** Depending on `Midpoint(KURU2.MONUSDC)` does not
-  deliver KURU2 book callbacks; the dependent is called after `Midpoint`
-  returns a dirty `SignalUpdate`.
+  deliver KURU2 book callbacks; the dependent runs when the `Midpoint`
+  output changes value or validity.
 - **Shared subscriptions run in Signal order.** If `A` and `B` both subscribe
   to the same feed callback and `B` depends on `A`, `A` is called first.
   Otherwise they run in Signal ID order; see
   [Signal Order](../architecture/packet-lifecycle.md#signal-order).
 - **A dependent runs only if its input changed.** If only `A` subscribes, `B`
   is not called in the feed-callback phase; it runs afterwards through
-  `on_signal_update` or `on_signal_valid_update`, and only if `A` changed.
+  `#[on(change, ...)]`, and only if `A` changed.
 - **A trigger is still just a dependency.** For a clock, a trade impulse, or
   an accumulator that drives part of the graph, depend on it. Do not
   subscribe to a feed to notice that another Signal changed.

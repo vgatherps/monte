@@ -30,7 +30,7 @@ pub(crate) struct LinearIo<'a> {
 impl LinearCombinationSignal {
     #[init]
     fn init(params: Self, config: &SignalConfig) -> Result<Self, BuildError> {
-        if params.weights.len() != crate::required_array(config, "signals")?.len() {
+        if params.weights.len() != crate::params::array(config, "signals")?.len() {
             return Err(BuildError::invalid(config, "weights", "weights and signals must have the same length"));
         }
         Ok(params)

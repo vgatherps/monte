@@ -77,29 +77,9 @@ fn side_sign(side: monte_core::Side) -> f64 {
     }
 }
 
-/// Deduplicates `on_signal_update` and `on_signal_valid_update` calls within a
-/// single dependency propagation pass.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PropagationGate {
-    last_propagation_id: Option<u64>,
-}
-
-impl PropagationGate {
-    /// Returns `true` on the first call for a propagation pass and `false` on
-    /// subsequent calls within the same pass.
-    pub fn enter(&mut self, ctx: &crate::SignalContext) -> bool {
-        let propagation_id = ctx.propagation_id();
-        if self.last_propagation_id == Some(propagation_id) {
-            return false;
-        }
-        self.last_propagation_id = Some(propagation_id);
-        true
-    }
-}
-
 /// Standard EMA smoothing factor `2 / (max(length, 2) + 1)`.
 ///
-/// Callers must pass a finite `length` (e.g. from `SignalContext::valid_finite_number`).
+/// Callers must pass a finite `length`.
 fn ema_alpha(length: f64) -> f64 {
     debug_assert!(length.is_finite());
     2.0 / (length.max(2.0) + 1.0)
