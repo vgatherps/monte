@@ -6,6 +6,7 @@ import unittest
 
 from monte.signals import (
     BollingerBand,
+    BookDiff,
     Constant,
     Midpoint,
     LinearCombination,
@@ -97,6 +98,21 @@ class SignalCodegenTests(unittest.TestCase):
                 generate({"custom_types": [], "signals": [{
                     "name": "Scale", "params": [{"type": "float", **field}], "outputs": [{"name": "out", "type": "number"}],
                 }]})
+
+    def test_integer_limits_are_reported_as_integers(self):
+        with self.assertRaisesRegex(ValueError, "^levels must be at least 1$"):
+            BookDiff("EX.A", levels=0)
+
+    def test_constructor_arguments_cannot_hide_an_input_type(self):
+        for kind, field in (("number", "Number"), ("text", "Text"), ("Changes", "Changes")):
+            for is_input in (True, False):
+                with self.subTest(kind=kind, is_input=is_input), self.assertRaisesRegex(ValueError, field):
+                    generate({"custom_types": ["Changes"], "signals": [{
+                        "name": "Scale",
+                        "inputs": [{"name": field if is_input else "x", "kind": "one", "type": kind}],
+                        "params": [] if is_input else [{"name": field, "type": "float"}],
+                        "outputs": [{"name": "out", "type": "number"}],
+                    }]})
 
     def test_mixed_extension_round_trips_both_outputs(self):
         source = generate({"custom_types": [], "signals": [{

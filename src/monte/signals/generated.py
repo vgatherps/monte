@@ -155,7 +155,7 @@ class BookDiff(BookChange):
             'unit': _params.string('unit', unit, ('notional', 'base', 'normalized')),
             'passive_only': _params.boolean('passive_only', passive_only),
             'decay_bps': None if decay_bps is None else _params.number('decay_bps', decay_bps, gt=0.0),
-            'levels': None if levels is None else _params.number('levels', levels, integer=True, min=1.0),
+            'levels': None if levels is None else _params.number('levels', levels, integer=True, min=1),
         })
 
 
@@ -329,7 +329,7 @@ class ImpliedApy(Number):
     ) -> None:
         super().__init__('ImpliedApy', {
             'input': _input('input', input, Number),
-            'expiry_s': _params.number('expiry_s', expiry_s, integer=True, min=0, gt=0.0),
+            'expiry_s': _params.number('expiry_s', expiry_s, integer=True, min=0, gt=0),
             'is_yt_price': _params.boolean('is_yt_price', is_yt_price),
         })
 
@@ -551,7 +551,7 @@ class PricesForRestingQuantity(_Node):
         super().__init__('PricesForRestingQuantity', {
             'instrument': _params.string('instrument', instrument),
             'max_depth_bps': _params.number('max_depth_bps', max_depth_bps, min=0.0),
-            'levels': _params.number('levels', levels, integer=True, min=0, gt=0.0),
+            'levels': _params.number('levels', levels, integer=True, min=0, gt=0),
             'max_size': None if max_size is None else _params.number('max_size', max_size, gt=0.0),
         })
 
@@ -676,7 +676,7 @@ class TimeToExpiry(Number):
         unit: Literal['years', 'seconds'] = 'years',
     ) -> None:
         super().__init__('TimeToExpiry', {
-            'expiry_s': _params.number('expiry_s', expiry_s, integer=True, min=0, gt=0.0, lt=18446744074.0),
+            'expiry_s': _params.number('expiry_s', expiry_s, integer=True, min=0, gt=0, lt=18446744074),
             'unit': _params.string('unit', unit, ('years', 'seconds')),
         })
 

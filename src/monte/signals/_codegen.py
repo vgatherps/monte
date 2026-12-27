@@ -72,7 +72,8 @@ def _field(field):
         options = f", {tuple(field['choices'])!r}"
     for key in ("min", "gt", "lt"):
         if key in field:
-            options += f", {key}={field[key]!r}"
+            bound = _params.number(name, field[key]) if kind == "int" else field[key]
+            options += f", {key}={bound!r}"
     value = f"_params.{check}({name!r}, {name}{options})"
     if field.get("nullable"):
         return f"{hint} | None", f"None if {name} is None else {value}"
@@ -101,6 +102,8 @@ def _wrapper(signal, extension):
     for output in outputs:
         _keys(output, "name", "type")
     used = {"id", "type", "name", "params", "self", "super", *dir(Number)}
+    # Input checks pass the expected class by name inside __init__.
+    used.update(_base(field["type"]) for field in inputs)
     for field in fields + (outputs if len(outputs) > 1 else []):
         key = _name(field["name"])
         if key in used:
