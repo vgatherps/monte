@@ -1,3 +1,6 @@
+//! A shared calculation runs at its first output. Each output wakes its own
+//! readers. `drain` merges wakes in the current word and queues later words.
+
 use super::*;
 use author::{Array, Binding, Slots, Storage};
 use pending::Reasons;
@@ -12,6 +15,7 @@ impl SignalGraph {
             context: &mut self.context,
             storage: &mut self.storage,
             pending: &mut self.pending,
+            other_outputs: &self.other_outputs,
             reasons: &mut self.reasons,
             dirty: &mut self.dirty_after_packet,
             order: &self.order,
@@ -85,9 +89,13 @@ impl SignalGraph {
                 if let Some(indices) = indices {
                     indices
                 } else {
+                    let mut seen = BTreeSet::new();
                     for id in ids {
                         let Some(i) = run.context.signal_index(id) else { continue };
-                        run.run_node(nodes, i);
+                        let lead = self.other_outputs.get(&i).map_or(i, |&(lead, _)| lead);
+                        if ids.len() == 1 || self.other_outputs.is_empty() || seen.insert(lead) {
+                            run.run_node(nodes, lead);
+                        }
                     }
                     &[]
                 }
@@ -157,7 +165,7 @@ pub(super) trait Node: nodes::Place {
     }
 }
 
-#[cfg(test)]
+// Non-lead slots have snapshots but no callbacks. Keep the dispatch table dense.
 impl Node for () {
     fn call(&mut self, _: &mut Run<'_>) -> u64 { 0 }
 }
@@ -167,6 +175,7 @@ pub(super) struct Run<'a> {
     context: &'a mut SignalContext,
     storage: &'a mut Storage,
     pending: &'a mut PendingSignals,
+    other_outputs: &'a FxHashMap<usize, (usize, Mixed)>,
     reasons: &'a mut [Reasons],
     dirty: &'a mut PendingSignals,
     order: &'a [SignalId],
@@ -358,26 +367,37 @@ struct CalculationNode<C: Calculation, W> {
 }
 
 pub(super) trait Bind {
+    fn outputs(&self) -> &'static [author::Spec];
     fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>);
+    fn bind_outputs(&mut self, slots: &[usize]);
     fn subscriptions(&self) -> author::Subscriptions<'_>;
     fn bind(self: Box<Self>, index: usize, ctx: &SignalContext, storage: &mut Storage, wake: Mixed) -> Box<dyn Node>;
 }
 
 impl<C: Calculation> Bind for Binding<C> {
+    fn outputs(&self) -> &'static [author::Spec] {
+        Ports::<C>::OUTPUTS
+    }
     fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>) {
         self.visit(visit);
+    }
+    fn bind_outputs(&mut self, slots: &[usize]) {
+        self.outputs = slots.to_vec();
     }
     fn subscriptions(&self) -> author::Subscriptions<'_> {
         self.signal.subscriptions()
     }
     fn bind(
-        self: Box<Self>,
+        mut self: Box<Self>,
         index: usize,
         ctx: &SignalContext,
         storage: &mut Storage,
         wake: Mixed,
     ) -> Box<dyn Node> {
-        let slots = self.resolve(index, ctx, storage);
+        if Ports::<C>::OUTPUTS.len() == 1 {
+            self.outputs.push(index);
+        }
+        let slots = self.resolve(ctx, storage);
         let signal = self.signal;
         let local = wake.local.all;
         if wake.local.split != 0 || wake.remote.iter().any(|edge| edge.split != 0) {
@@ -405,6 +425,21 @@ fn calculation_node<C: Calculation, W: Wake + 'static>(
     wake: W,
 ) -> Box<dyn Node> {
     Box::new(CalculationNode::<C, _> { signal, slots, index, wake })
+}
+
+impl<C: Calculation, W: Wake> CalculationNode<C, W> {
+    #[inline(never)]
+    fn publish_output(&self, run: &mut Run<'_>, i: usize, bits: u8, phase: Option<ContextRefreshPhase>) -> Option<u64> {
+        let index = self.slots.offsets()[i] as usize;
+        let update = run.refresh(index, &Ports::<C>::OUTPUTS[i], bits, phase);
+        if !update.has_changes() { return None; }
+        Some(if index == self.index {
+            run.publish(index, update, &self.wake, phase)
+        } else {
+            let wake = &run.other_outputs[&index].1;
+            run.publish(index, update, wake, phase)
+        })
+    }
 }
 
 impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
@@ -438,15 +473,20 @@ impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
         let mut local = 0;
         #[cfg(feature = "profiling")]
         let mut changed = false;
-        let bits = flags[0].get();
-        if bits != 0 {
-            let update = run.refresh(self.index, &Ports::<C>::OUTPUTS[0], bits, phase);
-            if update.has_changes() {
-                local = run.publish(self.index, update, &self.wake, phase);
-                #[cfg(feature = "profiling")]
-                { changed = true; }
-            }
-        }
+        Ports::<C>::for_each_output(|i| {
+            let bits = flags[i].get();
+            if bits == 0 { return; }
+            local |= if Ports::<C>::OUTPUTS.len() == 1 {
+                let update = run.refresh(self.index, &Ports::<C>::OUTPUTS[0], bits, phase);
+                if !update.has_changes() { return; }
+                run.publish(self.index, update, &self.wake, phase)
+            } else {
+                let Some(mask) = self.publish_output(run, i, bits, phase) else { return };
+                mask
+            };
+            #[cfg(feature = "profiling")]
+            { changed = true; }
+        });
         if C::AFTER && ran && !run.phase.is_cleanup() {
             run.dirty.insert(self.index);
         }

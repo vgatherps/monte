@@ -402,6 +402,7 @@ pub trait SignalFactory {
 pub trait Calculation: Sized + 'static {
     type Io<'a>: Io<'a>;
     const NAME: &'static str;
+    const SELECTOR: &'static str;
     fn build(config: &SignalConfig) -> Result<Self, BuildError>;
     const AFTER: bool;
     fn subscriptions(&self) -> author::Subscriptions<'_>;
@@ -417,10 +418,16 @@ pub trait Calculation: Sized + 'static {
     fn on_now(&mut self, _: &author::Call<'_>) -> bool { false }
 }
 
-enum Definition {
+fn selector<C: Calculation>() -> Option<&'static str> {
+    (Ports::<C>::OUTPUTS.len() > 1).then_some(C::SELECTOR)
+}
+
+enum Definition<'a> {
     Signal(Box<dyn Signal>),
     Calculation {
         calc: Box<dyn Bind>,
+        output: usize,
+        group: Option<(&'a SignalConfig, &'static str)>,
     },
 }
 
@@ -428,7 +435,7 @@ enum Definition {
 enum Constructor {
     Single(SignalConstructor),
     Factory(fn() -> Box<dyn SignalFactory>),
-    Calculation(fn(&SignalConfig) -> Result<Definition, BuildError>),
+    Calculation(fn(&SignalConfig) -> Result<Definition<'_>, BuildError>),
 }
 
 #[derive(Clone, Default)]
@@ -489,11 +496,19 @@ impl SignalRegistry {
     }
 
     pub fn register_signal<C: Calculation>(&mut self) {
+        if let Some(key) = selector::<C>() {
+            assert!(
+                !Ports::<C>::inputs().any(|input| input.key == key),
+                "{}: output selector {key:?} conflicts with an input of the same name",
+                C::NAME,
+            );
+        }
         self.constructors.insert(
             C::NAME.into(),
             Constructor::Calculation(|config| {
-                let calc = author::build::<C>(config)?;
-                Ok(Definition::Calculation { calc: Box::new(calc) })
+                let (calc, output) = author::build::<C>(config)?;
+                let group = selector::<C>().map(|key| (config, key));
+                Ok(Definition::Calculation { calc: Box::new(calc), output, group })
             }),
         );
     }
@@ -522,7 +537,7 @@ impl SignalRegistry {
         &self,
         config: &'a SignalConfig,
         factories: &mut BTreeMap<&'a str, Box<dyn SignalFactory>>,
-    ) -> Result<Definition, BuildError> {
+    ) -> Result<Definition<'a>, BuildError> {
         let signal_type = required_signal_type(config)?;
         let Some(constructor) = self.constructors.get(signal_type) else {
             return Err(BuildError::UnknownSignalType(signal_type.to_owned()));
@@ -567,6 +582,7 @@ pub struct SignalGraph {
     notification_filter: Option<NotificationFilter>,
     id: u64,
     nodes: nodes::Nodes,
+    other_outputs: FxHashMap<usize, (usize, Mixed)>,
     context: SignalContext,
     storage: author::Storage,
     order: Vec<SignalId>,
@@ -596,6 +612,48 @@ pub struct SignalGraph {
     reasons: Vec<pending::Reasons>,
     #[cfg(feature = "profiling")]
     profile: SignalGraphProfile,
+}
+
+// Keep the first calculation in graph order; only it needs subscriptions.
+fn bind_groups(
+    entries: &mut BTreeMap<SignalId, Definition<'_>>,
+    order: &[SignalId],
+    indices: &SignalIndices,
+) -> Vec<usize> {
+    let mut groups = BTreeMap::new();
+    for (id, entry) in entries.iter() {
+        let Definition::Calculation { calc, output, group: Some((config, key)) } = entry else { continue };
+        let params: BTreeMap<_, _> = config.params.iter()
+            .filter(|(name, _)| name.as_str() != *key)
+            .collect();
+        let group = (&config.signal_type, serde_json::to_string(&params).unwrap());
+        let instances = groups.entry(group).or_insert_with(Vec::<Vec<usize>>::new);
+        // Each instance has room for one entry per output, even with duplicate selectors.
+        let slots = match instances.iter_mut().find(|s| s[*output] == author::UNUSED) {
+            Some(slots) => slots,
+            None => {
+                instances.push(vec![author::UNUSED; calc.outputs().len()]);
+                instances.last_mut().unwrap()
+            }
+        };
+        slots[*output] = indices[id];
+    }
+
+    let mut leads: Vec<_> = (0..order.len()).collect();
+    for slots in groups.into_values().flatten() {
+        let lead = *slots.iter().min().unwrap();
+        let Some(Definition::Calculation { calc, .. }) = entries.get_mut(&order[lead]) else {
+            unreachable!("only calculations have output groups")
+        };
+        calc.bind_outputs(&slots);
+        for &index in &slots {
+            if index != lead && index != author::UNUSED {
+                entries.remove(&order[index]);
+                leads[index] = lead;
+            }
+        }
+    }
+    leads
 }
 
 impl fmt::Debug for SignalGraph {
@@ -632,7 +690,7 @@ impl SignalGraph {
             let mut inputs = Vec::new();
             match definition {
                 Definition::Signal(signal) => inputs.extend_from_slice(signal.dependencies()),
-                Definition::Calculation { calc } => calc.visit_inputs(&mut |id| inputs.push(id.clone())),
+                Definition::Calculation { calc, .. } => calc.visit_inputs(&mut |id| inputs.push(id.clone())),
             }
             dependencies.insert(id.clone(), inputs);
         }
@@ -650,28 +708,30 @@ impl SignalGraph {
         let order = topological_order(&dependencies)?;
         let mut context = Self::build_context(&definitions, &order, Self::build_signal_indices(&order));
         let mut storage = author::Storage::new(order.len());
+        let leads = bind_groups(&mut definitions, &order, &context.signal_indices);
         let dependents_by_index =
             Self::build_dependents_by_index(&dependencies, &context.signal_indices, &order, &definitions);
-        let subscribers = |subscribed: fn(&Definition) -> bool| {
+        let subscribers = |subscribed: fn(&Definition<'_>) -> bool| {
             order.iter().enumerate().filter_map(|(i, id)| subscribed(definitions.get(id)?).then_some(i)).collect()
         };
         let always_after_packet_subscribers = subscribers(|d| matches!(d,
             Definition::Signal(s) if s.after_packet_subscribed() && !s.after_packet_only_when_updated()));
         let before_end_of_packet_subscribers = subscribers(|d| match d {
             Definition::Signal(s) => s.before_end_of_packet_subscribed(),
-            Definition::Calculation { calc } => calc.subscriptions().before,
+            Definition::Calculation { calc, .. } => calc.subscriptions().before,
         });
         let now_subscribers = subscribers(|d| match d {
             Definition::Signal(s) => s.now_subscribed(),
-            Definition::Calculation { calc } => calc.subscriptions().now,
+            Definition::Calculation { calc, .. } => calc.subscriptions().now,
         });
         let time_clock_subscribers =
             subscribers(|d| matches!(d, Definition::Signal(s) if s.time_clock_interval_ns().is_some()));
         let own_resting_order_subscribers =
             subscribers(|d| matches!(d, Definition::Signal(s) if !s.own_resting_order_subscriptions().is_empty()));
-        let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &definitions, &order);
+        let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &definitions, &order, &leads);
         let (market_data_update_mask, market_data_update_subscribers) =
             Self::build_market_data_update_subscribers(&definitions, &order);
+        let mut other_outputs = FxHashMap::default();
         let reason_words = order.iter()
             .rposition(|id| matches!(definitions.get(id), Some(Definition::Signal(_))))
             .map_or(0, |i| i / 64 + 1);
@@ -682,8 +742,11 @@ impl SignalGraph {
             .zip(dependents_by_index)
             .enumerate()
             .map(|(index, (id, edges))| {
-                let wake = Mixed::new(index, edges);
-                let definition = definitions.remove(id).expect("topological id exists");
+                let wake = Mixed::new(leads[index], edges);
+                let Some(definition) = definitions.remove(id) else {
+                    other_outputs.insert(index, (leads[index], wake));
+                    return Box::new(()) as Box<dyn Node>;
+                };
                 match definition {
                     Definition::Signal(mut signal) => {
                         let after_update = signal.after_packet_subscribed() && signal.after_packet_only_when_updated();
@@ -696,7 +759,7 @@ impl SignalGraph {
                         }
                         Box::new(SignalNode { signal, index, after_update, wake }) as Box<dyn Node>
                     }
-                    Definition::Calculation { calc } => calc.bind(index, &context, &mut storage, wake),
+                    Definition::Calculation { calc, .. } => calc.bind(index, &context, &mut storage, wake),
                 }
             })
             .collect();
@@ -721,6 +784,7 @@ impl SignalGraph {
             market_data_update_subscribers,
             market_data_update_subscribers_by_feed: Vec::new(),
             pending: PendingSignals::default(),
+            other_outputs,
             reasons,
             #[cfg(feature = "profiling")]
             profile: SignalGraphProfile::default(),
@@ -813,6 +877,10 @@ impl SignalGraph {
             .collect()
     }
 
+    fn lead(&self, index: usize) -> usize {
+        self.other_outputs.get(&index).map_or(index, |&(lead, _)| lead)
+    }
+
     fn raw_instruments(&self, index: usize) -> impl Iterator<Item = &InstrumentId> {
         self.market_data_update_subscribers.iter().filter_map(move |(instrument, subs)| {
             subs.by_kind.iter().any(|list| list.binary_search(&index).is_ok()).then_some(instrument)
@@ -830,6 +898,7 @@ impl SignalGraph {
         let mut stack = vec![root_index];
         visited[root_index] = true;
         while let Some(index) = stack.pop() {
+            let index = self.lead(index);
             let signal_id = &self.order[index];
             instruments.extend(self.raw_instruments(index).cloned());
             for (instrument, subs) in &self.feed_subscriptions {
@@ -1189,7 +1258,7 @@ impl SignalGraph {
         dependencies: &BTreeMap<SignalId, Vec<SignalId>>,
         signal_indices: &SignalIndices,
         order: &[SignalId],
-        definitions: &BTreeMap<SignalId, Definition>,
+        definitions: &BTreeMap<SignalId, Definition<'_>>,
     ) -> Vec<Vec<Edge>> {
         let mut by_source = (0..order.len())
             .map(|_| Vec::<Edge>::new())
@@ -1218,18 +1287,19 @@ impl SignalGraph {
 
     fn build_feed_subscriptions(
         graph_id: u64,
-        definitions: &BTreeMap<SignalId, Definition>,
+        definitions: &BTreeMap<SignalId, Definition<'_>>,
         order: &[SignalId],
+        leads: &[usize],
     ) -> BTreeMap<InstrumentId, FeedSubscriptions> {
         let mut subscriptions = BTreeMap::new();
-        for (index, id) in order.iter().enumerate() {
-            let (books, trades, scalars) = match &definitions[id] {
+        for (id, &index) in order.iter().zip(leads) {
+            let (books, trades, scalars) = match &definitions[&order[index]] {
                 Definition::Signal(signal) => (
                     signal.book_update_subscriptions(),
                     signal.trade_update_subscriptions(),
                     signal.scalar_update_subscriptions(),
                 ),
-                Definition::Calculation { calc } => {
+                Definition::Calculation { calc, .. } => {
                     let subs = calc.subscriptions();
                     (
                         subs.book.map_or(&[][..], std::slice::from_ref),
@@ -1261,7 +1331,7 @@ impl SignalGraph {
     }
 
     fn build_market_data_update_subscribers(
-        definitions: &BTreeMap<SignalId, Definition>,
+        definitions: &BTreeMap<SignalId, Definition<'_>>,
         order: &[SignalId],
     ) -> (u8, FxHashMap<InstrumentId, MarketDataInstrumentSubscribers>) {
         let mut global_mask = 0u8;
@@ -1273,7 +1343,7 @@ impl SignalGraph {
                     signal.market_data_update_subscriptions(),
                     signal.market_data_update_filter(),
                 ),
-                Definition::Calculation { calc } => {
+                Definition::Calculation { calc, .. } => {
                     let Some((instrument, filter)) = calc.subscriptions().market_data else {
                         continue;
                     };
@@ -1307,7 +1377,7 @@ impl SignalGraph {
     }
 
     fn build_context(
-        definitions: &BTreeMap<SignalId, Definition>,
+        definitions: &BTreeMap<SignalId, Definition<'_>>,
         order: &[SignalId],
         signal_indices: SignalIndices,
     ) -> SignalContext {

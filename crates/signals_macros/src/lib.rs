@@ -12,7 +12,7 @@ pub fn signal(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(args, parse_macro_input!(item as ItemImpl)).unwrap_or_else(Error::into_compile_error).into()
 }
 
-#[proc_macro_derive(Io)]
+#[proc_macro_derive(Io, attributes(output))]
 pub fn io(item: TokenStream) -> TokenStream {
     ports(parse_macro_input!(item as ItemStruct)).unwrap_or_else(Error::into_compile_error).into()
 }
@@ -29,13 +29,33 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
     };
     let mut specs = Vec::new();
     let mut views = Vec::new();
+    let mut visits = Vec::new();
+    let mut has_default = false;
     for field in fields.named {
         let id = field.ident.unwrap();
         let ty = field.ty;
         let key = id.unraw().to_string();
+        let mut default = false;
+        let mut attrs = field.attrs.iter().filter(|a| a.path().is_ident("output"));
+        if let Some(attr) = attrs.next() {
+            if let Some(duplicate) = attrs.next() {
+                return Err(Error::new_spanned(duplicate, "duplicate #[output]"));
+            }
+            attr.parse_nested_meta(|meta| {
+                if meta.path.is_ident("default") {
+                    if has_default { return Err(meta.error("only one output can be the default")); }
+                    has_default = true;
+                    default = true;
+                } else {
+                    return Err(meta.error("expected default"));
+                }
+                Ok(())
+            })?;
+        }
         let port = quote!(<#ty as ::monte_signals::author::Port<#lifetime>>::SPEC);
-        specs.push(quote!(#port.named(#key)));
+        specs.push(quote!(#port.named(#key, #default)));
         views.push(quote!(#id: call.port::<#ty>(&mut next)));
+        visits.push(quote!(if #port.is_output() { visit(ordinal.next().unwrap()); }));
     }
     let ports = quote!(<#name<'static> as ::monte_signals::author::Io<'static>>::PORTS);
     Ok(quote! {
@@ -49,6 +69,11 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
                 let mut next = [Self::OUTPUTS.len(), 0];
                 Self { #(#views,)* }
             }
+            #[inline(always)]
+            fn for_each_output(mut visit: impl FnMut(usize)) {
+                let mut ordinal = 0usize..;
+                #(#visits)*
+            }
         }
     })
 }
@@ -56,6 +81,7 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
 #[derive(Default)]
 struct Options {
     name: Option<LitStr>,
+    output: Option<LitStr>,
 }
 
 impl Options {
@@ -64,8 +90,10 @@ impl Options {
         syn::meta::parser(|meta| {
             if meta.path.is_ident("name") && options.name.is_none() {
                 options.name = Some(meta.value()?.parse()?);
+            } else if meta.path.is_ident("output") && options.output.is_none() {
+                options.output = Some(meta.value()?.parse()?);
             } else {
-                return Err(meta.error("expected name only once"));
+                return Err(meta.error("expected name or output, each only once"));
             }
             Ok(())
         })
@@ -86,6 +114,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let mut declared = std::collections::BTreeSet::new();
     let mut handlers = Vec::new();
     let mut feed_fields = Vec::new();
+    let selector = options.output.unwrap_or_else(|| syn::parse_quote!("output"));
     for item in &mut block.items {
         let ImplItem::Fn(method) = item else { continue };
         let id = &method.sig.ident;
@@ -212,6 +241,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         impl ::monte_signals::Calculation for #ty {
             type Io<'a> = #io<'a>;
             const NAME: &'static str = #name;
+            const SELECTOR: &'static str = #selector;
             fn build(__config: &::monte_signals::author::SignalConfig) -> ::core::result::Result<Self, ::monte_signals::BuildError> {
                 #make
             }

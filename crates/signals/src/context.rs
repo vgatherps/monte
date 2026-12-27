@@ -29,6 +29,10 @@ impl SignalValue {
     }
 }
 
+impl From<f64> for SignalValue {
+    fn from(value: f64) -> Self { Self::Number(value) }
+}
+
 impl Default for SignalValue {
     fn default() -> Self {
         Self::Number(0.0)

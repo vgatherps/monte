@@ -58,6 +58,7 @@ pub struct Spec {
     pub(crate) key: &'static str,
     kind: Kind,
     text: bool,
+    default: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -65,10 +66,11 @@ enum Kind { One, Optional, List, Now, Output }
 
 impl Spec {
     const fn new(kind: Kind) -> Self {
-        Self { key: "", kind, text: false }
+        Self { key: "", kind, text: false, default: false }
     }
-    pub const fn named(self, key: &'static str) -> Self {
-        Self { key, ..self }
+    pub const fn named(self, key: &'static str, default: bool) -> Self {
+        assert!(self.is_output() || !default, "expected an output");
+        Self { key, default, ..self }
     }
     pub const fn is_output(&self) -> bool { matches!(self.kind, Kind::Output) }
     const fn width(&self) -> usize {
@@ -81,7 +83,7 @@ impl Spec {
             slots += port.width();
             ports = rest;
         }
-        assert!(outputs == 1, "Io needs exactly one output");
+        assert!(outputs != 0, "Io needs at least one output");
         (outputs, slots)
     }
     pub const fn outputs<const N: usize>(mut ports: &[Self]) -> [Self; N] {
@@ -110,6 +112,7 @@ pub trait Io<'a>: Sized {
         Self::PORTS.iter().filter(|p| !matches!(p.kind, Kind::Now | Kind::Output))
     }
     fn view(call: &'a Call<'a>) -> Self;
+    fn for_each_output(visit: impl FnMut(usize));
 }
 
 pub(crate) type Ports<C> = <C as Calculation>::Io<'static>;
@@ -151,9 +154,11 @@ pub(crate) use layout::Array;
 use layout::ValueKind;
 
 pub(crate) type InputVisitor<'a> = dyn FnMut(&SignalId) + 'a;
+pub(crate) const UNUSED: usize = usize::MAX;
 
 pub(crate) struct Binding<C: Calculation> {
     pub signal: C,
+    pub outputs: Vec<usize>,
     inputs: Vec<Vec<SignalId>>,
 }
 
@@ -164,7 +169,7 @@ impl<C: Calculation> Binding<C> {
         }
     }
 
-    pub fn resolve(&self, output: usize, ctx: &SignalContext, storage: &mut Storage) -> Slots<C> {
+    pub fn resolve(&self, ctx: &SignalContext, storage: &mut Storage) -> Slots<C> {
         let index = |id: &SignalId| ctx.signal_indices[id] as u32;
         let inputs = Ports::<C>::inputs().zip(&self.inputs).flat_map(|(spec, ids)| {
             let offsets = if matches!(spec.kind, Kind::List) {
@@ -176,11 +181,13 @@ impl<C: Calculation> Binding<C> {
             };
             offsets.into_iter().take(spec.width())
         });
-        Slots::<C>::from_iter(std::iter::once(output as u32).chain(inputs))
+        let outputs = self.outputs.iter().map(|&slot| (if slot == UNUSED { storage.visible } else { slot }) as u32);
+        Slots::<C>::from_iter(outputs.chain(inputs))
     }
 }
 
-pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<Binding<C>, BuildError> {
+pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<(Binding<C>, usize), BuildError> {
+    let output = select_output::<C>(config)?;
     let signal = C::build(config)?;
     let inputs = Ports::<C>::inputs().map(|spec| {
         let key = spec.key;
@@ -191,7 +198,22 @@ pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<Binding<C>,
             _ => crate::required_signal_id_param(config, key).map(|id| vec![id]),
         }
     }).collect::<Result<_, _>>()?;
-    Ok(Binding { signal, inputs })
+    Ok((Binding { signal, inputs, outputs: Vec::new() }, output))
+}
+
+fn select_output<C: Calculation>(config: &SignalConfig) -> Result<usize, BuildError> {
+    let Some(key) = crate::selector::<C>() else { return Ok(0) };
+    if !config.params.contains_key(key) && let Some(index) = Ports::<C>::OUTPUTS.iter().position(|o| o.default) {
+        return Ok(index);
+    }
+    let selected = crate::required_string_param(config, key)?;
+    if let Some(index) = Ports::<C>::OUTPUTS.iter().position(|o| o.key == selected) {
+        return Ok(index);
+    }
+    let (last, rest) = Ports::<C>::OUTPUTS.split_last().unwrap();
+    let names = rest.iter().map(|o| o.key).collect::<Vec<_>>().join(", ");
+    let comma = if rest.len() > 1 { "," } else { "" };
+    Err(BuildError::invalid(config, key, format!("must be {names}{comma} or {}, got {selected}", last.key)))
 }
 
 const VALID: u8 = 1;
