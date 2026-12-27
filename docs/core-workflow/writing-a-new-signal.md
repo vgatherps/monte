@@ -112,7 +112,7 @@ one method when they call for the same work, as in `Double`.
 | `own_orders(instrument, [bids, asks])` | This strategy's resting orders change; takes `&InstrumentId` | [Microprice](../../crates/signals/src/signals/microprice.rs) |
 | `scalar(instrument)` | A keyed value or invalidation; takes `&FeedScalarUpdate<'_>` | [ExternalScalar](../../crates/signals/src/signals/external_scalar.rs) |
 | `candle(instrument)` | At candle close in historical replay; takes `&Candle` | [Candle](../../crates/signals/src/signals/candle_field.rs) |
-| `clock(interval_ns)` | Each tick of this positive `u64` nanosecond interval | [TimeClock](../../crates/signals/src/signals/time_clock.rs) |
+| `clock(interval_ns)` | Each tick of this positive `u64` nanosecond interval; `Option<u64>` skips ticks when `None` | [TimeClock](../../crates/signals/src/signals/time_clock.rs) |
 | `trade(instrument)` | A normalized trade; takes `&FeedTradeUpdate<'_>` | [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs) |
 | `market_data(instrument, MarketDataUpdateFilter::TRADES)` | Before the feed applies a matching raw update; takes `&MarketDataUpdate` | [AggressorTradeImpulse](../../crates/signals/src/signals/aggressor_trade_impulse.rs) |
 | `now` | The timestamp advances, before feed updates | [ImpliedApy](../../crates/signals/src/signals/implied_apy.rs) |

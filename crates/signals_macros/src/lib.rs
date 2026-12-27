@@ -150,7 +150,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                             parenthesized!(arg in meta.input);
                             let key: Ident = arg.parse()?;
                             if !arg.is_empty() { return Err(arg.error("expected one clock interval field")); }
-                            feed_fields.push(quote!(clock: Some(self.#key),));
+                            feed_fields.push(quote!(clock: ::core::option::Option::<u64>::from(self.#key),));
                             None
                         }
                         "book" => Some(quote!(FeedBookUpdate<'_>)),

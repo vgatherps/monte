@@ -131,18 +131,19 @@ impl SignalRunner {
             });
         }
 
-        let expected_subjects = if feed_instruments.is_empty() {
-            BTreeMap::new()
-        } else {
-            resolve_subjects(
-                &feed_instruments,
-                config.onchain_blocks,
-                &config.feed_overrides,
-                configured_subjects,
-            )
-            .map_err(SignalRunnerError::Usage)?
-            .expected_by_instrument
-        };
+        if feed_instruments.is_empty() {
+            return Err(SignalRunnerError::Usage(
+                "signal runner needs at least one feed: the first market data packet starts the clock. Configure `feeds` or add a signal that subscribes to a feed".into(),
+            ));
+        }
+        let expected_subjects = resolve_subjects(
+            &feed_instruments,
+            config.onchain_blocks,
+            &config.feed_overrides,
+            configured_subjects,
+        )
+        .map_err(SignalRunnerError::Usage)?
+        .expected_by_instrument;
 
         let graph = &mut market_data.signal_graph;
         let filter = graph.notification_filter(outputs.iter().map(|output| &output.signal_id));
@@ -336,7 +337,6 @@ impl SignalRunner {
         }
 
         if !self.feeds_seeded_logged
-            && !self.feed_instruments.is_empty()
             && self
                 .feed_instruments
                 .iter()

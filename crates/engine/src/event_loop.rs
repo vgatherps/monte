@@ -543,7 +543,7 @@ mod tests {
     #[test]
     fn a_tick_names_the_time_clock_intervals_that_fire_on_it() {
         #[derive(Params)]
-        struct CustomClock { interval_ns: u64 }
+        struct CustomClock { interval_ns: Option<u64> }
         #[derive(Io)]
         struct Tick<'a> { time: Output<'a, Number>, now: Now<'a> }
         #[signal(name = "CustomClock", params = Self)]
@@ -560,6 +560,9 @@ mod tests {
             params: Map::from_iter([("interval_ns".into(), ns.into())]),
         };
         assert!(SignalGraph::from_configs(&[custom(0)], &registry).unwrap_err().to_string().contains("positive"));
+        let disabled = SignalConfig { params: Map::new(), ..custom(0) };
+        let graph = SignalGraph::from_configs(&[disabled], &registry).unwrap();
+        assert!(EventLoopClockConfig::from_graph(&graph).time_clock_intervals().is_empty());
         let mut graph = SignalGraph::from_configs(&[
             time_clock_signal("TimeClock:200ms", 0.2), custom(300_000_000),
         ], &registry).unwrap();
