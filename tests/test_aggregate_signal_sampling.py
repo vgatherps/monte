@@ -3,7 +3,7 @@ market stats job would, and check the row against the trades and clock ticks
 it summarizes.
 
 Replay warms up from 09:00, a minute before the 09:01-09:05 window, and every
-`Aggregate` counts from `start_ns` = 09:01, so the warmup minute's trades and
+`RunningStats` counts from `start_ns` = 09:01, so the warmup minute's trades and
 packets stay out. Rows come from four samplers: every trade, every trade
 packet, every 10-second `TimeClock` tick the spread averages sample on, and
 the single `EndSampler` row at 09:05 that holds the window's totals.
@@ -17,10 +17,10 @@ from monte.signal_sampling import (
     EndSampler, EOPSignalSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
 from monte.signals import (
-    Aggregate,
     BookField,
     Expression,
     MarketDataCounts,
+    RunningStats,
     TimeClock,
     TradeAttrImpulse,
     TradePacketAccumulatorImpulse,
@@ -53,23 +53,24 @@ packets = counts.packets
 updates = counts.updates
 
 
-def window(input_signal, mode, sample_signal=None):
-    return Aggregate(input_signal, mode, sample_signal, start_ns=WINDOW_START_NS)
+def window(input_signal, sample_signal=None):
+    return RunningStats(input_signal, sample_signal, start_ns=WINDOW_START_NS)
 
 
+spreads = window(spread, clock)
 aggregates = {
-    "trade_count": window(packet.count, "sum"),
-    "base_volume": window(packet.quantity, "sum"),
-    "notional": window(packet.notional, "sum"),
-    "buy_notional": window(packet.buy_notional, "sum"),
-    "sell_notional": window(packet.sell_notional, "sum"),
-    "min_trade_price": window(packet.min_price, "min"),
-    "max_trade_price": window(packet.max_price, "max"),
-    "packet_count": window(packets, "delta"),
-    "update_count": window(updates, "delta"),
-    "avg_bbo_spread": window(spread, "mean", clock),
-    "spread_samples": window(spread, "count", clock),
-    "start_price": window(midpoint, "first", clock),
+    "trade_count": window(packet.count).sum,
+    "base_volume": window(packet.quantity).sum,
+    "notional": window(packet.notional).sum,
+    "buy_notional": window(packet.buy_notional).sum,
+    "sell_notional": window(packet.sell_notional).sum,
+    "min_trade_price": window(packet.min_price).min,
+    "max_trade_price": window(packet.max_price).max,
+    "packet_count": window(packets).delta,
+    "update_count": window(updates).delta,
+    "avg_bbo_spread": spreads.mean,
+    "spread_samples": spreads.count,
+    "start_price": window(midpoint, clock).first,
 }
 intra_trades = TradeSampler(INSTRUMENT, intra_packet=True)
 trade_packets = TradeSampler(INSTRUMENT)

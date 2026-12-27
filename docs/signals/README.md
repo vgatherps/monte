@@ -123,7 +123,7 @@ Clocks, timestamps, latching, and accumulation over packets or runs.
 | [`Hold`](hold.md) | Latches the latest input value whenever an update trigger is nonzero. |
 | [`PreviousPacket`](previous-packet.md) | Publishes an input Signal's value from the pre-cleanup end of the previous packet. |
 | [`Accumulator`](accumulator.md) | Rolling sum that snapshots an input at the end of a packet when a snap signal is nonzero, with optional reset. |
-| [`Aggregate`](aggregate.md) | Run-wide `sum`, `delta`, `min`, `max`, `mean`, `first`, `last`, or `count` from an optional `start_ns` (pair with `EndSampler`). |
+| [`RunningStats`](aggregate.md) | Run-wide `sum`, `delta`, `min`, `max`, `mean`, `first`, `last` and `count` from an optional `start_ns` (pair with `EndSampler`). |
 
 ## Smoothing And Band Signals
 
@@ -166,7 +166,7 @@ Start with the simplest object that can express the idea:
 | Market-regime gate with validity semantics | [`Cond`](cond.md)`(..., real_signal, `[`Invalid`](invalid.md)`())` |
 | Snapshot latest value when a trigger fires | [`Hold`](hold.md) |
 | Packet-local accumulation | [`Accumulator`](accumulator.md) |
-| Window statistics in one row: totals, ranges, averages | [`Aggregate`](aggregate.md) with `EndSampler` |
+| Window statistics in one row: totals, ranges, averages | [`RunningStats`](aggregate.md) with `EndSampler` |
 | Periodic sampling or decay | [`TimeClock`](time-clock.md) plus [`EMA`](ema.md) |
 | Remaining time to maturity or annualized implied APY from PT/YT prices | [`TimeToExpiry`](time-to-expiry.md) and [`ImpliedApy`](implied-apy.md) |
 | Recent range or dispersion of a value, or where it sits in that range | [`BollingerBand`](bollinger-band.md) (`upper`, `lower`, `percent_b`) on the same clock as an [`EMA`](ema.md) |
@@ -234,7 +234,7 @@ Signals that read market data subscribe to the updates they need.
   identifiers).
 - [`Candle`](candle-field.md) subscribes to completed candles during historical replay.
 - **Signal-dependency Signals:** [`Cond`](cond.md),
-  [`Accumulator`](accumulator.md), [`Aggregate`](aggregate.md),
+  [`Accumulator`](accumulator.md), [`RunningStats`](aggregate.md),
   [`Hold`](hold.md), [`PreviousPacket`](previous-packet.md),
   [`TimeLag`](time-lag.md), [`Expression`](expression.md), [`EMA`](ema.md),
   [`WeightedEMA`](weighted-ema.md), [`VolumeClockedEMA`](volume-clocked-ema.md),

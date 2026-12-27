@@ -32,12 +32,12 @@ from monte.market_stats.hourly_volume import (
     safe_name,
 )
 from monte.signals import (
-    Aggregate,
     BookLevel,
     Expression,
     MarketDataCounts,
     PricesForNotional,
     Number,
+    RunningStats,
     TimeClock,
     TradePacketAccumulatorImpulse,
 )
@@ -189,8 +189,8 @@ STAT_NAMES = (
 
 def market_stats_signals(
     *, instrument: str, start_ns: int, sample_interval_ms: int
-) -> dict[str, Aggregate]:
-    """One `Aggregate` per statistic, counting from `start_ns`.
+) -> dict[str, Number]:
+    """Hourly statistics counting from `start_ns`.
 
     Trade statistics sum or bound each packet's trades. Spreads and the start
     price sample on a `TimeClock` every `sample_interval_ms`; spreads are in
@@ -200,31 +200,31 @@ def market_stats_signals(
     top = BookLevel(instrument)
     bid, ask = top.bid_price, top.ask_price
 
-    def window(signal: Number, mode: str, sample_signal: Number | None = None) -> Aggregate:
-        return Aggregate(signal, mode, sample_signal, start_ns=start_ns)
+    def window(signal: Number, sample_signal: Number | None = None) -> RunningStats:
+        return RunningStats(signal, sample_signal, start_ns=start_ns)
 
     packet = TradePacketAccumulatorImpulse(instrument)
     counts = MarketDataCounts(instrument)
 
-    def spread_bps(bid_signal: Number, ask_signal: Number) -> Aggregate:
-        return window(Expression(SPREAD_BPS_EXPRESSION, [bid_signal, ask_signal]), "mean", clock)
+    def spread_bps(bid_signal: Number, ask_signal: Number) -> Number:
+        return window(Expression(SPREAD_BPS_EXPRESSION, [bid_signal, ask_signal]), clock).mean
 
     signals = {
-        "trade_count": window(packet.count, "sum"),
-        "base_volume": window(packet.quantity, "sum"),
-        "notional": window(packet.notional, "sum"),
-        "buy_notional": window(packet.buy_notional, "sum"),
-        "sell_notional": window(packet.sell_notional, "sum"),
+        "trade_count": window(packet.count).sum,
+        "base_volume": window(packet.quantity).sum,
+        "notional": window(packet.notional).sum,
+        "buy_notional": window(packet.buy_notional).sum,
+        "sell_notional": window(packet.sell_notional).sum,
         "avg_bbo_spread_bps": spread_bps(bid, ask),
         **{
             f"spread_bps_{prices.target_notional}": spread_bps(prices.bid, prices.ask)
             for prices in (PricesForNotional(instrument, target) for target in TARGET_NOTIONALS)
         },
-        "start_price": window(Expression(MIDPOINT_EXPRESSION, [bid, ask]), "first", clock),
-        "min_trade_price": window(packet.min_price, "min"),
-        "max_trade_price": window(packet.max_price, "max"),
-        "packet_count": window(counts.packets, "delta"),
-        "update_count": window(counts.updates, "delta"),
+        "start_price": window(Expression(MIDPOINT_EXPRESSION, [bid, ask]), clock).first,
+        "min_trade_price": window(packet.min_price).min,
+        "max_trade_price": window(packet.max_price).max,
+        "packet_count": window(counts.packets).delta,
+        "update_count": window(counts.updates).delta,
     }
     assert tuple(signals) == STAT_NAMES
     return signals
@@ -236,12 +236,12 @@ def market_stats_signal_sampling_spec(
     end_ns: int,
     warmup_ns: int,
     output_path: str | Path,
-    signals: Mapping[str, Aggregate],
+    signals: Mapping[str, Number],
 ) -> SignalSamplingSpec:
     """One `EndSampler` row holding the window's statistics.
 
     Replay starts `warmup_ns` early so the book is built by the window's first
-    clock sample; the `Aggregate`s leave the warmup out.
+    clock sample; `RunningStats` leaves the warmup out.
     """
     return SignalSamplingSpec(
         signals=list(signals.values()),

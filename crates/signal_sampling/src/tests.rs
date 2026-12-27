@@ -45,6 +45,8 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
             graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
             graph.on_time_clock(t * 1_000_000_000, &[1_000_000_000]);
             record(&graph);
+            graph.on_before_end_of_packet();
+            record(&graph);
             graph.on_after_packet();
             record(&graph);
         }
@@ -56,6 +58,12 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
     let aggressor = [packet.as_slice(), &["side", "aggressor_key"]].concat();
     let trade = json!({"id":"trade","type":"TradeAttrImpulse","instrument":INSTRUMENT});
     for (name, signals, outputs) in [
+        ("Aggregate", json!([
+            {"id":"counts","type":"MarketDataCounts","instrument":INSTRUMENT},
+            {"id":"clock","type":"TimeClock","interval_seconds":1},
+            {"id":"stats","type":"RunningStats","input_signal":"counts.updates","start_ns":1},
+            {"id":"ticks","type":"RunningStats","input_signal":"counts.updates","sample_signal":"clock","start_ns":1}
+        ]), vec!["stats.sum","stats.delta","stats.min","stats.max","ticks.mean","stats.first","stats.last","stats.count"]),
         ("TradeImpactImpulse", json!([
             {"id":"flow","type":"SignedPowerNotionalImpulse","instrument":INSTRUMENT},
             {"id":"impact","type":"TradeImpactBpsImpulse","instrument":INSTRUMENT,"power":0}
@@ -88,7 +96,7 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
         let prefix = match name {
             "BollingerBand" => "band.",
             "MarketDataCounter" => "counts.",
-            "PassiveOFIImpulse" | "TradeImpactImpulse" => "",
+            "PassiveOFIImpulse" | "TradeImpactImpulse" | "Aggregate" => "",
             _ => "trade.",
         };
         let current: SignalSamplingConfig = serde_json::from_value(json!({
@@ -1134,7 +1142,7 @@ fn trade_packet(timestamp_ns: Timestamp, side: Side, size: f64) -> MarketDataPac
 }
 
 /// `EndSampler` writes exactly one row, at `end_ts`, after the last packet.
-/// With an `Aggregate` whose `start_ns` is the window start, that row holds
+/// With `RunningStats` whose `start_ns` is the window start, that row holds
 /// the window's total and leaves out a packet from before it.
 #[test]
 fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
@@ -1147,15 +1155,14 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
               "instrument": "KURU1.MONUSDC"
             },
             {
-              "id": "Aggregate:volume",
-              "type": "Aggregate",
+              "id": "RunningStats:volume",
+              "type": "RunningStats",
               "input_signal": "TradePacketAccumulatorImpulse:a.quantity",
-              "mode": "sum",
               "start_ns": 100
             },
             { "id": "Now:now", "type": "Now" }
           ],
-          "output_signals": ["Aggregate:volume", "Now:now"],
+          "output_signals": ["RunningStats:volume.sum", "Now:now"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 100,
           "end_ts": 1000,
@@ -1183,14 +1190,14 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
     }
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,EndSampler:end,Aggregate:volume,Now:now\n"
+        "timestamp,EndSampler:end,RunningStats:volume.sum,Now:now\n"
     );
 
     signal_sampling.sample_end(&mut market_data);
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,EndSampler:end,Aggregate:volume,Now:now\n1000,1,10,1000\n"
+        "timestamp,EndSampler:end,RunningStats:volume.sum,Now:now\n1000,1,10,1000\n"
     );
 }
 

@@ -41,7 +41,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let saved = signals.extract_if(.., |s| match s.signal_type.as_deref() {
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse") => s.params.contains_key("attr"),
         Some("BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
-            | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse") => true,
+            | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse" | "Aggregate") => true,
         Some("BollingerBand") => s.params.contains_key("output"),
         _ => false,
     }).collect::<Vec<_>>();
@@ -54,7 +54,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 "BollingerBand" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" |
                 "PricesForSize" | "PricesForNotional" | "PricesForRestingQuantity" |
                 "BookDiff" | "OFIAdd" | "OFICancel" |
-                "OFINet" | "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse")
+                "OFINet" | "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse" | "RunningStats")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
         }
@@ -128,13 +128,14 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             let key = match name {
                 "BollingerBand" => "output",
                 "CandleField" => "field",
-                "MarketDataCounter" => "mode",
+                "MarketDataCounter" | "Aggregate" => "mode",
                 _ => "attr",
             };
             let Some(Value::String(output)) = params.remove(key) else { return Err(invalid(key)) };
             let (ty, output) = match name {
                 "CandleField" => ("Candle", output.as_str()),
                 "MarketDataCounter" => ("MarketDataCounts", output.as_str()),
+                "Aggregate" => ("RunningStats", output.as_str()),
                 "BlockchainAttr" => ("Blockchain", match output.as_str() {
                     "BlockNumber" => "block_number",
                     "TransactionIndex" => "transaction_index",

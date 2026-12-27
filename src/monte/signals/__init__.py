@@ -62,6 +62,7 @@ __all__ = [
     "PricesForRestingQuantity",
     "PricesForSize",
     "PreviousPacket",
+    "RunningStats",
     "SIGNAL_MODULES_ENV",
     "Signal",
     "SignedPowerNotionalImpulse",

@@ -35,7 +35,7 @@ mod volume_clocked_ema;
 mod weighted_ema;
 
 pub(crate) use accumulator::AccumulatorSignal;
-pub(crate) use aggregate::build_aggregate_signal;
+pub(crate) use aggregate::RunningStatsSignal;
 pub(crate) use aggressor_trade_impulse::AggressorTradeImpulseSignal;
 pub(crate) use blockchain_attr::BlockchainSignal;
 pub(crate) use bollinger_band::BollingerBandSignal;

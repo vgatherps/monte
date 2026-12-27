@@ -9,6 +9,7 @@ from monte.signals import (
     Accumulator,
     AggressorTradeImpulse,
     Aggregate,
+    RunningStats,
     BollingerBand,
     BookField,
     Cond,
@@ -137,7 +138,7 @@ class SignalDependencyTests(unittest.TestCase):
         weight = Constant(2)
         signals = [
             Accumulator(price, clock, clock),
-            Aggregate(price, "sum", clock),
+            RunningStats(price, clock).sum,
             Hold(price, clock),
             TimeLag(price, 1),
             BollingerBand(price, clock, length, weight).upper,
@@ -177,10 +178,18 @@ class SignalDependencyTests(unittest.TestCase):
                 with self.assertRaisesRegex(TypeError, "signals must be a sequence"):
                     LinearCombination([1] * len(signals), signals)
 
+    def test_aggregate_selects_a_running_stat_and_keeps_the_window(self) -> None:
+        price, clock = Midpoint("KURU2.MONUSDC"), TimeClock(1)
+        self.assertEqual(Aggregate(price, "mean", clock, 42), RunningStats(price, clock, 42).mean)
+        with self.assertRaisesRegex(ValueError, "mode"):
+            Aggregate(price, "median")
+        with self.assertRaisesRegex(ValueError, "start_ns"):
+            RunningStats(price, start_ns=-1)
+
     def test_only_optional_dependencies_accept_none(self) -> None:
         price = Midpoint("KURU2.MONUSDC")
         clock = TimeClock(1)
         self.assertIsNone(Accumulator(price, clock, None).reset_signal)
-        self.assertIsNone(Aggregate(price, "sum", None).sample_signal)
+        self.assertIsNone(RunningStats(price, None).sample_signal)
         with self.assertRaisesRegex(TypeError, "clock must be a Number"):
             EMA(price, None, Constant(10))

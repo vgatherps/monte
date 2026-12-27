@@ -90,7 +90,3 @@ def PassiveOFIImpulse(
     if component not in outputs:
         raise ValueError(f"component must be one of: {', '.join(outputs)}")
     return outputs[component]
-
-
-__all__ = [
-]

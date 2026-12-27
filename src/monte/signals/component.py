@@ -1,67 +1,14 @@
-from __future__ import annotations
-
-from dataclasses import dataclass
-
-from .signal import Number, _input
+from .generated import RunningStats
+from .signal import Number
 
 
-AGGREGATE_MODES = ("sum", "delta", "min", "max", "mean", "first", "last", "count")
-
-
-@dataclass(frozen=True)
-class Aggregate(Number):
-    """Aggregate an input's samples over a run, from ``start_ns`` on.
-
-    Samples at every end of packet, or each time ``sample_signal`` turns
-    nonzero (as a ``TimeClock`` does on each tick). Invalid samples are
-    skipped. ``delta`` sums the input's change between samples, which turns a
-    running count such as ``MarketDataCounter`` into the window's increase.
-    """
-
-    _inputs = ("input_signal", "sample_signal")
-    _label_defaults = {"sample_signal": None, "start_ns": None}
-
-    def __init__(
-        self,
-        input_signal: Number | float,
-        mode: str,
-        sample_signal: Number | float | None = None,
-        start_ns: int | None = None,
-    ) -> None:
-        input_signal = _input("input_signal", input_signal, Number)
-        if sample_signal is not None:
-            sample_signal = _input("sample_signal", sample_signal, Number)
-        if mode not in AGGREGATE_MODES:
-            raise ValueError("mode must be one of " + ", ".join(AGGREGATE_MODES))
-        if start_ns is not None and (
-            isinstance(start_ns, bool) or not isinstance(start_ns, int) or start_ns < 0
-        ):
-            raise ValueError("start_ns must be a non-negative integer or None")
-        super().__init__(
-            name="Aggregate",
-            params={
-                "input_signal": input_signal,
-                "mode": mode,
-                "sample_signal": sample_signal,
-                "start_ns": start_ns,
-            },
-        )
-
-    @property
-    def input_signal(self) -> Number:
-        return self.params["input_signal"]
-
-    @property
-    def mode(self) -> str:
-        return str(self.params["mode"])
-
-    @property
-    def sample_signal(self) -> Number | None:
-        return self.params["sample_signal"]
-
-    @property
-    def start_ns(self) -> int | None:
-        return self.params["start_ns"]
-
-
-__all__ = ["Aggregate"]
+def Aggregate(
+    input_signal: Number | float,
+    mode: str,
+    sample_signal: Number | float | None = None,
+    start_ns: int | None = None,
+) -> Number:
+    """Read one running statistic from the samples at or after start_ns."""
+    if mode not in RunningStats._outputs:
+        raise ValueError("mode must be one of " + ", ".join(RunningStats._outputs))
+    return getattr(RunningStats(input_signal, sample_signal, start_ns), mode)

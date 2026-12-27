@@ -154,7 +154,7 @@ pub use profile::{
 use signals::{
     AggressorTradeImpulseSignal, BollingerBandSignal, BookDiffSignal, OfiAddSignal,
     OfiCancelSignal, OfiNetSignal, TradePacketAccumulatorImpulseSignal,
-    AccumulatorSignal, TradeAttrImpulseSignal, build_aggregate_signal, BlockchainSignal,
+    AccumulatorSignal, TradeAttrImpulseSignal, RunningStatsSignal, BlockchainSignal,
     BookLevelSignal, BookCurveSignal, CandleSignal, CondSignal, ConstantSignal,
     EmaSignal, ExpressionSignal, HoldSignal, ImpliedApySignal, ExternalScalarSignal,
     InvalidSignal, LinearCombinationSignal,
@@ -518,7 +518,7 @@ impl SignalRegistry {
         registry.register_signal::<VolumeClockedEmaSignal>();
         registry.register_signal::<ExpressionSignal>();
         registry.register_signal::<AccumulatorSignal>();
-        registry.register("Aggregate", build_aggregate_signal);
+        registry.register_signal::<RunningStatsSignal>();
         registry.register_signal::<HoldSignal>();
         registry.register_signal::<PreviousPacketSignal>();
         registry.register_signal::<BookLevelSignal>();

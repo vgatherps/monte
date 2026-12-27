@@ -7,7 +7,7 @@ import os
 import subprocess
 from typing import Any, Callable, TypeVar, overload
 
-from . import book, component, generated
+from . import generated
 from .signal import Number, Signal, Text, _Node, require
 from monte._hashing import canonical_json_digest
 
@@ -15,9 +15,7 @@ SIGNAL_MODULES_ENV = "MONTE_SIGNAL_MODULES"
 _Constructor = Callable[..., _Node]
 _ConstructorT = TypeVar("_ConstructorT", bound=_Constructor)
 _BUILTINS: dict[str, _Constructor] = {
-    name: getattr(module, name)
-    for module in (book, component, generated)
-    for name in module.__all__
+    name: getattr(generated, name) for name in generated.__all__
 }
 _CUSTOM_SIGNAL_TYPES: dict[str, _Constructor] = {}
 _IMPORTED_SIGNAL_MODULES: set[str] = set()
@@ -47,7 +45,7 @@ def deserialize_signal_closure(
     aliases: dict[str, str] = {}
     if any(
         spec["type"] in (
-            "PassiveOFIImpulse", "CandleField", "BlockchainAttr", "MarketDataCounter", "TradeImpactImpulse",
+            "PassiveOFIImpulse", "CandleField", "BlockchainAttr", "MarketDataCounter", "TradeImpactImpulse", "Aggregate",
             "BookField", "PriceForSize", "PriceForNotional", "PriceForRestingQuantity",
         )
         or (spec["type"] == "BollingerBand" and "output" in spec)

@@ -33,6 +33,7 @@ from monte.signals import (
     Midpoint,
     PassiveOFIImpulse,
     PreviousPacket,
+    RunningStats,
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
@@ -187,7 +188,7 @@ class SignalSerializationTests(unittest.TestCase):
             "BollingerBand": BollingerBand(trade.price, TimeClock(1), 20, 2.0),
         }
         root = Path(__file__).parent / "fixtures/signal_configs"
-        for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr", "BookField", "TradeImpactImpulse"]:
+        for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr", "BookField", "TradeImpactImpulse", "Aggregate"]:
             with self.subTest(name=name):
                 saved = json.loads((root / f"{name}.json").read_text())
                 loaded = deserialize_signal_closure(saved["signals"])
@@ -203,6 +204,10 @@ class SignalSerializationTests(unittest.TestCase):
                         book = BookCurve if spec["field"] in ("near_price", "far_price") else BookLevel
                         expected = getattr(book(instrument), output)
                         self.assertEqual(BookField(instrument, spec["side"], spec["field"]), expected)
+                    elif name == "Aggregate":
+                        trigger = TimeClock(1) if spec["sample_signal"] else None
+                        stats = RunningStats(MarketDataCounts(instrument).updates, trigger, spec["start_ns"])
+                        expected = getattr(stats, spec["mode"])
                     elif name == "BlockchainAttr":
                         expected = BlockchainAttr(instrument, spec["attr"])
                     else:

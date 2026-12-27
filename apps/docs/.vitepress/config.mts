@@ -371,7 +371,7 @@ const config = withMermaid({
               { text: "PreviousPacket", link: "/signals/previous-packet" },
               { text: "TimeLag", link: "/signals/time-lag" },
               { text: "Accumulator", link: "/signals/accumulator" },
-              { text: "Aggregate", link: "/signals/aggregate" },
+              { text: "RunningStats", link: "/signals/aggregate" },
             ],
           },
           {

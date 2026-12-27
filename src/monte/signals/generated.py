@@ -583,6 +583,36 @@ class PricesForSize(_Node):
         })
 
 
+class RunningStats(_Node):
+    'Track statistics at packet end or when the sample signal turns valid and nonzero.'
+    _defaults = {'sample_signal': None, 'start_ns': None}
+    _inputs = ('input_signal', 'sample_signal')
+
+    input_signal = Param[Number]()
+    sample_signal = Param[Number | None]()
+    start_ns = Param[int | None]()
+    sum = Output(Number)
+    delta = Output(Number)
+    min = Output(Number)
+    max = Output(Number)
+    mean = Output(Number)
+    first = Output(Number)
+    last = Output(Number)
+    count = Output(Number)
+
+    def __init__(
+        self,
+        input_signal: Number | float,
+        sample_signal: Number | float | None = None,
+        start_ns: int | None = None,
+    ) -> None:
+        super().__init__('RunningStats', {
+            'input_signal': _input('input_signal', input_signal, Number),
+            'sample_signal': None if sample_signal is None else _input('sample_signal', sample_signal, Number),
+            'start_ns': None if start_ns is None else _params.number('start_ns', start_ns, integer=True, min=0),
+        })
+
+
 class SignedPowerNotionalImpulse(Number):
     'Sum signed trade notionals raised to a power within each packet.'
     _defaults = {'power': 0.5}
@@ -819,6 +849,7 @@ __all__ = [
     'PricesForNotional',
     'PricesForRestingQuantity',
     'PricesForSize',
+    'RunningStats',
     'SignedPowerNotionalImpulse',
     'TimeClock',
     'TimeLag',

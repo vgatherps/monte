@@ -1,0 +1,89 @@
+{
+  "signals": [
+    {
+      "id": "MarketDataCounter:1bf321b0a7ad68b4",
+      "type": "MarketDataCounter",
+      "instrument": "COINBASE.MONUSD",
+      "mode": "updates"
+    },
+    {
+      "id": "TimeClock:1980eeb3d9637145",
+      "type": "TimeClock",
+      "interval_seconds": 1
+    },
+    {
+      "id": "Aggregate:350b52c1d0dd0896",
+      "type": "Aggregate",
+      "input_signal": "MarketDataCounter:1bf321b0a7ad68b4",
+      "mode": "sum",
+      "sample_signal": null,
+      "start_ns": 1
+    },
+    {
+      "id": "Aggregate:896aea3b0e8b4a35",
+      "type": "Aggregate",
+      "input_signal": "MarketDataCounter:1bf321b0a7ad68b4",
+      "mode": "delta",
+      "sample_signal": null,
+      "start_ns": 1
+    },
+    {
+      "id": "Aggregate:23c1ed06d2f8b07d",
+      "type": "Aggregate",
+      "input_signal": "MarketDataCounter:1bf321b0a7ad68b4",
+      "mode": "min",
+      "sample_signal": null,
+      "start_ns": 1
+    },
+    {
+      "id": "Aggregate:a852ff50e6d45215",
+      "type": "Aggregate",
+      "input_signal": "MarketDataCounter:1bf321b0a7ad68b4",
+      "mode": "max",
+      "sample_signal": null,
+      "start_ns": 1
+    },
+    {
+      "id": "Aggregate:b3fd4181e9128c3a",
+      "type": "Aggregate",
+      "input_signal": "MarketDataCounter:1bf321b0a7ad68b4",
+      "mode": "mean",
+      "sample_signal": "TimeClock:1980eeb3d9637145",
+      "start_ns": 1
+    },
+    {
+      "id": "Aggregate:ae316c08a0cac1dc",
+      "type": "Aggregate",
+      "input_signal": "MarketDataCounter:1bf321b0a7ad68b4",
+      "mode": "first",
+      "sample_signal": null,
+      "start_ns": 1
+    },
+    {
+      "id": "Aggregate:89c144da45d7e996",
+      "type": "Aggregate",
+      "input_signal": "MarketDataCounter:1bf321b0a7ad68b4",
+      "mode": "last",
+      "sample_signal": null,
+      "start_ns": 1
+    },
+    {
+      "id": "Aggregate:f8bf11ed32217af6",
+      "type": "Aggregate",
+      "input_signal": "MarketDataCounter:1bf321b0a7ad68b4",
+      "mode": "count",
+      "sample_signal": null,
+      "start_ns": 1
+    }
+  ],
+  "output_signals": [
+    "Aggregate:350b52c1d0dd0896",
+    "Aggregate:896aea3b0e8b4a35",
+    "Aggregate:23c1ed06d2f8b07d",
+    "Aggregate:a852ff50e6d45215",
+    "Aggregate:b3fd4181e9128c3a",
+    "Aggregate:ae316c08a0cac1dc",
+    "Aggregate:89c144da45d7e996",
+    "Aggregate:f8bf11ed32217af6"
+  ]
+}
