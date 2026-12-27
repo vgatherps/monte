@@ -36,16 +36,15 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let mut aliases = SignalAliases::default();
     let saved = signals.extract_if(.., |s| match s.signal_type.as_deref() {
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse") => s.params.contains_key("attr"),
-        Some("CandleField") => s.params.contains_key("field"),
+        Some("CandleField" | "PassiveOFIImpulse") => true,
         Some("BollingerBand") => s.params.contains_key("output"),
-        Some("PassiveOFIImpulse") => true,
         _ => false,
     }).collect::<Vec<_>>();
     if saved.is_empty() { return Ok(aliases); }
     let mut nodes = HashMap::new();
     for s in signals.iter() {
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
-            && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "CandleField" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet")
+            && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "Candle" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
         }
@@ -57,7 +56,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         let mut share = |ty: &str, params: Map<String, Value>| {
             nodes.entry((ty.to_owned(), params)).or_insert_with_key(|(kind, settings)| {
                 let node = if ty == name { id.clone() } else {
-                    let suffix = id.as_str().strip_prefix("PassiveOFIImpulse:").unwrap_or(id.as_str());
+                    let suffix = id.as_str().strip_prefix(name).and_then(|s| s.strip_prefix(':')).unwrap_or(id.as_str());
                     SignalId::from(format!("{ty}:{suffix}"))
                 };
                 signals.push(SignalConfig {
@@ -84,8 +83,9 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             format!("{node}{output}")
         } else {
             let key = match name { "BollingerBand" => "output", "CandleField" => "field", _ => "attr" };
-            let Value::String(output) = params.remove(key).unwrap() else { return Err(invalid(key)) };
-            format!("{}.{output}", share(name, params))
+            let Some(Value::String(output)) = params.remove(key) else { return Err(invalid(key)) };
+            let ty = if name == "CandleField" { "Candle" } else { name };
+            format!("{}.{output}", share(ty, params))
         };
         aliases.0.insert(id.to_string(), reference.into());
     }

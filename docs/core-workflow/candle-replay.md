@@ -17,7 +17,7 @@ history offline. The sizes and costs are illustrative assumptions.
 
 ```python
 from monte.candles import CandleSimulation, download_candles, replay_candles
-from monte.signals import CandleField, EMA, TimeClock
+from monte.signals import Candle, EMA, TimeClock
 
 instrument = "BINANCE.BTCUSDT"
 path = download_candles(
@@ -28,7 +28,7 @@ path = download_candles(
     end_ns=1_706_745_600_000_000_000,
 )
 
-close = CandleField(instrument).close
+close = Candle(instrument).close
 average = EMA(close, TimeClock(3600), 24)
 replay_candles(
     path,

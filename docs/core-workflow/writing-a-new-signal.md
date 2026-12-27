@@ -110,7 +110,7 @@ one method when they call for the same work, as in `Double`.
 | `book(instrument)` | After the feed applies a book update; takes `&FeedBookUpdate<'_>` | Read the best bid and ask |
 | `multi_book(instrument)` | Takes `&FeedMultiLevelBookUpdate<'_>` on batches and snapshots. Alone it ignores single levels; without it `book` gets a summary. | Use the same field as `book` |
 | `scalar(instrument)` | A keyed value or invalidation; takes `&FeedScalarUpdate<'_>` | [ExternalScalar](../../crates/signals/src/signals/external_scalar.rs) |
-| `candle(instrument)` | At candle close in historical replay; takes `&Candle` | [CandleField](../../crates/signals/src/signals/candle_field.rs) |
+| `candle(instrument)` | At candle close in historical replay; takes `&Candle` | [Candle](../../crates/signals/src/signals/candle_field.rs) |
 | `clock(interval_ns)` | Each tick of this positive `u64` nanosecond interval | [TimeClock](../../crates/signals/src/signals/time_clock.rs) |
 | `trade(instrument)` | A normalized trade; takes `&FeedTradeUpdate<'_>` | [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs) |
 | `market_data(instrument, TRADES)` | Before the feed applies a matching raw update; takes `&MarketDataUpdate` | [AggressorTradeImpulse](../../crates/signals/src/signals/aggressor_trade_impulse.rs) |

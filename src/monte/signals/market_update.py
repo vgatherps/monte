@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Literal, overload
 
 from . import _params
+from .generated import Candle
 from .signal import Number, Text
 
 
@@ -23,6 +24,12 @@ def BlockchainAttr(instrument: str, attr: str) -> Number | Text:
     kind = Text if attr == "TransactionHash" else Number
     return kind("BlockchainAttr", {"instrument": _params.string("instrument", instrument), "attr": attr})
 
+
+def CandleField(instrument: str, field: str) -> Number:
+    """Read one field of a completed candle."""
+    if field not in Candle._outputs:
+        raise ValueError(f"unsupported candle field {field!r}")
+    return getattr(Candle(instrument), field)
 
 @dataclass(frozen=True)
 class MarketDataCounter(Number):

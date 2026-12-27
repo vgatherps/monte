@@ -136,7 +136,7 @@ Every callback follows the same topological-order rule; they differ only in
 | Normalized book state *after* local `Feed` updates | `#[on(book(instrument))]` or `book_update_subscriptions()` | Handler taking `&FeedBookUpdate` or `on_book_update`; direct implementations can override `on_multi_level_book_update` | `Midpoint`, `BookField` |
 | Normalized trade prints | `#[on(trade(instrument))]` or `trade_update_subscriptions()` | Handler taking `&FeedTradeUpdate` or `on_trade_update` | `TradeAttrImpulse`, trade counters |
 | Scalar feed values | `#[on(scalar(instrument))]` | Handler taking `&FeedScalarUpdate` | `ExternalScalar` |
-| Completed candles during [historical candle replay](../core-workflow/candle-replay.md) | `#[on(candle(instrument))]` | Handler taking `&Candle` | [`CandleField`](../signals/candle-field.md) |
+| Completed candles during [historical candle replay](../core-workflow/candle-replay.md) | `#[on(candle(instrument))]` | Handler taking `&Candle` | [`Candle`](../signals/candle-field.md) |
 | Outputs of other Signals | `Input` or `Inputs` fields, or `dependencies()` and `resolve_dependencies()` | `#[on(change, cleanup)]` or `#[on(change, ignore_cleanup)]`; direct implementations use `on_signal_update` and `on_signal_valid_update` | `Expression`, `LinearCombination`, `Hold`, `EMA` |
 | A packet-final value | `#[on(before_end_of_packet)]` or `before_end_of_packet_subscribed()` | Packet-final handler or `on_before_end_of_packet` | `Accumulator` |
 | Resetting a one-shot impulse *after* consumers read the packet | `#[on(after_packet)]` or `after_packet_subscribed()` (optionally `after_packet_only_when_updated()`) | Reset handler or `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse`, `AggressorTradeImpulse` |

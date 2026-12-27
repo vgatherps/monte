@@ -1,7 +1,7 @@
 use crate::prelude::*;
 
 #[derive(Params)]
-pub(crate) struct CandleFieldSignal {
+pub(crate) struct CandleSignal {
     instrument: InstrumentId,
 }
 
@@ -15,8 +15,8 @@ pub(crate) struct CandleIo<'a> {
 }
 
 /// Prices and volume of the latest completed candle in historical replay.
-#[signal(name = "CandleField", params = Self)]
-impl CandleFieldSignal {
+#[signal(name = "Candle", params = Self)]
+impl CandleSignal {
     #[on(candle(instrument))]
     fn update(&mut self, io: CandleIo<'_>, candle: &Candle) {
         io.open.set(candle.open);
@@ -38,8 +38,8 @@ mod tests {
     #[test]
     fn zero_volume_becomes_valid_only_on_the_subscribed_close() {
         let config = signal_config(
-            "CandleField:v",
-            "CandleField",
+            "Candle:v",
+            "Candle",
             vec![("instrument", "EX.A".into())],
         );
         let mut graph =
@@ -53,11 +53,11 @@ mod tests {
             volume: 0.,
         };
         assert!(graph.on_candle(&"EX.B".into(), &candle).is_empty());
-        assert!(!graph.is_valid(&"CandleField:v.volume".into()));
+        assert!(!graph.is_valid(&"Candle:v.volume".into()));
         let instrument = InstrumentId::from("EX.A");
         assert_notification(
             &graph.on_candle(&instrument, &candle),
-            "CandleField:v.volume",
+            "Candle:v.volume",
             false,
             true,
         );
@@ -65,7 +65,7 @@ mod tests {
         candle.volume = 2.;
         assert_notification(
             &graph.on_candle(&instrument, &candle),
-            "CandleField:v.volume",
+            "Candle:v.volume",
             true,
             false,
         );

@@ -103,7 +103,7 @@ Signals that expose trades, completed candles, chain metadata, or packet/update 
 | [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md) | Packet-local trade aggregate impulse (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`). |
 | [`AggressorTradeImpulse`](aggressor-trade-impulse.md) | Running-mode aggressor trade impulse combining multi-fill sweeps by venue aggressor key (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`, `side`, `aggressor_key`). |
 | [`TradeImpactImpulse`](trade-impact-impulse.md) | Packet-local non-linear trade impact impulse (`signed_power_notional` or pre-mid `impact_bps` with configurable notional `power`). |
-| [`CandleField`](candle-field.md) | Open, high, low, close or base volume in historical candle replay. |
+| [`Candle`](candle-field.md) | Open, high, low, close or base volume in historical candle replay. |
 | [`BlockchainAttr`](blockchain-attr.md) | Chain metadata carried by an on-chain feed (`BlockNumber`, `TransactionIndex`, `LogIndex`, `TransactionHash`). |
 | [`ExternalScalar`](external-scalar.md) | Keyed numeric scalar carried on an instrument's feed via `ScalarUpdate` events, with explicit invalidation. |
 | [`MarketDataCounter`](market-data-counter.md) | Cumulative count of subscribed packets or book/trade updates for an instrument. |
@@ -229,7 +229,7 @@ Signals that read market data subscribe to the updates they need.
   [`AggressorTradeImpulse`](aggressor-trade-impulse.md) (reads raw trade
   updates before `Feed` applies them so it can access venue-specific aggressor
   identifiers).
-- [`CandleField`](candle-field.md) subscribes to completed candles during historical replay.
+- [`Candle`](candle-field.md) subscribes to completed candles during historical replay.
 - **Signal-dependency Signals:** [`Cond`](cond.md),
   [`Accumulator`](accumulator.md), [`Aggregate`](aggregate.md),
   [`Hold`](hold.md), [`PreviousPacket`](previous-packet.md),

@@ -41,7 +41,7 @@ pub(crate) use aggressor_trade_impulse::AggressorTradeImpulseSignal;
 pub(crate) use blockchain_attr::build_blockchain_attr_signal;
 pub(crate) use bollinger_band::BollingerBandSignal;
 pub(crate) use book_field::build_book_field_signal;
-pub(crate) use candle_field::CandleFieldSignal;
+pub(crate) use candle_field::CandleSignal;
 pub(crate) use cond::CondSignal;
 pub(crate) use constant::ConstantSignal;
 pub(crate) use ema::EmaSignal;

@@ -9,6 +9,7 @@ import unittest
 from monte.candles import CandleSimulation, replay_candles
 from monte.signals import (
     AggressorTradeImpulse,
+    Candle,
     CandleField,
     Cond,
     Constant,
@@ -48,12 +49,13 @@ def synthetic_series(directory):
 
 class CandleSignalSamplingTests(unittest.TestCase):
     def test_closed_candles(self):
-        candle = CandleField(INSTRUMENT)
+        candle = Candle(INSTRUMENT)
         fields = {name: getattr(candle, name) for name in ("open", "high", "low", "close", "volume")}
         saved = json.loads((FIXTURES / "signal_configs/CandleField.json").read_text())
         loaded = deserialize_signal_closure(saved["signals"])
         self.assertEqual([loaded[ref].id for ref in saved["output_signals"]], [v.id for v in fields.values()])
         close = fields["close"]
+        self.assertEqual(CandleField(INSTRUMENT, "close").id, close.id)
         self.assertEqual(deserialize_signal(close.id, [close.to_json()]), close)
         self.assertEqual(close.required_instruments, {INSTRUMENT})
         clock = TimeClock(60)
@@ -91,7 +93,7 @@ class CandleSignalSamplingTests(unittest.TestCase):
                 dict(start_ns=i * 1_000_000_000, open=o, high=max(o, c), low=min(o, c), close=c, volume=10)
                 for i, (o, c) in enumerate([(10, 12), (20, 18), (30, 18)])
             ]
-            close = CandleField(INSTRUMENT).close
+            close = Candle(INSTRUMENT).close
             clock = TimeClock(1)
             held_change = Hold(close - PreviousPacket(close), clock * (close > 15))
 
@@ -127,7 +129,7 @@ class CandleSignalSamplingTests(unittest.TestCase):
             for signal in (
                 Midpoint(INSTRUMENT),
                 AggressorTradeImpulse(INSTRUMENT).count,
-                CandleField("OKX.BTCUSDT").close,
+                Candle("OKX.BTCUSDT").close,
                 ExternalScalar(INSTRUMENT, key="fair_value"),
                 TimeClock(1),
             ):

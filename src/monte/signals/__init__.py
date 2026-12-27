@@ -15,7 +15,7 @@ from .component import (
     PreviousPacket,
     TimeLag,
 )
-from .market_update import BlockchainAttr, MarketDataCounter
+from .market_update import BlockchainAttr, CandleField, MarketDataCounter
 from .generated import *
 from .generated import BookChange
 from .rates import TimeToExpiry
@@ -38,6 +38,7 @@ __all__ = [
     "BookChange",
     "BookDiff",
     "BookField",
+    "Candle",
     "CandleField",
     "Cond",
     "Constant",

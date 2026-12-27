@@ -119,7 +119,7 @@ class BookDiff(BookChange):
         })
 
 
-class CandleField(_Node):
+class Candle(_Node):
     'Prices and volume of the latest completed candle in historical replay.'
 
     instrument = Param[str]()
@@ -133,7 +133,7 @@ class CandleField(_Node):
         self,
         instrument: str,
     ) -> None:
-        super().__init__('CandleField', {
+        super().__init__('Candle', {
             'instrument': _params.string('instrument', instrument),
         })
 
@@ -500,7 +500,7 @@ __all__ = [
     'AggressorTradeImpulse',
     'BollingerBand',
     'BookDiff',
-    'CandleField',
+    'Candle',
     'Cond',
     'Constant',
     'EMA',
