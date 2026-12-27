@@ -156,14 +156,6 @@ pub(super) struct Run<'a> {
 }
 
 impl Run<'_> {
-    fn startup(&mut self, index: usize, wake: &impl Wake, ordinal: usize) -> u64 {
-        if !self.context.snapshot_by_index(index).unwrap().is_valid {
-            return 0;
-        }
-        self.context.fired[index / 64] |= 1 << (index % 64);
-        wake.wake(self, ordinal)
-    }
-
     #[inline(always)]
     fn refresh(&mut self, index: usize, spec: &author::Spec, bits: u8) -> SignalUpdate {
         #[cfg(feature = "profiling")]
@@ -186,8 +178,8 @@ impl Run<'_> {
     ) -> u64 {
         #[cfg(feature = "profiling")]
         let start = profile_start(self.profile.enabled());
-        if matches!(self.phase, Phase::Startup) { return self.startup(index, wake, ordinal); }
         self.context.fired[index / 64] |= 1 << (index % 64);
+        if matches!(self.phase, Phase::Startup) { return wake.wake(self, ordinal); }
         if self.filter.is_none_or(|filter| filter.selected[index]) {
             self.notes.push(SignalNotification {
                 id: self.outputs[index].clone(),

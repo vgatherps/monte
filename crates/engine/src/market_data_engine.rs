@@ -481,15 +481,6 @@ impl MarketDataEngineProfile {
 #[cfg(feature = "profiling")]
 fn write_event_phase_profile(output: &mut String, label: &str, profile: &SignalEventPhaseProfile) {
     writeln!(output, "{label}:").expect("write to string");
-    write_counter_line(output, "subscriber_clone", &profile.subscriber_clone);
-    write_counter_line(
-        output,
-        "subscriber_set_build",
-        &profile.subscriber_set_build,
-    );
-    write_counter_line(output, "order_clone", &profile.order_clone);
-    write_counter_line(output, "subscriber_scan", &profile.subscriber_scan);
-    write_counter_line(output, "context_build", &profile.context_build);
     write_counter_line(output, "feed_callback", &profile.feed_callback);
     write_counter_line(
         output,
@@ -498,12 +489,6 @@ fn write_event_phase_profile(output: &mut String, label: &str, profile: &SignalE
     );
     write_counter_line(output, "feed_record_update", &profile.feed_record_update);
     write_counter_line(output, "dependency_total", &profile.dependency_total);
-    write_counter_line(
-        output,
-        "dependency_order_clone",
-        &profile.dependency_order_clone,
-    );
-    write_counter_line(output, "dependency_clone", &profile.dependency_clone);
     write_counter_line(
         output,
         "dependency_dirty_check",

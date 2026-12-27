@@ -109,17 +109,10 @@ pub(crate) enum SignalEventKind {
 #[cfg(feature = "profiling")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SignalEventPhaseProfile {
-    pub subscriber_clone: TimedCounter,
-    pub subscriber_set_build: TimedCounter,
-    pub order_clone: TimedCounter,
-    pub subscriber_scan: TimedCounter,
-    pub context_build: TimedCounter,
     pub feed_callback: TimedCounter,
     pub feed_context_refresh: TimedCounter,
     pub feed_record_update: TimedCounter,
     pub dependency_total: TimedCounter,
-    pub dependency_order_clone: TimedCounter,
-    pub dependency_clone: TimedCounter,
     pub dependency_dirty_check: TimedCounter,
     pub dependency_value_callback: TimedCounter,
     pub dependency_value_context_refresh: TimedCounter,

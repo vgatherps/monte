@@ -96,8 +96,7 @@ impl SignalContext {
         Self {
             signal_indices,
             fired: vec![0; snapshots.len().div_ceil(64)],
-            numeric: snapshots.iter().map(|s| Cell::new(Self::numeric_value(s)))
-                .chain([Cell::new(f64::NAN)]).collect(),
+            numeric: Vec::new(), // Storage::finish sizes this once, including list slots.
             snapshots,
             now_ns: 0,
             adjusted_books: BTreeMap::new(),
