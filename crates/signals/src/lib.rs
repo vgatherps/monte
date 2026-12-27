@@ -139,6 +139,7 @@ use author::{Io, Ports};
 use context::{SignalContext, SignalIndices};
 pub use context::{SignalSnapshot, SignalUpdate, SignalValue};
 pub use own_orders::{AdjustedLevel, OwnLevel, OwnRestingOrders};
+#[cfg(feature = "profiling")]
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
 pub use profile::{SignalEventPhaseProfile, SignalGraphProfile, SignalProfile, TimedCounter};
@@ -161,12 +162,6 @@ use signals::{
     SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal, TreeEnsembleSignal,
     VolumeClockedEmaSignal, WeightedEmaSignal,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ContextRefreshPhase {
-    Feed,
-    Dependency,
-}
 
 /// Bitmask of [`monte_feed::MarketDataUpdatePayload`] kinds a signal wants
 /// delivered to a `#[on(market_data(...))]` handler.

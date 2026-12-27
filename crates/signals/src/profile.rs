@@ -97,6 +97,7 @@ pub struct SignalProfile {
     pub after_packet_signal_changes: TimedCounter,
 }
 
+#[cfg(feature = "profiling")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SignalEventKind {
     Book,

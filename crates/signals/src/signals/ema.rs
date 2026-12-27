@@ -218,8 +218,6 @@ mod tests {
         runtime.on_after_packet();
         assert_signal_number_close(&runtime, "EMA:a", 10.0);
 
-        // Move input to 20.0; next trade flips Cond:clock invalid -> valid with
-        // the same value (1.0), so only on_signal_valid_update fires.
         apply_book(&mut runtime, "EX.B", 19.0, 21.0);
         runtime.on_after_packet();
         apply_trade(&mut runtime, 2);

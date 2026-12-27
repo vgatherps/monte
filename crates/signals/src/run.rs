@@ -119,6 +119,7 @@ impl Phase<'_> {
         matches!(self, Self::AfterPacket | Self::Cleanup)
     }
 
+    #[cfg(feature = "profiling")]
     fn feed_kind(self) -> Option<SignalEventKind> {
         match self {
             Self::Book(_) | Self::MultiBook(_) => Some(SignalEventKind::Book),
@@ -164,13 +165,13 @@ impl Run<'_> {
     }
 
     #[inline(always)]
-    fn refresh(&mut self, index: usize, spec: &author::Spec, bits: u8, _phase: Option<ContextRefreshPhase>) -> SignalUpdate {
+    fn refresh(&mut self, index: usize, spec: &author::Spec, bits: u8) -> SignalUpdate {
         #[cfg(feature = "profiling")]
         let start = profile_start(self.profile.enabled());
         let update = self.storage.finish_output(self.context, index, spec, bits);
         #[cfg(feature = "profiling")]
         if update.has_changes() {
-            self.record_refresh(_phase, start);
+            self.record_refresh(start);
         }
         update
     }
@@ -182,7 +183,6 @@ impl Run<'_> {
         update: SignalUpdate,
         wake: &impl Wake,
         ordinal: usize,
-        _phase: Option<ContextRefreshPhase>,
     ) -> u64 {
         #[cfg(feature = "profiling")]
         let start = profile_start(self.profile.enabled());
@@ -196,7 +196,7 @@ impl Run<'_> {
         }
         let local = wake.wake(self, ordinal);
         #[cfg(feature = "profiling")]
-        self.record_publication(_phase, start);
+        self.record_publication(start);
         local
     }
 
@@ -398,12 +398,8 @@ impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
             }
             Phase::OwnOrders(instrument, _) => signal.on_own_orders(&call, instrument),
         };
-        let phase = match run.phase {
-            Phase::Change => Some(ContextRefreshPhase::Dependency),
-            _ => run.phase.feed_kind().map(|_| ContextRefreshPhase::Feed),
-        };
         #[cfg(feature = "profiling")]
-        run.record_callback(self.index, phase, start);
+        run.record_callback(self.index, start);
         let mut local = 0;
         #[cfg(feature = "profiling")]
         let mut changed = false;
@@ -411,9 +407,9 @@ impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
             let bits = flags[i].get();
             if bits == 0 { return; }
             let slot = slots[i] as usize;
-            let update = run.refresh(slot, &Ports::<C>::OUTPUTS[i], bits, phase);
+            let update = run.refresh(slot, &Ports::<C>::OUTPUTS[i], bits);
             if !update.has_changes() { return; }
-            local |= run.publish(slot, update, &self.wake, i, phase);
+            local |= run.publish(slot, update, &self.wake, i);
             #[cfg(feature = "profiling")]
             { changed = true; }
         });
@@ -437,65 +433,48 @@ fn book_targets(subs: &FeedSubscriptions, graph: u64) -> (Option<&[usize]>, &[Si
 
 #[cfg(feature = "profiling")]
 impl Run<'_> {
-    fn record_callback(
-        &mut self,
-        index: usize,
-        phase: Option<ContextRefreshPhase>,
-        start: Option<Instant>,
-    ) {
+    fn record_callback(&mut self, index: usize, start: Option<Instant>) {
         let Some(start) = start else { return };
         let elapsed = start.elapsed();
         let id = &self.order[index];
-        match phase {
-            Some(ContextRefreshPhase::Feed) => self.profile.record_feed_callback(id, elapsed),
-            Some(ContextRefreshPhase::Dependency) => {
-                self.profile.record_signal_update(id, elapsed)
-            }
-            None if matches!(self.phase, Phase::AfterPacket) => {
-                self.profile.record_after_packet_callback(id, elapsed)
-            }
-            None if matches!(self.phase, Phase::Cleanup) => {
-                self.profile.record_after_packet_signal_change(id, elapsed)
-            }
-            None => return,
+        match self.phase {
+            Phase::Change => self.profile.record_signal_update(id, elapsed),
+            Phase::AfterPacket => self.profile.record_after_packet_callback(id, elapsed),
+            Phase::Cleanup => self.profile.record_after_packet_signal_change(id, elapsed),
+            _ if self.event.is_some() => self.profile.record_feed_callback(id, elapsed),
+            _ => return,
         }
         if let Some(kind) = self.event {
             let event = self.profile.event_profile_mut(kind);
-            match phase {
-                Some(ContextRefreshPhase::Feed) => event.feed_callback.record(elapsed),
-                Some(ContextRefreshPhase::Dependency) => {
-                    event.dependency_value_callback.record(elapsed)
-                }
-                None => {}
+            if matches!(self.phase, Phase::Change) {
+                event.dependency_value_callback.record(elapsed);
+            } else {
+                event.feed_callback.record(elapsed);
             }
         }
     }
 
-    fn record_refresh(&mut self, phase: Option<ContextRefreshPhase>, start: Option<Instant>) {
+    fn record_refresh(&mut self, start: Option<Instant>) {
         let Some(start) = start else { return };
         let elapsed = start.elapsed();
         self.profile.context_refresh.record(elapsed);
         if let Some(kind) = self.event {
             let event = self.profile.event_profile_mut(kind);
-            match phase {
-                Some(ContextRefreshPhase::Feed) => event.feed_context_refresh.record(elapsed),
-                Some(ContextRefreshPhase::Dependency) => {
-                    event.dependency_value_context_refresh.record(elapsed)
-                }
-                None => {}
+            if matches!(self.phase, Phase::Change) {
+                event.dependency_value_context_refresh.record(elapsed);
+            } else {
+                event.feed_context_refresh.record(elapsed);
             }
         }
     }
 
-    fn record_publication(&mut self, phase: Option<ContextRefreshPhase>, start: Option<Instant>) {
+    fn record_publication(&mut self, start: Option<Instant>) {
         if let (Some(kind), Some(start)) = (self.event, start) {
             let event = self.profile.event_profile_mut(kind);
-            match phase {
-                Some(ContextRefreshPhase::Feed) => event.feed_record_update.record(start.elapsed()),
-                Some(ContextRefreshPhase::Dependency) => {
-                    event.dependency_value_record_update.record(start.elapsed())
-                }
-                None => {}
+            if matches!(self.phase, Phase::Change) {
+                event.dependency_value_record_update.record(start.elapsed());
+            } else {
+                event.feed_record_update.record(start.elapsed());
             }
         }
     }
