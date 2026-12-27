@@ -116,6 +116,32 @@ fn shared_saved_signals_keep_the_same_id_across_strategy_cases() {
 }
 
 #[test]
+fn saved_signals_reject_unknown_outputs_even_when_unreferenced() {
+    for (name, selector, value) in [
+        ("MarketDataCounter", "mode", "count"),
+        ("Aggregate", "mode", "updates"),
+        ("CandleField", "field", "price"),
+        ("BlockchainAttr", "attr", "Hash"),
+        ("TradeAttrImpulse", "attr", "average_price"),
+        ("TradePacketAccumulatorImpulse", "attr", "aggressor_key"),
+        ("AggressorTradeImpulse", "attr", "price"),
+        ("BollingerBand", "output", "mean"),
+        ("TradeImpactImpulse", "metric", "sum"),
+        ("PassiveOFIImpulse", "component", "price"),
+        ("BookField", "field", "size"),
+        ("PriceForSize", "metric", "mid"),
+    ] {
+        let spec = sampling_json(serde_json::json!({
+            "signals": [{
+                "type":name, "id":format!("{name}:bad"), "instrument":"EX.A",
+                "side":"bid", "level":0, (selector):value
+            }]
+        }));
+        assert_validation_message_contains(SignalSamplingConfig::from_json(&spec), &format!("invalid {selector}"));
+    }
+}
+
+#[test]
 fn saved_output_cannot_replace_a_different_signal_with_the_same_id() {
     let saved = serde_json::json!({
         "type":"TradeAttrImpulse", "id":"TradeAttrImpulse:p", "instrument":"EX.A", "attr":"price"

@@ -144,18 +144,23 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 _ => "attr",
             };
             let Some(Value::String(output)) = params.remove(key) else { return Err(invalid(key)) };
-            let (ty, output) = match name {
-                "CandleField" => ("Candle", output.as_str()),
-                "MarketDataCounter" => ("MarketDataCounts", output.as_str()),
-                "Aggregate" => ("RunningStats", output.as_str()),
-                "BlockchainAttr" => ("Blockchain", match output.as_str() {
-                    "BlockNumber" => "block_number",
-                    "TransactionIndex" => "transaction_index",
-                    "LogIndex" => "log_index",
-                    "TransactionHash" => "transaction_hash",
-                    _ => return Err(invalid(key)),
-                }),
-                _ => (name, output.as_str()),
+            let output = output.as_str();
+            let (ty, output) = match (name, output) {
+                ("CandleField", "open" | "high" | "low" | "close" | "volume") => ("Candle", output),
+                ("MarketDataCounter", "packets" | "updates") => ("MarketDataCounts", output),
+                ("Aggregate", "sum" | "delta" | "min" | "max" | "mean" | "first" | "last" | "count") =>
+                    ("RunningStats", output),
+                ("BlockchainAttr", "BlockNumber") => ("Blockchain", "block_number"),
+                ("BlockchainAttr", "TransactionIndex") => ("Blockchain", "transaction_index"),
+                ("BlockchainAttr", "LogIndex") => ("Blockchain", "log_index"),
+                ("BlockchainAttr", "TransactionHash") => ("Blockchain", "transaction_hash"),
+                ("BollingerBand", "middle" | "upper" | "lower" | "percent_b")
+                | ("TradeAttrImpulse", "side" | "price" | "quantity" | "signed_quantity")
+                | ("AggressorTradeImpulse", "side" | "aggressor_key")
+                | ("TradePacketAccumulatorImpulse" | "AggressorTradeImpulse",
+                    "count" | "quantity" | "signed_quantity" | "average_price" | "notional" |
+                    "buy_notional" | "sell_notional" | "min_price" | "max_price") => (name, output),
+                _ => return Err(invalid(key)),
             };
             format!("{}.{output}", share(ty, params)?)
         };
