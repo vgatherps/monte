@@ -18,14 +18,18 @@ impl SignalAliases {
     pub(crate) fn inputs(&self, params: &mut Map<String, Value>, keys: &[&str]) {
         for key in keys {
             let Some(input) = params.get_mut(*key) else { continue };
-            let values = match input {
-                Value::Array(values) => values.as_mut_slice(),
-                value => std::slice::from_mut(value),
-            };
-            for value in values {
-                if let Value::String(id) = value && let Some(reference) = self.0.get(id) {
-                    *id = reference.to_string();
-                }
+            self.rewrite(input);
+        }
+    }
+
+    fn rewrite(&self, input: &mut Value) {
+        let values = match input {
+            Value::Array(items) => items.as_mut_slice(),
+            value => std::slice::from_mut(value),
+        };
+        for value in values {
+            if let Value::String(id) = value && let Some(reference) = self.0.get(id) {
+                *id = reference.to_string();
             }
         }
     }
@@ -42,11 +46,10 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     }).collect::<Vec<_>>();
     if saved.is_empty() { return Ok(aliases); }
     let mut nodes = HashMap::new();
-    for s in signals.iter_mut() {
+    for s in signals.iter() {
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
             && matches!(ty.as_str(), "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand" | "Candle" | "Blockchain" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet")
         {
-            omit_defaults(ty, &mut s.params);
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
         }
     }
@@ -54,8 +57,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         let invalid = |key| ConfigError::Validation(vec![ValidationError::new("signals", format!("invalid {key}"))]);
         let id = id.ok_or_else(|| invalid("id"))?;
         let name = signal_type.as_deref().unwrap();
-        let mut share = |ty: &str, mut params: Map<String, Value>| {
-            omit_defaults(ty, &mut params);
+        let mut share = |ty: &str, params: Map<String, Value>| {
             nodes.entry((ty.to_owned(), params)).or_insert_with_key(|(kind, settings)| {
                 let node = if ty == name { id.clone() } else {
                     let suffix = id.as_str().strip_prefix(name).and_then(|s| s.strip_prefix(':')).unwrap_or(id.as_str());
@@ -101,42 +103,13 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         };
         aliases.0.insert(id.to_string(), reference.into());
     }
-    // Only the input fields of signals in that format can contain references.
+    // Extensions can choose their own names for scalar and list inputs.
     for signal in signals {
-        let keys: &[&str] = match signal.signal_type.as_deref().unwrap_or_default() {
-            "Accumulator" => &["input_signal", "snap_signal", "reset_signal"],
-            "Aggregate" => &["input_signal", "sample_signal"],
-            "BollingerBand" => &["input", "clock", "length", "num_std"],
-            "Cond" => &["condition", "signal_if_true", "signal_if_false"],
-            "EMA" | "WeightedEMA" => &["input", "clock", "length", "weight"],
-            "Expression" | "LinearCombination" | "TreeEnsemble" => &["signals", "clock"],
-            "Hold" => &["input_signal", "update_signal"],
-            "ImpliedApy" | "TimeLag" => &["input"],
-            "PreviousPacket" => &["input_signal"],
-            "VolumeClockedEMA" => &["input", "weight", "half_life"],
-            _ => continue,
-        };
-        aliases.inputs(&mut signal.params, keys);
+        for value in signal.params.values_mut() {
+            aliases.rewrite(value);
+        }
     }
     Ok(aliases)
-}
-
-// Match the keys of nodes saved by Python, including when old and new
-// spellings occur together in the same graph.
-fn omit_defaults(ty: &str, params: &mut Map<String, Value>) {
-    match ty {
-        "BookDiff" => params.retain(|key, value| match key.as_str() {
-            "band_bps" => value.as_f64() != Some(15.0),
-            "unit" => value != "notional",
-            "passive_only" => value != true,
-            "decay_bps" | "levels" => !value.is_null(),
-            _ => true,
-        }),
-        "OFIAdd" | "OFICancel" | "OFINet" if params.get("power").and_then(Value::as_f64) == Some(1.0) => {
-            params.remove("power");
-        }
-        _ => {}
-    }
 }
 
 impl StrategyConfig {

@@ -92,11 +92,12 @@ fn saved_valuations_and_marks_follow_each_output() {
 }
 
 #[test]
-fn saved_sampling_resolves_only_references_even_with_forward_inputs() {
+fn saved_sampling_resolves_forward_references_and_extension_inputs() {
     let config = SignalSamplingConfig::from_json(r#"{
         "signals":[
             {"id":"Hold:h","type":"Hold","input_signal":"TradeAttrImpulse:p","update_signal":"TradeAttrImpulse:q"},
-            {"id":"ExternalScalar:x","type":"ExternalScalar","instrument":"EX.A","key":"TradeAttrImpulse:p"},
+            {"id":"Custom:x","type":"Custom","source":"TradeAttrImpulse:q",
+             "terms":["TradeAttrImpulse:p","TradeAttrImpulse:q"],"label":"last TradeAttrImpulse:p"},
             {"id":"TradeAttrImpulse:p","type":"TradeAttrImpulse","instrument":"EX.A","attr":"price"},
             {"id":"TradeAttrImpulse:q","type":"TradeAttrImpulse","instrument":"EX.A","attr":"quantity"}
         ],
@@ -116,7 +117,9 @@ fn saved_sampling_resolves_only_references_even_with_forward_inputs() {
     assert_eq!(config.output_signals, [SignalId::from(qty), SignalId::from(price)]);
     assert_eq!(config.signals[0].params["input_signal"], price);
     assert_eq!(config.signals[0].params["update_signal"], qty);
-    assert_eq!(config.signals[1].params["key"], "TradeAttrImpulse:p");
+    assert_eq!(config.signals[1].params["source"], qty);
+    assert_eq!(config.signals[1].params["terms"], serde_json::json!([price, qty]));
+    assert_eq!(config.signals[1].params["label"], "last TradeAttrImpulse:p");
     assert_eq!(config.samplers[0].params["input_signal"], qty);
     assert_eq!(config.samplers[1].params["input_signal"], price);
     assert_eq!(config.samplers[1].params["threshold"], qty);
