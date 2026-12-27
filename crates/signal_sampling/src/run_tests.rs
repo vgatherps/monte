@@ -159,36 +159,26 @@ fn continuation_does_not_reseed_stale_orders_or_drop_boundary_trades() {
 
 #[test]
 fn custom_signal_runs_through_signal_sampling_with_custom_registry() {
-    use monte_config::SignalConfig;
-    use monte_core::SignalId;
-    use monte_signals::{BuildError, Signal, SignalRegistry, SignalValue, required_id};
+    use monte_signals::prelude::*;
 
-    struct FixedSignal {
-        id: SignalId,
-    }
-    impl Signal for FixedSignal {
-        fn id(&self) -> &SignalId {
-            &self.id
-        }
-        fn dependencies(&self) -> &[SignalId] {
-            &[]
-        }
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(7.5)
-        }
-        fn is_valid(&self) -> bool {
-            true
-        }
+    #[derive(Default)]
+    struct CustomFixed;
+
+    #[derive(Io)]
+    struct FixedIo<'a> {
+        value: Output<'a, f64>,
     }
 
-    fn build_fixed(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-        Ok(Box::new(FixedSignal {
-            id: required_id(config)?,
-        }))
+    #[signal(name = "CustomFixed")]
+    impl CustomFixed {
+        #[on(startup)]
+        fn start(&mut self, io: FixedIo<'_>) {
+            io.value.set(7.5);
+        }
     }
 
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("CustomFixed", build_fixed);
+    registry.register_signal::<CustomFixed>();
 
     let json = json!({
         "samplers": [{"id": "ClockSampler:1s", "type": "ClockSampler", "interval_ms": 1000}],

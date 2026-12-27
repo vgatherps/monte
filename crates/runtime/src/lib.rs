@@ -1461,40 +1461,26 @@ mod tests {
 
     #[test]
     fn build_strategy_engine_validates_with_provided_signal_registry() {
-        use monte_config::SignalConfig;
-        use monte_core::SignalId;
-        use monte_signals::{BuildError, Signal, SignalValue, required_id};
+        use monte_signals::prelude::*;
 
-        struct CustomFixedSignal {
-            id: SignalId,
+        #[derive(Default)]
+        struct CustomFixed;
+
+        #[derive(Io)]
+        struct FixedIo<'a> {
+            value: Output<'a, f64>,
         }
 
-        impl Signal for CustomFixedSignal {
-            fn id(&self) -> &SignalId {
-                &self.id
+        #[signal(name = "CustomFixed")]
+        impl CustomFixed {
+            #[on(startup)]
+            fn start(&mut self, io: FixedIo<'_>) {
+                io.value.set(100.0);
             }
-
-            fn dependencies(&self) -> &[SignalId] {
-                &[]
-            }
-
-            fn value(&self) -> SignalValue {
-                SignalValue::Number(100.0)
-            }
-
-            fn is_valid(&self) -> bool {
-                true
-            }
-        }
-
-        fn build_custom_fixed(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-            Ok(Box::new(CustomFixedSignal {
-                id: required_id(config)?,
-            }))
         }
 
         let mut custom_registry = SignalRegistry::with_builtins();
-        custom_registry.register("CustomFixed", build_custom_fixed);
+        custom_registry.register_signal::<CustomFixed>();
 
         let config = RuntimeConfig::from_json(
             r#"

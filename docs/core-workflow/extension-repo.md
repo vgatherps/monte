@@ -28,17 +28,15 @@ accepts `&SignalRegistry`. Registering a Signal once on your
 `SignalRegistry` enables it for config validation, signal sampling, strategy
 simulation, dry-run, shadow-live, and live trading.
 
-`monte-signals` exports the same helpers built-in Signals use:
+The starter's [SpreadBps](../../examples/extension-repo/src/lib.rs) uses
+`#[derive(Params)]` to declare one `instrument` and `#[derive(Io)]` to
+declare one numeric output. Its `#[on(book(instrument))]` handler reads
+the best bid and ask after each book update. It publishes the spread in
+basis points of the midpoint, or invalidates the output if either side is
+missing, the bid is nonpositive, or the book is crossed.
 
-- `Signal`, `SignalContext`, `SignalUpdate`, `SignalValue`, `Dependency`,
-  `BuildError`, `MutableSignalState`, `SignalConstructor`, `SignalRegistry`
-- Parameter parsers: `required_id`, `required_string_param`,
-  `required_f64_param`, `optional_f64_param`, `optional_bool_param`,
-  `required_usize_param`, `optional_usize_param`, `required_f64_array_param`,
-  `required_signal_id_param`, `required_signal_id_array_param`
-
-See [Writing A New Signal](writing-a-new-signal.md) for callback semantics,
-dependency resolution, dirty flags, and testing rules.
+See [Writing A New Signal](writing-a-new-signal.md) for other handlers,
+inputs, and testing rules.
 
 ## 1. Set Up Your Extension Repo
 
@@ -59,23 +57,25 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-monte-config = { path = "../monte/crates/config" }
 monte-core = { path = "../monte/crates/core" }
-monte-feed = { path = "../monte/crates/feed" }
 monte-runtime = { path = "../monte/crates/runtime" }
 monte-signal-sampling = { path = "../monte/crates/signal_sampling" }
 monte-signals = { path = "../monte/crates/signals" }
 tikv-jemallocator = "0.6"
+
+[dev-dependencies]
+monte-feed = { path = "../monte/crates/feed" }
 ```
 
-Register your private Signals in `src/lib.rs`:
+Write each Signal with `#[signal]` and register its state type in
+`src/lib.rs` alongside `SpreadBps`:
 
 ```rust
-use monte_signals::SignalRegistry;
+use monte_signals::prelude::*;
 
 pub fn signal_registry() -> SignalRegistry {
     let mut registry = SignalRegistry::with_builtins();
-    registry.register_signal::<MySignal>();
+    registry.register_signal::<SpreadBps>();
     registry
 }
 ```
@@ -101,51 +101,34 @@ stamp your extension repo's own commit (see `examples/extension-repo/build.rs`).
 `live_viewer` and the market-data recorders do not evaluate configured Signals,
 so they do not need wrappers.
 
-## 2. Register Python Wrappers
+## 2. Generate the Python classes
 
-For Signals with a parameter schema, run your extension's binary from the
-extension repo and save the generated module:
+From the extension repo, build and test the binaries, then generate the
+Python module from your registry:
 
 ```sh
+export PYTHONPATH=/path/to/monte/src:$PWD/python
+cargo test
+cargo build --bins
 cargo run -q --bin signal_sampling -- --describe-signals |
-  PYTHONPATH=/path/to/monte/src python3 -m monte.signals._codegen --module generated_signals > target/generated_signals.py &&
-  mv target/generated_signals.py python/generated_signals.py
+  python3 -m monte.signals._codegen --module my_signals > target/my_signals.py &&
+  mv target/my_signals.py python/my_signals.py
 ```
 
-The generator skips built-in Signals and registers your classes with
-`@register_signal_type`. Check the module in and regenerate it when the Rust
-settings change.
-
-For an older Signal without a schema, put its wrapper in a separate module.
-Inherit from `Number` for a numeric output or `Text` for text. List any
-Signal inputs in `_inputs` so the loader can resolve them by ID.
+`--module my_signals` skips built-ins and registers each private class
+with `@register_signal_type`. Check in `python/my_signals.py` and regenerate
+it when a Signal's inputs, settings, outputs, or description change.
 
 ```python
-from dataclasses import dataclass
-from monte.signals import Number, register_signal_type
+from my_signals import SpreadBps
 
-
-@register_signal_type
-@dataclass(frozen=True)
-class LegacySignal(Number):
-    def __init__(self, instrument: str, window_s: float) -> None:
-        super().__init__(
-            name="LegacySignal",
-            params={"instrument": instrument, "window_s": window_s},
-        )
+spread = SpreadBps("BINANCE.BTCUSDT")
 ```
 
-When scripts or tools deserialize configs without importing your module
-directly, set `MONTE_SIGNAL_MODULES` to a comma-separated list of importable
-module paths (with your package on `PYTHONPATH`):
-
-```sh
-export PYTHONPATH=/path/to/monte/src:/path/to/my-extension-repo/python
-export MONTE_SIGNAL_MODULES=my_signals,generated_signals
-```
-
-`deserialize_signal` and `deserialize_signal_closure` import those modules
-lazily before looking up Signal types.
+If a tool loads a config without importing `my_signals` itself, set
+`MONTE_SIGNAL_MODULES=my_signals`. `deserialize_signal` and
+`deserialize_signal_closure` import the listed modules before looking up
+Signal types.
 
 ## 3. Run Signal Sampling And Strategy Simulations
 
@@ -165,7 +148,7 @@ Example:
 ```sh
 export MONTE_CARGO_MANIFEST_PATH=/path/to/my-extension-repo/Cargo.toml
 export MONTE_CARGO_PROFILE=release
-export MONTE_SIGNAL_MODULES=my_signals,generated_signals
+export MONTE_SIGNAL_MODULES=my_signals
 export PYTHONPATH=/path/to/monte/src:/path/to/my-extension-repo/python
 ```
 

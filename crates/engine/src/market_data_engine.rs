@@ -2701,12 +2701,10 @@ mod scalar_feed_tests {
 #[cfg(test)]
 mod market_data_update_dispatch_tests {
     use super::*;
-    use monte_config::SignalConfig;
-    use monte_core::{InstrumentId, Side, SignalId};
-    use monte_feed::{MarketDataUpdatePayload, PublicTradeUpdate, TradeUpdate};
-    use monte_signals::{
-        Dependency, Signal, SignalContext, SignalRegistry, SignalUpdate, SignalValue,
-    };
+    use monte_core::Side;
+    use monte_feed::{MarketDataUpdatePayload, PublicTradeUpdate};
+    use monte_signals::prelude::*;
+    use serde_json::json;
     use std::cell::RefCell;
 
     thread_local! {
@@ -2715,111 +2713,86 @@ mod market_data_update_dispatch_tests {
 
     const INST: &str = "BINANCE.MONUSDT";
 
-    struct RawTradeSignal {
-        id: SignalId,
-        deps: Vec<SignalId>,
-        dep: Option<Dependency>,
-        subs: Vec<InstrumentId>,
-        value: f64,
+    #[derive(Params)]
+    struct TradeParams {
+        instrument: InstrumentId,
     }
 
-    impl Signal for RawTradeSignal {
-        fn id(&self) -> &SignalId {
-            &self.id
+    struct RawTradeSignal {
+        id: SignalId,
+        instrument: InstrumentId,
+    }
+
+    #[derive(Io)]
+    struct RawTradeIo<'a> {
+        upstream: Option<Input<'a, f64>>,
+        size: Output<'a, f64>,
+    }
+
+    #[signal(name = "RawTrade")]
+    impl RawTradeSignal {
+        #[init]
+        fn init(params: TradeParams, config: &SignalConfig) -> Result<Self, BuildError> {
+            Ok(Self {
+                id: config.id.clone().unwrap(),
+                instrument: params.instrument,
+            })
         }
 
-        fn dependencies(&self) -> &[SignalId] {
-            &self.deps
+        #[on(startup)]
+        fn start(&mut self, io: RawTradeIo<'_>) {
+            io.size.set(0.0);
         }
 
-        fn market_data_update_subscriptions(&self) -> &[InstrumentId] {
-            &self.subs
-        }
-
-        fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-            if let Some(dep_id) = self.deps.first() {
-                let mut dep = Dependency::new(dep_id.clone());
-                dep.resolve(ctx);
-                self.dep = Some(dep);
-            }
-        }
-
-        fn on_market_data_update(
-            &mut self,
-            ctx: &SignalContext,
-            event: &MarketDataUpdate,
-        ) -> SignalUpdate {
+        #[on(market_data(instrument, MarketDataUpdateFilter::TRADES))]
+        fn trade(&mut self, io: RawTradeIo<'_>, event: &MarketDataUpdate) {
             let MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(t)) =
                 &event.payload
             else {
-                return SignalUpdate::none();
+                return;
             };
-            let upstream = self
-                .dep
-                .as_ref()
-                .and_then(|d| ctx.valid_number(d))
-                .unwrap_or(0.0);
-            self.value = upstream + t.size;
+            let size = io.upstream.and_then(Input::get).unwrap_or(0.0) + t.size;
             CALL_LOG.with(|log| {
                 log.borrow_mut()
-                    .push(format!("{}:raw={}", self.id.as_str(), self.value));
+                    .push(format!("{}:raw={size}", self.id.as_str()));
             });
-            SignalUpdate {
-                value_dirty: true,
-                validity_changed: false,
-            }
-        }
-
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(self.value)
-        }
-
-        fn is_valid(&self) -> bool {
-            true
+            io.size.emit(size);
         }
     }
 
     struct NormalizedTradeSignal {
         id: SignalId,
-        subs: Vec<InstrumentId>,
-        value: f64,
+        instrument: InstrumentId,
     }
 
-    impl Signal for NormalizedTradeSignal {
-        fn id(&self) -> &SignalId {
-            &self.id
+    #[derive(Io)]
+    struct FeedTradeIo<'a> {
+        size: Output<'a, f64>,
+    }
+
+    #[signal(name = "FeedTrade")]
+    impl NormalizedTradeSignal {
+        #[init]
+        fn init(params: TradeParams, config: &SignalConfig) -> Result<Self, BuildError> {
+            Ok(Self {
+                id: config.id.clone().unwrap(),
+                instrument: params.instrument,
+            })
         }
 
-        fn dependencies(&self) -> &[SignalId] {
-            &[]
+        #[on(startup)]
+        fn start(&mut self, io: FeedTradeIo<'_>) {
+            io.size.set(0.0);
         }
 
-        fn trade_update_subscriptions(&self) -> &[InstrumentId] {
-            &self.subs
-        }
-
-        fn on_trade_update(
-            &mut self,
-            _ctx: &SignalContext,
-            event: &FeedTradeUpdate,
-        ) -> SignalUpdate {
-            self.value = event.update.size;
+        #[on(trade(instrument))]
+        fn trade(&mut self, io: FeedTradeIo<'_>, event: &FeedTradeUpdate<'_>) {
+            let size = event.update.size;
             CALL_LOG.with(|log| {
                 log.borrow_mut()
-                    .push(format!("{}:feed={}", self.id.as_str(), self.value));
+                    .push(format!("{}:feed={size}", self.id.as_str()));
             });
-            SignalUpdate {
-                value_dirty: true,
-                validity_changed: false,
-            }
-        }
-
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(self.value)
-        }
-
-        fn is_valid(&self) -> bool {
-            true
+            io.size.emit(size);
         }
     }
 
@@ -2829,50 +2802,16 @@ mod market_data_update_dispatch_tests {
         let inst = InstrumentId::from(INST);
         let mut registry = SignalRegistry::new();
 
-        registry.register("RawA", |cfg| {
-            Ok(Box::new(RawTradeSignal {
-                id: cfg.id.clone().unwrap(),
-                deps: Vec::new(),
-                dep: None,
-                subs: vec![InstrumentId::from(INST)],
-                value: 0.0,
-            }))
-        });
-        registry.register("RawB", |cfg| {
-            Ok(Box::new(RawTradeSignal {
-                id: cfg.id.clone().unwrap(),
-                deps: vec![SignalId::from("raw_a")],
-                dep: None,
-                subs: vec![InstrumentId::from(INST)],
-                value: 0.0,
-            }))
-        });
-        registry.register("FeedTrade", |cfg| {
-            Ok(Box::new(NormalizedTradeSignal {
-                id: cfg.id.clone().unwrap(),
-                subs: vec![InstrumentId::from(INST)],
-                value: 0.0,
-            }))
-        });
+        registry.register_signal::<RawTradeSignal>();
+        registry.register_signal::<NormalizedTradeSignal>();
 
-        // Deliberately register RawB before RawA to verify topological sort.
-        let configs = vec![
-            SignalConfig {
-                id: Some(SignalId::from("raw_b")),
-                signal_type: Some("RawB".to_owned()),
-                params: Default::default(),
-            },
-            SignalConfig {
-                id: Some(SignalId::from("feed_trade")),
-                signal_type: Some("FeedTrade".to_owned()),
-                params: Default::default(),
-            },
-            SignalConfig {
-                id: Some(SignalId::from("raw_a")),
-                signal_type: Some("RawA".to_owned()),
-                params: Default::default(),
-            },
-        ];
+        // List the dependent first to verify topological sort.
+        let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+            {"id": "raw_b", "type": "RawTrade", "instrument": INST, "upstream": "raw_a"},
+            {"id": "feed_trade", "type": "FeedTrade", "instrument": INST},
+            {"id": "raw_a", "type": "RawTrade", "instrument": INST}
+        ]))
+        .unwrap();
         let graph = SignalGraph::from_configs(&configs, &registry).expect("graph");
         let mut engine = MarketDataEngine::new(graph, [inst.clone()]);
 
@@ -2882,8 +2821,7 @@ mod market_data_update_dispatch_tests {
         );
         let cycles = engine.on_packet(MarketDataPacket::new(vec![update]));
 
-        // 1. RawA runs before RawB (topological order), and RawB sees RawA's updated value (5 + 5 = 10).
-        // 2. Both run before Feed's normalized on_trade_update.
+        // raw_b sees raw_a's new size (5 + 5 = 10) before the normalized trade.
         CALL_LOG.with(|log| {
             assert_eq!(
                 *log.borrow(),
