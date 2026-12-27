@@ -15,8 +15,11 @@ def number(
     if isinstance(value, bool) or not isinstance(value, int if integer else int | float):
         expected = "an integer" if integer else "a number"
         raise ValueError(f"{field} must be {expected}")
-    if isinstance(value, float) and not math.isfinite(value):
-        raise ValueError(f"{field} must be finite")
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{field} must be finite")
+        if value.is_integer():
+            value = int(value)
     if min is not None and value < min:
         raise ValueError(f"{field} must be at least {min}")
     if gt is not None and value <= gt:
@@ -56,14 +59,14 @@ def trees(field: str, values: Iterable[Mapping[str, Any]]) -> list[dict[str, Any
                     raise ValueError(f"{entry} must be a bool or 0/1")
                 result.append(bool(item))
             elif kind == "split_conditions":
-                value = float(number(entry, item))
+                value = number(entry, item)
                 try:
-                    rounded, = struct.unpack("<f", struct.pack("<f", value))
+                    rounded, = struct.unpack("<f", struct.pack("<f", float(value)))
                 except OverflowError as exc:
                     raise ValueError(f"{entry} must be finite in f32") from exc
                 if not math.isfinite(rounded):
                     raise ValueError(f"{entry} must be finite in f32")
-                result.append(value or 0.0)
+                result.append(value)
             else:
                 result.append(number(entry, item, integer=True))
         return result

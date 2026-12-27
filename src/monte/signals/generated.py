@@ -257,7 +257,7 @@ class TradePacketAccumulatorImpulse(Number):
 
 class TreeEnsemble(Number):
     'Evaluate a tree ensemble over numeric signals.'
-    _defaults = {'clock': None, 'base_margin': 0.0, 'link': 'identity', 'allow_missing': False}
+    _defaults = {'clock': None, 'base_margin': 0, 'link': 'identity', 'allow_missing': False}
 
     signals = Param[Sequence[Number]]()
     trees = Param[Sequence[Mapping[str, Any]]]()
@@ -270,7 +270,7 @@ class TreeEnsemble(Number):
         self,
         signals: Sequence[Number | float],
         trees: Iterable[Mapping[str, Any]],
-        base_margin: int | float = 0.0,
+        base_margin: int | float = 0,
         link: Literal['identity', 'logistic', 'exp'] = 'identity',
         allow_missing: bool = False,
         clock: Number | float | None = None,
@@ -278,12 +278,12 @@ class TreeEnsemble(Number):
         params = {
             'signals': _signal_list('signals', signals, Number),
             'trees': _params.trees('trees', trees),
-            'base_margin': float(_params.number('base_margin', base_margin)),
+            'base_margin': _params.number('base_margin', base_margin),
             'link': _params.string('link', link, ('identity', 'logistic', 'exp')),
             'allow_missing': _params.boolean('allow_missing', allow_missing),
             'clock': None if clock is None else _input('clock', clock, Number),
         }
-        if params['base_margin'] == 0.0:
+        if params['base_margin'] == 0:
             del params['base_margin']
         if params['link'] == 'identity':
             del params['link']

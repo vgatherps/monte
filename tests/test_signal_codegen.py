@@ -104,6 +104,12 @@ class SignalCodegenTests(unittest.TestCase):
             value = namespace["Mixed"](output)
             self.assertIsInstance(deserialize_signal(value.id, [value.to_json()]), expected)
 
+    def test_whole_floats_and_integers_share_signal_ids(self):
+        self.assertEqual(Constant(20).id, Constant(20.0).id)
+        integers = LinearCombination([1, -2], [20, 0.5])
+        floats = LinearCombination([1.0, -2.0], [20.0, 0.5])
+        self.assertEqual(integers.id, floats.id)
+
     def test_model_iterables_preserve_ids_without_accepting_mappings(self):
         inputs = [Constant(1)]
         tree = {"split_indices": [0], "split_conditions": [2.0], "left_children": [-1],

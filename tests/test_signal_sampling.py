@@ -126,7 +126,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
                     "EMA(input=Expression, clock=TimeClock, length=10)",
                     "  input: Expression(s0+s1)",
                     "    s0: Midpoint(instrument=COINBASE.MONUSD)",
-                    "    s1: Constant(value=1.0)",
+                    "    s1: Constant(value=1)",
                     "  clock: TimeClock(interval_seconds=1.0)",
                     "  length: Constant(value=10)",
                 ]

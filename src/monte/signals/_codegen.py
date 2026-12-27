@@ -6,6 +6,7 @@ import json
 from keyword import iskeyword
 import sys
 
+from . import _params
 from .signal import Number
 
 
@@ -84,6 +85,15 @@ def _field(field):
     return hint, value
 
 
+def _default(field):
+    value = field.get("default")
+    if isinstance(value, float):
+        return _params.number(field["name"], value)
+    if field["type"] == "floats" and value is not None:
+        return _params.numbers(field["name"], value)
+    return value
+
+
 def _wrapper(signal, extension):
     _keys(signal, "name", "doc", "inputs", "params", "outputs")
     name = _name(signal["name"])
@@ -108,7 +118,7 @@ def _wrapper(signal, extension):
             _keys(choice, "name", "type")
         fields.append({"name": selector, "type": "choice", "choices": [c["name"] for c in choices]})
 
-    defaults = {f["name"]: f.get("default") for f in fields
+    defaults = {f["name"]: _default(f) for f in fields
                 if f.get("kind") == "optional" or "default" in f}
     if "default" in output:
         defaults[selector] = output["default"]
@@ -121,8 +131,6 @@ def _wrapper(signal, extension):
         if name == "Accumulator" and key == "invalid_as_zero":
             arguments.append("        *,")
         hint, value = _field(by_name[key])
-        if name == "TreeEnsemble" and key == "base_margin":
-            value = f"float({value})"
         default = f" = {defaults[key]!r}" if key in defaults else ""
         arguments.append(f"        {key}: {hint}{default},")
         params.append(f"            {key!r}: {value},")
