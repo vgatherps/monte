@@ -37,6 +37,21 @@ fn config(instruments: &[&str]) -> SignalSamplingConfig {
     }).to_string()).unwrap()
 }
 
+#[test]
+fn trace_labels_name_the_selected_book_and_trade_columns() {
+    let mut spec = config(&["COINBASE.MONUSD"]);
+    spec.end_ts = Some(json!("2026-06-29T01:00:00.001Z"));
+    spec.output_signals = vec!["TradeAttrImpulse:0.quantity".into(), "BookLevel:0.bid_price".into()];
+    let mut run = crate::trace::HistoricalSignalTraceRun::new_with_registry(
+        spec, Some(fixture_root()), vec![], &monte_signals::SignalRegistry::with_builtins(),
+    ).unwrap();
+    let trace: serde_json::Value = serde_json::from_str(&run.run_json(1, Default::default()).unwrap()).unwrap();
+    assert_eq!(trace["signals"], json!([
+        {"id":"TradeAttrImpulse:0.quantity", "label":"trade_quantity"},
+        {"id":"BookLevel:0.bid_price", "label":"best_bid_price_0"},
+    ]));
+}
+
 fn unchunked_csv(config: SignalSamplingConfig) -> String {
     let mut run = HistoricalSignalSamplingRun::new(config, Some(fixture_root())).unwrap();
     let packets = run.replay.load_packet_stream().unwrap();
