@@ -114,6 +114,13 @@ mod tests {
     }
 
     #[test]
+    fn a_floating_point_level_is_not_a_book_depth() {
+        let config = signal_config("book", "BookLevel", vec![("instrument", json!("EX.A")), ("level", json!(1.0))]);
+        let error = SignalGraph::from_configs(&[config], &SignalRegistry::with_builtins()).unwrap_err();
+        assert_eq!(error.to_string(), "signal book invalid field level: must be a non-negative integer");
+    }
+
+    #[test]
     fn each_side_is_valid_only_while_it_has_the_requested_depth() {
         let mut graph = SignalGraph::from_configs(
             &[signal_config("second", "BookLevel", vec![("instrument", json!("EX.A")), ("level", json!(1))])],

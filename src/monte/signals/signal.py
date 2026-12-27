@@ -123,6 +123,8 @@ class _Node:
             value = getattr(self._node, key)
             if isinstance(value, str):
                 instruments.add(value)
+            elif value is not None:
+                instruments.update(value)
         return instruments
 
     @property

@@ -25,6 +25,7 @@ PARAMS = {
     "bool": ("bool", "boolean"),
     "string": ("str", "string"),
     "instrument": ("str", "string"),
+    "instruments": ("Iterable[str]", "instruments"),
     "choice": ("str", "string"),
 }
 
@@ -84,6 +85,8 @@ def _default(field):
         return _params.number(field["name"], value)
     if field["type"] == "floats" and value is not None:
         return _params.numbers(field["name"], value)
+    if field["type"] == "instruments" and value is not None:
+        return _params.instruments(field["name"], value)
     return value
 
 
@@ -136,7 +139,7 @@ def _wrapper(signal, extension):
             properties.append(f"    {output['name']} = Output({_base(output['type'])})")
     instruments = tuple(
         key for key, field in by_name.items()
-        if field["type"] == "instrument" and (key != "instrument" or key in defaults)
+        if field["type"] == "instruments" or (field["type"] == "instrument" and (key != "instrument" or key in defaults))
     )
     if instruments:
         yield f"    _instrument_fields = {instruments!r}"

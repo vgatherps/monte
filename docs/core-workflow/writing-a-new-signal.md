@@ -133,7 +133,10 @@ another `after_packet`. A handler that needs no inputs
 or outputs can omit `io`. Feed handlers take the update last.
 Use an `InstrumentId` field for one instrument, `Option<InstrumentId>` to
 skip a subscription when the field is `None`, or `Vec<InstrumentId>` to
-listen to several instruments with the same handler. `market_data` takes
+listen to several instruments with the same handler. A `#[derive(Params)]`
+field `markets: Vec<InstrumentId>` accepts a list such as `["EX.A", "EX.B", "EX.C"]`.
+The generated Python class includes each market in `required_instruments`.
+`market_data` takes
 any `MarketDataUpdateFilter` expression, for example
 `MarketDataUpdateFilter::TRADES.union(MarketDataUpdateFilter::LEVEL)`.
 
