@@ -31,6 +31,7 @@ use std::time::Instant;
 mod book_pricing;
 mod candles;
 mod context;
+mod nodes;
 mod own_orders;
 mod pending;
 mod profile;
@@ -436,7 +437,7 @@ pub struct NotificationFilter {
 pub struct SignalGraph {
     notification_filter: Option<NotificationFilter>,
     id: u64,
-    nodes: Vec<Box<dyn Node>>,
+    nodes: nodes::Nodes,
     context: SignalContext,
     order: Vec<SignalId>,
     dependencies: BTreeMap<SignalId, Vec<SignalId>>,
