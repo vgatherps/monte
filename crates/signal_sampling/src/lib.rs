@@ -61,6 +61,14 @@ fn run_cli_inner(
         startup_line_with_extension("signal_sampling", env!("MONTE_GIT_COMMIT"), extension)
     );
     let spec_json = args.read_spec()?;
+    if args.upgrade_signals {
+        #[derive(serde::Deserialize)]
+        struct Saved { signals: Vec<monte_config::SignalConfig> }
+        let Saved { mut signals } = serde_json::from_str(&spec_json)?;
+        let aliases = monte_config::upgrade_signals(&mut signals)?;
+        println!("{}", serde_json::json!({"signals": signals, "aliases": aliases}));
+        return Ok(());
+    }
     let config = SignalSamplingConfig::from_json(&spec_json)?;
     let output_path = resolve_output_path(args.output_path, &config)?;
 

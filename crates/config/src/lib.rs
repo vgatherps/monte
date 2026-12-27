@@ -12,6 +12,7 @@ mod component_config;
 mod feed_overrides;
 mod iteration_validation;
 mod price_collar;
+mod saved_signals;
 mod signal_runner;
 mod trading_hours;
 mod validation;
@@ -34,6 +35,7 @@ pub use component_config::{
     SignalConfig,
 };
 pub use feed_overrides::{FeedRuntimeOverride, FeedSeedingMode};
+pub use saved_signals::{SignalAliases, upgrade_signals};
 pub use signal_runner::{
     DEFAULT_SIGNAL_NATS_PREFIX, DEFAULT_STALE_FEED_AGE_SECONDS, MAX_STALE_FEED_AGE_SECONDS,
     SignalOutputConfig, SignalRunnerConfig, SignalRunnerFeedOverride, SignalSinkConfig,
@@ -149,8 +151,9 @@ impl OnchainBlocks {
 
 impl RuntimeConfig {
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
-        let config: Self = serde_json::from_str(input)?;
+        let mut config: Self = serde_json::from_str(input)?;
         config.validate()?;
+        config.strategy.upgrade_signals()?;
         Ok(config)
     }
 
@@ -839,8 +842,9 @@ impl StrategyConfig {
     }
 
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
-        let config: Self = serde_json::from_str(input)?;
+        let mut config: Self = serde_json::from_str(input)?;
         config.validate()?;
+        config.upgrade_signals()?;
         Ok(config)
     }
 
@@ -895,8 +899,9 @@ pub struct StrategyRunConfig {
 
 impl StrategyRunConfig {
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
-        let config: Self = serde_json::from_str(input)?;
+        let mut config: Self = serde_json::from_str(input)?;
         config.validate()?;
+        config.strategy.upgrade_signals()?;
         Ok(config)
     }
 
@@ -934,8 +939,16 @@ pub struct SignalSamplingConfig {
 
 impl SignalSamplingConfig {
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
-        let config: Self = serde_json::from_str(input)?;
+        let mut config: Self = serde_json::from_str(input)?;
         config.validate()?;
+        let aliases = upgrade_signals(&mut config.signals)?;
+        for id in &mut config.output_signals { aliases.replace(id); }
+        for sampler in &mut config.samplers {
+            aliases.inputs(&mut sampler.params, &["input_signal", "threshold"]);
+        }
+        for lookahead in &mut config.lookaheads {
+            aliases.inputs(&mut lookahead.params, &["signal", "observation_signal", "clock_signal", "threshold_signal"]);
+        }
         Ok(config)
     }
 

@@ -16,6 +16,80 @@ use monte_feed::{BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpd
 use monte_signals::SignalRegistry;
 use std::collections::BTreeSet;
 
+#[test]
+fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
+    use monte_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate};
+    use monte_signals::SignalGraph;
+    use serde_json::json;
+
+    const INSTRUMENT: &str = "COINBASE.MONUSD";
+    let trace = |config: SignalSamplingConfig| {
+        let mut graph = SignalGraph::from_configs(&config.signals, &SignalRegistry::with_builtins()).unwrap();
+        let mut feed = Feed::from_levels(
+            INSTRUMENT, vec![FeedBookLevel::aggregate(99., 10.)], vec![FeedBookLevel::aggregate(101., 5.)],
+        );
+        graph.apply_feed_subscriptions(&mut feed);
+        let mut rows = Vec::new();
+        let mut record = |graph: &SignalGraph| {
+            rows.push(config.output_signals.iter().map(|id| graph.signal_snapshot(id).unwrap()).collect::<Vec<_>>());
+        };
+        graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&feed, 1));
+        record(&graph);
+        for (t, price, size) in [(2, 99., 4.), (3, 100., 7.)] {
+            let change = BookUpdate::new(t, Side::Buy, price, 0., size);
+            feed.apply_book_update(&change);
+            graph.on_book_update(&FeedBookUpdate::new(&feed, change));
+            record(&graph);
+            let trade = TradeUpdate::new(t, Side::Sell, price, size);
+            graph.on_market_data_update(&MarketDataUpdate::trade_update(INSTRUMENT, trade));
+            graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
+            graph.on_time_clock(t * 1_000_000_000, &[1_000_000_000]);
+            record(&graph);
+            graph.on_after_packet();
+            record(&graph);
+        }
+        rows
+    };
+
+    let packet = ["count", "quantity", "signed_quantity", "average_price", "notional",
+                  "buy_notional", "sell_notional", "min_price", "max_price"];
+    let aggressor = [packet.as_slice(), &["side", "aggressor_key"]].concat();
+    let trade = json!({"id":"trade","type":"TradeAttrImpulse","instrument":INSTRUMENT});
+    for (name, signals, outputs) in [
+        ("TradeAttrImpulse", json!([trade]), vec!["side","price","quantity","signed_quantity"]),
+        ("TradePacketAccumulatorImpulse", json!([
+            {"id":"trade","type":"TradePacketAccumulatorImpulse","instrument":INSTRUMENT}
+        ]), packet.to_vec()),
+        ("AggressorTradeImpulse", json!([
+            {"id":"trade","type":"AggressorTradeImpulse","instrument":INSTRUMENT}
+        ]), aggressor),
+        ("BollingerBand", json!([
+            trade, {"id":"clock","type":"TimeClock","interval_seconds":1},
+            {"id":"length","type":"Constant","value":20}, {"id":"width","type":"Constant","value":2.0},
+            {"id":"band","type":"BollingerBand","input":"trade.price","clock":"clock","length":"length","num_std":"width"}
+        ]), vec!["middle","upper","lower","percent_b"]),
+        ("PassiveOFIImpulse", json!([
+            {"id":"diff","type":"BookDiff","instrument":INSTRUMENT,"band_bps":20,"unit":"base",
+             "passive_only":false,"decay_bps":4,"levels":3},
+            {"id":"net","type":"OFINet","diff":"diff","power":0.75},
+            {"id":"add","type":"OFIAdd","diff":"diff","power":0.75},
+            {"id":"cancel","type":"OFICancel","diff":"diff","power":0.75}
+        ]), vec!["net","add.total","add.queue","add.reprice","cancel.total","cancel.queue","cancel.reprice"]),
+    ] {
+        let path = format!("{}/../../tests/fixtures/signal_configs/{name}.json", env!("CARGO_MANIFEST_DIR"));
+        let saved = SignalSamplingConfig::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let prefix = match name { "BollingerBand" => "band.", "PassiveOFIImpulse" => "", _ => "trade." };
+        let current: SignalSamplingConfig = serde_json::from_value(json!({
+            "signals": signals,
+            "output_signals": outputs.iter().map(|key| format!("{prefix}{key}")).collect::<Vec<_>>()
+        })).unwrap();
+        assert_eq!(saved.signals.len(), current.signals.len(), "{name} must share nodes");
+        let expected = trace(current);
+        assert!(expected.iter().any(|row| row.iter().all(|v| v.is_valid)), "{name}");
+        assert_eq!(trace(saved), expected, "{name}");
+    }
+}
+
 /// Without `init_ts`, warmup starts ten seconds before `start_ts`, or at zero
 /// when that would be negative; an explicit `init_ts` is used as given.
 #[test]

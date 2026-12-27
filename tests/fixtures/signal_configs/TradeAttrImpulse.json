@@ -1,0 +1,34 @@
+{
+  "signals": [
+    {
+      "id": "TradeAttrImpulse:85315811449c4b5a",
+      "type": "TradeAttrImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "side"
+    },
+    {
+      "id": "TradeAttrImpulse:8b5c7b01576de402",
+      "type": "TradeAttrImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "price"
+    },
+    {
+      "id": "TradeAttrImpulse:2d45cb73d7e6ff54",
+      "type": "TradeAttrImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "quantity"
+    },
+    {
+      "id": "TradeAttrImpulse:8887a0745447975b",
+      "type": "TradeAttrImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "signed_quantity"
+    }
+  ],
+  "output_signals": [
+    "TradeAttrImpulse:85315811449c4b5a",
+    "TradeAttrImpulse:8b5c7b01576de402",
+    "TradeAttrImpulse:2d45cb73d7e6ff54",
+    "TradeAttrImpulse:8887a0745447975b"
+  ]
+}

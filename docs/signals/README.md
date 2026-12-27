@@ -33,6 +33,11 @@ source = deserialize_signal(source_id, signal_specs)
 smoothed = EMA(input=source, clock=TimeClock(1), length=10)
 ```
 
+Monte converts saved configs that selected outputs with `attr`, `output`, or
+`component` when you load them. Python needs a current `signal_sampling`
+binary for these files; set `MONTE_SIGNAL_SAMPLING_BINARY` to its path if
+you don't have Cargo installed.
+
 Key rules:
 
 - **Compose building blocks when they fit, or write a Rust Signal when

@@ -198,8 +198,10 @@ impl<'de> Deserialize<'de> for SignalSinkConfig {
 
 impl SignalRunnerConfig {
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
-        let config: Self = serde_json::from_str(input)?;
+        let mut config: Self = serde_json::from_str(input)?;
         config.validate()?;
+        let aliases = crate::upgrade_signals(&mut config.signals)?;
+        for output in &mut config.outputs { aliases.replace(&mut output.signal_id); }
         Ok(config)
     }
 
@@ -604,6 +606,19 @@ mod tests {
                 "type": "nats"
             }
         })
+    }
+
+    #[test]
+    fn saved_outputs_use_the_existing_node_when_settings_match() {
+        let mut input = valid_config_value();
+        input["signals"] = json!([
+            {"id":"TradeAttrImpulse:p","type":"TradeAttrImpulse","instrument":"BINANCE.BTCUSDT","attr":"price"},
+            {"id":"TradeAttrImpulse:t","type":"TradeAttrImpulse","instrument":"BINANCE.BTCUSDT"}
+        ]);
+        input["outputs"][0]["signal_id"] = json!("TradeAttrImpulse:p");
+        let config = SignalRunnerConfig::from_json(&input.to_string()).unwrap();
+        assert_eq!(config.signals.len(), 1);
+        assert_eq!(config.outputs[0].signal_id.as_str(), "TradeAttrImpulse:t.price");
     }
 
     #[test]

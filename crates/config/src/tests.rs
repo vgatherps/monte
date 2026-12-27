@@ -68,6 +68,65 @@ const VALID_STRATEGY: &str = r#"
     "#;
 
 #[test]
+fn saved_valuations_and_marks_follow_each_output() {
+    let mut strategy: Value = serde_json::from_str(VALID_STRATEGY).unwrap();
+    strategy["signals"] = serde_json::json!([
+        {"type":"TradeAttrImpulse","id":"TradeAttrImpulse:p","instrument":"KURU2.MONUSDC","attr":"price"},
+        {"type":"TradeAttrImpulse","id":"TradeAttrImpulse:q","instrument":"KURU2.MONUSDC","attr":"quantity"}
+    ]);
+    for actor in strategy["actors"].as_array_mut().unwrap() {
+        actor["valuation"] = "TradeAttrImpulse:p".into();
+    }
+    strategy["actors"][0]["bid_valuation"] = "TradeAttrImpulse:q".into();
+    strategy["actors"][0]["ask_valuation"] = "TradeAttrImpulse:p".into();
+    for mark in [serde_json::json!("TradeAttrImpulse:p"), serde_json::json!({"KURU2.MONUSDC":"TradeAttrImpulse:p"})] {
+        strategy["pnl_mark_signal"] = mark;
+        let config = StrategyConfig::from_json(&strategy.to_string()).unwrap();
+        let price = SignalId::from("TradeAttrImpulse:p.price");
+        assert!(config.actors.iter().all(|actor| actor.valuation() == &price));
+        let q = config.actors[0].as_quoter().unwrap();
+        assert_eq!(q.bid_valuation, Some("TradeAttrImpulse:p.quantity".into()));
+        assert_eq!(q.ask_valuation, Some(price.clone()));
+        assert_eq!(config.pnl_mark_signal.unwrap().signal_ids()[0].1, &price);
+    }
+}
+
+#[test]
+fn saved_sampling_resolves_only_references_even_with_forward_inputs() {
+    let config = SignalSamplingConfig::from_json(r#"{
+        "signals":[
+            {"id":"Hold:h","type":"Hold","input_signal":"TradeAttrImpulse:p","update_signal":"TradeAttrImpulse:q"},
+            {"id":"ExternalScalar:x","type":"ExternalScalar","instrument":"EX.A","key":"TradeAttrImpulse:p"},
+            {"id":"TradeAttrImpulse:p","type":"TradeAttrImpulse","instrument":"EX.A","attr":"price"},
+            {"id":"TradeAttrImpulse:q","type":"TradeAttrImpulse","instrument":"EX.A","attr":"quantity"}
+        ],
+        "output_signals":["TradeAttrImpulse:q","TradeAttrImpulse:p"],
+        "samplers":[
+            {"id":"ImpulseSampler:i","type":"ImpulseSampler","input_signal":"TradeAttrImpulse:q"},
+            {"id":"EOPSignalSampler:e","type":"EOPSignalSampler","input_signal":"TradeAttrImpulse:p",
+             "threshold":"TradeAttrImpulse:q","mode":"absolute"}
+        ],
+        "lookaheads":[
+            {"id":"TimeLookahead:t","type":"TimeLookahead","seconds":1,"signal":"TradeAttrImpulse:p"},
+            {"id":"SignalLookahead:s","type":"SignalLookahead","clock_signal":"TradeAttrImpulse:p",
+             "threshold_signal":"TradeAttrImpulse:q","observation_signal":"TradeAttrImpulse:p"}
+        ]
+    }"#).unwrap();
+    let (price, qty) = ("TradeAttrImpulse:p.price", "TradeAttrImpulse:p.quantity");
+    assert_eq!(config.output_signals, [SignalId::from(qty), SignalId::from(price)]);
+    assert_eq!(config.signals[0].params["input_signal"], price);
+    assert_eq!(config.signals[0].params["update_signal"], qty);
+    assert_eq!(config.signals[1].params["key"], "TradeAttrImpulse:p");
+    assert_eq!(config.samplers[0].params["input_signal"], qty);
+    assert_eq!(config.samplers[1].params["input_signal"], price);
+    assert_eq!(config.samplers[1].params["threshold"], qty);
+    assert_eq!(config.lookaheads[0].params["signal"], price);
+    assert_eq!(config.lookaheads[1].params["clock_signal"], price);
+    assert_eq!(config.lookaheads[1].params["threshold_signal"], qty);
+    assert_eq!(config.lookaheads[1].params["observation_signal"], price);
+}
+
+#[test]
 fn parses_valid_strategy_json() {
     let config = StrategyConfig::from_json(VALID_STRATEGY).unwrap();
 

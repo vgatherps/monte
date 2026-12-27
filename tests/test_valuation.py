@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from monte.fitting import (
     load_signal,
@@ -13,7 +15,9 @@ from monte.fitting import (
 )
 from monte.signals import (
     Accumulator,
+    AggressorTradeImpulse,
     BlockchainAttr,
+    BollingerBand,
     BookField,
     Cond,
     Constant,
@@ -25,6 +29,7 @@ from monte.signals import (
     LinearCombination,
     MarketDataCounter,
     Midpoint,
+    PassiveOFIImpulse,
     PreviousPacket,
     PriceForNotional,
     PriceForRestingQuantity,
@@ -37,7 +42,7 @@ from monte.signals import (
     deserialize_signal,
     deserialize_signal_closure,
 )
-from monte.signal_sampling import ClockSampler, SignalSamplingSpec
+from monte.signal_sampling import BookSampler, ClockSampler, SignalSampling, SignalSamplingSpec, TradeSampler
 from monte.strategy import Quoter, Strategy
 
 
@@ -162,15 +167,64 @@ class SignalSerializationTests(unittest.TestCase):
                     signal,
                 )
 
-    def test_rejects_stored_output_selector(self) -> None:
-        spec = {
-            "id": "TradeAttrImpulse:8b5c7b01576de402",
-            "type": "TradeAttrImpulse",
-            "instrument": "COINBASE.MONUSD",
-            "attr": "price",
+    def test_saved_outputs_match_the_current_constructors(self) -> None:
+        instrument = "COINBASE.MONUSD"
+        trade = TradeAttrImpulse(instrument)
+        nodes = {
+            "TradeAttrImpulse": trade,
+            "TradePacketAccumulatorImpulse": TradePacketAccumulatorImpulse(instrument),
+            "AggressorTradeImpulse": AggressorTradeImpulse(instrument),
+            "BollingerBand": BollingerBand(trade.price, TimeClock(1), 20, 2.0),
         }
-        with self.assertRaisesRegex(ValueError, "TradeAttrImpulse.*attr.*<id>.price"):
-            deserialize_signal(spec["id"], [spec])
+        root = Path(__file__).parent / "fixtures/signal_configs"
+        for name in [*nodes, "PassiveOFIImpulse"]:
+            with self.subTest(name=name):
+                saved = json.loads((root / f"{name}.json").read_text())
+                loaded = deserialize_signal_closure(saved["signals"])
+                specs = {s["id"]: s for s in saved["signals"]}
+                for ref in saved["output_signals"]:
+                    spec = specs[ref]
+                    if name == "PassiveOFIImpulse":
+                        params = {k: v for k, v in spec.items() if k not in ("id", "type")}
+                        expected = PassiveOFIImpulse(**params)
+                    else:
+                        expected = getattr(nodes[name], spec.get("attr") or spec["output"])
+                    self.assertEqual(loaded[ref].id, expected.id)
+                    self.assertEqual(loaded[ref].to_json(), expected.to_json())
+                if name in nodes:
+                    self.assertEqual(len({id(loaded[r]._node) for r in saved["output_signals"]}), 1)
+
+                # Replay the original file in Rust and the closure reserialized by Python.
+                outputs = [loaded[r] for r in saved["output_signals"]]
+                current = SignalSamplingSpec(
+                    signals=outputs, output_signals=outputs,
+                    samplers=[BookSampler(instrument), TradeSampler(instrument)],
+                    init_ts="2026-06-28T14:45:00 GMT", start_ts="2026-06-28T15:01:00 GMT",
+                    end_ts="2026-06-28T15:01:35 GMT", output_format="csv",
+                ).to_dict()
+                with TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "samples.csv"
+                    rows = []
+                    for payload in (current, current | saved):
+                        SignalSampling.run_json(
+                            json.dumps(payload), output_path=path,
+                            env={"MARKET_DATA_ROOT": root.parent / "market_data"},
+                        )
+                        rows.append(path.read_text().splitlines()[1:])
+                    self.assertTrue(rows[0])
+                    self.assertEqual(*rows)
+
+    def test_only_old_files_need_the_upgrade_binary(self) -> None:
+        trade = TradeAttrImpulse("COINBASE.MONUSD")
+        saved = Path(__file__).parent / "fixtures/signal_configs/TradeAttrImpulse.json"
+        specs = json.loads(saved.read_text())["signals"]
+        with patch.dict(os.environ, {"MONTE_SIGNAL_SAMPLING_BINARY": "/missing/signal_sampling"}):
+            self.assertEqual(deserialize_signal(trade.price.id, [trade.to_json()]), trade.price)
+            with self.assertRaisesRegex(ValueError, "old signal format.*MONTE_SIGNAL_SAMPLING_BINARY.*--upgrade-signals"):
+                deserialize_signal_closure(specs)
+            specs[0]["instrument"] = "EX.B"
+            with self.assertRaisesRegex(ValueError, "id mismatch"):
+                deserialize_signal_closure(specs)
 
     def test_only_inputs_resolve_signal_references(self) -> None:
         trade = TradeAttrImpulse("EX.A")

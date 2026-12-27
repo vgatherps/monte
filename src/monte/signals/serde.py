@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import importlib
+import json
 import os
+import subprocess
 from typing import Any, Callable, TypeVar, overload
 
 from . import book, component, generated, market_update, rates, trade
@@ -41,7 +43,20 @@ def deserialize_signal_closure(
 ) -> dict[str, _Node]:
     """Load one graph, keyed by the ids used in the saved file."""
     constructors = registered_signal_types()
-    specs = _index_specs(signal_specs)
+    originals = specs = _index_specs(signal_specs)
+    aliases: dict[str, str] = {}
+    if any(
+        spec["type"] == "PassiveOFIImpulse"
+        or (spec["type"] == "BollingerBand" and "output" in spec)
+        or (spec["type"] in ("TradeAttrImpulse", "TradePacketAccumulatorImpulse", "AggressorTradeImpulse") and "attr" in spec)
+        for spec in specs.values()
+    ):
+        for node_id, spec in originals.items():
+            if _stored_id(spec) != node_id:
+                raise ValueError(f"deserialized {spec['type']} id mismatch: {node_id}")
+        upgraded = _upgrade_signals(list(originals.values()))
+        specs = _index_specs(upgraded["signals"])
+        aliases = upgraded["aliases"]
     nodes: dict[str, _Node] = {}
     visiting: list[str] = []
 
@@ -78,13 +93,33 @@ def deserialize_signal_closure(
                 hint = f". Select outputs by reference, not a setting: {refs}"
             raise ValueError(f"{name} signal has invalid params: {exc}{hint}") from exc
         # Venue renames and changed defaults can alter the reconstructed id.
-        if node.id != node_id and _stored_id(spec) != node_id:
+        if not aliases and node.id != node_id and _stored_id(spec) != node_id:
             raise ValueError(f"deserialized {name} id mismatch: expected {node_id}, got {node.id}")
         visiting.pop()
         nodes[node_id] = node
         return node
 
-    return {spec["id"]: build(spec["id"]) for spec in signal_specs}
+    return {
+        ref: _signal_ref(aliases[ref], build) if ref in aliases else build(ref)
+        for ref in originals
+    }
+
+
+def _upgrade_signals(specs: list[Mapping[str, Any]]) -> dict[str, Any]:
+    from monte.signal_sampling.sampling import SignalSampling, _sampling_command, _sampling_env
+
+    try:
+        command = _sampling_command(None, _sampling_env(None))
+        result = SignalSampling.run_json(
+            json.dumps({"signals": specs}), binary_path=[*command, "--upgrade-signals"]
+        )
+        return json.loads(result.stdout)
+    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+        detail = exc.stderr if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+        raise ValueError(
+            "This file uses an old signal format. Set MONTE_SIGNAL_SAMPLING_BINARY to a current "
+            f"signal_sampling executable and reload it to convert with --upgrade-signals. {detail}"
+        ) from exc
 
 
 def _stored_id(spec: Mapping[str, Any]) -> str:

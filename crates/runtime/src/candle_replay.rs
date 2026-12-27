@@ -41,7 +41,10 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>, registry: &SignalRegist
     if let Some(extra) = args.next() {
         anyhow::bail!("unexpected argument {extra:?}");
     }
-    let config: Config = serde_json::from_reader(io::stdin().lock())?;
+    let mut config: Config = serde_json::from_reader(io::stdin().lock())?;
+    let aliases = monte_config::upgrade_signals(&mut config.signals)?;
+    for id in config.outputs.values_mut() { aliases.replace(id); }
+    if let Some(spec) = &mut config.simulation { aliases.replace(&mut spec.target_position); }
     let mut reader = CandleReader::new(BufReader::new(File::open(path)?))?;
     let instrument = reader.series().instrument.clone();
     let interval = reader.series().interval_ns;
