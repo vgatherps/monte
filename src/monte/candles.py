@@ -11,7 +11,8 @@ import subprocess
 from monte._atomic_output import atomic_output
 from monte._cargo import CANDLE_REPLAY_BINARY_ENV, cargo_profile_args, cargo_target_args, prebuilt_binary_override
 from monte.market_data.candles import download_candles
-from monte.signals import Signal
+from monte.signals import Number
+from monte.signals.signal import require
 
 __all__ = ["CandleSimulation", "download_candles", "replay_candles"]
 
@@ -20,17 +21,20 @@ __all__ = ["CandleSimulation", "download_candles", "replay_candles"]
 class CandleSimulation:
     """Target in base units. Limit each change to a fraction of prior volume."""
 
-    target_position: Signal
+    target_position: Number
     slippage_bps: float
     taker_fee_bps: float
     max_participation: float
+
+    def __post_init__(self) -> None:
+        require("target_position", self.target_position, Number)
 
 
 def replay_candles(
     path: str | Path,
     output_path: str | Path,
     *,
-    outputs: Mapping[str, Signal] | None = None,
+    outputs: Mapping[str, Number] | None = None,
     simulation: CandleSimulation | None = None,
 ) -> Path:
     """Sample the shared SignalGraph once per close, optionally simulating fills."""
@@ -41,7 +45,7 @@ def replay_candles(
     if not outputs and simulation is None:
         raise ValueError("provide outputs or a simulation")
     outputs = outputs or {}
-    roots = list(outputs.values())
+    roots = [require(f"outputs[{name!r}]", value, Number) for name, value in outputs.items()]
     spec = None
     if simulation is not None:
         roots.append(simulation.target_position)

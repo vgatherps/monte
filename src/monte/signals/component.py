@@ -71,6 +71,8 @@ def _readable_weight(value: int | float) -> str:
 class Accumulator(Number):
     """Accumulate input values, snapshot on a signal, and optionally reset."""
 
+    _inputs = ('input_signal', 'snap_signal', 'reset_signal')
+
     def __init__(
         self,
         input_signal: Signal,
@@ -137,6 +139,8 @@ class Aggregate(Number):
     running count such as ``MarketDataCounter`` into the window's increase.
     """
 
+    _inputs = ('input_signal', 'sample_signal')
+
     def __init__(
         self,
         input_signal: Signal,
@@ -191,6 +195,8 @@ class Aggregate(Number):
 class Hold(Number):
     """Hold the latest input value when an update signal permits a refresh."""
 
+    _inputs = ('input_signal', 'update_signal')
+
     def __init__(
         self,
         input_signal: Signal,
@@ -226,6 +232,8 @@ class Hold(Number):
 @dataclass(frozen=True)
 class PreviousPacket(Number):
     """Emit the input signal's value from the previous packet."""
+
+    _inputs = ('input_signal',)
 
     def __init__(self, input_signal: Signal) -> None:
         _require_signal("input_signal", input_signal)
@@ -320,6 +328,8 @@ class Now(Number):
 class Cond(Number):
     """Select between two signals based on a condition signal."""
 
+    _inputs = ('condition', 'signal_if_true', 'signal_if_false')
+
     def __init__(
         self,
         condition: Signal,
@@ -366,6 +376,8 @@ class Cond(Number):
 @dataclass(frozen=True)
 class Expression(Number):
     """Evaluate an expression over positional child signals."""
+
+    _inputs = ('signals',)
 
     def __init__(
         self,
@@ -429,6 +441,8 @@ class Expression(Number):
 class EMA(Number):
     """Exponential moving average driven by an explicit clock signal."""
 
+    _inputs = ('input', 'clock', 'length')
+
     def __init__(
         self,
         input: Signal,
@@ -471,6 +485,8 @@ class EMA(Number):
 @dataclass(frozen=True)
 class WeightedEMA(Number):
     """Weighted exponential moving average over an input signal."""
+
+    _inputs = ('input', 'weight', 'clock', 'length')
 
     def __init__(
         self,
@@ -538,6 +554,8 @@ class EWCovariance(Number):
     """Online continuous-time exponentially-weighted covariance, correlation, beta, R^2, or residual."""
 
     VALID_OUTPUTS = frozenset({"beta", "corr", "cov", "residual", "r2"})
+
+    _inputs = ('x', 'y', 'clock')
 
     def __init__(
         self,
@@ -629,6 +647,8 @@ class EWCovariance(Number):
 class RollingRank(Number):
     """Rank or robust scale of the latest sample in a clocked window."""
 
+    _inputs = ('input', 'clock')
+
     def __init__(
         self, input: Signal, clock: Signal, window: int, output: str = "rank",
         *, min_periods: int | None = None,
@@ -687,6 +707,8 @@ class BollingerBand(Number):
     provided), and ``percent_b`` places the last sampled input within the band
     (0 at ``lower``, 1 at ``upper``).
     """
+
+    _inputs = ('input', 'clock', 'length', 'num_std', 'min_std')
 
     def __init__(
         self,
@@ -765,6 +787,8 @@ class VolumeClockedEMA(Number):
     so the first input counts only for its own volume.
     """
 
+    _inputs = ('input', 'weight', 'half_life')
+
     def __init__(
         self,
         input: Signal,
@@ -820,6 +844,8 @@ class VolumeClockedEMA(Number):
 @dataclass(frozen=True)
 class LinearCombination(Number):
     """Weighted sum of child signals."""
+
+    _inputs = ('signals',)
 
     def __init__(
         self,
@@ -1023,6 +1049,8 @@ def _normalize_tree(tree: Mapping[str, Any], num_features: int, tree_index: int)
 class TreeEnsemble(Number):
     """Gradient-boosted decision tree ensemble over ordered child signals."""
 
+    _inputs = ('signals', 'clock')
+
     def __init__(
         self,
         signals: Sequence[Signal],
@@ -1110,6 +1138,8 @@ class TreeEnsemble(Number):
 @dataclass(frozen=True)
 class TimeLag(Number):
     """Event-time lagged value of another numeric signal."""
+
+    _inputs = ('input',)
 
     def __init__(
         self,

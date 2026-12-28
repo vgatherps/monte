@@ -1,5 +1,5 @@
 use crate::{
-    formatting::{format_signal_value, signal_labels_from_config, timestamp_iso},
+    formatting::{format_signal_value, timestamp_iso, trace_signal_label},
     util::{
         feed_instruments_from_config, feed_sources_from_settings, init_ns_from_config,
         required_timestamp_ns,
@@ -26,12 +26,11 @@ pub(crate) struct HistoricalSignalTraceRun {
     start_ns: Timestamp,
     end_ns: Timestamp,
     viewer_instruments: Vec<InstrumentId>,
-    signal_ids: Vec<SignalId>,
-    signal_labels: BTreeMap<SignalId, String>,
+    signals: Vec<TraceSignal>,
 }
 
 #[derive(Serialize)]
-struct SignalTraceOutput {
+struct SignalTraceOutput<'a> {
     schema_version: u8,
     viewer_instrument: String,
     viewer_instruments: Vec<String>,
@@ -41,13 +40,13 @@ struct SignalTraceOutput {
     end: String,
     book_depth: usize,
     book_depths: BTreeMap<String, usize>,
-    signals: Vec<TraceSignal>,
+    signals: &'a [TraceSignal],
     frames: Vec<TraceFrame>,
 }
 
 #[derive(Serialize)]
 struct TraceSignal {
-    id: String,
+    id: SignalId,
     label: String,
 }
 
@@ -180,8 +179,6 @@ impl HistoricalSignalTraceRun {
         for instrument in &viewer_instruments {
             instruments.insert(instrument.clone());
         }
-        let signal_labels = signal_labels_from_config(&config);
-        let signal_ids = config.output_signals.clone();
         let mut market_data =
             MarketDataEngine::from_signal_configs(&config.signals, instruments.clone(), registry)?;
         let event_loop = VenueEventLoop::new(
@@ -189,8 +186,14 @@ impl HistoricalSignalTraceRun {
             end_ns,
             EventLoopClockConfig::from_graph(&market_data.signal_graph),
         )?;
+        let by_id = config.signals.iter()
+            .filter_map(|signal| signal.id.as_ref().map(|id| (id, signal)))
+            .collect::<BTreeMap<_, _>>();
+        let mut signals = Vec::with_capacity(config.output_signals.len());
         for id in &config.output_signals {
-            market_data.signal_graph.require_column(id, "output_signals")?;
+            let slot = market_data.signal_graph.require_column(id, "output_signals")?;
+            let (source, name) = market_data.signal_graph.output_source(slot);
+            signals.push(TraceSignal { id: id.clone(), label: trace_signal_label(by_id[source], name) });
         }
         for sampler in &config.samplers {
             crate::samplers::SamplerNode::from_config(sampler)?.check_inputs(&market_data)?;
@@ -199,7 +202,6 @@ impl HistoricalSignalTraceRun {
             crate::lookaheads::LookaheadNode::from_config(lookahead)?.resolve(&market_data)?;
         }
         market_data.apply_feed_settings(&config.feed_settings);
-
         market_data.check_book_reach()?;
         let replay = HistoricalReplayRun::new(
             HistoricalMarketDataReader::new(market_data_root)?
@@ -216,8 +218,7 @@ impl HistoricalSignalTraceRun {
             start_ns,
             end_ns,
             viewer_instruments,
-            signal_ids,
-            signal_labels,
+            signals,
         })
     }
 
@@ -262,7 +263,7 @@ impl HistoricalSignalTraceRun {
                 .iter()
                 .map(|(instrument, depth)| (instrument.to_string(), *depth))
                 .collect(),
-            signals: self.trace_signals(),
+            signals: &self.signals,
             frames,
         };
         serde_json::to_string_pretty(&output).context("failed to serialize signal trace")
@@ -412,7 +413,7 @@ impl HistoricalSignalTraceRun {
             update,
             book,
             books,
-            signals: trace_signal_snapshots(&self.market_data, &self.signal_ids),
+            signals: trace_signal_snapshots(&self.market_data, &self.signals),
             notifications,
         }
     }
@@ -438,19 +439,6 @@ impl HistoricalSignalTraceRun {
             .collect()
     }
 
-    fn trace_signals(&self) -> Vec<TraceSignal> {
-        self.signal_ids
-            .iter()
-            .map(|id| TraceSignal {
-                id: id.to_string(),
-                label: self
-                    .signal_labels
-                    .get(id)
-                    .cloned()
-                    .unwrap_or_else(|| id.to_string()),
-            })
-            .collect()
-    }
 }
 
 struct SignalTraceReplayHandler<'a> {
@@ -722,11 +710,11 @@ fn trace_book_level(level: &BookLevel) -> TraceBookLevel {
 
 fn trace_signal_snapshots(
     engine: &MarketDataEngine,
-    signal_ids: &[SignalId],
+    signals: &[TraceSignal],
 ) -> BTreeMap<String, TraceSignalSnapshot> {
-    signal_ids
+    signals
         .iter()
-        .map(|id| {
+        .map(|TraceSignal { id, .. }| {
             (
                 id.to_string(),
                 trace_signal_snapshot(engine.signal_snapshot(id)),

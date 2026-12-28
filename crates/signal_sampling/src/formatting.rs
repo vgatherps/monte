@@ -1,12 +1,11 @@
-use monte_config::{SignalConfig, SignalSamplingConfig};
-use monte_core::{SignalId, Timestamp};
+use monte_config::SignalConfig;
+use monte_core::Timestamp;
 use monte_signals::{SignalSnapshot, SignalValue};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value as JsonValue;
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-pub(crate) fn signal_column(signal: &SignalConfig) -> String {
+pub(crate) fn signal_column(signal: &SignalConfig, output: Option<&str>) -> String {
     if signal.signal_type.as_deref() == Some("BookField") {
         let side = signal.params.get("side").and_then(JsonValue::as_str);
         let field = signal.params.get("field").and_then(JsonValue::as_str);
@@ -66,6 +65,9 @@ pub(crate) fn signal_column(signal: &SignalConfig) -> String {
         }
     }
 
+    if let Some(name) = output {
+        return format!("{}.{name}", signal.id.as_ref().unwrap());
+    }
     signal
         .id
         .as_ref()
@@ -73,22 +75,7 @@ pub(crate) fn signal_column(signal: &SignalConfig) -> String {
         .unwrap_or_else(|| "signal".to_owned())
 }
 
-pub(crate) fn signal_labels_from_config(
-    config: &SignalSamplingConfig,
-) -> BTreeMap<SignalId, String> {
-    config
-        .signals
-        .iter()
-        .filter_map(|signal| {
-            signal
-                .id
-                .as_ref()
-                .map(|id| (id.clone(), trace_signal_label(signal)))
-        })
-        .collect()
-}
-
-fn trace_signal_label(signal: &SignalConfig) -> String {
+pub(crate) fn trace_signal_label(signal: &SignalConfig, output: Option<&str>) -> String {
     let signal_type = signal.signal_type.as_deref().unwrap_or("Signal");
     let instrument = signal
         .params
@@ -125,7 +112,7 @@ fn trace_signal_label(signal: &SignalConfig) -> String {
             )
         }
         "Midpoint" if !instrument.is_empty() => format!("Midpoint({instrument})"),
-        _ => signal_column(signal),
+        _ => signal_column(signal, output),
     }
 }
 
