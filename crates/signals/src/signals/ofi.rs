@@ -30,31 +30,15 @@
 mod matching;
 
 use super::side_sign;
+use super::passive_flow::{BboState, Execution, Level, Unit, valid_book_bbo, visit_levels};
 use crate::prelude::*;
-use matching::{Level, Packet, Removal, add};
+use matching::{Packet, Removal, add};
 use monte_core::Side;
 use monte_feed::{Feed, TradeUpdate};
 use smallvec::SmallVec;
 
 const EXTRA_RETAIN_BPS: f64 = 50.0;
 const BBO_PRICE_EPS_REL: f64 = 1e-9;
-
-#[derive(Choice, Clone, Copy, Default)]
-enum OfiUnit {
-    #[default]
-    Notional,
-    Base,
-    Normalized,
-}
-
-impl OfiUnit {
-    fn price_weight(self, price: f64) -> f64 {
-        match self {
-            Self::Base => 1.0,
-            Self::Notional | Self::Normalized => price,
-        }
-    }
-}
 
 fn apply_power(x: f64, power: f64) -> f64 {
     if x == 0.0 || !x.is_finite() {
@@ -95,14 +79,6 @@ impl OfiDelta {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct BboState {
-    bid_price: f64,
-    bid_qty: f64,
-    ask_price: f64,
-    ask_qty: f64,
-}
-
 fn paired_level(event: &FeedBookUpdate<'_>) -> Option<Level> {
     event
         .update
@@ -130,7 +106,7 @@ type Removals = SmallVec<[Removal; 1]>;
 
 struct BookChange {
     kind: ChangeKind,
-    unit: OfiUnit,
+    unit: Unit,
     removals: Removals,
 }
 
@@ -145,7 +121,7 @@ struct OfiBook {
     retain_bps: f64,
     decay_bps: Option<f64>,
     levels: Option<usize>,
-    unit: OfiUnit,
+    unit: Unit,
     prev_mid: f64,
     prev_bbo: Option<BboState>,
     prev_bids: Vec<(f64, f64)>,
@@ -163,8 +139,8 @@ struct BookParams {
     instrument: InstrumentId,
     #[param(default = 15.0, min = 0)]
     band_bps: f64,
-    #[param(default = OfiUnit::Notional)]
-    unit: OfiUnit,
+    #[param(default = Unit::Notional)]
+    unit: Unit,
     #[param(default = true)]
     passive_only: bool,
     #[param(gt = 0)]
@@ -225,7 +201,7 @@ impl BookDiffSignal {
 
     #[on(trade(trades))]
     fn trade(&mut self, io: BookDiffIo<'_>, event: &FeedTradeUpdate<'_>) {
-        io.publish(self.book.trade(event.feed, event.update));
+        if event.book_trade { io.publish(self.book.trade(event.feed, event.update)); }
     }
 }
 
@@ -470,18 +446,13 @@ impl<const N: usize> Packet<N> {
                 resting,
             } => (trade, delta, weight, in_scope, resting),
         };
-        let level = Level::execution(trade.side, trade.price);
-        let mut qty = trade.size;
+        let mut execution = Execution::new(&trade);
         let mut change = [0.; N];
-        if in_scope && !diff.removals.is_empty() {
-            // Leading feeds can sweep stale levels en route to the print.
-            // Only the executed price participates in the synthetic match.
+        if !diff.removals.is_empty() {
+            // A print beyond the window can sweep levels within it.
             let mut passive = [0.; N];
             for &removal in &diff.removals {
-                let mut residual = removal.qty;
-                if removal.level == level {
-                    matching::consume_quantity(&mut residual, &mut qty, removal.before);
-                }
+                let residual = execution.residual(removal.level, removal.before, removal.qty);
                 let fraction = residual / removal.qty;
                 passive = add(passive, select(removal).map(|x| x * fraction));
             }
@@ -490,6 +461,8 @@ impl<const N: usize> Packet<N> {
                 change = passive.map(|x| apply_power(x / denom, power));
             }
         }
+        let level = execution.level;
+        let mut qty = execution.remaining;
         // A prior reduction can move the price out of the current band.
         // Its original scope and weight still apply.
         change = add(change, self.match_book(level, &mut qty, power));
@@ -503,7 +476,7 @@ impl<const N: usize> Packet<N> {
                 signed,
                 wipe: resting > 0. && qty + resting * 1e-9 >= resting,
             };
-            let denom = if matches!(diff.unit, OfiUnit::Normalized) {
+            let denom = if matches!(diff.unit, Unit::Normalized) {
                 delta.norm_denom().max(qty * trade.price * weight)
             } else {
                 1.
@@ -521,7 +494,7 @@ impl<const N: usize> Packet<N> {
 
 impl BookChange {
     fn denominator(&self, delta: OfiDelta) -> f64 {
-        if matches!(self.unit, OfiUnit::Normalized) {
+        if matches!(self.unit, Unit::Normalized) {
             delta.norm_denom()
         } else {
             1.
@@ -807,108 +780,49 @@ impl OfiBook {
         let bid_low = top_n_cutoff(&self.prev_bids, n).unwrap_or(0.0);
         let ask_high = top_n_cutoff(&self.prev_asks, n).unwrap_or(f64::INFINITY);
 
-        let prev_bids = &self.prev_bids;
-        let new_bids = feed.buy_book().levels();
-        let (mut i, mut j, mut rank) = (0usize, 0usize, 0usize);
-        loop {
-            let prev_item = prev_bids.get(i).copied().filter(|(p, _)| *p >= bid_low);
-            let new_item = new_bids
-                .get(j)
-                .map(|l| (l.price, l.quantity()))
-                .filter(|(p, _)| *p >= bid_low);
-            let (price, pq, nq) = match (prev_item, new_item) {
-                (Some((pp, pq)), Some((np, nq))) if pp == np => {
-                    i += 1;
-                    j += 1;
-                    (pp, pq, nq)
-                }
-                (Some((pp, pq)), Some((np, _))) if pp > np => {
-                    i += 1;
-                    (pp, pq, 0.0)
-                }
-                (Some(_), Some((np, nq))) => {
-                    j += 1;
-                    (np, 0.0, nq)
-                }
-                (Some((pp, pq)), None) => {
-                    i += 1;
-                    (pp, pq, 0.0)
-                }
-                (None, Some((np, nq))) => {
-                    j += 1;
-                    (np, 0.0, nq)
-                }
-                (None, None) => break,
-            };
-            let rw = 1.0 / (1.0 + rank as f64);
-            rank += 1;
+        let mut accumulate = |side: Side, price: f64, pq: f64, nq: f64, rank: usize| {
+            let rw = 1.0 / rank as f64;
             d.prev_depth_notional += price * pq * rw;
             d.new_depth_notional += price * nq * rw;
-            let weighted = (nq - pq) * self.unit.price_weight(price) * rw;
+            let weighted = (nq - pq) * self.unit.price_weight(price) * rw * side_sign(side);
             if pq == 0.0 && nq > 0.0 {
                 d.reprice_add += weighted;
             } else if pq > 0.0 && nq == 0.0 {
                 d.reprice_cancel += weighted;
-                record(Side::Buy, price, pq, nq, weighted);
-            } else if weighted > 0.0 {
+                record(side, price, pq, nq, weighted);
+            } else if nq > pq {
                 d.queue_add += weighted;
-            } else if weighted < 0.0 {
+            } else if nq < pq {
                 d.queue_cancel += weighted;
-                record(Side::Buy, price, pq, nq, weighted);
+                record(side, price, pq, nq, weighted);
             }
-        }
-
-        let prev_asks = &self.prev_asks;
-        let new_asks = feed.sell_book().levels();
-        let (mut i, mut j, mut rank) = (0usize, 0usize, 0usize);
-        loop {
-            let prev_item = prev_asks.get(i).copied().filter(|(p, _)| *p <= ask_high);
-            let new_item = new_asks
-                .get(j)
-                .map(|l| (l.price, l.quantity()))
-                .filter(|(p, _)| *p <= ask_high);
-            let (price, pq, nq) = match (prev_item, new_item) {
-                (Some((pp, pq)), Some((np, nq))) if pp == np => {
-                    i += 1;
-                    j += 1;
-                    (pp, pq, nq)
-                }
-                (Some((pp, pq)), Some((np, _))) if pp < np => {
-                    i += 1;
-                    (pp, pq, 0.0)
-                }
-                (Some(_), Some((np, nq))) => {
-                    j += 1;
-                    (np, 0.0, nq)
-                }
-                (Some((pp, pq)), None) => {
-                    i += 1;
-                    (pp, pq, 0.0)
-                }
-                (None, Some((np, nq))) => {
-                    j += 1;
-                    (np, 0.0, nq)
-                }
-                (None, None) => break,
-            };
-            let rw = 1.0 / (1.0 + rank as f64);
-            rank += 1;
-            d.prev_depth_notional += price * pq * rw;
-            d.new_depth_notional += price * nq * rw;
-            let weighted = (nq - pq) * self.unit.price_weight(price) * rw;
-            if pq == 0.0 && nq > 0.0 {
-                d.reprice_add -= weighted;
-            } else if pq > 0.0 && nq == 0.0 {
-                d.reprice_cancel -= weighted;
-                record(Side::Sell, price, pq, nq, -weighted);
-            } else if weighted > 0.0 {
-                d.queue_add -= weighted;
-            } else if weighted < 0.0 {
-                d.queue_cancel -= weighted;
-                record(Side::Sell, price, pq, nq, -weighted);
-            }
-        }
-
+        };
+        let mut rank = 0;
+        visit_levels::<true>(
+            &self.prev_bids[..n.min(self.prev_bids.len())],
+            feed.buy_book()
+                .levels()
+                .iter()
+                .take_while(|l| l.price >= bid_low)
+                .map(|l| (l.price, l.quantity())),
+            |p, before, after| {
+                rank += 1;
+                accumulate(Side::Buy, p, before, after, rank);
+            },
+        );
+        rank = 0;
+        visit_levels::<false>(
+            &self.prev_asks[..n.min(self.prev_asks.len())],
+            feed.sell_book()
+                .levels()
+                .iter()
+                .take_while(|l| l.price <= ask_high)
+                .map(|l| (l.price, l.quantity())),
+            |p, before, after| {
+                rank += 1;
+                accumulate(Side::Sell, p, before, after, rank);
+            },
+        );
         d
     }
 
@@ -916,7 +830,7 @@ impl OfiBook {
         let prev_mid = self.prev_mid;
         let low = prev_mid * (1.0 - self.band_bps / 10_000.0);
         let high = prev_mid * (1.0 + self.band_bps / 10_000.0);
-        let needs_depth = matches!(self.unit, OfiUnit::Normalized);
+        let needs_depth = matches!(self.unit, Unit::Normalized);
         let decay_bps = self.decay_bps.filter(|_| prev_mid > 0.0);
         let use_cache = needs_depth && decay_bps.is_some();
         if use_cache && self.cached_dw_mid != prev_mid {
@@ -1154,28 +1068,6 @@ fn removal_recorder(
         }
     }
 }
-
-fn valid_book_bbo(feed: &Feed) -> Option<(f64, BboState)> {
-    if !feed.is_valid() {
-        return None;
-    }
-    let bid = feed.best_bid()?;
-    let ask = feed.best_ask()?;
-    if bid.price > 0.0 && ask.price > 0.0 && bid.price <= ask.price {
-        Some((
-            (bid.price + ask.price) * 0.5,
-            BboState {
-                bid_price: bid.price,
-                bid_qty: bid.quantity,
-                ask_price: ask.price,
-                ask_qty: ask.quantity,
-            },
-        ))
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{
