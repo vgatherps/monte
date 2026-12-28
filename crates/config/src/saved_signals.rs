@@ -1,6 +1,6 @@
 //! Files saved before named outputs had one entry per output.
 
-use crate::{ActorConfig, ConfigError, PnlMarkSignalConfig, SignalConfig, StrategyConfig, ValidationError};
+use crate::{ConfigError, SignalConfig, StrategyConfig, ValidationError};
 use monte_core::SignalId;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -42,7 +42,8 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let saved = signals.extract_if(.., |s| match s.signal_type.as_deref() {
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse") => s.params.contains_key("attr"),
         Some("BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
-            | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse" | "Aggregate") => true,
+            | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse" | "Aggregate"
+            | "RollingRank" | "EWCovariance" | "BookActivityImpulse") => true,
         Some("BollingerBand") => s.params.contains_key("output"),
         _ => false,
     }).collect::<Vec<_>>();
@@ -55,7 +56,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" |
                 "BollingerBand" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" |
                 "PricesForSize" | "PricesForNotional" | "PricesForRestingQuantity" |
-                "BookDiff" | "OFIAdd" | "OFICancel" |
+                "BookDiff" | "OFIAdd" | "OFICancel" | "BookActivity" | "RollingRankStats" | "EWCovarianceStats" |
                 "OFINet" | "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse" | "RunningStats")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
@@ -128,6 +129,14 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             let diff = share("BookDiff", params)?;
             let node = share(ty, Map::from_iter([("diff".into(), diff.to_string().into()), ("power".into(), power)]))?;
             format!("{node}{output}")
+        } else if name == "BookActivityImpulse" {
+            let metric = params.remove("metric").unwrap_or_else(|| "gross_cancel".into());
+            let unit = params.remove("unit").unwrap_or_else(|| "normalized".into());
+            let Some(metric @ ("gross_add" | "gross_cancel" | "net_liquidity" | "bid_add" | "ask_add" | "bid_cancel" | "ask_cancel")) = metric.as_str() else { return Err(invalid("metric")) };
+            let Some(unit @ ("base" | "notional" | "normalized")) = unit.as_str() else { return Err(invalid("unit")) };
+            if params.get("levels").and_then(Value::as_u64) == Some(3) { params.remove("levels"); }
+            if params.get("passive_only") == Some(&Value::Bool(true)) { params.remove("passive_only"); }
+            format!("{}.{metric}_{unit}", share("BookActivity", params)?)
         } else if name == "TradeImpactImpulse" {
             let metric = params.remove("metric").unwrap_or_else(|| "signed_power_notional".into());
             let ty = match metric.as_str() {
@@ -138,14 +147,20 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             share(ty, params)?.to_string()
         } else {
             let key = match name {
-                "BollingerBand" => "output",
+                "BollingerBand" | "EWCovariance" | "RollingRank" => "output",
                 "CandleField" => "field",
                 "MarketDataCounter" | "Aggregate" => "mode",
                 _ => "attr",
             };
-            let Some(Value::String(output)) = params.remove(key) else { return Err(invalid(key)) };
+            let output = match (name, params.remove(key)) {
+                ("EWCovariance", None) => "beta".to_owned(),
+                (_, Some(Value::String(value))) => value,
+                _ => return Err(invalid(key)),
+            };
             let output = output.as_str();
             let (ty, output) = match (name, output) {
+                ("RollingRank", "rank" | "q25" | "median" | "q75" | "iqr" | "scaled") => ("RollingRankStats", output),
+                ("EWCovariance", "beta" | "corr" | "cov" | "residual" | "r2") => ("EWCovarianceStats", output),
                 ("CandleField", "open" | "high" | "low" | "close" | "volume") => ("Candle", output),
                 ("MarketDataCounter", "packets" | "updates") => ("MarketDataCounts", output),
                 ("Aggregate", "sum" | "delta" | "min" | "max" | "mean" | "first" | "last" | "count") =>
@@ -178,18 +193,10 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
 impl StrategyConfig {
     pub(crate) fn upgrade_signals(&mut self) -> Result<(), ConfigError> {
         let aliases = upgrade_signals(&mut self.signals)?;
-        for actor in &mut self.actors {
-            let (valuation, bid, ask) = match actor {
-                ActorConfig::Quoter(q) => (&mut q.valuation, &mut q.bid_valuation, &mut q.ask_valuation),
-                ActorConfig::Aggressor(a) => (&mut a.valuation, &mut a.bid_valuation, &mut a.ask_valuation),
-            };
-            aliases.replace(valuation);
-            for id in bid.iter_mut().chain(ask) { aliases.replace(id); }
-        }
-        match &mut self.pnl_mark_signal {
-            Some(PnlMarkSignalConfig::Single(id)) => aliases.replace(id),
-            Some(PnlMarkSignalConfig::ByInstrument(ids)) => ids.values_mut().for_each(|id| aliases.replace(id)),
-            None => {}
+        if !aliases.0.is_empty() {
+            let renames = aliases.0.into_iter().map(|(id, new)| (SignalId::from(id), new)).collect();
+            // The graph above already has its new input references.
+            self.rename_signals(&renames, |_, _| false);
         }
         Ok(())
     }
