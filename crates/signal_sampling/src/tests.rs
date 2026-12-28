@@ -1406,15 +1406,15 @@ fn time_lookahead_handles_a_backwards_step_in_replay_order() {
         ],
         "signals": [
             {"id": "TradePacketAccumulatorImpulse:quantity", "type": "TradePacketAccumulatorImpulse",
-             "instrument": "KURU1.MONUSDC", "attr": "quantity"},
-            {"id": "Aggregate:volume", "type": "Aggregate",
-             "input_signal": "TradePacketAccumulatorImpulse:quantity", "mode": "sum", "start_ns": 0}
+             "instrument": "KURU1.MONUSDC"},
+            {"id": "RunningStats:volume", "type": "RunningStats",
+             "input_signal": "TradePacketAccumulatorImpulse:quantity.quantity", "start_ns": 0}
         ],
         "lookaheads": [
             {"id": "TimeLookahead:volume", "type": "TimeLookahead",
-             "signal": "Aggregate:volume", "seconds": 0.0000001}
+             "signal": "RunningStats:volume.sum", "seconds": 0.0000001}
         ],
-        "output_signals": ["Aggregate:volume"],
+        "output_signals": ["RunningStats:volume.sum"],
         "feeds": [{"instrument": "KURU1.MONUSDC"}],
         "start_ts": 0,
         "end_ts": 300,
@@ -1445,7 +1445,7 @@ fn time_lookahead_handles_a_backwards_step_in_replay_order() {
     assert_eq!(
         sampling.to_csv(),
         concat!(
-            "timestamp,TradeSampler:any,Aggregate:volume,TimeLookahead:volume\n",
+            "timestamp,TradeSampler:any,RunningStats:volume.sum,TimeLookahead:volume\n",
             "120,1,1,7\n",
             "100,1,3,3\n",
             "210,1,7,\n",

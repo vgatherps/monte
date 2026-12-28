@@ -677,10 +677,10 @@ fn configured_reference_is_required_even_without_a_collar() {
 }
 
 fn order_reference_engine(reference: Option<Value>) -> StrategyEngine {
-    order_reference_engine_with_mode(reference, "modify")
+    order_reference_engine_with_mode(reference, "modify", "PreviousPacket:risk")
 }
 
-fn order_reference_engine_with_mode(reference: Option<Value>, mode: &str) -> StrategyEngine {
+fn order_reference_engine_with_mode(reference: Option<Value>, mode: &str, output: &str) -> StrategyEngine {
     let mut config = StrategyConfig::from_json(&r#"{
         "actors": [{"type":"Quoter","id":"Quoter:q","instrument":"KURU2.MONUSDC",
             "valuation":"Midpoint:fair","quantity":10,"baseline_edge_bps":100,
@@ -696,9 +696,7 @@ fn order_reference_engine_with_mode(reference: Option<Value>, mode: &str) -> Str
         "pnl_monitor_params":{"drawdown_reduce":500,"drawdown_shutdown":1500,"pnl_mark_resume_delay_seconds":0}
     }"#.replace("MODE", mode)).unwrap();
     if let Some(reference) = reference {
-        config.order_reference_price = Some(monte_config::PriceSignalConfig::single(
-            reference["id"].as_str().unwrap(),
-        ));
+        config.order_reference_price = Some(monte_config::PriceSignalConfig::single(output));
         config
             .signals
             .push(serde_json::from_value(reference).unwrap());
@@ -796,7 +794,7 @@ fn added_actors_inherit_the_configured_order_reference() {
 }
 
 fn resting_reference_engine(mode: &str) -> StrategyEngine {
-    let mut engine = order_reference_engine_with_mode(None, mode);
+    let mut engine = order_reference_engine_with_mode(None, mode, "Midpoint:risk");
     let quotes = engine
         .on_market_data_packet(reference_packet(3, Some(102.)))
         .unwrap();
@@ -1204,9 +1202,9 @@ fn shared_cleanup_checks_each_reference_once_and_only_wakes_its_users() {
 
 #[test]
 fn end_of_packet_reference_becoming_usable_wakes_the_next_decision() {
-    let mut engine = order_reference_engine(Some(serde_json::json!({
-        "type":"Aggregate", "id":"Aggregate:risk", "input_signal":"Midpoint:risk", "mode":"last"
-    })));
+    let mut engine = order_reference_engine_with_mode(Some(serde_json::json!({
+        "type":"RunningStats", "id":"RunningStats:risk", "input_signal":"Midpoint:risk"
+    })), "modify", "RunningStats:risk.last");
     let first = engine
         .on_market_data_packet(reference_packet(3, Some(102.0)))
         .unwrap();
@@ -5573,6 +5571,7 @@ fn saved_ofi_valuation_prices_the_strategy_on_book_updates() {
             {"id":"LinearCombination:fair","type":"LinearCombination",
              "signals":["Midpoint:mid","PassiveOFIImpulse:ofi"],"weights":[1,0.1]}
         ],
+        "pnl_mark_signal":"LinearCombination:fair",
         "feeds": [{"instrument":"KURU1.MONUSDC"}],
         "pnl_monitor_params": {"drawdown_reduce":500,"drawdown_shutdown":1500}
     }"#).unwrap();
