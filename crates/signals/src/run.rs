@@ -39,6 +39,12 @@ impl SignalGraph {
             }
             BeforeEndOfPacket => &self.before_end_of_packet_subscribers,
             AfterPacket | AfterCandle => {
+                // A timer tick has a falling edge after sampling. On a candle
+                // close the pulse belongs to the bar and resets with it instead.
+                if matches!(phase, AfterPacket) && !run.clock_resets.is_empty() {
+                    run.reset_clocks(nodes);
+                    if !run.pending.is_empty() { run.drain(nodes, usize::MAX); }
+                }
                 for &index in &self.always_after { run.dirty.insert(index); }
                 run.phase = AfterPacket;
                 while let Some(index) = run.dirty.first() {
@@ -46,7 +52,6 @@ impl SignalGraph {
                     run.run_node(nodes, index);
                 }
                 if matches!(phase, AfterCandle) {
-                    for &(index, _) in &self.time_clock_subscribers { run.clock_resets.insert(index); }
                     run.reset_clocks(nodes);
                     run.phase = AfterPacket;
                 }
@@ -91,8 +96,7 @@ impl SignalGraph {
                     &[]
                 }
             }
-            ClockReset => { run.reset_clocks(nodes); &[] }
-            Change | Cleanup => unreachable!(),
+            Change | Cleanup | ClockReset => unreachable!(),
         };
         for &index in indices {
             run.event_node(nodes, index);
@@ -237,7 +241,7 @@ impl Run<'_> {
 
     #[inline]
     fn event_node(&mut self, nodes: &mut nodes::Nodes, index: usize) {
-        if matches!(self.phase, Phase::BeforeEndOfPacket) && !self.pending.is_empty() { self.drain(nodes, index); }
+        if !self.pending.is_empty() { self.drain(nodes, index); }
         self.run_node(nodes, index);
     }
 
@@ -690,7 +694,7 @@ impl Node for SignalNode {
             }
             OwnOrders(instrument, _) => signal.on_own_resting_orders_update(ctx, instrument),
             Now => signal.on_now_changed(ctx),
-            Clock(_) => signal.on_time_clock(ctx),
+            Clock(_) => { run.clock_resets.insert(self.index); signal.on_time_clock(ctx) }
             ClockReset => signal.on_time_clock_cleanup(ctx),
             BeforeEndOfPacket => signal.on_before_end_of_packet(ctx),
             AfterPacket => signal.on_after_packet(ctx),

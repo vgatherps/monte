@@ -1441,13 +1441,6 @@ impl SignalGraph {
         notifications
     }
 
-    pub fn on_time_clock_cleanup(&mut self) -> Vec<SignalNotification> {
-        let mut notifications = Vec::new();
-        for &(index, _) in &self.time_clock_subscribers { self.clock_resets.insert(index); }
-        self.dispatch(Phase::ClockReset, &mut notifications);
-        notifications
-    }
-
     fn build_signal_indices(order: &[SignalId]) -> SignalIndices {
         order
             .iter()

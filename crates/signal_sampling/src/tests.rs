@@ -317,6 +317,7 @@ fn time_clock_trace_drives_ema_before_cleanup() {
             {"id": "Constant:input", "type": "Constant", "value": 10.0},
             {"id": "Constant:length", "type": "Constant", "value": 3.0},
             {"id": "TimeClock:1s", "type": "TimeClock", "interval_seconds": 1.0},
+            {"id": "PreviousPacket:clock", "type": "PreviousPacket", "input_signal": "TimeClock:1s"},
             {
               "id": "EMA:clocked",
               "type": "EMA",
@@ -348,8 +349,12 @@ fn time_clock_trace_drives_ema_before_cleanup() {
             .any(|notification| notification.id == SignalId::from("EMA:clocked"))
     );
 
-    let mut cleanup_notifications = market_data.on_time_clock_cleanup();
-    cleanup_notifications.extend(market_data.on_after_packet());
+    let cleanup = market_data.on_after_packet();
+    assert_eq!(cleanup.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+               ["TimeClock:1s", "PreviousPacket:clock"]);
+    let previous = market_data.signal_snapshot(&"PreviousPacket:clock".into()).unwrap();
+    assert!(previous.is_valid);
+    assert_eq!(previous.value.as_f64(), Some(0.0));
 
     let clock = market_data
         .signal_snapshot(&SignalId::from("TimeClock:1s"))
@@ -787,6 +792,7 @@ fn time_clock_drives_signals_on_clock_rows() {
             {"id": "Constant:input", "type": "Constant", "value": 10.0},
             {"id": "Constant:length", "type": "Constant", "value": 3.0},
             {"id": "TimeClock:1s", "type": "TimeClock", "interval_seconds": 1.0},
+            {"id": "PreviousPacket:clock", "type": "PreviousPacket", "input_signal": "TimeClock:1s"},
             {
               "id": "EMA:clocked",
               "type": "EMA",
@@ -832,6 +838,7 @@ fn time_clock_ticks_run_packet_end_signals_before_sampling() {
           ],
           "signals": [
             {"id": "TimeClock:1s", "type": "TimeClock", "interval_seconds": 1.0},
+            {"id": "PreviousPacket:clock", "type": "PreviousPacket", "input_signal": "TimeClock:1s"},
             {
               "id": "Accumulator:clock_count",
               "type": "Accumulator",

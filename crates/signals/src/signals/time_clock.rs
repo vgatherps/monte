@@ -125,7 +125,7 @@ mod tests {
         assert_notification(&updates, "TimeClock:100ms", true, false);
         assert_signal_number_close(&runtime, "TimeClock:100ms", 1.0);
 
-        let updates = runtime.on_time_clock_cleanup();
+        let updates = runtime.on_after_packet();
         assert_notification(&updates, "TimeClock:100ms", true, false);
         assert_signal_number_close(&runtime, "TimeClock:100ms", 0.0);
     }
@@ -155,12 +155,12 @@ mod tests {
         assert_eq!(updates.len(), 1);
         assert_notification(&updates, "TimeClock:300ms", true, false);
         assert_signal_number_close(&runtime, "TimeClock:200ms", 0.0);
-        runtime.on_time_clock_cleanup();
+        runtime.on_after_packet();
 
         let updates = runtime.on_time_clock(600_000_456, &[200_000_000, 300_000_000]);
         assert_notification(&updates, "TimeClock:200ms", true, false);
         assert_notification(&updates, "TimeClock:300ms", true, false);
-        runtime.on_time_clock_cleanup();
+        runtime.on_after_packet();
 
         assert!(
             runtime

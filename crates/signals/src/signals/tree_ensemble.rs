@@ -636,7 +636,7 @@ mod tests {
         runtime.on_time_clock(100_000_000, &[100_000_000]);
         assert!(runtime.is_valid(&id));
         assert_signal_number_close(&runtime, "TreeEnsemble:gated", 1.0);
-        runtime.on_time_clock_cleanup();
+        runtime.on_after_packet();
 
         // Subsequent book update holds previous output until next clock tick.
         apply_book(&mut runtime, "EX.A", 14.0, 16.0); // mid = 15.0

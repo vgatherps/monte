@@ -217,6 +217,34 @@ fn outputs_publish_when_feed_subscriptions_come_from_another_graph() {
 }
 
 #[test]
+fn event_handlers_read_the_current_event_through_a_computed_input() {
+    #[derive(Params)]
+    struct ReadTrade { instrument: InstrumentId }
+    #[derive(Io)]
+    struct ReadTradeIo<'a> { doubled: Input<'a, f64>, observed: Output<'a, f64> }
+    #[signal(name = "ReadTrade", params = Self)]
+    impl ReadTrade {
+        #[on(trade(instrument))]
+        fn trade(&mut self, io: ReadTradeIo<'_>, _: &FeedTradeUpdate<'_>) {
+            io.observed.set_or_invalidate(io.doubled.get());
+        }
+    }
+
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<ReadTrade>();
+    let signals: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"trade", "type":"TradeAttrImpulse", "instrument":"EX.A", "attr":"quantity"},
+        {"id":"double", "type":"LinearCombination", "signals":["trade"], "weights":[2.0]},
+        {"id":"seen", "type":"ReadTrade", "instrument":"EX.A", "doubled":"double"}
+    ])).unwrap();
+    let mut graph = SignalGraph::from_configs(&signals, &registry).unwrap();
+    let mut feed = Feed::new("EX.A");
+    graph.apply_feed_subscriptions(&mut feed);
+    graph.on_trade_update(&FeedTradeUpdate::new(&feed, TradeUpdate::new(1, Side::Buy, 101., 3.)));
+    assert_eq!(graph.signal_value(&"seen".into()), Some(6.0.into()));
+}
+
+#[test]
 fn foreign_feed_runs_each_signal_in_subscription_order() {
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<Pulse>();

@@ -459,7 +459,6 @@ impl<S: SignalSink> EventLoopHandler for RunnerLoopHandler<'_, S> {
             now_timestamp_ns().max(self.received_ns),
             self.sink,
         );
-        self.core.market_data.on_time_clock_cleanup();
         self.core.market_data.on_after_packet();
         Ok(())
     }

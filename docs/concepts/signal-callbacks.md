@@ -67,38 +67,19 @@ A **push-based callback model** solves both problems:
 ### Startup: one topological order for the entire graph
 
 When `SignalGraph` is constructed, it validates that there are no missing
-references or cycles and **topologically sorts** every Signal into a flat
-`Vec<Box<dyn Signal>>` indexed `0..N`:
+references or cycles and sorts the nodes into a flat array in topological
+order, with one index per configured output:
 
 - If node `B` depends on node `A`, then `index(A) < index(B)`.
 - Unrelated nodes are ordered deterministically by Signal ID.
 - Every subscription list (per instrument, per callback kind, per timer
   interval) is stored as a **pre-sorted slice of topological indices**.
 
-### Runtime: the two-stage topological wave
+### Runtime: inputs settle before an event handler runs
 
-Every time an event hits `SignalGraph`—whether it is a data update, a timer
-tick, a timestamp change, or a packet-tail hook—the graph runs the same
-two-stage wave:
-
-1. **Stage 1 — Visit subscribed nodes in topological order.**
-   The graph iterates through the pre-sorted subscriber indices for that event.
-   For each subscribed node:
-   - Invoke its callback, passing a read-only snapshot of all current node
-     outputs (`&SignalContext`).
-   - If the callback returns `value_dirty = true` or `validity_changed = true`:
-     - Refresh that node's cached `(value, is_valid)` in `SignalContext` by
-       calling `snapshot()`.
-     - Add its direct dependents' indices to the pending bitset/queue.
-2. **Stage 2 — Propagate downstream in topological order.**
-   While the pending queue is non-empty, pop the **smallest topological index**
-   next:
-   - Call `on_signal_update` if any parent reported `value_dirty`, and
-     `on_signal_valid_update` if any parent reported `validity_changed`
-     (during post-read cleanup, this calls `on_after_packet_signal_changed`
-     instead).
-   - If this node also reports a change, refresh its snapshot in
-     `SignalContext` and enqueue *its* direct dependents.
+The graph walks subscribers in dependency order. Before each event handler,
+it runs all pending input changes through that Signal, including the Signal's
+own `change` handler. It then finishes any remaining calculations.
 
 ### Concrete walkthrough (diamond DAG)
 
@@ -114,24 +95,11 @@ flowchart LR
 
 When the event fires:
 
-1. **Stage 1 (subscribed nodes, in ascending index order `[0, 1]`):**
-   - Visit **`A` (0)**: `A` updates and returns `value_dirty = true`. The graph
-     refreshes `A`'s snapshot and marks `A`'s dependents (`B` = 1, `C` = 2)
-     pending.
-   - Visit **`B` (1)**: `B` runs *after* `A`, so `ctx` already holds `A`'s new
-     value. Suppose `B` updates and returns `value_dirty = true`. The graph
-     refreshes `B`'s snapshot and marks `D` (3) pending.
-2. **Stage 2 (pending dependents, popped in ascending index order):**
-   - Pop **`B` (1)** *(if still pending from `A`)*: `B` gets `on_signal_update`
-     for `A`'s change. If `B` changes again, `D` (3) is already in the pending
-     set (no duplicate entry).
-   - Pop **`C` (2)**: `C` reads `A`'s new value, updates, refreshes its
-     snapshot, and marks `D` (3) pending (still just one entry).
-   - Pop **`D` (3)**: `D` runs **once**, after both `B` and `C` have settled,
-     reading the fresh snapshots of both parents.
-
-No node is ever visited before an upstream parent that changed in the same
-wave, and diamond merges never trigger duplicate downstream recomputations.
+1. `A` publishes a value. The graph schedules `B` and `C`.
+2. `B` handles the input change before its own event callback. Either can
+   wake `D`.
+3. `C` reads the new `A`. If `C` also wakes `D`, `D` still runs only once.
+4. `D` reads the final values of both `B` and `C`.
 
 ### Snapshots and `SignalUpdate`
 
@@ -278,29 +246,18 @@ packet. Both walk their subscribed nodes in topological order:
 
 ## Time-Clock Callbacks
 
-Between packets, `VenueEventLoop` can inject synthetic timer events (driving
-`TimeClock` Signals, periodic sampling grids, and time-based decay). A timer
-event has no venue payload, but it sweeps the graph in the same topological
-order and packet-tail shape:
+The event loop schedules every distinct clock interval in the graph.
+A tick sets each matching `TimeClock` to `1.0`. The graph runs
+`before_end_of_packet`, then Actors and samplers read the results.
+The graph then calls `#[on(clock_reset)]` on the clocks that fired. A fall
+to `0.0` runs ordinary `change` handlers, including those marked
+`ignore_cleanup`. Only then does the graph run `after_packet` handlers.
+For example, an EMA that reads the pulse as data and always samples sees
+both `1.0` and `0.0`. An EMA gated by the pulse samples only at `1.0`.
 
-1. `on_time_clock` visits `TimeClock` nodes matching the fired interval(s) in
-   topological order, followed by normal dependency propagation.
-2. `on_before_end_of_packet` runs so batch-final Signals can react.
-3. External consumers (samplers and strategy Actors) observe the settled values.
-4. `on_time_clock_cleanup` resets the fired `TimeClock` nodes; their dependents
-   run through normal `on_signal_update` / `on_signal_valid_update`.
-5. `on_after_packet` runs as for any packet, propagating resets through
-   `on_after_packet_signal_changed`.
-
-- `TimeClock` emits `1.0` on each tick of its interval and resets to `0.0` in
-  `on_time_clock_cleanup`. Depend on a `TimeClock` when a Signal should update
-  on a fixed time grid (for example, `EMA`'s `clock` input).
-- Multiple intervals interleave as described in
-  [Clock Ticks](../architecture/packet-lifecycle.md#clock-ticks).
-- [Candle replay](../core-workflow/candle-replay.md) resets `TimeClock` and
-  advances `PreviousPacket` together after sampling. If a custom Signal needs
-  to observe the reset, implement `on_after_packet_signal_changed`. The reset
-  does not trigger `on_signal_update` or `on_signal_valid_update`.
+[Candle replay](../core-workflow/candle-replay.md) resets the clock with
+the other impulses in one cleanup pass at candle close. See [Clock Ticks](../architecture/packet-lifecycle.md#clock-ticks)
+for interleaved intervals and sampler-only ticks.
 
 ## Event Time
 
