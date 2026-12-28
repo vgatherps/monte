@@ -18,6 +18,34 @@ const SAME_PRICE_RELATIVE_TOLERANCE: f64 = 1e-9;
 /// are all ours is treated as empty.
 const KEPT_LEVELS: usize = 16;
 
+// A batch also reaches single-level readers; a single update does not reach
+// batch-only readers. Keep the strongest delivery seen in this packet.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Delivery { All, AfterSingle, AfterMulti }
+
+#[derive(Default)]
+pub(super) struct Subscribers {
+    all: Vec<usize>,
+    after_single: Vec<usize>,
+    after_multi: Vec<usize>,
+}
+
+impl Subscribers {
+    pub fn add(&mut self, index: usize, book: bool, single: bool) {
+        self.all.push(index);
+        if !book || !single { self.after_single.push(index); }
+        if !book { self.after_multi.push(index); }
+    }
+
+    pub fn targets(&self, delivery: Delivery) -> &[usize] {
+        match delivery {
+            Delivery::All => &self.all,
+            Delivery::AfterSingle => &self.after_single,
+            Delivery::AfterMulti => &self.after_multi,
+        }
+    }
+}
+
 /// Raw levels a reader of `depth` levels without our orders may need: it
 /// passes over each level that is entirely ours.
 pub(crate) const fn raw_depth(depth: usize) -> usize {
@@ -90,9 +118,9 @@ pub(crate) fn same_price(a: f64, b: f64) -> bool {
 
 /// One aggregate book level, kept by a signal that takes our orders off it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct KeptLevel {
-    pub(crate) price: f64,
-    pub(crate) quantity: f64,
+pub struct KeptLevel {
+    pub price: f64,
+    pub quantity: f64,
 }
 
 impl From<&FeedBookLevel> for KeptLevel {
@@ -166,12 +194,16 @@ impl CachedSide {
 pub(crate) struct AdjustedBook {
     bid: CachedSide,
     ask: CachedSide,
+    readers: std::collections::BTreeMap<u32, [usize; 2]>,
 }
 
 impl AdjustedBook {
-    pub(crate) fn request(&mut self, [bids, asks]: [usize; 2]) {
+    // A reader's first output slot identifies it, even when several readers
+    // share the same cached levels or one names the instrument twice.
+    pub(crate) fn request(&mut self, slot: u32, [bids, asks]: [usize; 2]) -> bool {
         self.bid.depth = self.bid.depth.max(bids);
         self.ask.depth = self.ask.depth.max(asks);
+        self.readers.insert(slot, [bids, asks]).is_none()
     }
 
     pub(crate) fn capture(&mut self, feed: &monte_feed::Feed, own: Option<&OwnRestingOrders>) {

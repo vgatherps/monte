@@ -2,7 +2,7 @@ use crate::book_pricing::BookPricingCache;
 use crate::own_orders::{AdjustedBook, OwnRestingOrders};
 use monte_core::{InstrumentId, Side, SignalId};
 use monte_feed::Feed;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 /// Each signal's index in the graph, looked up on every cycle by the
@@ -46,6 +46,10 @@ impl ValueType {
             SignalValue::Text(_) => Self::Text,
         }
     }
+}
+
+impl From<f64> for SignalValue {
+    fn from(value: f64) -> Self { Self::Number(value) }
 }
 
 impl Default for SignalValue {
@@ -138,14 +142,15 @@ pub(crate) fn is_active_clock(number: f64) -> bool {
 
 #[derive(Debug)]
 pub struct SignalContext {
-    signal_indices: SignalIndices,
-    snapshots: Vec<SignalSnapshot>,
+    pub(super) signal_indices: SignalIndices,
+    pub(crate) snapshots: Vec<SignalSnapshot>,
     /// Each signal's [`ValueType`], filled in topological order while the graph
     /// is built.
     value_types: Vec<ValueType>,
     // Dense numeric view for repeated dependency reads. NaN represents
     // invalid or nonnumeric values and never escapes to a valid output.
-    pub(super) numeric: Vec<f64>,
+    pub(crate) numeric: Vec<Cell<f64>>,
+    pub(crate) fired: Vec<u64>,
     /// Timestamp of the event the graph is responding to: a market data
     /// packet, a time-clock event, or a signal sampling clock tick; never the
     /// wall clock. It holds one value from a packet's first update through its
@@ -162,7 +167,7 @@ pub struct SignalContext {
     /// This strategy's orders the venue's book shows, by instrument; see
     /// `SignalGraph::set_own_resting_orders`. Empty outside a live strategy.
     own_resting_orders: BTreeMap<InstrumentId, OwnRestingOrders>,
-    book_pricing_cache: RefCell<BookPricingCache>,
+    pub(crate) book_pricing_cache: RefCell<BookPricingCache>,
 }
 
 impl Clone for SignalContext {
@@ -172,6 +177,7 @@ impl Clone for SignalContext {
             snapshots: self.snapshots.clone(),
             value_types: self.value_types.clone(),
             numeric: self.numeric.clone(),
+            fired: self.fired.clone(),
             now_ns: self.now_ns,
             propagation_id: self.propagation_id,
             feed_event_id: self.feed_event_id,
@@ -186,7 +192,8 @@ impl SignalContext {
     pub(crate) fn new(signal_indices: SignalIndices, snapshots: Vec<SignalSnapshot>) -> Self {
         Self {
             signal_indices,
-            numeric: snapshots.iter().map(Self::numeric_value).collect(),
+            fired: vec![0; snapshots.len().div_ceil(64)],
+            numeric: snapshots.iter().map(Self::numeric_value).map(Cell::new).collect(),
             snapshots,
             value_types: Vec::new(),
             now_ns: 0,
@@ -278,15 +285,11 @@ impl SignalContext {
             snapshot.value,
             self.value_types[index],
         );
-        self.numeric[index] = Self::numeric_value(&snapshot);
+        self.numeric[index].set(Self::numeric_value(&snapshot));
         self.snapshots[index] = snapshot;
     }
 
-    pub(super) fn restore_numeric(&mut self, index: usize) {
-        self.numeric[index] = Self::numeric_value(&self.snapshots[index]);
-    }
-
-    fn numeric_value(snapshot: &SignalSnapshot) -> f64 {
+    pub(crate) fn numeric_value(snapshot: &SignalSnapshot) -> f64 {
         if snapshot.is_valid {
             snapshot.value.as_f64().unwrap_or(f64::NAN)
         } else {
@@ -296,7 +299,7 @@ impl SignalContext {
 
     #[inline]
     pub(crate) fn numeric_or_nan(&self, dependency: &Dependency) -> f64 {
-        self.numeric[dependency.index]
+        self.numeric[dependency.index].get()
     }
 
     pub fn snapshot(&self, id: &SignalId) -> Option<&SignalSnapshot> {

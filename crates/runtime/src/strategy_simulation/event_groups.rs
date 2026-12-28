@@ -56,18 +56,10 @@ impl CaseEvents {
             &strategy.feeds,
             registry,
         )?;
-        let mut unshareable = BTreeMap::new();
-        // Evaluation order: every input comes before the signals that read it.
-        for signal in engine.signal_graph.signals() {
-            if signal.sees_every_event()
-                || signal
-                    .dependencies()
-                    .iter()
-                    .any(|id| unshareable.contains_key(id))
-            {
-                unshareable.insert(signal.id().clone(), signal.dependencies().to_vec());
-            }
-        }
+        let graph = &engine.signal_graph;
+        let unshareable = graph.event_sensitive_nodes().map(|(node, inputs)| {
+            (node.clone(), inputs.cloned().collect())
+        }).collect::<BTreeMap<_, _>>();
         Ok(Self {
             events: GroupEvents {
                 feeds: (instruments.iter())

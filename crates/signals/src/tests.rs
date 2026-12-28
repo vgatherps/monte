@@ -5,6 +5,35 @@ use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
 use std::collections::BTreeSet;
 
 #[test]
+fn filtered_diamond_propagates_once_across_multiple_pending_words() {
+    use serde_json::json;
+
+    let mut configs = vec![signal_config("mid", "Midpoint", vec![("instrument", json!("EX.A"))])];
+    // Each layer fills another mask word. The last signal also reads the root.
+    for i in 0..=130 {
+        let inputs = match i {
+            0..64 => vec!["mid".to_owned()],
+            64 => vec!["node:000".to_owned(), "node:063".to_owned()],
+            65..130 => vec!["node:064".to_owned()],
+            _ => vec!["mid".to_owned(), "node:129".to_owned()],
+        };
+        let expression = if inputs.len() == 2 { "s0+s1" } else { "s0" };
+        configs.push(signal_config(&format!("node:{i:03}"), "Expression", vec![
+            ("signals", json!(inputs)), ("expression", json!(expression)),
+        ]));
+    }
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let last = SignalId::from("node:130");
+    let mut filter = Some(graph.notification_filter(std::iter::once(&last)));
+    graph.swap_notification_filter(&mut filter);
+    let updates = apply_book(&mut graph, "EX.A", 10., 12.);
+    assert_eq!(notification_summary(&updates), [("node:130".to_owned(), true, true)]);
+    assert_eq!(graph.signal_value(&last), Some(33.0.into()));
+    let updates = apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]);
+    assert_eq!(notification_summary(&updates), [("node:130".to_owned(), false, true)]);
+}
+
+#[test]
 fn builds_runtime_in_topological_order() {
     let runtime = sample_runtime();
 

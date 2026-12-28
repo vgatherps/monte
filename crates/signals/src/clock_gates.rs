@@ -233,8 +233,7 @@ proptest! {
         let configs = configs();
         let registry = SignalRegistry::with_builtins();
         let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
-        let mut reference = SignalGraph::from_configs(&configs, &registry).unwrap();
-        reference.dependents_by_index.iter_mut().for_each(super::Dependents::ungate);
+        let mut reference = SignalGraph::build_graph::<false>(&configs, &registry).unwrap();
 
         for (i, event) in events.iter().enumerate() {
             let now_ns = (i as u64 + 1) * SECOND / 2;

@@ -1,4 +1,4 @@
-use super::{BuildError, SignalGraph, SignalNotification, SignalUpdate};
+use super::{BuildError, Phase, SignalGraph, SignalNotification};
 use monte_core::{Candle, InstrumentId};
 
 impl SignalGraph {
@@ -19,7 +19,7 @@ impl SignalGraph {
     /// and clock cleanup cannot overwrite the previous row's captured values.
     pub fn on_after_candle(&mut self) -> Vec<SignalNotification> {
         let mut notifications = Vec::new();
-        self.finish_packet(true, &mut notifications);
+        self.finish_packet(Phase::AfterCandle, &mut notifications);
         notifications
     }
 
@@ -30,21 +30,14 @@ impl SignalGraph {
         instrument: &InstrumentId,
         interval_ns: u64,
     ) -> Result<(), BuildError> {
-        for signal in &self.signals {
-            if !signal.book_update_subscriptions().is_empty()
-                || !signal.trade_update_subscriptions().is_empty()
-                || !signal.market_data_update_subscriptions().is_empty()
-                || !signal.scalar_update_subscriptions().is_empty()
-                || !signal.own_resting_order_subscriptions().is_empty()
-                || signal
-                    .candle_instrument()
-                    .is_some_and(|id| id != instrument)
-                || signal
-                    .time_clock_interval_ns()
-                    .is_some_and(|ns| ns != interval_ns)
+        for (index, id) in self.order.iter().enumerate() {
+            let subs = self.nodes[index].subscriptions();
+            if subs.feeds().next().is_some()
+                || subs.candle.iter().any(|id| id != instrument)
+                || subs.clock.is_some_and(|ns| ns != interval_ns)
             {
                 return Err(BuildError::InvalidField {
-                    signal: Some(signal.id().clone()),
+                    signal: Some(id.clone()),
                     field: "subscription".to_owned(),
                     message: format!("unavailable from {instrument} candles at {interval_ns} ns"),
                 });
@@ -53,23 +46,16 @@ impl SignalGraph {
         Ok(())
     }
 
-    /// Publish every field together, before propagating dependencies.
+    /// Deliver the completed candle to subscribers for this instrument.
     pub fn on_candle(
         &mut self,
         instrument: &InstrumentId,
         candle: &Candle,
     ) -> Vec<SignalNotification> {
         #[cfg(feature = "profiling")]
-        self.profile.begin_candle();
-        self.process_subscriber_callbacks(
-            |graph| &graph.candle_subscribers,
-            |signal, ctx| {
-                if signal.candle_instrument() == Some(instrument) {
-                    signal.on_candle(ctx, candle)
-                } else {
-                    SignalUpdate::none()
-                }
-            },
-        )
+        if self.profile.enabled() { self.profile.begin_candle(); }
+        let mut notifications = Vec::new();
+        self.dispatch(Phase::Candle(instrument, candle), &mut notifications);
+        notifications
     }
 }

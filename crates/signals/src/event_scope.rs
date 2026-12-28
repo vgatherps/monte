@@ -1,8 +1,8 @@
 //! Which events reach which signals, when strategies share one graph.
 //!
 //! Most signals change only with their inputs, so strategies can share them
-//! whatever else the graph is fed. A signal that [sees every
-//! event](crate::Signal::sees_every_event) cannot be shared that way: a
+//! whatever else the graph is fed. A signal that sees every
+//! event cannot be shared that way: a
 //! `TimeLag` samples its input whenever `now_ns` advances, so an event only
 //! one strategy takes would change what the others read. Each strategy, or
 //! group taking the same events, gets its own copy of such a signal, in an
@@ -60,21 +60,24 @@ impl SignalGraph {
         }
     }
 
-    #[inline]
-    pub(super) fn event_reaches(&self, index: usize) -> bool {
-        self.event_scopes
-            .as_ref()
-            .is_none_or(|scopes| scopes.of_signal[index].is_none_or(|scope| scopes.active[scope]))
-    }
-
-    #[inline]
-    pub(super) fn now_advances(&self, index: usize) -> bool {
-        self.event_scopes
-            .as_ref()
-            .is_none_or(|scopes| scopes.of_signal[index].is_none_or(|scope| scopes.advanced[scope]))
+    /// Return each event-sensitive node and its inputs. Only time and packet-end
+    /// observers see every event: after-packet cleanup runs only for dirty nodes.
+    pub fn event_sensitive_nodes(&self) -> impl Iterator<Item = (&SignalId, impl Iterator<Item = &SignalId>)> {
+        let mut local = vec![false; self.order.len()];
+        self.order.iter().enumerate().filter_map(move |(index, id)| {
+            let inputs = &self.dependencies[index];
+            local[index] = self.nodes[index].sees_every_event() || inputs.iter().any(|&slot| local[self.producers[slot]]);
+            local[index].then(|| (id, inputs.iter().map(|&slot| &self.outputs[slot])))
+        })
     }
 }
 
+impl EventScopes {
+    #[inline]
+    pub(super) fn reaches(&self, index: usize, now: bool) -> bool {
+        self.of_signal[index].is_none_or(|scope| if now { self.advanced[scope] } else { self.active[scope] })
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
