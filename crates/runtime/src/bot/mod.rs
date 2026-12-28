@@ -2220,6 +2220,20 @@ mod tests {
     }
 
     #[test]
+    fn live_engine_loads_saved_text_and_integer_copies() {
+        let mut raw: Value = serde_json::from_str(runtime_config_json()).unwrap();
+        let strategy = &mut raw["strategy"];
+        strategy["signals"].as_array_mut().unwrap()
+            .append(crate::saved_copies("KURU2.XAUT0USDC").as_array_mut().unwrap());
+        strategy["order_reference_price"] = "PreviousPacket:time".into();
+        strategy["actors"][0]["baseline_edge_bps"] = "PreviousPacket:time".into();
+        let config = RuntimeConfig::from_json(&raw.to_string()).unwrap();
+        build_strategy_engine_with_prod_strategy_id(&config, &SignalRegistry::with_builtins(), 0).unwrap();
+        let actor = config.strategy.actors[0].fields();
+        assert_eq!(actor.baseline_edge_bps.signal().unwrap().as_str(), "PreviousPacketInteger:time");
+    }
+
+    #[test]
     fn run_output_defaults_to_the_strategy_name_under_the_output_root() {
         let config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
 

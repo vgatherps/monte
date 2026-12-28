@@ -10,14 +10,13 @@ previous packet.
 
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
-| `input_signal` | `Signal` | required | Signal to delay by one packet |
+| `input_signal` | `Number` or `Text` | required | Value to delay by one packet. Integers stay exact |
 
 ## Behavior And Validity
-
 - Starts invalid.
 - Captures `input_signal`'s value (and validity) during every pre-reset
   end-of-packet phase, then exposes that captured value during after-packet
-  cleanup.
+  cleanup. It ignores resets during cleanup and preserves integer timestamps.
 - Because publication happens during after-packet cleanup, consumers running at
   the end of packet *N* still observe packet *N − 1*'s value.
 - **Invalid when:** no previous packet has completed yet, or `input_signal` was

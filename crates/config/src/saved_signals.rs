@@ -36,14 +36,62 @@ impl SignalAliases {
     }
 }
 
+// Follow only legacy outputs. Named outputs in a new config must match the
+// explicitly chosen node; graph construction never infers a different type.
+fn upgrade_copies(signals: &mut [SignalConfig], aliases: &mut SignalAliases) {
+    if !signals.iter().any(|s| matches!(s.signal_type.as_deref(), Some("Hold" | "PreviousPacket"))) {
+        return;
+    }
+    let mut readers = HashMap::<&str, Vec<usize>>::new();
+    let mut pending = Vec::new();
+    for (index, signal) in signals.iter().enumerate() {
+        let Some(id) = &signal.id else { continue };
+        let attr = || signal.params.get("attr").and_then(Value::as_str);
+        let suffix = match signal.signal_type.as_deref() {
+            Some("Hold" | "PreviousPacket") => {
+                if let Some(input) = signal.params.get("input_signal").and_then(Value::as_str) {
+                    readers.entry(input).or_default().push(index);
+                }
+                continue;
+            }
+            Some("BlockchainAttr") if attr() == Some("TransactionHash") => "Text",
+            Some("AggressorTradeImpulse") if attr() == Some("aggressor_key") => "Text",
+            Some("BlockchainAttr" | "MarketDataCounter" | "Now") => "Integer",
+            _ => continue,
+        };
+        pending.push((id.as_str(), suffix));
+    }
+    let mut versions = Vec::new();
+    while let Some((id, suffix)) = pending.pop() {
+        if let Some(copies) = readers.remove(id) {
+            for index in copies {
+                versions.push((index, suffix));
+                pending.push((signals[index].id.as_ref().unwrap().as_str(), suffix));
+            }
+        }
+    }
+    for (index, suffix) in versions {
+        let copy = &mut signals[index];
+        let ty = copy.signal_type.as_mut().unwrap();
+        ty.push_str(suffix);
+        let id = copy.id.as_mut().unwrap();
+        if let Some((_, key)) = id.as_str().split_once(':') {
+            let new = SignalId::from(format!("{ty}:{key}"));
+            aliases.0.insert(id.to_string(), new.clone());
+            *id = new;
+        }
+    }
+}
+
 /// Replace saved entries in place and return the references for their readers.
 pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases, ConfigError> {
     let mut aliases = SignalAliases::default();
+    upgrade_copies(signals, &mut aliases);
     let saved = signals.extract_if(.., |s| matches!(s.signal_type.as_deref(),
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse"
             | "BlockchainAttr" | "MarketDataCounter" | "TradeImpactImpulse")
     )).collect::<Vec<_>>();
-    if saved.is_empty() { return Ok(aliases); }
+    if saved.is_empty() && aliases.0.is_empty() { return Ok(aliases); }
     let mut ids: HashSet<_> = signals.iter().chain(&saved).filter_map(|s| s.id.clone()).collect();
     let mut nodes = HashMap::new();
     for s in signals.iter() {

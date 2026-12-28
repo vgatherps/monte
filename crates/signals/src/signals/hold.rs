@@ -14,110 +14,35 @@
 //! - Becomes invalid if a triggered update occurs while `input_signal` is
 //!   invalid.
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
+use crate::prelude::*;
 
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, ValueType,
-    required_id, required_signal_id_param,
-};
+pub struct Hold<T>(std::marker::PhantomData<T>);
 
-#[derive(Clone, Debug)]
-struct HoldSignal {
-    id: SignalId,
-    input_signal: Dependency,
-    update_signal: Dependency,
-    dependencies: Vec<SignalId>,
-    value: SignalValue,
-    is_valid: bool,
+impl<T> Default for Hold<T> {
+    fn default() -> Self { Self(std::marker::PhantomData) }
 }
 
-impl Signal for HoldSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.input_signal.resolve(ctx);
-        self.update_signal.resolve(ctx);
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_if_triggered(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_if_triggered(ctx)
-    }
-
-    fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_if_triggered(ctx)
-    }
-
-    fn value_type(&self, ctx: &SignalContext) -> ValueType {
-        ctx.dependency_value_type(&self.input_signal)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
+#[derive(Io)]
+pub struct HoldIo<'a, T: PortValue> {
+    input_signal: Input<'a, T>,
+    update_signal: Input<'a, f64>,
+    held: Output<'a, T>,
 }
 
-impl HoldSignal {
-    fn update_if_triggered(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !self.update_active(ctx) {
-            return SignalUpdate::none();
+/// Keep the latest value seen while the update signal is active.
+#[signal(name = "Hold")]
+impl<T: PortValue + PartialEq> Hold<T> {
+    #[on(change, cleanup)]
+    fn hold(&mut self, io: HoldIo<'_, T>) {
+        if io.update_signal.active() {
+            io.held.set_or_invalidate(io.input_signal.cloned());
         }
-
-        let input = ctx.dependency_snapshot(&self.input_signal);
-        if !input.is_valid {
-            return self.set_value_and_validity(None);
-        }
-        self.set_value_and_validity(Some(input.value.clone()))
     }
-
-    fn update_active(&self, ctx: &SignalContext) -> bool {
-        ctx.valid_number(&self.update_signal)
-            .is_some_and(|value| value.is_finite() && value != 0.0)
-    }
-}
-
-impl MutableSignalState for HoldSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_hold_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    let input_signal = required_signal_id_param(config, "input_signal")?;
-    let update_signal = required_signal_id_param(config, "update_signal")?;
-    let dependencies = vec![input_signal.clone(), update_signal.clone()];
-
-    Ok(Box::new(HoldSignal {
-        id: required_id(config)?,
-        input_signal: Dependency::new(input_signal),
-        update_signal: Dependency::new(update_signal),
-        dependencies,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use monte_core::SignalId;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},

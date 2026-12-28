@@ -2796,6 +2796,21 @@ mod tests {
     }
 
     #[test]
+    fn simulation_loads_saved_text_and_integer_copies() {
+        let dir = test_dir("saved_copies");
+        let path = write_tick_spec(&dir, &dir, "KURU1.MONUSDC", &[], 1, 2, Some(0.01));
+        let strategy_path = dir.join("strategy.json");
+        let mut raw: serde_json::Value = serde_json::from_slice(&fs::read(&strategy_path).unwrap()).unwrap();
+        raw["signals"] = crate::saved_copies("KURU1.MONUSDC");
+        raw["pnl_mark_signal"] = "PreviousPacket:time".into();
+        fs::write(&strategy_path, raw.to_string()).unwrap();
+        let spec = SimulationSpec::from_path(&path).unwrap();
+        let strategy = &spec.strategy_cases[0].strategy;
+        assert_eq!(strategy.signals[0].params["input_signal"], "HoldText:hash");
+        assert_eq!(strategy.pnl_mark_signal.as_ref().unwrap().signal_ids()[0].1.as_str(),
+                   "PreviousPacketInteger:time");
+    }
+    #[test]
     fn recorded_tick_validates_multiples_across_definition_kinds_and_segment_changes() {
         let dir = test_dir("recorded_tick_validation");
         let md = dir.join("md");

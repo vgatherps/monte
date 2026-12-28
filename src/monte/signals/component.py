@@ -144,65 +144,6 @@ class Aggregate(Number):
 
 
 @dataclass(frozen=True)
-class Hold(Number):
-    """Hold the latest input value when an update signal permits a refresh."""
-
-    _inputs = ('input_signal', 'update_signal')
-
-    def __init__(
-        self,
-        input_signal: Signal,
-        update_signal: Signal,
-    ) -> None:
-        _require_signal("input_signal", input_signal)
-        _require_signal("update_signal", update_signal)
-        super().__init__(
-            name="Hold",
-            params={
-                "input_signal": input_signal,
-                "update_signal": update_signal,
-            },
-        )
-
-    @property
-    def input_signal(self) -> Signal:
-        return self.params["input_signal"]
-
-    @property
-    def update_signal(self) -> Signal:
-        return self.params["update_signal"]
-
-    def _readable_str(self) -> str:
-        return (
-            "Hold("
-            f"input={_readable_ref(self.input_signal)}, "
-            f"update={_readable_ref(self.update_signal)}"
-            ")"
-        )
-
-
-@dataclass(frozen=True)
-class PreviousPacket(Number):
-    """Emit the input signal's value from the previous packet."""
-
-    _inputs = ('input_signal',)
-
-    def __init__(self, input_signal: Signal) -> None:
-        _require_signal("input_signal", input_signal)
-        super().__init__(
-            name="PreviousPacket",
-            params={"input_signal": input_signal},
-        )
-
-    @property
-    def input_signal(self) -> Signal:
-        return self.params["input_signal"]
-
-    def _readable_str(self) -> str:
-        return f"PreviousPacket(input={_readable_ref(self.input_signal)})"
-
-
-@dataclass(frozen=True)
 class EWCovariance(Number):
     """Online continuous-time exponentially-weighted covariance, correlation, beta, R^2, or residual."""
 

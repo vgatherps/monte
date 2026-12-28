@@ -194,6 +194,19 @@ fn runner_rejects_unknown_output_during_graph_build() {
 }
 
 #[test]
+fn runner_loads_saved_text_and_integer_copies() {
+    let config = parse_config(json!({
+        "group":"copies", "signals":crate::saved_copies("BINANCE.BTCUSDT"),
+        "outputs":[{"name":"hash","signal_id":"PreviousPacket:hash"},
+                   {"name":"time","signal_id":"PreviousPacket:time"}],
+        "sink":{"type":"stdout"}
+    }));
+    SignalRunner::new(&config, &SignalRegistry::with_builtins()).unwrap();
+    assert_eq!(config.outputs[0].signal_id.as_str(), "PreviousPacketText:hash");
+    assert_eq!(config.outputs[1].signal_id.as_str(), "PreviousPacketInteger:time");
+}
+
+#[test]
 fn validate_only_validates_config_and_signal_graph_without_nats() {
     let dir = std::env::temp_dir().join(format!(
         "monte-signal-runner-validate-{}-{}",

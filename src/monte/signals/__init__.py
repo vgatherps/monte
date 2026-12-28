@@ -20,8 +20,6 @@ from .component import (
     LinearCombination,
     TreeEnsemble,
     Aggregate,
-    Hold,
-    PreviousPacket,
     EWCovariance,
     RollingRank,
     BollingerBand,

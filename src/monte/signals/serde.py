@@ -17,10 +17,9 @@ _ConstructorT = TypeVar("_ConstructorT", bound=_Constructor)
 _BUILTINS: dict[str, _Constructor] = {
     name: getattr(component, name, getattr(generated, name)) for name in generated.__all__
 }
+_BUILTINS.update(generated._VARIANTS)
 _BUILTINS.update({
     "Aggregate": component.Aggregate,
-    "Hold": component.Hold,
-    "PreviousPacket": component.PreviousPacket,
     "EWCovariance": component.EWCovariance,
     "RollingRank": component.RollingRank,
     "BollingerBand": component.BollingerBand,

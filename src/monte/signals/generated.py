@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, Literal
+from typing import Any, Literal, overload
 from monte.signals import _params
-from monte.signals.signal import Integer, Number, Output, Param, Text, _Node, _input, _signal_list
+from monte.signals.signal import Integer, Number, Output, Param, Signal, Text, _Node, _input, _signal_list
 
 
 class Accumulator(Number):
@@ -166,6 +166,72 @@ class ExternalScalar(Number):
         })
 
 
+class Hold(Signal):
+    'Keep the latest value seen while the update signal is active.'
+    _inputs = ('input_signal', 'update_signal')
+
+    input_signal = Param[Number | Integer | Text]()
+    update_signal = Param[Number]()
+
+    _variants: dict[type[Signal], type[Signal]] = {}
+    _value_type: type[Signal]
+    _type: str
+    @overload
+    def __new__(
+        cls,
+        input_signal: Text,
+        update_signal: Number | float,
+    ) -> _HoldText: ...
+    @overload
+    def __new__(
+        cls,
+        input_signal: Integer,
+        update_signal: Number | float,
+    ) -> _HoldInteger: ...
+    @overload
+    def __new__(
+        cls,
+        input_signal: Number | float,
+        update_signal: Number | float,
+    ) -> _HoldNumber: ...
+    def __new__(cls, *args, **kwargs):
+        if cls is Hold:
+            source = args[0] if len(args) > 0 else kwargs.get('input_signal')
+            for kind, variant in cls._variants.items():
+                if isinstance(source, kind):
+                    return object.__new__(variant)
+            cls = _HoldNumber
+        return object.__new__(cls)
+
+    def __init__(
+        self,
+        input_signal: Number | float | Integer | Text,
+        update_signal: Number | float,
+    ) -> None:
+        super().__init__(self._type, {
+            'input_signal': _input('input_signal', input_signal, self._value_type),
+            'update_signal': _input('update_signal', update_signal, Number),
+        })
+
+
+class _HoldNumber(Hold, Number):
+    _type = 'Hold'
+    _value_type = Number
+
+
+class _HoldInteger(_HoldNumber, Integer):
+    _type = 'HoldInteger'
+    _value_type = Integer
+
+
+class _HoldText(Hold, Text):
+    _type = 'HoldText'
+    _value_type = Text
+
+Hold._variants[Integer] = _HoldInteger
+Hold._variants[Text] = _HoldText
+
+
 class Invalid(Number):
     'An output that stays invalid.'
 
@@ -218,6 +284,66 @@ class Now(Integer):
     ) -> None:
         super().__init__('Now', {
         })
+
+
+class PreviousPacket(Signal):
+    "Read the input's packet-final value one packet later."
+    _inputs = ('input_signal',)
+
+    input_signal = Param[Number | Integer | Text]()
+
+    _variants: dict[type[Signal], type[Signal]] = {}
+    _value_type: type[Signal]
+    _type: str
+    @overload
+    def __new__(
+        cls,
+        input_signal: Text,
+    ) -> _PreviousPacketText: ...
+    @overload
+    def __new__(
+        cls,
+        input_signal: Integer,
+    ) -> _PreviousPacketInteger: ...
+    @overload
+    def __new__(
+        cls,
+        input_signal: Number | float,
+    ) -> _PreviousPacketNumber: ...
+    def __new__(cls, *args, **kwargs):
+        if cls is PreviousPacket:
+            source = args[0] if len(args) > 0 else kwargs.get('input_signal')
+            for kind, variant in cls._variants.items():
+                if isinstance(source, kind):
+                    return object.__new__(variant)
+            cls = _PreviousPacketNumber
+        return object.__new__(cls)
+
+    def __init__(
+        self,
+        input_signal: Number | float | Integer | Text,
+    ) -> None:
+        super().__init__(self._type, {
+            'input_signal': _input('input_signal', input_signal, self._value_type),
+        })
+
+
+class _PreviousPacketNumber(PreviousPacket, Number):
+    _type = 'PreviousPacket'
+    _value_type = Number
+
+
+class _PreviousPacketInteger(_PreviousPacketNumber, Integer):
+    _type = 'PreviousPacketInteger'
+    _value_type = Integer
+
+
+class _PreviousPacketText(PreviousPacket, Text):
+    _type = 'PreviousPacketText'
+    _value_type = Text
+
+PreviousPacket._variants[Integer] = _PreviousPacketInteger
+PreviousPacket._variants[Text] = _PreviousPacketText
 
 
 class SignedPowerNotionalImpulse(Number):
@@ -427,6 +553,16 @@ class WeightedEMA(Number):
         })
 
 
+_VARIANTS = {
+    'Hold': _HoldNumber,
+    'HoldInteger': _HoldInteger,
+    'HoldText': _HoldText,
+    'PreviousPacket': _PreviousPacketNumber,
+    'PreviousPacketInteger': _PreviousPacketInteger,
+    'PreviousPacketText': _PreviousPacketText,
+}
+
+
 __all__ = [
     'Accumulator',
     'AggressorTrade',
@@ -436,10 +572,12 @@ __all__ = [
     'EMA',
     'Expression',
     'ExternalScalar',
+    'Hold',
     'Invalid',
     'LinearCombination',
     'MarketDataCounts',
     'Now',
+    'PreviousPacket',
     'SignedPowerNotionalImpulse',
     'TimeClock',
     'TimeLag',
