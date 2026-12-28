@@ -35,6 +35,7 @@ def sampling_spec(output, extra):
 class BookActivityImpulseTests(unittest.TestCase):
     def test_ids_round_trip_and_feeds(self):
         default = BookActivityImpulse(INSTRUMENT)
+        self.assertEqual(BookActivityImpulse(f"  {INSTRUMENT} ").id, default.id)
         self.assertEqual(default.id, BookActivityImpulse(
             INSTRUMENT, metric="gross_cancel", levels=3, unit="normalized", passive_only=True
         ).id)

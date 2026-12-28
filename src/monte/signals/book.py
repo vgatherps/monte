@@ -107,4 +107,4 @@ def BookActivityImpulse(
     field = f"{metric}_{unit}"
     if field not in BookActivity._outputs:
         raise ValueError(f"unknown book activity metric {metric!r}")
-    return getattr(BookActivity(instrument, levels, passive_only), field)
+    return getattr(BookActivity(instrument.strip(), levels, passive_only), field)
