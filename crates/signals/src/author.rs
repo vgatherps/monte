@@ -603,12 +603,6 @@ impl BookPricing<'_> {
         )
     }
 
-    pub fn resting_quantity(&self, feed: &Feed, side: Side, levels: usize) -> Option<f64> {
-        self.0.book_pricing_cache
-            .borrow_mut()
-            .resting_quantity(feed, side, levels)
-    }
-
     pub fn price_for_resting_quantity(
         &self,
         feed: &Feed,
@@ -664,10 +658,6 @@ impl Instruments for InstrumentId {
 impl Instruments for Option<InstrumentId> {
     fn instruments(&self) -> &[InstrumentId] { self.as_slice() }
 }
-impl Instruments for Vec<InstrumentId> {
-    fn instruments(&self) -> &[InstrumentId] { self }
-}
-
 #[doc(hidden)]
 #[derive(Default)]
 pub struct Subscriptions<'a> {

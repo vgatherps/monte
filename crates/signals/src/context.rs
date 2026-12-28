@@ -38,16 +38,6 @@ pub enum ValueType {
     Text,
 }
 
-impl ValueType {
-    pub fn of(value: &SignalValue) -> Self {
-        match value {
-            SignalValue::Number(_) => Self::Number,
-            SignalValue::Integer(_) => Self::Integer,
-            SignalValue::Text(_) => Self::Text,
-        }
-    }
-}
-
 impl From<f64> for SignalValue {
     fn from(value: f64) -> Self { Self::Number(value) }
 }

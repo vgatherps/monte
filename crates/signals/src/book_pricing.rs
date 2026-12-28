@@ -89,20 +89,6 @@ impl BookPricingCache {
         }
     }
 
-    pub(crate) fn resting_quantity(
-        &mut self,
-        feed: &Feed,
-        side: Side,
-        levels: usize,
-    ) -> Option<f64> {
-        self.ensure_feed(feed);
-        let feed_levels = match side {
-            Side::Buy => feed.buy_book().levels(),
-            Side::Sell => feed.sell_book().levels(),
-        };
-        resting_quantity(feed_levels, levels)
-    }
-
     pub(crate) fn price_for_resting_quantity(
         &mut self,
         feed: &Feed,
@@ -321,18 +307,6 @@ fn level_notional(level: &FeedBookLevel, curves: &CurveTable, side: Side, quanti
         Some(curve) => curve.notional_for_quantity(side, level.price, level.quantity(), quantity),
         None => quantity * level.price,
     }
-}
-
-fn resting_quantity(feed_levels: &VecDeque<FeedBookLevel>, levels: usize) -> Option<f64> {
-    if levels == 0 || feed_levels.len() < levels {
-        return None;
-    }
-    let quantity = feed_levels
-        .iter()
-        .take(levels)
-        .map(FeedBookLevel::quantity)
-        .sum::<f64>();
-    (quantity > 0.0).then_some(quantity)
 }
 
 fn resting_quantity_and_average_price(

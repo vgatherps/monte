@@ -10,7 +10,7 @@ use serde_json::json;
 fn staged_orders_reach_each_reader_once_with_the_packet_final_book() {
     #[derive(Params)]
     struct Settings { instrument: InstrumentId, depth: usize }
-    struct Reader { instruments: Vec<InstrumentId>, depth: usize }
+    struct Reader { instrument: InstrumentId, depth: usize }
     #[derive(Io)]
     struct Read<'a> {
         orders: OwnOrders<'a>,
@@ -22,9 +22,9 @@ fn staged_orders_reach_each_reader_once_with_the_packet_final_book() {
     impl Reader {
         #[init]
         fn init(params: Settings) -> Result<Self, BuildError> {
-            Ok(Self { instruments: vec![params.instrument; 2], depth: params.depth })
+            Ok(Self { instrument: params.instrument, depth: params.depth })
         }
-        #[on(own_orders(instruments, [self.depth, 0]))]
+        #[on(own_orders(instrument, [self.depth, 0]))]
         fn read(&mut self, io: Read<'_>, instrument: &InstrumentId) {
             let qty = io.orders.get(instrument).map_or(0., |orders| orders.quantity_at(Side::Buy, 101.));
             let price = |i| io.orders.level(instrument, Side::Buy, i).map(|x| x.price);
@@ -67,28 +67,28 @@ fn staged_orders_reach_each_reader_once_with_the_packet_final_book() {
 }
 
 #[test]
-fn one_vector_subscribes_to_batches_and_a_union_of_raw_payloads() {
+fn subscribes_to_batches_and_a_union_of_raw_payloads() {
     use monte_feed::{BookUpdate, PublicTradeUpdate, ScalarUpdate};
 
     #[derive(Params)]
-    struct PairParams { left: InstrumentId, right: InstrumentId }
-    struct Count { instruments: Vec<InstrumentId>, count: f64 }
+    struct CountParams { instrument: InstrumentId }
+    struct Count { instrument: InstrumentId, count: f64 }
     #[derive(Io)]
     struct CountIo<'a> { total: Output<'a, f64> }
     #[signal(name = "Count")]
     impl Count {
         #[init]
-        fn init(pair: PairParams) -> Result<Self, BuildError> {
-            Ok(Self { instruments: vec![pair.left, pair.right], count: 0.0 })
+        fn init(params: CountParams) -> Result<Self, BuildError> {
+            Ok(Self { instrument: params.instrument, count: 0.0 })
         }
 
-        #[on(market_data(instruments, MarketDataUpdateFilter::LEVEL.union(MarketDataUpdateFilter::SCALAR)))]
+        #[on(market_data(instrument, MarketDataUpdateFilter::LEVEL.union(MarketDataUpdateFilter::SCALAR)))]
         fn raw(&mut self, io: CountIo<'_>, _: &MarketDataUpdate) {
             self.count += 1.0;
             io.total.set(self.count);
         }
 
-        #[on(multi_book(instruments))]
+        #[on(multi_book(instrument))]
         fn batch(&mut self, io: CountIo<'_>, _: &FeedMultiLevelBookUpdate<'_>) {
             self.count += 1.0;
             io.total.set(self.count);
@@ -97,11 +97,11 @@ fn one_vector_subscribes_to_batches_and_a_union_of_raw_payloads() {
 
     let mut registry = SignalRegistry::new();
     registry.register_signal::<Count>();
-    let config = serde_json::from_value(json!({"type":"Count", "id":"n", "left":"EX.A", "right":"EX.B"})).unwrap();
+    let config = serde_json::from_value(json!({"type":"Count", "id":"n", "instrument":"EX.A"})).unwrap();
     let mut graph = SignalGraph::from_configs(&[config], &registry).unwrap();
     let level = |instrument| MarketDataUpdate::book_update(instrument, BookUpdate::new(1, Side::Buy, 1., 0., 5.));
     graph.on_market_data_update(&level("EX.A"));
-    graph.on_market_data_update(&MarketDataUpdate::scalar_update(ScalarUpdate::new(2, "EX.B", "x", Some(1.))));
+    graph.on_market_data_update(&MarketDataUpdate::scalar_update(ScalarUpdate::new(2, "EX.A", "x", Some(1.))));
     graph.on_market_data_update(&level("EX.C"));
     graph.on_market_data_update(&MarketDataUpdate::public_trade_update(
         "EX.A", PublicTradeUpdate::TradeUpdate(TradeUpdate::new(3, Side::Buy, 1., 3.)),
@@ -113,7 +113,7 @@ fn one_vector_subscribes_to_batches_and_a_union_of_raw_payloads() {
         assert!(graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 4)).is_empty());
         graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&feed, 5));
     }
-    assert_eq!(graph.signal_value(&"n".into()), Some(4.0.into()));
+    assert_eq!(graph.signal_value(&"n".into()), Some(3.0.into()));
 }
 
 #[derive(Params)]
