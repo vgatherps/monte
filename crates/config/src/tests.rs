@@ -233,6 +233,7 @@ fn saved_sampling_resolves_forward_references_and_extension_inputs() {
             {"id":"Hold:h","type":"Hold","input_signal":"TradeAttrImpulse:p","update_signal":"TradeAttrImpulse:q"},
             {"id":"Custom:x","type":"Custom","source":"TradeAttrImpulse:q",
              "terms":["TradeAttrImpulse:p","TradeAttrImpulse:q"],"label":"last TradeAttrImpulse:p"},
+            {"id":"ExternalScalar:key","type":"ExternalScalar","instrument":"EX.A","key":"TradeAttrImpulse:p"},
             {"id":"TradeAttrImpulse:p","type":"TradeAttrImpulse","instrument":"EX.A","attr":"price"},
             {"id":"TradeAttrImpulse:q","type":"TradeAttrImpulse","instrument":"EX.A","attr":"quantity"}
         ],
@@ -248,7 +249,8 @@ fn saved_sampling_resolves_forward_references_and_extension_inputs() {
              "threshold_signal":"TradeAttrImpulse:q","observation_signal":"TradeAttrImpulse:p"}
         ]
     }"#).unwrap();
-    let id = config.signals[2].id.as_ref().unwrap();
+    assert_eq!(config.signals[2].params["key"], "TradeAttrImpulse:p");
+    let id = config.signals[3].id.as_ref().unwrap();
     let (price, qty) = (format!("{id}.price"), format!("{id}.quantity"));
     assert_eq!(config.output_signals, [SignalId::from(qty.as_str()), SignalId::from(price.as_str())]);
     assert_eq!(config.signals[0].params["input_signal"], price);

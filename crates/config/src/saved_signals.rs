@@ -237,6 +237,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     }
     // Extensions can choose their own names for scalar and list inputs.
     for signal in signals {
+        if signal.signal_type.as_deref() == Some("ExternalScalar") { continue; }
         for value in signal.params.values_mut() {
             aliases.rewrite(value);
         }
