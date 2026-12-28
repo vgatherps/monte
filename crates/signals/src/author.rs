@@ -375,6 +375,12 @@ pub fn schema<C: Calculation, P: crate::params::Params>(doc: &'static str) -> Si
 
 pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<Binding<C>, BuildError> {
     let signal = C::build(config)?;
+    if let Some(gate) = signal.subscriptions().gate
+        && !Ports::<C>::inputs().any(|p| p.key == gate && matches!(p.kind, Kind::One | Kind::Optional)
+            && matches!(p.value, PortType::Number))
+    {
+        return Err(BuildError::invalid(config, gate, "gating clock must be a numeric input"));
+    }
     let inputs = Ports::<C>::inputs().map(|spec| {
         let key = spec.key;
         if matches!(spec.kind, Kind::List) {
@@ -659,6 +665,7 @@ impl Instruments for Vec<InstrumentId> {
 #[derive(Default)]
 pub struct Subscriptions<'a> {
     pub book: &'a [InstrumentId],
+    pub book_reach: crate::BookReach,
     pub trade: &'a [InstrumentId],
     pub scalar: &'a [InstrumentId],
     pub market_data: Option<(&'a [InstrumentId], crate::MarketDataUpdateFilter)>,
@@ -668,9 +675,9 @@ pub struct Subscriptions<'a> {
     pub clock: Option<u64>,
     pub now: bool,
     pub change: bool,
+    pub gate: Option<&'static str>,
     pub before: bool,
 }
-
 impl<'a> Subscriptions<'a> {
     pub(crate) fn feeds(&self) -> impl Iterator<Item = &'a InstrumentId> {
         let raw = self.market_data.map_or(&[][..], |(instruments, _)| instruments);

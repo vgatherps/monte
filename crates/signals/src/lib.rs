@@ -116,7 +116,7 @@ pub mod params;
 /// ```
 pub mod prelude {
     pub use crate::author::{BookPricing, Input, Inputs, Now, Output, OwnOrders, SignalConfig, Value};
-    pub use crate::{BuildError, MarketDataUpdateFilter, SignalRegistry, SignalValue};
+    pub use crate::{BookReach, BuildError, MarketDataUpdateFilter, SignalRegistry, SignalValue};
     pub use monte_core::{Candle, InstrumentId};
     pub use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate, MarketDataUpdate};
     pub use monte_signals_macros::{Choice, Io, Params, signal};
@@ -132,7 +132,7 @@ mod profile;
 mod run;
 mod signals;
 
-use run::{Bind, Edge, Phase};
+use run::{Bind, Edge, Phase, Wakes};
 
 pub use context::ValueType;
 use author::PortType;
@@ -150,6 +150,7 @@ pub use profile::{
     write_indented_profile_counter_line, write_profile_counter_line,
 };
 use signals::{
+    BookActivitySignal, RollingRankSignal, EwCovarianceSignal, RealizedApySignal,
     AggressorTradeImpulseSignal, BollingerBandSignal, BookDiffSignal, OfiAddSignal,
     OfiCancelSignal, OfiNetSignal, TradePacketAccumulatorImpulseSignal,
     AccumulatorSignal, TradeAttrImpulseSignal, RunningStatsSignal, BlockchainSignal,
@@ -163,6 +164,51 @@ use signals::{
     SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal, TreeEnsembleSignal,
     VolumeClockedEmaSignal, WeightedEmaSignal,
 };
+
+/// How deep a signal reads each book it subscribes to, on either side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BookReach {
+    /// Levels from the best price, so `1` reads the best level only.
+    pub levels: usize,
+    /// How many of `levels` are there only to replace levels that hold
+    /// nothing but our own orders.
+    pub own_levels: usize,
+    /// Distance from the best price, in basis points. Infinite for a signal
+    /// that walks the book until it fills its target.
+    pub bps: f64,
+}
+
+impl BookReach {
+    pub const BEST: Self = Self {
+        levels: 1,
+        own_levels: 0,
+        bps: 0.0,
+    };
+
+    pub fn levels(levels: usize) -> Self {
+        Self {
+            levels,
+            ..Self::BEST
+        }
+    }
+
+    pub fn adjusted(levels: usize, exclude_own: bool) -> Self {
+        let raw = if exclude_own { own_orders::raw_depth(levels) } else { levels };
+        Self { own_levels: raw - levels, ..Self::levels(raw) }
+    }
+
+    /// `None` is no limit.
+    pub fn bps(limit: Option<f64>) -> Self {
+        Self {
+            bps: limit.unwrap_or(f64::INFINITY),
+            ..Self::BEST
+        }
+    }
+}
+
+impl Default for BookReach {
+    fn default() -> Self { Self::BEST }
+}
 
 /// Bitmask of [`monte_feed::MarketDataUpdatePayload`] kinds a signal wants
 /// delivered to a `#[on(market_data(...))]` handler.
@@ -254,6 +300,10 @@ impl SignalRegistry {
 
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
+        registry.register_signal::<BookActivitySignal>();
+        registry.register_signal::<RollingRankSignal>();
+        registry.register_signal::<EwCovarianceSignal>();
+        registry.register_signal::<RealizedApySignal>();
         registry.register_signal::<MidpointSignal>();
         registry.register_signal::<MicropriceSignal>();
         registry.register_signal::<PricesForSizeSignal>();
@@ -421,6 +471,10 @@ impl SignalGraph {
         configs: &[SignalConfig],
         registry: &SignalRegistry,
     ) -> Result<Self, BuildError> {
+        Self::build_graph::<true>(configs, registry)
+    }
+
+    fn build_graph<const GATE: bool>(configs: &[SignalConfig], registry: &SignalRegistry) -> Result<Self, BuildError> {
         let graph_id = NEXT_GRAPH_ID.fetch_add(1, Ordering::Relaxed);
         let mut definitions = BTreeMap::new();
         for config in configs {
@@ -511,7 +565,7 @@ impl SignalGraph {
         }
         let mut context = SignalContext::new(Self::build_signal_indices(&outputs), snapshots);
         let mut storage = author::Storage::new(outputs.len());
-        let mut dependents = Self::build_dependents_by_index(&context.signal_indices, &order, &definitions);
+        let mut dependents = Self::build_dependents_by_index::<GATE>(&context.signal_indices, &order, &definitions);
         let subscribers = |subscribed: fn(&dyn Bind) -> bool| {
             order.iter().enumerate().filter_map(|(i, id)| subscribed(&*definitions[id]).then_some(i)).collect()
         };
@@ -978,6 +1032,8 @@ impl SignalGraph {
 
     pub fn on_after_packet_into(&mut self, notifications: &mut Vec<SignalNotification>) {
         if self.dirty_after_packet.is_empty() {
+            #[cfg(feature = "profiling")]
+            if self.profile.enabled() { self.profile.end_packet(); }
             return;
         }
         #[cfg(feature = "profiling")]
@@ -986,6 +1042,7 @@ impl SignalGraph {
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_after_packet(start.elapsed());
+            self.profile.end_packet();
         }
     }
 
@@ -1086,6 +1143,13 @@ impl SignalGraph {
         notifications
     }
 
+    pub fn book_reads(&self) -> impl Iterator<Item = (&SignalId, &[InstrumentId], BookReach)> {
+        self.order.iter().enumerate().filter_map(|(i, id)| {
+            let subs = self.nodes[i].subscriptions();
+            (!subs.book.is_empty()).then_some((id, subs.book, subs.book_reach))
+        })
+    }
+
     pub fn clock_intervals_ns(&self) -> impl Iterator<Item = u64> + '_ {
         self.time_clock_subscribers.iter().map(|&(_, ns)| ns)
     }
@@ -1095,6 +1159,8 @@ impl SignalGraph {
     /// get `on_time_clock`; the rest are not called.
     pub fn on_time_clock(&mut self, now_ns: u64, intervals_ns: &[u64]) -> Vec<SignalNotification> {
         let mut notifications = Vec::new();
+        #[cfg(feature = "profiling")]
+        if self.profile.enabled() { self.profile.begin_time_clock(); }
         self.set_now_ns_into(now_ns, &mut notifications);
         self.dispatch(Phase::Clock(intervals_ns), &mut notifications);
         notifications
@@ -1108,13 +1174,13 @@ impl SignalGraph {
             .collect()
     }
 
-    fn build_dependents_by_index(
+    fn build_dependents_by_index<const GATE: bool>(
         signal_indices: &SignalIndices,
         order: &[SignalId],
         definitions: &BTreeMap<SignalId, Box<dyn Bind>>,
-    ) -> Vec<Vec<Edge>> {
+    ) -> Vec<Wakes> {
         let mut by_source = (0..signal_indices.len())
-            .map(|_| Vec::<Edge>::new())
+            .map(|_| Wakes::default())
             .collect::<Vec<_>>();
         // Visiting dependents in order keeps each word together. Repeated edges
         // set the same bit, so they schedule just one callback.
@@ -1122,9 +1188,20 @@ impl SignalGraph {
             let word = index / 64;
             let bit = 1u64 << (index % 64);
             let definition = &definitions[id];
-            if !definition.subscriptions().change { continue; }
+            let subs = definition.subscriptions();
+            if !subs.change { continue; }
+            let mut clock = None;
+            if GATE && let Some(gate) = subs.gate {
+                definition.visit_inputs(&mut |key, id, _| {
+                    if key == gate { clock = Some(signal_indices[id]); }
+                });
+            }
             definition.visit_inputs(&mut |_, dependency, _| {
-                let masks = &mut by_source[signal_indices[dependency]];
+                let wakes = &mut by_source[signal_indices[dependency]];
+                let masks = match clock {
+                    Some(index) => wakes.gated.entry(index).or_default(),
+                    None => &mut wakes.always,
+                };
                 if let Some(last) = masks.last_mut()
                     && last.word == word
                 {
@@ -1349,6 +1426,42 @@ pub(crate) mod test_support {
         }
     }
 
+    pub(crate) fn validity_clock_inputs() -> Vec<SignalConfig> {
+        vec![
+            signal_config(
+                "Midpoint:a",
+                "Midpoint",
+                vec![("instrument", Value::String("EX.B".to_owned()))],
+            ),
+            signal_config(
+                "trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())],
+            ),
+            signal_config(
+                "Constant:one",
+                "Constant",
+                vec![("value", Value::from(1.0))],
+            ),
+            signal_config("Invalid:off", "Invalid", vec![]),
+            signal_config(
+                "Cond:clock",
+                "Cond",
+                vec![
+                    (
+                        "condition",
+                        Value::String("trade.quantity".to_owned()),
+                    ),
+                    ("signal_if_true", Value::String("Constant:one".to_owned())),
+                    ("signal_if_false", Value::String("Invalid:off".to_owned())),
+                ],
+            ),
+            signal_config(
+                "Constant:length",
+                "Constant",
+                vec![("value", Value::from(3.0))],
+            ),
+        ]
+    }
+
     pub(crate) fn apply_book(
         runtime: &mut SignalGraph,
         instrument: &str,
@@ -1413,3 +1526,5 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod clock_gates;

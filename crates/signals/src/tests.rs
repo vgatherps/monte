@@ -707,58 +707,19 @@ fn notification_filter_keeps_dependency_updates_and_restores_full_output() {
 #[cfg(feature = "profiling")]
 #[test]
 fn profiling_counts_distinct_called_packets_across_multiple_callbacks_in_one_packet() {
-    struct DepResetProbe {
-        id: SignalId,
-        deps: Vec<SignalId>,
-        value: f64,
+    #[derive(Default)]
+    struct DepResetProbe;
+    #[derive(Io)]
+    struct ResetIo<'a> { input: Input<'a, f64>, value: Output<'a, f64> }
+    #[signal(name = "DepResetProbe")]
+    impl DepResetProbe {
+        #[on(change, ignore_cleanup)]
+        fn changed(&mut self, io: ResetIo<'_>) { io.value.emit_or_invalidate(io.input.get()); }
+        #[on(after_packet)]
+        fn reset(&mut self, io: ResetIo<'_>) { io.value.emit(0.0); }
     }
-
-    impl Signal for DepResetProbe {
-        fn id(&self) -> &SignalId {
-            &self.id
-        }
-        fn dependencies(&self) -> &[SignalId] {
-            &self.deps
-        }
-        fn after_packet_subscribed(&self) -> bool {
-            true
-        }
-        fn after_packet_only_when_updated(&self) -> bool {
-            true
-        }
-        fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-            if let Some(SignalValue::Number(v)) = ctx.snapshot(&self.deps[0]).map(|s| &s.value) {
-                self.value = *v;
-                return SignalUpdate {
-                    value_dirty: true,
-                    validity_changed: false,
-                };
-            }
-            SignalUpdate::none()
-        }
-        fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-            self.value = 0.0;
-            SignalUpdate {
-                value_dirty: true,
-                validity_changed: false,
-            }
-        }
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(self.value)
-        }
-        fn is_valid(&self) -> bool {
-            true
-        }
-    }
-
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("DepResetProbe", |config| {
-        Ok(Box::new(DepResetProbe {
-            id: required_id(config)?,
-            deps: required_signal_id_array_param(config, "signals")?,
-            value: 0.0,
-        }))
-    });
+    registry.register_signal::<DepResetProbe>();
 
     let configs = vec![
         signal_config(
@@ -769,7 +730,7 @@ fn profiling_counts_distinct_called_packets_across_multiple_callbacks_in_one_pac
         signal_config(
             "dep_probe",
             "DepResetProbe",
-            vec![("signals", serde_json::json!(["mid"]))],
+            vec![("input", "mid".into())],
         ),
     ];
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
@@ -804,48 +765,22 @@ fn profiling_counts_distinct_called_packets_across_multiple_callbacks_in_one_pac
 }
 
 #[cfg(feature = "profiling")]
-struct TimeClockProbe {
-    id: SignalId,
-    interval_ns: u64,
-    ticks: f64,
-}
-
-#[cfg(feature = "profiling")]
-impl Signal for TimeClockProbe {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-    fn dependencies(&self) -> &[SignalId] {
-        &[]
-    }
-    fn time_clock_interval_ns(&self) -> Option<u64> {
-        Some(self.interval_ns)
-    }
-    fn on_time_clock(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        self.ticks += 1.0;
-        SignalUpdate {
-            value_dirty: true,
-            validity_changed: false,
+fn time_clock_probe_registry() -> SignalRegistry {
+    struct TimeClockProbe { interval_ns: u64, ticks: f64 }
+    #[derive(Io)]
+    struct Tick<'a> { ticks: Output<'a, f64> }
+    #[signal(name = "TimeClockProbe")]
+    impl TimeClockProbe {
+        #[init]
+        fn init() -> Result<Self, BuildError> { Ok(Self { interval_ns: 1_000_000_000, ticks: 0.0 }) }
+        #[on(clock(interval_ns))]
+        fn tick(&mut self, io: Tick<'_>) {
+            self.ticks += 1.0;
+            io.ticks.set(self.ticks);
         }
     }
-    fn value(&self) -> SignalValue {
-        SignalValue::Number(self.ticks)
-    }
-    fn is_valid(&self) -> bool {
-        true
-    }
-}
-
-#[cfg(feature = "profiling")]
-fn time_clock_probe_registry() -> SignalRegistry {
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("TimeClockProbe", |config| {
-        Ok(Box::new(TimeClockProbe {
-            id: required_id(config)?,
-            interval_ns: 1_000_000_000,
-            ticks: 0.0,
-        }))
-    });
+    registry.register_signal::<TimeClockProbe>();
     registry
 }
 
@@ -902,7 +837,6 @@ fn profiling_counts_candles_but_not_clock_ticks_for_a_clock_dependent() {
     let mut graph = new_graph();
     for tick in 1..=3 {
         let _ = graph.on_time_clock(tick * INTERVAL_NS, &[INTERVAL_NS]);
-        let _ = graph.on_time_clock_cleanup();
         let _ = graph.on_after_packet();
     }
     assert_eq!(graph.profile().signals[&sum].signal_updates.count, 3);
@@ -927,7 +861,7 @@ fn profiling_counts_candles_but_not_clock_ticks_for_a_clock_dependent() {
         };
         let _ = graph.on_candle(&instrument, &candle);
         let _ = graph.on_time_clock((bar + 1) * INTERVAL_NS, &[INTERVAL_NS]);
-        let _ = graph.on_after_candle();
+        let _ = graph.on_after_packet();
     }
     assert_eq!(graph.profile().signals[&sum].signal_updates.count, 3);
     assert_eq!(graph.profile().signals[&sum].called_packets, 3);

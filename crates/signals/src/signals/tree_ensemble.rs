@@ -110,7 +110,7 @@ impl TreeEnsembleSignal {
         }
     }
 
-    #[on(change, cleanup)]
+    #[on(change, cleanup, while_active(clock))]
     fn sample(&mut self, io: TreeIo<'_>) {
         if io.clock.is_some_and(|clock| !clock.active()) { return; }
         for (slot, input) in self.trees.features.iter_mut().zip(io.signals.iter()) {

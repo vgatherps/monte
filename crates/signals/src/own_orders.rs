@@ -44,6 +44,8 @@ impl Subscribers {
             Delivery::AfterMulti => &self.after_multi,
         }
     }
+}
+
 /// Raw levels a reader of `depth` levels without our orders may need: it
 /// passes over each level that is entirely ours.
 pub(crate) const fn raw_depth(depth: usize) -> usize {

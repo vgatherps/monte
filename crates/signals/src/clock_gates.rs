@@ -1,9 +1,6 @@
 use crate::test_support::{apply_book, apply_book_from_levels, signal_config};
-use crate::{
-    Dependency, Signal, SignalContext, SignalGraph, SignalNotification, SignalRegistry,
-    SignalUpdate, SignalValue, required_id, required_signal_id_param,
-};
-use monte_config::SignalConfig;
+use crate::prelude::*;
+use crate::{SignalGraph, SignalNotification};
 use monte_core::{Side, SignalId};
 use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
 use proptest::prelude::*;
@@ -36,7 +33,7 @@ fn configs() -> Vec<SignalConfig> {
         config(
             "qty",
             "TradeAttrImpulse",
-            json!({"instrument": "EX.A", "attr": "quantity"}),
+            json!({"instrument": "EX.A"}),
         ),
         config("one", "Constant", json!({"value": 1.0})),
         config("length", "Constant", json!({"value": 3.0})),
@@ -44,13 +41,13 @@ fn configs() -> Vec<SignalConfig> {
         // These two update in the end-of-packet step, `mean` always first.
         config(
             "mean",
-            "Aggregate",
-            json!({"input_signal": "a", "mode": "mean"}),
+            "RunningStats",
+            json!({"input_signal": "a"}),
         ),
         config(
             "packets",
-            "Aggregate",
-            json!({"input_signal": "mean", "mode": "count"}),
+            "RunningStats",
+            json!({"input_signal": "mean.mean"}),
         ),
         config("clock_time", "TimeClock", json!({"interval_seconds": 1.0})),
         config("clock_always", "Constant", json!({"value": 1.0})),
@@ -59,14 +56,14 @@ fn configs() -> Vec<SignalConfig> {
         config(
             "clock_validity",
             "Cond",
-            json!({"condition": "qty", "signal_if_true": "one", "signal_if_false": "off"}),
+            json!({"condition": "qty.quantity", "signal_if_true": "one", "signal_if_false": "off"}),
         ),
         config(
-            "clock_impulse",
+            "clock_impulse_node",
             "TradeAttrImpulse",
-            json!({"instrument": "EX.A", "attr": "quantity"}),
+            json!({"instrument": "EX.A"}),
         ),
-        expression("clock_packet", "mod(s0, 2) == 0", &["packets"]),
+        expression("clock_packet", "mod(s0, 2) == 0", &["packets.count"]),
         // Moves with the input, and is invalid while either book is empty.
         expression("clock_price", "s0 > s1", &["a", "b"]),
         // Turned on by a clocked signal, so one propagation crosses two clocks.
@@ -84,12 +81,12 @@ fn configs() -> Vec<SignalConfig> {
         "clock_always",
         "clock_never",
         "clock_validity",
-        "clock_impulse",
+        "clock_impulse_node.quantity",
         "clock_packet",
         "clock_price",
         "clock_chained",
     ] {
-        for input in ["a", "qty", "mean"] {
+        for input in ["a", "qty.quantity", "mean.mean"] {
             let mut add = |name: &str, signal_type: &str, params: Value| {
                 configs.push(config(
                     &format!("{name}_{clock}_{input}"),
@@ -114,19 +111,19 @@ fn configs() -> Vec<SignalConfig> {
                 json!({"input": input, "weight": "b", "clock": clock, "length": "length"}),
             );
             // Siblings that share one window or covariance and publish apart.
-            for (name, output, min_periods) in [("med", "median", 2), ("iqr", "iqr", 4)] {
+            for (name, min_periods) in [("med", 2), ("iqr", 4)] {
                 let params = json!({
                     "input": input, "clock": clock, "window": 4,
-                    "output": output, "min_periods": min_periods,
+                    "min_periods": min_periods,
                 });
-                add(name, "RollingRank", params);
+                add(name, "RollingRankStats", params);
             }
-            for (name, output, min_samples) in [("cov", "cov", 2), ("res", "residual", 3)] {
+            for (name, min_samples) in [("cov", 2), ("res", 3)] {
                 let params = json!({
-                    "x": input, "y": "b", "clock": clock, "output": output,
+                    "x": input, "y": "b", "clock": clock,
                     "half_life_s": 2.0, "min_samples": min_samples,
                 });
-                add(name, "EWCovariance", params);
+                add(name, "EWCovarianceStats", params);
             }
             add(
                 "tree",
@@ -139,13 +136,13 @@ fn configs() -> Vec<SignalConfig> {
                 "BollingerBand",
                 json!({
                     "input": input, "clock": clock, "length": "length",
-                    "num_std": "b", "output": "upper",
+                    "num_std": "b",
                 }),
             );
             add(
                 "sum",
-                "Aggregate",
-                json!({"input_signal": input, "mode": "sum", "sample_signal": clock}),
+                "RunningStats",
+                json!({"input_signal": input, "sample_signal": clock}),
             );
         }
         // The clock itself as the input.
@@ -158,7 +155,7 @@ fn configs() -> Vec<SignalConfig> {
     configs.push(config(
         "tree_unclocked",
         "TreeEnsemble",
-        json!({"signals": ["qty"], "trees": tree}),
+        json!({"signals": ["qty.quantity"], "trees": tree}),
     ));
     configs
 }
@@ -218,7 +215,6 @@ fn apply(graph: &mut SignalGraph, now_ns: u64, event: &Event) -> Vec<Vec<SignalN
             graph.on_time_clock(now_ns, &[SECOND]),
             graph.on_before_end_of_packet(),
             graph.on_after_packet(),
-            graph.on_time_clock_cleanup(),
         ],
     }
 }
@@ -233,8 +229,7 @@ proptest! {
         let configs = configs();
         let registry = SignalRegistry::with_builtins();
         let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
-        let mut reference = SignalGraph::from_configs(&configs, &registry).unwrap();
-        reference.dependents_by_index.iter_mut().for_each(super::Dependents::ungate);
+        let mut reference = SignalGraph::build_graph::<false>(&configs, &registry).unwrap();
 
         for (i, event) in events.iter().enumerate() {
             let now_ns = (i as u64 + 1) * SECOND / 2;
@@ -243,7 +238,7 @@ proptest! {
                 apply(&mut reference, now_ns, event),
                 "event {}", i
             );
-            for (index, id) in reference.order.iter().enumerate() {
+            for (index, id) in reference.outputs.iter().enumerate() {
                 prop_assert_eq!(
                     graph.signal_snapshot_by_index(index),
                     reference.signal_snapshot_by_index(index),
@@ -255,60 +250,49 @@ proptest! {
 }
 
 /// Counts how often the graph wakes it.
-struct Probe {
-    id: SignalId,
-    clock: Dependency,
-    dependencies: Vec<SignalId>,
-    calls: u32,
+#[derive(Default)]
+struct Probe { calls: u32 }
+
+#[derive(Io)]
+struct ProbeIo<'a> {
+    input: Input<'a, f64>,
+    clock: Input<'a, f64>,
+    calls: Output<'a, f64>,
 }
 
-impl Signal for Probe {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn gating_clock(&self) -> Option<&SignalId> {
-        Some(self.clock.id())
-    }
-
-    fn on_signal_update(&mut self, _ctx: &SignalContext) -> SignalUpdate {
+#[signal(name = "Probe")]
+impl Probe {
+    #[on(startup)]
+    fn start(&mut self, io: ProbeIo<'_>) { io.calls.set(0.0); }
+    #[on(change, while_active(clock))]
+    fn tick(&mut self, io: ProbeIo<'_>) {
+        assert!(io.clock.active());
+        assert!(io.input.is_valid());
         self.calls += 1;
-        SignalUpdate {
-            value_dirty: true,
-            validity_changed: false,
-        }
-    }
-
-    fn value(&self) -> SignalValue {
-        SignalValue::Number(self.calls.into())
-    }
-
-    fn is_valid(&self) -> bool {
-        true
+        io.calls.set(self.calls.into());
     }
 }
 
 fn probe_registry() -> SignalRegistry {
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("Probe", |config| {
-        let input = required_signal_id_param(config, "input")?;
-        let clock = required_signal_id_param(config, "clock")?;
-        let mut dependencies = vec![input.clone(), input];
-        if config.params.get("list_clock") != Some(&json!(false)) {
-            dependencies.push(clock.clone());
-        }
-        Ok(Box::new(Probe {
-            id: required_id(config)?,
-            clock: Dependency::new(clock),
-            dependencies,
-            calls: 0,
-        }))
-    });
+    registry.register_signal::<Probe>();
     registry
+}
+
+#[test]
+fn rejects_a_gating_clock_that_is_not_a_dependency() {
+    #[derive(Default)]
+    struct Broken;
+    #[signal(name = "Broken")]
+    impl Broken {
+        #[on(change, while_active(missing))]
+        fn tick(&mut self, io: ProbeIo<'_>) { io.calls.set(0.0); }
+    }
+    let mut registry = probe_registry();
+    registry.register_signal::<Broken>();
+    let config = config("broken", "Broken", json!({"input": "a", "clock": "clock"}));
+    let error = SignalGraph::from_configs(&[config], &registry).unwrap_err();
+    assert_eq!(error.to_string(), "signal broken invalid field missing: gating clock must be a numeric input");
 }
 
 #[test]
@@ -332,22 +316,7 @@ fn wakes_a_gated_signal_only_while_its_clock_is_active() {
     assert_eq!(calls(&graph), Some(SignalValue::Number(2.0)));
 
     // Turning the clock off does not.
-    graph.on_time_clock_cleanup();
+    graph.on_after_packet();
     apply_book(&mut graph, "EX.A", 12.0, 14.0);
     assert_eq!(calls(&graph), Some(SignalValue::Number(2.0)));
-}
-
-#[test]
-#[should_panic(expected = "gating clock clock is not one of its dependencies")]
-fn rejects_a_gating_clock_that_is_not_a_dependency() {
-    let configs = [
-        config("a", "Midpoint", json!({"instrument": "EX.A"})),
-        config("clock", "TimeClock", json!({"interval_seconds": 1.0})),
-        config(
-            "probe",
-            "Probe",
-            json!({"input": "a", "clock": "clock", "list_clock": false}),
-        ),
-    ];
-    let _ = SignalGraph::from_configs(&configs, &probe_registry());
 }

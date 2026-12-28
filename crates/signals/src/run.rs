@@ -237,6 +237,12 @@ impl Run<'_> {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Wakes {
+    pub(super) always: Vec<Edge>,
+    pub(super) gated: BTreeMap<usize, Vec<Edge>>,
+}
+
 pub(super) struct Edge {
     pub(super) word: usize,
     pub(super) mask: u64,
@@ -259,11 +265,16 @@ struct One {
     mask: u64,
 }
 struct Many {
+    always: Masks,
+    gated: Box<[(usize, Masks)]>,
+}
+
+struct Masks {
     local: u64,
     remote: Box<[Edge]>,
 }
 
-impl Many {
+impl Masks {
     fn new(index: usize, edges: Vec<Edge>) -> Self {
         let mut edges = edges.into_iter().peekable();
         let local = edges.next_if(|edge| edge.word == index / 64).map_or(0, |edge| edge.mask);
@@ -285,6 +296,18 @@ impl Wake for One {
 }
 
 impl Wake for Many {
+    fn wake(&self, run: &mut Run<'_>, ordinal: usize) -> u64 {
+        let mut local = self.always.wake(run, ordinal);
+        // If the clock turns on later in this propagation it will wake the group itself.
+        for (clock, masks) in &self.gated {
+            let value = run.context.numeric[*clock].get();
+            if value.is_finite() && value != 0.0 { local |= masks.wake(run, ordinal); }
+        }
+        local
+    }
+}
+
+impl Wake for Masks {
     fn wake(&self, run: &mut Run<'_>, _: usize) -> u64 {
         for edge in &self.remote {
             run.pending.insert_mask(edge.word, edge.mask);
@@ -304,7 +327,7 @@ pub(super) trait Bind {
     fn outputs(&self) -> &'static [author::Spec];
     fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>);
     fn subscriptions(&self) -> author::Subscriptions<'_>;
-    fn bind(self: Box<Self>, index: usize, slot: usize, ctx: &SignalContext, storage: &mut Storage, edges: &mut [Vec<Edge>]) -> Box<dyn Node>;
+    fn bind(self: Box<Self>, index: usize, slot: usize, ctx: &SignalContext, storage: &mut Storage, edges: &mut [Wakes]) -> Box<dyn Node>;
 }
 
 impl<C: Calculation> Bind for Binding<C> {
@@ -323,15 +346,21 @@ impl<C: Calculation> Bind for Binding<C> {
         slot: usize,
         ctx: &SignalContext,
         storage: &mut Storage,
-        edges: &mut [Vec<Edge>],
+        edges: &mut [Wakes],
     ) -> Box<dyn Node> {
         let slots = self.resolve(slot, ctx, storage);
         let signal = self.signal;
-        let mut wakes = edges.iter_mut().map(|e| Many::new(index, std::mem::take(e)));
+        let mut wakes = edges.iter_mut().map(|e| Many {
+            always: Masks::new(index, std::mem::take(&mut e.always)),
+            gated: std::mem::take(&mut e.gated).into_iter()
+                .map(|(clock, masks)| (clock, Masks::new(index, masks))).collect(),
+        });
         if Ports::<C>::OUTPUTS.len() > 1 {
             return calculation_node::<C, _>(signal, slots, index, wakes.collect::<Box<[_]>>());
         }
         let wake = wakes.next().unwrap();
+        if !wake.gated.is_empty() { return calculation_node::<C, _>(signal, slots, index, wake); }
+        let wake = wake.always;
         let local = wake.local;
         match &*wake.remote {
             [] => calculation_node::<C, _>(signal, slots, index, Local(local)),
@@ -431,6 +460,7 @@ impl Run<'_> {
         let id = &self.order[index];
         match self.phase {
             Phase::Change => self.profile.record_signal_update(id, elapsed),
+            Phase::Clock(_) => self.profile.record_time_clock_callback(id, elapsed),
             Phase::AfterPacket => self.profile.record_after_packet_callback(id, elapsed),
             Phase::Cleanup => self.profile.record_after_packet_signal_change(id, elapsed),
             _ if self.event.is_some() => self.profile.record_feed_callback(id, elapsed),

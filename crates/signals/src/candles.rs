@@ -51,6 +51,8 @@ impl SignalGraph {
         instrument: &InstrumentId,
         candle: &Candle,
     ) -> Vec<SignalNotification> {
+        #[cfg(feature = "profiling")]
+        if self.profile.enabled() { self.profile.begin_candle(); }
         let mut notifications = Vec::new();
         self.dispatch(Phase::Candle(instrument, candle), &mut notifications);
         notifications

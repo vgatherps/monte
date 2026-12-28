@@ -170,6 +170,15 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                             feed_fields.push(quote!(before: #enabled,));
                             None
                         }
+                        "while_active" => {
+                            let arg;
+                            parenthesized!(arg in meta.input);
+                            let clock: Ident = arg.parse()?;
+                            if !arg.is_empty() { return Err(arg.error("expected one clock input")); }
+                            let key = clock.unraw().to_string();
+                            feed_fields.push(quote!(gate: Some(#key),));
+                            return Ok(());
+                        }
                         "ignore_cleanup" => return Ok(()),
                         "clock" => {
                             let arg;
@@ -202,6 +211,11 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                             let depth: Expr = arg.parse()?;
                             feed_fields.push(quote!(own_orders: Option::<[usize; 2]>::from(#depth).map(|depth| (#ids, depth)),));
                         } else if matches!(kind.as_str(), "book" | "multi_book") {
+                            if kind == "book" && !arg.is_empty() {
+                                arg.parse::<syn::Token![,]>()?;
+                                let reach: Expr = arg.parse()?;
+                                feed_fields.push(quote!(book_reach: #reach,));
+                            }
                             match &book {
                                 Some(previous) if previous != &key => return Err(arg.error("book and multi_book must use the same instrument field")),
                                 Some(_) => {}
@@ -261,13 +275,16 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         }
         method.attrs.retain(|a| !a.path().is_ident("on") && !a.path().is_ident("init"));
     }
+    if declared.contains("while_active") && !declared.contains("change") {
+        return Err(Error::new_spanned(ty, "while_active requires change"));
+    }
     if declared.contains("cleanup") && !declared.contains("change") {
         return Err(Error::new_spanned(ty, "cleanup requires change"));
     }
     if declared.contains("ignore_cleanup") && (!declared.contains("change") || declared.contains("cleanup")) {
         return Err(Error::new_spanned(ty, "use ignore_cleanup with change instead of cleanup"));
     }
-    if declared.contains("change") && !declared.contains("cleanup") && !declared.contains("ignore_cleanup") {
+    if declared.contains("change") && !declared.contains("cleanup") && !declared.contains("ignore_cleanup") && !declared.contains("while_active") {
         return Err(Error::new_spanned(ty, "change requires cleanup or ignore_cleanup"));
     }
     if declared.len() == 1 && declared.contains("after_packet") {
