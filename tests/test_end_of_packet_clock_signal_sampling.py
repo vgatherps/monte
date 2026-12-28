@@ -41,7 +41,7 @@ CLOCKED_EMA = EMA(AVERAGE, CLOCK, LENGTH)
 HELD = (
     CLOCKED_EMA,
     WeightedEMA(AVERAGE, PACKETS, CLOCK, LENGTH),
-    BollingerBand(AVERAGE, CLOCK, LENGTH, Constant(2.0), "upper"),
+    BollingerBand(AVERAGE, CLOCK, LENGTH, Constant(2.0)).upper,
     RollingRank(AVERAGE, CLOCK, 4, "median", min_periods=2),
     RollingRank(AVERAGE, CLOCK, 4, "iqr"),
     EWCovariance(

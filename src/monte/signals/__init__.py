@@ -1,6 +1,7 @@
 """Signal specification builders grouped by market-data domain."""
 
 from .book import (
+    BookActivityImpulse,
     BookField,
     PassiveOFIImpulse,
     PriceForNotional,
@@ -10,7 +11,9 @@ from .book import (
 from .market_update import BlockchainAttr, CandleField, MarketDataCounter
 from .generated import *
 from .generated import BookChange
-from .component import Aggregate, LinearCombination, TreeEnsemble
+from .component import (
+    Aggregate, EWCovariance, LinearCombination, RealizedApy, RollingRank, RollingRankStats, TreeEnsemble,
+)
 from .serde import (
     SIGNAL_MODULES_ENV,
     deserialize_signal,
@@ -28,6 +31,8 @@ __all__ = [
     "Blockchain",
     "BlockchainAttr",
     "BollingerBand",
+    "BookActivity",
+    "BookActivityImpulse",
     "BookChange",
     "BookDiff",
     "BookCurve",
@@ -38,6 +43,8 @@ __all__ = [
     "Cond",
     "Constant",
     "EMA",
+    "EWCovariance",
+    "EWCovarianceStats",
     "Expression",
     "ExternalScalar",
     "Hold",
@@ -62,6 +69,9 @@ __all__ = [
     "PricesForRestingQuantity",
     "PricesForSize",
     "PreviousPacket",
+    "RealizedApy",
+    "RollingRank",
+    "RollingRankStats",
     "RunningStats",
     "SIGNAL_MODULES_ENV",
     "Signal",

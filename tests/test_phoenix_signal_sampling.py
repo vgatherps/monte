@@ -59,8 +59,8 @@ def _sample_instrument(
         Microprice(instrument, exclude_own_orders=True),
         bid_10k,
         ask_10k,
-        TradeAttrImpulse(instrument, "signed_quantity"),
-        TradeAttrImpulse(instrument, "price"),
+        TradeAttrImpulse(instrument).signed_quantity,
+        TradeAttrImpulse(instrument).price,
         packets,
     ]
     samplers = [

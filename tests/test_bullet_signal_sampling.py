@@ -74,8 +74,8 @@ class BulletSignalSamplingTests(unittest.TestCase):
                     PriceForNotional(instrument, large_notional, metric="bid"),
                     PriceForNotional(instrument, small_notional, metric="ask"),
                     PriceForNotional(instrument, large_notional, metric="ask"),
-                    TradeAttrImpulse(instrument, "signed_quantity"),
-                    TradeAttrImpulse(instrument, "price"),
+                    TradeAttrImpulse(instrument).signed_quantity,
+                    TradeAttrImpulse(instrument).price,
                     MarketDataCounter(instrument, "packets"),
                     MarketDataCounter(instrument, "updates"),
                 ]
@@ -131,8 +131,8 @@ class BulletSignalSamplingTests(unittest.TestCase):
         bid_qty = BookField(instrument, "bid", "quantity", 0)
         ask_qty = BookField(instrument, "ask", "quantity", 0)
         ask_px = BookField(instrument, "ask", "price", 0)
-        signed_qty = TradeAttrImpulse(instrument, "signed_quantity")
-        trade_px = TradeAttrImpulse(instrument, "price")
+        signed_qty = TradeAttrImpulse(instrument).signed_quantity
+        trade_px = TradeAttrImpulse(instrument).price
         signals = [bid_px, bid_qty, ask_qty, ask_px, signed_qty, trade_px]
         samplers = [
             BookSampler(instrument, intra_packet=True),

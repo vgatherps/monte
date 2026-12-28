@@ -8,6 +8,8 @@ def _ref(value: Any) -> str:
     if isinstance(value, Signal):
         if value.name == "Constant":
             return str(value.params["value"])
+        if value.name == "ExternalScalar":
+            return _label(value)
         return value.name if value._selected is None else f"{value.name}.{value._selected[1]}"
     if isinstance(value, tuple):
         return "[" + ", ".join(_ref(item) for item in value) + "]"

@@ -1,6 +1,6 @@
 import unittest
 
-from monte.signals import EWCovariance, Midpoint, TimeClock, deserialize_signal_closure
+from monte.signals import EWCovariance, Midpoint, TimeClock, deserialize_signal
 
 
 class EWCovarianceTests(unittest.TestCase):
@@ -28,8 +28,8 @@ class EWCovarianceTests(unittest.TestCase):
         ]
         self.assertEqual(len({s.id for s in variants}), len(variants))
         for signal in variants:
-            restored = deserialize_signal_closure([s.to_json() for s in signal.closure()])
-            self.assertEqual(restored[signal.id], signal)
+            restored = deserialize_signal(signal.id, [s.to_json() for s in signal.closure()])
+            self.assertEqual(restored, signal)
             self.assertEqual(signal.required_instruments, {"BINANCE.BTCUSDTP", "HYPERLIQUID.MONUSDCP"})
 
     def test_invalid_dependencies(self):

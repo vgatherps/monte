@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .generated import (
+    BookActivity,
     BookCurve,
     BookDiff,
     BookLevel,
@@ -90,3 +91,20 @@ def PassiveOFIImpulse(
     if component not in outputs:
         raise ValueError(f"component must be one of: {', '.join(outputs)}")
     return outputs[component]
+
+
+def BookActivityImpulse(
+    instrument: str,
+    *,
+    metric: str = "gross_cancel",
+    levels: int = 3,
+    unit: str = "normalized",
+    passive_only: bool = True,
+) -> Number:
+    """Read additions or cancellations in the top levels of the book."""
+    if unit not in ("normalized", "base", "notional"):
+        raise ValueError("unit must be normalized, base, or notional")
+    field = f"{metric}_{unit}"
+    if field not in BookActivity._outputs:
+        raise ValueError(f"unknown book activity metric {metric!r}")
+    return getattr(BookActivity(instrument, levels, passive_only), field)

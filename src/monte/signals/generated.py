@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, Literal
+from typing import Any, Literal, overload
 from monte.signals import _params
 from monte.signals.signal import Number, Output, Param, Signal, Text, _Node, _input, _signal_list
 
@@ -81,12 +81,14 @@ class Blockchain(_Node):
 
 class BollingerBand(_Node):
     'Compute exponentially weighted Bollinger bands.'
-    _inputs = ('input', 'clock', 'length', 'num_std')
+    _defaults = {'min_std': None}
+    _inputs = ('input', 'clock', 'length', 'num_std', 'min_std')
 
     input = Param[Number]()
     clock = Param[Number]()
     length = Param[Number]()
     num_std = Param[Number]()
+    min_std = Param[Number | None]()
     middle = Output(Number)
     upper = Output(Number)
     lower = Output(Number)
@@ -98,12 +100,56 @@ class BollingerBand(_Node):
         clock: Number | float,
         length: Number | float,
         num_std: Number | float,
+        min_std: Number | float | None = None,
     ) -> None:
         super().__init__('BollingerBand', {
             'input': _input('input', input, Number),
             'clock': _input('clock', clock, Number),
             'length': _input('length', length, Number),
             'num_std': _input('num_std', num_std, Number),
+            'min_std': None if min_std is None else _input('min_std', min_std, Number),
+        })
+
+
+class BookActivity(_Node):
+    'Packet additions and cancellations across a uniform top-of-book window.'
+    _defaults = {'levels': 3, 'passive_only': True}
+
+    instrument = Param[str]()
+    levels = Param[int]()
+    passive_only = Param[bool]()
+    gross_add_base = Output(Number)
+    gross_cancel_base = Output(Number)
+    net_liquidity_base = Output(Number)
+    bid_add_base = Output(Number)
+    ask_add_base = Output(Number)
+    bid_cancel_base = Output(Number)
+    ask_cancel_base = Output(Number)
+    gross_add_notional = Output(Number)
+    gross_cancel_notional = Output(Number)
+    net_liquidity_notional = Output(Number)
+    bid_add_notional = Output(Number)
+    ask_add_notional = Output(Number)
+    bid_cancel_notional = Output(Number)
+    ask_cancel_notional = Output(Number)
+    gross_add_normalized = Output(Number)
+    gross_cancel_normalized = Output(Number)
+    net_liquidity_normalized = Output(Number)
+    bid_add_normalized = Output(Number)
+    ask_add_normalized = Output(Number)
+    bid_cancel_normalized = Output(Number)
+    ask_cancel_normalized = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+        levels: int = 3,
+        passive_only: bool = True,
+    ) -> None:
+        super().__init__('BookActivity', {
+            'instrument': _params.string('instrument', instrument),
+            'levels': _params.number('levels', levels, integer=True, min=1, lt=21),
+            'passive_only': _params.boolean('passive_only', passive_only),
         })
 
 
@@ -259,6 +305,48 @@ class EMA(Number):
         })
 
 
+class EWCovarianceStats(_Node):
+    'Clocked exponentially weighted covariance and linear regression of y on x.'
+    _defaults = {'half_life_s': 300, 'min_samples': 10, 'min_var': 1e-12, 'demean': True, 'min_w_sum': 0}
+    _inputs = ('x', 'y', 'clock')
+
+    x = Param[Number]()
+    y = Param[Number]()
+    clock = Param[Number]()
+    half_life_s = Param[int | float]()
+    min_samples = Param[int]()
+    min_var = Param[int | float]()
+    demean = Param[bool]()
+    min_w_sum = Param[int | float]()
+    beta = Output(Number)
+    corr = Output(Number)
+    cov = Output(Number)
+    residual = Output(Number)
+    r2 = Output(Number)
+
+    def __init__(
+        self,
+        x: Number | float,
+        y: Number | float,
+        clock: Number | float,
+        half_life_s: int | float = 300,
+        min_samples: int = 10,
+        min_var: int | float = 1e-12,
+        demean: bool = True,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWCovarianceStats', {
+            'x': _input('x', x, Number),
+            'y': _input('y', y, Number),
+            'clock': _input('clock', clock, Number),
+            'half_life_s': _params.number('half_life_s', half_life_s, gt=0.0),
+            'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
+            'min_var': _params.number('min_var', min_var, min=0.0),
+            'demean': _params.boolean('demean', demean),
+            'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
+        })
+
+
 class Expression(Number):
     'Evaluate an expression over positional inputs.'
     _inputs = ('signals',)
@@ -294,22 +382,48 @@ class ExternalScalar(Number):
         })
 
 
-class Hold(Number):
+class Hold(Signal):
     'Keep the latest value seen while the update signal is active.'
     _inputs = ('input_signal', 'update_signal')
 
-    input_signal = Param[Number]()
+    input_signal = Param[Number | Text]()
     update_signal = Param[Number]()
+
+    @overload
+    def __new__(
+        cls,
+        input_signal: Number | float,
+        update_signal: Number | float,
+    ) -> _HoldNumber: ...
+    @overload
+    def __new__(
+        cls,
+        input_signal: Text,
+        update_signal: Number | float,
+    ) -> _HoldText: ...
+    def __new__(cls, *args, **kwargs):
+        if cls is Hold:
+            source = args[0] if len(args) > 0 else kwargs.get('input_signal')
+            cls = _HoldText if isinstance(source, Text) else _HoldNumber
+        return object.__new__(cls)
 
     def __init__(
         self,
-        input_signal: Number | float,
+        input_signal: Number | float | Text,
         update_signal: Number | float,
     ) -> None:
         super().__init__('Hold', {
-            'input_signal': _input('input_signal', input_signal, Number),
+            'input_signal': _input('input_signal', input_signal, Text if isinstance(input_signal, Text) else Number),
             'update_signal': _input('update_signal', update_signal, Number),
         })
+
+
+class _HoldNumber(Hold, Number):
+    pass
+
+
+class _HoldText(Hold, Text):
+    pass
 
 
 class ImpliedApy(Number):
@@ -487,19 +601,43 @@ class OFINet(Number):
         })
 
 
-class PreviousPacket(Number):
+class PreviousPacket(Signal):
     "Read the input's packet-final value one packet later."
     _inputs = ('input_signal',)
 
-    input_signal = Param[Number]()
+    input_signal = Param[Number | Text]()
+
+    @overload
+    def __new__(
+        cls,
+        input_signal: Number | float,
+    ) -> _PreviousPacketNumber: ...
+    @overload
+    def __new__(
+        cls,
+        input_signal: Text,
+    ) -> _PreviousPacketText: ...
+    def __new__(cls, *args, **kwargs):
+        if cls is PreviousPacket:
+            source = args[0] if len(args) > 0 else kwargs.get('input_signal')
+            cls = _PreviousPacketText if isinstance(source, Text) else _PreviousPacketNumber
+        return object.__new__(cls)
 
     def __init__(
         self,
-        input_signal: Number | float,
+        input_signal: Number | float | Text,
     ) -> None:
         super().__init__('PreviousPacket', {
-            'input_signal': _input('input_signal', input_signal, Number),
+            'input_signal': _input('input_signal', input_signal, Text if isinstance(input_signal, Text) else Number),
         })
+
+
+class _PreviousPacketNumber(PreviousPacket, Number):
+    pass
+
+
+class _PreviousPacketText(PreviousPacket, Text):
+    pass
 
 
 class PricesForNotional(_Node):
@@ -580,6 +718,59 @@ class PricesForSize(_Node):
             'target_qty': _params.number('target_qty', target_qty, gt=0.0),
             'invalid_if_out_of_size': _params.boolean('invalid_if_out_of_size', invalid_if_out_of_size),
             'max_depth_bps': None if max_depth_bps is None else _params.number('max_depth_bps', max_depth_bps, min=0.0),
+        })
+
+
+class RealizedApy(Number):
+    'Compound the observed growth of a positive index over a trailing window.'
+    _defaults = {'min_window_s': None}
+    _inputs = ('input',)
+
+    input = Param[Number]()
+    window_s = Param[int | float]()
+    min_window_s = Param[int | float | None]()
+
+    def __init__(
+        self,
+        input: Number | float,
+        window_s: int | float,
+        min_window_s: int | float | None = None,
+    ) -> None:
+        super().__init__('RealizedApy', {
+            'input': _input('input', input, Number),
+            'window_s': _params.number('window_s', window_s),
+            'min_window_s': None if min_window_s is None else _params.number('min_window_s', min_window_s),
+        })
+
+
+class RollingRankStats(_Node):
+    'Exact rank, quartiles, interquartile range and scaled distance on a clock.'
+    _defaults = {'min_periods': None}
+    _inputs = ('input', 'clock')
+
+    input = Param[Number]()
+    clock = Param[Number]()
+    window = Param[int]()
+    min_periods = Param[int | None]()
+    rank = Output(Number)
+    q25 = Output(Number)
+    median = Output(Number)
+    q75 = Output(Number)
+    iqr = Output(Number)
+    scaled = Output(Number)
+
+    def __init__(
+        self,
+        input: Number | float,
+        clock: Number | float,
+        window: int,
+        min_periods: int | None = None,
+    ) -> None:
+        super().__init__('RollingRankStats', {
+            'input': _input('input', input, Number),
+            'clock': _input('clock', clock, Number),
+            'window': _params.number('window', window, integer=True, min=2),
+            'min_periods': None if min_periods is None else _params.number('min_periods', min_periods, integer=True, min=0),
         })
 
 
@@ -825,6 +1016,7 @@ __all__ = [
     'AggressorTradeImpulse',
     'Blockchain',
     'BollingerBand',
+    'BookActivity',
     'BookCurve',
     'BookDiff',
     'BookLevel',
@@ -832,6 +1024,7 @@ __all__ = [
     'Cond',
     'Constant',
     'EMA',
+    'EWCovarianceStats',
     'Expression',
     'ExternalScalar',
     'Hold',
@@ -849,6 +1042,8 @@ __all__ = [
     'PricesForNotional',
     'PricesForRestingQuantity',
     'PricesForSize',
+    'RealizedApy',
+    'RollingRankStats',
     'RunningStats',
     'SignedPowerNotionalImpulse',
     'TimeClock',

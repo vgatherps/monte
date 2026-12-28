@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from monte.signal_sampling import BookSampler, SignalSampling, SignalSamplingSpec, TradeSampler
-from monte.signals import BookActivityImpulse, PassiveOFIImpulse, deserialize_signal_closure
+from monte.signals import BookActivityImpulse, PassiveOFIImpulse, deserialize_signal
 from tests.signal_sampling_fixture import assert_matches_fixture, trades_lead
 from tests.venue_sampling import FIXTURES_DIR, MARKET_DATA_ROOT, book_level_fields, trade_fields
 
@@ -51,9 +51,9 @@ class BookActivityImpulseTests(unittest.TestCase):
         spec = sampling_spec("out.csv", signals).to_dict()
         self.assertEqual([feed["instrument"] for feed in spec["feeds"]], [INSTRUMENT])
         self.assertEqual(len(set(spec["output_signals"])), len(signals) + 6)
-        restored = deserialize_signal_closure([s.to_json() for s in signals])
         for signal in signals:
-            self.assertEqual(restored[signal.id], signal)
+            restored = deserialize_signal(signal.id, spec["signals"])
+            self.assertEqual(restored, signal)
 
     def test_bad_parameters(self):
         for kwargs in (

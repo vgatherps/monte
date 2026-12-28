@@ -25,7 +25,7 @@ def trade_spec(
     formulas: tuple[str, ...] = ("tanh(s0 / 10000)", "log1p(abs(s0))"),
 ) -> SignalSamplingSpec:
     instrument = "BINANCE.MONUSDTP"
-    quantity = TradeAttrImpulse(instrument, "signed_quantity")
+    quantity = TradeAttrImpulse(instrument).signed_quantity
     clock = TimeClock(10)
     fields = [
         BookField(instrument, "bid", "price", 0),
@@ -33,7 +33,7 @@ def trade_spec(
         BookField(instrument, "ask", "quantity", 0),
         BookField(instrument, "ask", "price", 0),
         quantity,
-        TradeAttrImpulse(instrument, "price"),
+        TradeAttrImpulse(instrument).price,
         *(Expression(formula, [quantity]) for formula in formulas),
     ]
     return SignalSamplingSpec(

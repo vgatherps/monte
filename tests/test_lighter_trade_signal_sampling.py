@@ -15,8 +15,8 @@ class LighterTradeSignalSamplingTests(unittest.TestCase):
     def test_lighter_batch_last_trade(self) -> None:
         instrument = "LIGHTER.BTCUSDCP"
         signals = [
-            TradeAttrImpulse(instrument, "price"),
-            TradeAttrImpulse(instrument, "signed_quantity"),
+            TradeAttrImpulse(instrument).price,
+            TradeAttrImpulse(instrument).signed_quantity,
         ]
         with TemporaryDirectory() as tmp:
             output = Path(tmp) / "trades.csv"

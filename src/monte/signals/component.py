@@ -46,3 +46,53 @@ def Aggregate(
     if mode not in generated.RunningStats._outputs:
         raise ValueError("mode must be one of " + ", ".join(generated.RunningStats._outputs))
     return getattr(generated.RunningStats(input_signal, sample_signal, start_ns), mode)
+
+
+def EWCovariance(
+    x: Number | float,
+    y: Number | float,
+    clock: Number | float,
+    *,
+    output: str = "beta",
+    half_life_s: float = 300.0,
+    min_samples: int = 10,
+    min_var: float = 1e-12,
+    demean: bool = True,
+    min_w_sum: float = 0.0,
+) -> Number:
+    """Select one regression or covariance statistic."""
+    if not isinstance(output, str) or output not in generated.EWCovarianceStats._outputs:
+        raise ValueError("output must be one of " + ", ".join(generated.EWCovarianceStats._outputs))
+    stats = generated.EWCovarianceStats(x, y, clock, half_life_s, min_samples, min_var, demean, min_w_sum)
+    return getattr(stats, output)
+
+
+class RollingRankStats(generated.RollingRankStats):
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.min_periods is not None and not 2 <= self.min_periods <= self.window:
+            raise ValueError("min_periods must be between 2 and window inclusive")
+
+
+def RollingRank(
+    input: Number | float, clock: Number | float, window: int, output: str = "rank",
+    *, min_periods: int | None = None,
+) -> Number:
+    """Select one order statistic from the clocked window."""
+    if not isinstance(output, str) or output not in RollingRankStats._outputs:
+        raise ValueError("output must be one of " + ", ".join(RollingRankStats._outputs))
+    if isinstance(min_periods, int) and min_periods == window:
+        min_periods = None
+    return getattr(RollingRankStats(input, clock, window, min_periods), output)
+
+
+class RealizedApy(generated.RealizedApy):
+    def __init__(self, input: Number | float, window_s: float, min_window_s: float | None = None) -> None:
+        for name, value in (("window_s", window_s), ("min_window_s", min_window_s)):
+            if value is None and name == "min_window_s":
+                continue
+            if isinstance(value, bool) or not isinstance(value, int | float) or not 1 <= value * 1e9 < 2**64:
+                raise ValueError(f"{name} must be positive and fit u64 nanoseconds")
+        if min_window_s is not None and min_window_s > window_s:
+            raise ValueError("min_window_s must be at most window_s")
+        super().__init__(input, window_s, None if min_window_s == window_s else min_window_s)

@@ -36,8 +36,8 @@ END_TS = "2026-06-23T09:05:00Z"
 
 context = [
     *book_level_fields(INSTRUMENT),
-    TradeAttrImpulse(INSTRUMENT, "price"),
-    TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
+    TradeAttrImpulse(INSTRUMENT).price,
+    TradeAttrImpulse(INSTRUMENT).signed_quantity,
 ]
 
 agg_attrs = (

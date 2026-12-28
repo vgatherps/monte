@@ -92,8 +92,8 @@ class GumSignalSamplingTests(unittest.TestCase):
             PriceForNotional(INSTRUMENT, 10_000.0, metric="bid"),
             PriceForNotional(INSTRUMENT, 1_000.0, metric="ask"),
             PriceForNotional(INSTRUMENT, 10_000.0, metric="ask"),
-            TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
-            TradeAttrImpulse(INSTRUMENT, "price"),
+            TradeAttrImpulse(INSTRUMENT).signed_quantity,
+            TradeAttrImpulse(INSTRUMENT).price,
             MarketDataCounter(INSTRUMENT, "packets"),
             MarketDataCounter(INSTRUMENT, "updates"),
         ]
@@ -126,8 +126,8 @@ class GumSignalSamplingTests(unittest.TestCase):
     def test_a_fill_never_moves_the_book(self) -> None:
         signals = [
             *TOP,
-            TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
-            TradeAttrImpulse(INSTRUMENT, "price"),
+            TradeAttrImpulse(INSTRUMENT).signed_quantity,
+            TradeAttrImpulse(INSTRUMENT).price,
         ]
         samplers = [
             BookSampler(INSTRUMENT, intra_packet=True),
@@ -149,7 +149,7 @@ class GumSignalSamplingTests(unittest.TestCase):
     def test_aggressor_counts_intra_packet_and_across_transactions(self) -> None:
         # The second through fourth fills are unrelated sells in the same
         # chain second. Fills 7–8 and 10–11 each share a transaction.
-        count = AggressorTradeImpulse(INSTRUMENT, "count")
+        count = AggressorTradeImpulse(INSTRUMENT).count
         output = sample([count], [TradeSampler(INSTRUMENT, intra_packet=True)])
         counts = [int(float(row[count.id])) for row in csv.DictReader(output.splitlines())]
         self.assertEqual(counts, [1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 2, 1, 1])

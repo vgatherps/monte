@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from monte.signal_sampling import SignalSampling, SignalSamplingSpec, TradeSampler
-from monte.signals import RollingRank, deserialize_signal_closure
+from monte.signals import RollingRank, deserialize_signal
 from tests.signal_sampling_fixture import assert_matches_fixture, trades_lead
 from tests.venue_sampling import FIXTURES_DIR, MARKET_DATA_ROOT, book_level_fields, trade_fields
 
@@ -25,9 +25,9 @@ class RollingRankTests(unittest.TestCase):
         self.assertEqual(rank.id, OUTPUTS["rank"].id)
         self.assertEqual(len({signal.id for signal in OUTPUTS.values()}), 6)
         self.assertNotEqual(rank.id, RollingRank(SIZE, PRICE, WINDOW + 1).id)
-        graph = deserialize_signal_closure([s.to_json() for s in rank.closure()])
-        self.assertEqual(graph[rank.id], rank)
-        self.assertEqual(graph[rank.id].required_instruments, {INSTRUMENT})
+        restored = deserialize_signal(rank.id, [s.to_json() for s in rank.closure()])
+        self.assertEqual(restored, rank)
+        self.assertEqual(restored.required_instruments, {INSTRUMENT})
         for window in (1, -1, 2.5, True):
             with self.assertRaisesRegex(ValueError, "window"):
                 RollingRank(SIZE, PRICE, window)
@@ -37,13 +37,13 @@ class RollingRankTests(unittest.TestCase):
     def test_min_periods_config(self):
         rank = OUTPUTS["rank"]
         self.assertNotIn("min_periods", rank.params)
-        self.assertEqual(rank.min_periods, WINDOW)
+        self.assertEqual(rank.params["window"], WINDOW)
         for threshold in (None, WINDOW):
             self.assertEqual(RollingRank(SIZE, PRICE, WINDOW, min_periods=threshold).id, rank.id)
         early = RollingRank(SIZE, PRICE, WINDOW, min_periods=2)
         self.assertNotEqual(early.id, rank.id)
-        graph = deserialize_signal_closure([s.to_json() for s in early.closure()])
-        self.assertEqual(graph[early.id].min_periods, 2)
+        restored = deserialize_signal(early.id, [s.to_json() for s in early.closure()])
+        self.assertEqual(restored.params["min_periods"], 2)
         for invalid in (0, 1, WINDOW + 1, 2.5, True, "2"):
             with self.assertRaisesRegex(ValueError, "min_periods"):
                 RollingRank(SIZE, PRICE, WINDOW, min_periods=invalid)
