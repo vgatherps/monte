@@ -636,7 +636,7 @@ fn build_strategy_engine_inner(
     order_rules: BTreeMap<InstrumentId, OrderSizeRules>,
     execution: ExecutionMode,
 ) -> Result<StrategyEngine, RuntimeBuildError> {
-    config.validate_with_registry(&signal_registry.validation_registry())?;
+    config.validate()?;
     let mut options = build_runtime_options_with_prod_strategy_id(config, prod_strategy_id)?;
     if matches!(execution, ExecutionMode::Simulated) {
         options = options.with_simulated_execution();
@@ -661,11 +661,9 @@ fn build_strategy_engine_inner(
             settings.caps_book_depth = policy.caps_book_depth;
         }
     }
-    Ok(StrategyEngine::from_config(
-        &strategy,
-        &options,
-        signal_registry,
-    )?)
+    let engine = StrategyEngine::from_config(&strategy, &options, signal_registry)?;
+    own_order_valuation::warn(&config.strategy, &engine.market_data.signal_graph);
+    Ok(engine)
 }
 
 /// Where a strategy process writes its files when `--output-dir` is not
@@ -1495,42 +1493,28 @@ mod tests {
 
     #[test]
     fn build_strategy_engine_validates_with_provided_signal_registry() {
-        use monte_config::SignalConfig;
-        use monte_core::SignalId;
-        use monte_signals::{BuildError, Signal, SignalValue, required_id};
+        use monte_signals::prelude::*;
 
-        struct CustomFixedSignal {
-            id: SignalId,
+        #[derive(Default)]
+        struct CustomFixed;
+
+        #[derive(Io)]
+        struct FixedIo<'a> {
+            value: Output<'a, f64>,
         }
 
-        impl Signal for CustomFixedSignal {
-            fn id(&self) -> &SignalId {
-                &self.id
+        #[signal(name = "CustomFixed")]
+        impl CustomFixed {
+            #[on(startup)]
+            fn start(&mut self, io: FixedIo<'_>) {
+                io.value.set(100.0);
             }
-
-            fn dependencies(&self) -> &[SignalId] {
-                &[]
-            }
-
-            fn value(&self) -> SignalValue {
-                SignalValue::Number(100.0)
-            }
-
-            fn is_valid(&self) -> bool {
-                true
-            }
-        }
-
-        fn build_custom_fixed(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-            Ok(Box::new(CustomFixedSignal {
-                id: required_id(config)?,
-            }))
         }
 
         let mut custom_registry = SignalRegistry::with_builtins();
-        custom_registry.register("CustomFixed", build_custom_fixed);
+        custom_registry.register_signal::<CustomFixed>();
 
-        let config = RuntimeConfig::from_json_with_registry(
+        let config = RuntimeConfig::from_json(
             r#"
             {
               "strategy_id": "Strategy:custom_signal_test",
@@ -1577,7 +1561,6 @@ mod tests {
               }
             }
             "#,
-            &custom_registry.validation_registry(),
         )
         .unwrap();
 
@@ -1588,17 +1571,10 @@ mod tests {
             BTreeMap::new(),
             BTreeMap::new(),
         ) {
-            Ok(_) => panic!("expected config validation error for unregistered custom signal"),
+            Ok(_) => panic!("expected an unregistered signal type to fail"),
             Err(err) => err,
         };
-        assert!(
-            matches!(err, RuntimeBuildError::Config(_)),
-            "expected config validation error for unregistered custom signal, got {err:?}"
-        );
-        assert!(
-            err.to_string().contains("CustomFixed"),
-            "expected error message to mention CustomFixed, got: {err}"
-        );
+        assert_eq!(err.to_string(), "unknown signal type CustomFixed");
 
         let _engine = build_strategy_engine_starting_at(
             &config,

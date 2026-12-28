@@ -15,7 +15,7 @@
 extern crate self as monte_signals;
 
 use run::{Bind, Edge, Phase, Wakes};
-use monte_config::{SignalConfig, ValidationRegistry};
+use monte_config::SignalConfig;
 use monte_core::{Candle, InstrumentId, SignalId};
 use monte_feed::{
     Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedSubscriptions,
@@ -640,12 +640,6 @@ impl SignalRegistry {
         self.constructors.keys().map(String::as_str)
     }
 
-    /// Build a [`ValidationRegistry`] that accepts exactly the signal types
-    /// registered in `self` alongside the built-in sampler types.
-    pub fn validation_registry(&self) -> ValidationRegistry {
-        ValidationRegistry::with_default_samplers(self.signal_types())
-    }
-
     fn build<'a>(
         &self,
         config: &'a SignalConfig,
@@ -951,6 +945,33 @@ impl SignalGraph {
         let enabled = self.profile.enabled();
         self.profile = SignalGraphProfile::default();
         self.profile.set_enabled(enabled);
+    }
+
+    pub fn check_strategy_references(&self, strategy: &monte_config::StrategyConfig) -> Result<(), BuildError> {
+        for actor in &strategy.actors {
+            let fields = actor.fields();
+            for (field, signal) in [
+                ("valuation", Some(fields.valuation)),
+                ("bid_valuation", fields.bid_valuation),
+                ("ask_valuation", fields.ask_valuation),
+                ("baseline_edge_bps", fields.baseline_edge_bps.signal()),
+            ] {
+                if let Some(id) = signal {
+                    self.require_number(id, &format!("{}.{field}", actor.id()))?;
+                }
+            }
+        }
+        for (field, prices) in [
+            ("pnl_mark_signal", &strategy.pnl_mark_signal),
+            ("order_reference_price", &strategy.order_reference_price),
+        ] {
+            if let Some(prices) = prices {
+                for (_, id) in prices.signal_ids() {
+                    self.require_number(id, field)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The node and, for a multiple-output node, the name of the selected output.

@@ -100,6 +100,42 @@ fn chunks_preserve_books_signals_clocks_and_lookaheads_across_feeds() {
 }
 
 #[test]
+fn sampling_rejects_unknown_sampler_inputs_and_outputs_before_replay() {
+    for (target, sampler) in [
+        ("input_signal", "ImpulseSampler"),
+        ("input_signal", "EOPSignalSampler"),
+        ("threshold", "EOPSignalSampler"),
+        ("output_signals", ""),
+    ] {
+        let mut raw = config_json(&["KURU1.MONUSDC"]);
+        if sampler.is_empty() {
+            raw[target] = json!(["Midpoint:missing"]);
+        } else {
+            let mut spec = json!({"type":sampler, "id":format!("{sampler}:s")});
+            if sampler == "EOPSignalSampler" {
+                spec["input_signal"] = "TradeAttrImpulse:0".into();
+                spec["threshold"] = "TradeAttrImpulse:price0".into();
+                spec["mode"] = "absolute".into();
+            }
+            spec[target] = "Midpoint:missing".into();
+            raw["samplers"] = json!([spec]);
+        }
+        let config = SignalSamplingConfig::from_json(&raw.to_string()).unwrap();
+        let error = HistoricalSignalSamplingRun::new(config, Some(fixture_root()))
+            .err().expect("missing inputs should prevent replay");
+        assert!(format!("{error:#}").contains("unknown signal Midpoint:missing"), "{sampler} {target}: {error:#}");
+    }
+}
+#[test]
+fn unknown_lookahead_observations_fail_before_replay() {
+    let mut spec = config(&["KURU1.MONUSDC"]);
+    spec.lookaheads[0].params.insert("signal".into(), "trade.missing".into());
+    let error = HistoricalSignalSamplingRun::new(spec, Some(fixture_root()))
+        .err().expect("a missing observation must not produce blank cells");
+    assert!(error.to_string().contains("unknown signal trade.missing"), "{error}");
+}
+
+#[test]
 fn only_signals_whose_notifications_are_read_notify_and_output_is_unchanged() {
     let plain = config(&["KURU1.MONUSDC"]);
     let mut run = HistoricalSignalSamplingRun::new(plain, Some(fixture_root())).unwrap();
@@ -221,36 +257,26 @@ fn continuation_does_not_reseed_stale_orders_or_drop_boundary_trades() {
 
 #[test]
 fn custom_signal_runs_through_signal_sampling_with_custom_registry() {
-    use monte_config::SignalConfig;
-    use monte_core::SignalId;
-    use monte_signals::{BuildError, Signal, SignalRegistry, SignalValue, required_id};
+    use monte_signals::prelude::*;
 
-    struct FixedSignal {
-        id: SignalId,
-    }
-    impl Signal for FixedSignal {
-        fn id(&self) -> &SignalId {
-            &self.id
-        }
-        fn dependencies(&self) -> &[SignalId] {
-            &[]
-        }
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(7.5)
-        }
-        fn is_valid(&self) -> bool {
-            true
-        }
+    #[derive(Default)]
+    struct CustomFixed;
+
+    #[derive(Io)]
+    struct FixedIo<'a> {
+        value: Output<'a, f64>,
     }
 
-    fn build_fixed(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-        Ok(Box::new(FixedSignal {
-            id: required_id(config)?,
-        }))
+    #[signal(name = "CustomFixed")]
+    impl CustomFixed {
+        #[on(startup)]
+        fn start(&mut self, io: FixedIo<'_>) {
+            io.value.set(7.5);
+        }
     }
 
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("CustomFixed", build_fixed);
+    registry.register_signal::<CustomFixed>();
 
     let json = json!({
         "samplers": [{"id": "ClockSampler:1s", "type": "ClockSampler", "interval_ms": 1000}],
@@ -261,10 +287,7 @@ fn custom_signal_runs_through_signal_sampling_with_custom_registry() {
     })
     .to_string();
 
-    assert!(SignalSamplingConfig::from_json(&json).is_err());
-    let config =
-        SignalSamplingConfig::from_json_with_registry(&json, &registry.validation_registry())
-            .unwrap();
+    let config = SignalSamplingConfig::from_json(&json).unwrap();
     let mut run =
         HistoricalSignalSamplingRun::new_with_registry(config, Some(fixture_root()), &registry)
             .unwrap();

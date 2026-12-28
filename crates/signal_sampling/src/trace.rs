@@ -189,7 +189,17 @@ impl HistoricalSignalTraceRun {
             end_ns,
             EventLoopClockConfig::from_graph(&market_data.signal_graph),
         )?;
+        for id in &config.output_signals {
+            market_data.signal_graph.require_column(id, "output_signals")?;
+        }
+        for sampler in &config.samplers {
+            crate::samplers::SamplerNode::from_config(sampler)?.check_inputs(&market_data)?;
+        }
+        for lookahead in &config.lookaheads {
+            crate::lookaheads::LookaheadNode::from_config(lookahead)?.resolve(&market_data)?;
+        }
         market_data.apply_feed_settings(&config.feed_settings);
+
         market_data.check_book_reach()?;
         let replay = HistoricalReplayRun::new(
             HistoricalMarketDataReader::new(market_data_root)?

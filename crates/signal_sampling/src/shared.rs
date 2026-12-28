@@ -50,11 +50,10 @@ pub(crate) fn write_shared(
     registry: &SignalRegistry,
 ) -> Result<()> {
     let mut configs = vec![(first, output)];
-    let validation = registry.validation_registry();
     for (path, dest) in others {
         let json = std::fs::read_to_string(&path)
             .with_context(|| format!("failed to read {}", path.display()))?;
-        let mut config = SignalSamplingConfig::from_json_with_registry(&json, &validation)?;
+        let mut config = SignalSamplingConfig::from_json(&json)?;
         if format.is_some() {
             config.output_format.clone_from(&format);
         }

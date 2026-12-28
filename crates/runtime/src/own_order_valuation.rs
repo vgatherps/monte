@@ -6,14 +6,19 @@
 //! simulation replays books without our orders and never shows this.
 
 use monte_config::{ActorConfig, SignalConfig, StrategyConfig};
-use monte_core::{InstrumentId, SignalId};
+use monte_core::InstrumentId;
+use monte_signals::SignalGraph;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// One line for each Actor valued, directly or through other Signals, with the
 /// book of an instrument the strategy quotes, our orders included. Names only
 /// the Signals that can leave them out with `exclude_own_orders`.
-pub fn warnings(strategy: &StrategyConfig) -> Vec<String> {
+pub fn warn(strategy: &StrategyConfig, graph: &SignalGraph) {
+    for warning in warnings(strategy, graph) { eprintln!("warning: {warning}"); }
+}
+
+fn warnings(strategy: &StrategyConfig, graph: &SignalGraph) -> Vec<String> {
     let quoted: BTreeSet<&InstrumentId> = strategy
         .actors
         .iter()
@@ -24,7 +29,7 @@ pub fn warnings(strategy: &StrategyConfig) -> Vec<String> {
         .actors
         .iter()
         .filter_map(|actor| {
-            let signals: Vec<String> = valuation_signals(strategy, actor)
+            let signals: Vec<String> = valuation_signals(strategy, actor, graph)
                 .into_iter()
                 .filter(|signal| counts_own_orders(signal, &quoted))
                 .filter_map(|signal| signal.id.as_ref().map(ToString::to_string))
@@ -51,9 +56,10 @@ pub fn warnings(strategy: &StrategyConfig) -> Vec<String> {
 fn valuation_signals<'a>(
     strategy: &'a StrategyConfig,
     actor: &ActorConfig,
+    graph: &SignalGraph,
 ) -> Vec<&'a SignalConfig> {
     let fields = actor.fields();
-    let mut wanted: BTreeSet<SignalId> = [
+    let wanted: BTreeSet<_> = [
         Some(fields.valuation),
         fields.bid_valuation,
         fields.ask_valuation,
@@ -61,20 +67,8 @@ fn valuation_signals<'a>(
     ]
     .into_iter()
     .flatten()
-    .cloned()
+    .flat_map(|id| graph.upstream_nodes(id))
     .collect();
-    let mut pending: Vec<SignalId> = wanted.iter().cloned().collect();
-    while let Some(id) = pending.pop() {
-        let signal = strategy
-            .signals
-            .iter()
-            .find(|signal| signal.id.as_ref() == Some(&id));
-        for dependency in signal.into_iter().flat_map(SignalConfig::dependencies) {
-            if wanted.insert(dependency.clone()) {
-                pending.push(dependency);
-            }
-        }
-    }
     strategy
         .signals
         .iter()
@@ -98,6 +92,11 @@ fn counts_own_orders(signal: &SignalConfig, quoted: &BTreeSet<&InstrumentId>) ->
 mod tests {
     use super::*;
     use monte_config::EdgeConfig;
+
+    fn warnings(strategy: &StrategyConfig) -> Vec<String> {
+        let graph = SignalGraph::from_configs(&strategy.signals, &monte_signals::SignalRegistry::with_builtins()).unwrap();
+        super::warnings(strategy, &graph)
+    }
 
     /// A Quoter on KURU2.MONUSDC valued with `valuation`.
     fn strategy(valuation: &str, signals: &str) -> StrategyConfig {

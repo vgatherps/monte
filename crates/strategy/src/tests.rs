@@ -9,7 +9,7 @@ use monte_actors::{
 };
 use monte_config::{FeedSettings, SignalConfig, StrategyConfig};
 use monte_core::{
-    ActorId, BookEvent, BookLevel, InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId,
+    ActorId, BookEvent, BookLevel, InternalOrderId, OrderType, Side, SignalId, TimeInForce, VenueOrderId,
 };
 use monte_execution::{
     BatchSendError, CancelOrderIdentifier, CancelOrderRequest, ExecutionError, ExecutionVenue,
@@ -5323,8 +5323,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
 
 #[test]
 fn engine_uses_strategy_pnl_mark_signal() {
-    let config = StrategyConfig::from_json(
-        r#"
+    let json = r#"
         {
           "actors": [
             {
@@ -5372,10 +5371,8 @@ fn engine_uses_strategy_pnl_mark_signal() {
             "pnl_mark_resume_delay_seconds": 0
           }
         }
-        "#,
-    )
-    .unwrap();
-
+        "#;
+    let config = StrategyConfig::from_json(json).unwrap();
     let strategy_pnl_engine = StrategyEngine::from_config(
         &config,
         &RuntimeBuildOptions::new(0.01),

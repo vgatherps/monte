@@ -697,8 +697,9 @@ impl MarketDataEngine {
         signal_registry: &SignalRegistry,
     ) -> Result<Self, SignalGraphBuildError> {
         let graph = SignalGraph::from_configs(configs, signal_registry)?;
-        graph.validate_tick_inputs()?;
-        Ok(Self::new(graph, feed_instruments))
+        let engine = Self::new(graph, feed_instruments);
+        engine.signal_graph.validate_tick_inputs(|id| engine.feeds.contains_key(id))?;
+        Ok(engine)
     }
 
     fn insert_empty_feed(&mut self, instrument: InstrumentId) {
