@@ -702,6 +702,13 @@ class SignalSamplingSpecTests(unittest.TestCase):
         self.assertEqual(payload["output_signals"], [input_signal.id])
         self.assertEqual(payload["feeds"], [{"instrument": "COINBASE.MONUSD"}])
 
+    def test_numeric_copy_references_by_id_and_mapping(self) -> None:
+        for signal in (Hold(Constant(2), TimeClock(1)), PreviousPacket(Constant(1))):
+            for ref in (signal.id, signal.to_json()):
+                with self.subTest(ref=ref):
+                    self.assertEqual(TimeLookahead(ref, 2).to_json()["signal"], signal.id)
+                    self.assertEqual(ImpulseSampler(ref).to_json()["input_signal"], signal.id)
+
     def test_impulse_sampler_serializes_signal_ref_and_dependencies(self) -> None:
         input_signal = Trade("COINBASE.MONUSD").signed_quantity
         sampler = ImpulseSampler(input_signal)

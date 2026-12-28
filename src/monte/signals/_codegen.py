@@ -256,8 +256,7 @@ def generate(schema, module=None):
         for name, versions in variants.items():
             for version in versions:
                 kind = _base(version["outputs"][0]["type"])
-                if name != version["name"]:
-                    lines.append(f"    {version['name']!r}: _{name}{kind},")
+                lines.append(f"    {version['name']!r}: _{name}{kind},")
         lines.append("}")
     exports = [s["name"] for s in signals]
     lines.extend(["", "", "__all__ = [", *(f"    {name!r}," for name in exports), "]", ""])

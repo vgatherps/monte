@@ -1049,8 +1049,10 @@ class WeightedEMA(Number):
 
 
 _VARIANTS = {
+    'Hold': _HoldNumber,
     'HoldInteger': _HoldInteger,
     'HoldText': _HoldText,
+    'PreviousPacket': _PreviousPacketNumber,
     'PreviousPacketInteger': _PreviousPacketInteger,
     'PreviousPacketText': _PreviousPacketText,
 }
