@@ -434,6 +434,11 @@ impl Storage {
             outputs: Cell::from_mut(outputs).as_slice_of_cells() }
     }
 
+    pub fn finish_formula(&mut self, ctx: &mut SignalContext, index: usize, value: Option<f64>) -> SignalUpdate {
+        if let Some(n) = value { ctx.numeric[index].set(n); }
+        self.finish_output(ctx, index, &Output::<f64>::SPEC, if value.is_some() { VALID } else { INVALID })
+    }
+
     #[inline(always)]
     pub fn finish_output(&mut self, ctx: &mut SignalContext, index: usize, spec: &Spec, bits: u8) -> SignalUpdate {
         // SAFETY: only visible slots can set a change flag.

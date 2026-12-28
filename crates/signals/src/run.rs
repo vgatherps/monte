@@ -10,6 +10,8 @@ impl SignalGraph {
         let nodes = &mut self.nodes;
         let mut run = Run {
             phase,
+            scopes: self.event_scopes.as_ref(),
+            batch: if self.batching { self.packet_plan.as_deref_mut() } else { None },
             context: &mut self.context,
             storage: &mut self.storage,
             pending: &mut self.pending,
@@ -90,6 +92,7 @@ impl SignalGraph {
                 run.profile.event_profile_mut(kind).dependency_total.record(start.elapsed());
             }
         }
+        if let Some(plan) = run.batch { plan.end_step(); }
     }
 }
 
@@ -134,12 +137,15 @@ impl Phase<'_> {
 pub(super) trait Node: nodes::Place {
     /// Return only the wakes in this node's word. Later words go into `run`.
     fn call(&mut self, run: &mut Run<'_>) -> u64;
+    fn packet_formula(&mut self) -> Option<&mut dyn packet::PacketFormula> { None }
     fn subscriptions(&self) -> author::Subscriptions<'_> { Default::default() }
     fn output_name(&self, _slot: usize) -> Option<&'static str> { None }
 }
 
 pub(super) struct Run<'a> {
     phase: Phase<'a>,
+    scopes: Option<&'a event_scope::EventScopes>,
+    batch: Option<&'a mut packet::PacketPlan>,
     context: &'a mut SignalContext,
     storage: &'a mut Storage,
     pending: &'a mut PendingSignals,
@@ -160,7 +166,12 @@ impl Run<'_> {
     fn refresh(&mut self, index: usize, spec: &author::Spec, bits: u8) -> SignalUpdate {
         #[cfg(feature = "profiling")]
         let start = profile_start(self.profile.enabled());
+        let remember = self.batch.as_ref().is_some_and(|p| p.inputs[index]);
+        let old = remember.then(|| SignalContext::numeric_value(&self.context.snapshots[index]));
         let update = self.storage.finish_output(self.context, index, spec, bits);
+        if update.has_changes() && let Some(old) = old {
+            self.batch.as_mut().unwrap().remember(index, old);
+        }
         #[cfg(feature = "profiling")]
         if update.has_changes() {
             self.record_refresh(start);
@@ -200,6 +211,7 @@ impl Run<'_> {
 
     #[inline]
     fn run_node(&mut self, nodes: &mut nodes::Nodes, index: usize) {
+        if self.scopes.is_some_and(|s| !s.reaches(index, matches!(self.phase, Phase::Now))) { return; }
         let local = nodes[index].call(self);
         if local != 0 {
             self.pending.insert_mask(index / 64, local);
@@ -226,7 +238,10 @@ impl Run<'_> {
                         .dependency_dirty_check
                         .record(start.elapsed());
                 }
-                pending = (pending & (pending - 1)) | nodes[index].call(self);
+                pending &= pending - 1;
+                if self.scopes.is_some_and(|s| !s.reaches(index, false)) { continue; }
+                if self.batch.as_mut().is_some_and(|plan| plan.defer(index)) { continue; }
+                pending |= nodes[index].call(self);
             }
             if pending != 0 {
                 self.pending.insert_mask(word, pending);
@@ -381,7 +396,30 @@ fn calculation_node<C: Calculation, W: Wake + 'static>(
     Box::new(CalculationNode::<C, _> { signal, slots, index, wake })
 }
 
+impl<C: Calculation, W: Wake> packet::PacketFormula for CalculationNode<C, W> {
+    fn starts_batch(&self) -> bool {
+        std::any::TypeId::of::<C>() == std::any::TypeId::of::<LinearCombinationSignal>()
+    }
+
+    fn evaluate(&mut self, context: &SignalContext, storage: &mut Storage) -> Option<f64> {
+        let slots = self.slots.offsets();
+        let flags = [std::cell::Cell::new(0)];
+        let slot = &context.numeric[slots[0] as usize];
+        // Only the numeric cache is speculative. No publication or wake here.
+        let old = slot.replace(f64::NAN);
+        self.signal.on_change(&storage.call(context, slots, &flags));
+        let value = slot.replace(old);
+        value.is_finite().then_some(value)
+    }
+}
+
 impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
+    fn packet_formula(&mut self) -> Option<&mut dyn packet::PacketFormula> {
+        use std::any::TypeId;
+        let ty = TypeId::of::<C>();
+        (ty == TypeId::of::<LinearCombinationSignal>() || ty == TypeId::of::<ExpressionSignal>()).then_some(self)
+    }
+
     fn subscriptions(&self) -> author::Subscriptions<'_> { self.signal.subscriptions() }
 
     fn output_name(&self, slot: usize) -> Option<&'static str> {

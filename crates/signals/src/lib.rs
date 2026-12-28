@@ -125,6 +125,8 @@ pub mod prelude {
 mod book_pricing;
 mod candles;
 mod context;
+mod event_scope;
+mod packet;
 mod nodes;
 mod own_orders;
 mod pending;
@@ -405,6 +407,9 @@ pub struct NotificationFilter {
 
 pub struct SignalGraph {
     notification_filter: Option<NotificationFilter>,
+    event_scopes: Option<event_scope::EventScopes>,
+    packet_plan: Option<Box<packet::PacketPlan>>,
+    batching: bool,
     id: u64,
     nodes: nodes::Nodes,
     node_indices: SignalIndices,
@@ -524,7 +529,7 @@ impl SignalGraph {
         }
         let order = topological_order(&parents)?;
         let node_indices = Self::build_signal_indices(&order);
-        let dependencies = order.iter().map(|id| parents[id].iter().map(|dep| node_indices[dep]).collect()).collect();
+
         let mut outputs = Vec::with_capacity(references.len());
         let mut producers = Vec::with_capacity(references.len());
         let mut value_types = Vec::with_capacity(references.len());
@@ -564,6 +569,11 @@ impl SignalGraph {
             }
         }
         let mut context = SignalContext::new(Self::build_signal_indices(&outputs), snapshots);
+        let dependencies = order.iter().map(|id| {
+            let mut slots = Vec::with_capacity(parents[id].len());
+            definitions[id].visit_inputs(&mut |_, dep, _| slots.push(context.signal_indices[dep]));
+            slots
+        }).collect();
         let mut storage = author::Storage::new(outputs.len());
         let mut dependents = Self::build_dependents_by_index::<GATE>(&context.signal_indices, &order, &definitions);
         let subscribers = |subscribed: fn(&dyn Bind) -> bool| {
@@ -613,6 +623,9 @@ impl SignalGraph {
         let mut runtime = Self {
             id: graph_id,
             notification_filter: None,
+            event_scopes: None,
+            packet_plan: None,
+            batching: false,
             nodes,
             context,
             storage,
@@ -822,7 +835,8 @@ impl SignalGraph {
         visited[root] = true;
         while let Some(index) = stack.pop() {
             visit(index);
-            for &input in &self.dependencies[index] {
+            for &slot in &self.dependencies[index] {
+                let input = self.producers[slot];
                 if !visited[input] {
                     visited[input] = true;
                     stack.push(input);
@@ -1082,7 +1096,11 @@ impl SignalGraph {
         now_ns: u64,
         notifications: &mut Vec<SignalNotification>,
     ) {
-        if now_ns == self.context.now_ns() {
+        let advances = match &mut self.event_scopes {
+            Some(scopes) => scopes.advance(now_ns),
+            None => now_ns != self.context.now_ns(),
+        };
+        if !advances {
             return;
         }
         self.context.set_now_ns(now_ns);
