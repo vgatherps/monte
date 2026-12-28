@@ -33,7 +33,7 @@ source = deserialize_signal(source_id, signal_specs)
 smoothed = EMA(input=source, clock=TimeClock(1), length=10)
 ```
 
-Monte converts saved trade, market data count and blockchain selectors to named
+Monte converts saved trade, market data count, OFI and blockchain selectors to named
 outputs. Python needs a current `signal_sampling` binary to load these files.
 If you don't have Cargo installed, set `MONTE_SIGNAL_SAMPLING_BINARY` to the binary's path.
 
@@ -90,8 +90,8 @@ instrument's order book.
 | [`PriceForNotional`](price-for-notional.md) | Average fill price (VWAP) to execute a target quote notional, with optional `max_depth_bps`. |
 | [`PriceForRestingQuantity`](price-for-resting-quantity.md) | Depth price inferred by walking opposite-side liquidity for the quantity resting on the inside levels. |
 | [`BookField`](book-field.md) | Price, quantity, or AMM curve range (`near_price`, `far_price`) at a zero-indexed aggregate book level, optionally excluding this strategy's own resting orders. |
+| [`BookDiff`, `OFIAdd`, `OFICancel`, `OFINet`](ofi.md) | Compare books once and sum signed additions, cancellations or net flow within a packet. |
 | [`BookActivityImpulse`](book-activity-impulse.md) | Packet additions, cancellations and net liquidity across both sides or per side, with optional trade deductions. |
-| [`PassiveOFIImpulse`](passive-ofi-impulse.md) | Packet-local passive order-flow imbalance impulse (net near-touch book additions minus cancellations, optionally excluding same-packet trades). |
 
 ## Trade And Metadata Signals
 
@@ -220,7 +220,7 @@ Signals that read market data subscribe to the updates they need.
   [`PriceForNotional`](price-for-notional.md),
   [`PriceForRestingQuantity`](price-for-resting-quantity.md),
   [`BookField`](book-field.md), [`BookActivityImpulse`](book-activity-impulse.md),
-  [`PassiveOFIImpulse`](passive-ofi-impulse.md),
+  [OFI signals](ofi.md),
   [`TradeImpactBpsImpulse`](trade-impact-impulse.md),
   [`Blockchain`](blockchain-attr.md),
   [`MarketDataCounts`](market-data-counter.md). Book-update subscribers receive
@@ -231,7 +231,7 @@ Signals that read market data subscribe to the updates they need.
   [`SignedPowerNotionalImpulse`](trade-impact-impulse.md),
   [`TradeImpactBpsImpulse`](trade-impact-impulse.md),
   [`BookActivityImpulse`](book-activity-impulse.md) with `passive_only=True`,
-  [`PassiveOFIImpulse`](passive-ofi-impulse.md),
+  [OFI signals](ofi.md),
   [`MarketDataCounts`](market-data-counter.md).
 - **Scalar-update subscribers:** [`ExternalScalar`](external-scalar.md).
 - **Direct `MarketDataUpdate` subscribers:**
@@ -252,7 +252,7 @@ Signals that read market data subscribe to the updates they need.
   [`TimeLag`](time-lag.md), [`ImpliedApy`](implied-apy.md), and
   [`RealizedApy`](realized-apy.md).
 - **Impulse Signals:** [`BookActivityImpulse`](book-activity-impulse.md),
-  [`PassiveOFIImpulse`](passive-ofi-impulse.md),
+  [`PassiveOFIImpulse`](ofi.md),
   [`Trade`](trade-attr-impulse.md),
   [`TradePacket`](trade-packet-accumulator-impulse.md),
   [`SignedPowerNotionalImpulse`](trade-impact-impulse.md),

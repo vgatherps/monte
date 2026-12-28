@@ -1,0 +1,97 @@
+{
+  "signals": [
+    {
+      "id": "PassiveOFIImpulse:f37e22eed4950aaa",
+      "type": "PassiveOFIImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "band_bps": 20,
+      "unit": "base",
+      "component": "net",
+      "passive_only": false,
+      "decay_bps": 4,
+      "levels": 3,
+      "power": 0.75
+    },
+    {
+      "id": "PassiveOFIImpulse:b86767c4d5046d78",
+      "type": "PassiveOFIImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "band_bps": 20,
+      "unit": "base",
+      "component": "add",
+      "passive_only": false,
+      "decay_bps": 4,
+      "levels": 3,
+      "power": 0.75
+    },
+    {
+      "id": "PassiveOFIImpulse:2cec263578e57730",
+      "type": "PassiveOFIImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "band_bps": 20,
+      "unit": "base",
+      "component": "queue_add",
+      "passive_only": false,
+      "decay_bps": 4,
+      "levels": 3,
+      "power": 0.75
+    },
+    {
+      "id": "PassiveOFIImpulse:1e7f120e92879452",
+      "type": "PassiveOFIImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "band_bps": 20,
+      "unit": "base",
+      "component": "reprice_add",
+      "passive_only": false,
+      "decay_bps": 4,
+      "levels": 3,
+      "power": 0.75
+    },
+    {
+      "id": "PassiveOFIImpulse:a8dee09cbba8c8e3",
+      "type": "PassiveOFIImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "band_bps": 20,
+      "unit": "base",
+      "component": "cancel",
+      "passive_only": false,
+      "decay_bps": 4,
+      "levels": 3,
+      "power": 0.75
+    },
+    {
+      "id": "PassiveOFIImpulse:7e7cab47e4ceeca9",
+      "type": "PassiveOFIImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "band_bps": 20,
+      "unit": "base",
+      "component": "queue_cancel",
+      "passive_only": false,
+      "decay_bps": 4,
+      "levels": 3,
+      "power": 0.75
+    },
+    {
+      "id": "PassiveOFIImpulse:6994680bb6bac22b",
+      "type": "PassiveOFIImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "band_bps": 20,
+      "unit": "base",
+      "component": "reprice_cancel",
+      "passive_only": false,
+      "decay_bps": 4,
+      "levels": 3,
+      "power": 0.75
+    }
+  ],
+  "output_signals": [
+    "PassiveOFIImpulse:f37e22eed4950aaa",
+    "PassiveOFIImpulse:b86767c4d5046d78",
+    "PassiveOFIImpulse:2cec263578e57730",
+    "PassiveOFIImpulse:1e7f120e92879452",
+    "PassiveOFIImpulse:a8dee09cbba8c8e3",
+    "PassiveOFIImpulse:7e7cab47e4ceeca9",
+    "PassiveOFIImpulse:6994680bb6bac22b"
+  ]
+}

@@ -171,7 +171,7 @@ Changes from before the first release, `v0.1.0`, are grouped by the day they mer
 ### Signals
 
 #### Bug Fixes
-- **[`PassiveOFIImpulse`](signals/passive-ofi-impulse.md) and [`BookActivityImpulse`](signals/book-activity-impulse.md)** no longer match trades against hidden orders, such as Retail Price Improvement (RPI) orders, to visible book changes. Compare old and new values before deploying models fitted on Bybit, or on OKX recordings with the RPI flag ([#1277](https://github.com/monad-xyz/monte/pull/1277)).
+- **[`PassiveOFIImpulse`](signals/ofi.md) and [`BookActivityImpulse`](signals/book-activity-impulse.md)** no longer match trades against hidden orders, such as Retail Price Improvement (RPI) orders, to visible book changes. Compare old and new values before deploying models fitted on Bybit, or on OKX recordings with the RPI flag ([#1277](https://github.com/monad-xyz/monte/pull/1277)).
 
 ### Simulator
 
@@ -344,7 +344,7 @@ Changes from before the first release, `v0.1.0`, are grouped by the day they mer
 ### Signals
 
 #### Features
-- **[`PassiveOFIImpulse`](signals/passive-ofi-impulse.md)** now counts other tracked levels swept by a leading trade as passive cancellations even when the execution price is outside the tracked window ([#1184](https://github.com/monad-xyz/monte/pull/1184)).
+- **[`PassiveOFIImpulse`](signals/ofi.md)** now counts other tracked levels swept by a leading trade as passive cancellations even when the execution price is outside the tracked window ([#1184](https://github.com/monad-xyz/monte/pull/1184)).
 - **[`BookActivityImpulse`](signals/book-activity-impulse.md)** measures liquidity added, canceled, and net within each packet across the best 1 to 20 levels, in total or per side. It excludes trades from cancellations by default ([#1184](https://github.com/monad-xyz/monte/pull/1184)).
 - **[`EWCovariance`](signals/ew-covariance.md)** tracks how two Signals move together, with exponentially weighted covariance, correlation, regression slope, residual, and R² ([#1183](https://github.com/monad-xyz/monte/pull/1183)).
 - **[`RollingRank`](signals/rolling-rank.md)** compares the latest value with a rolling window using percentile rank, quartiles, or distance from the median. Set `min_periods` to publish before the window fills ([#1182](https://github.com/monad-xyz/monte/pull/1182)).
@@ -703,7 +703,7 @@ Changes from before the first release, `v0.1.0`, are grouped by the day they mer
 ### Signals
 
 #### Bug Fixes
-- **[`PassiveOFIImpulse`](signals/passive-ofi-impulse.md)** now matches trades to book reductions at the execution price ([#901](https://github.com/monad-xyz/monte/pull/901)).
+- **[`PassiveOFIImpulse`](signals/ofi.md)** now matches trades to book reductions at the execution price ([#901](https://github.com/monad-xyz/monte/pull/901)).
 
 ### Venues
 

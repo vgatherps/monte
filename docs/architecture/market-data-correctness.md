@@ -295,7 +295,7 @@ Before accepting a new feed:
       deferred Avro construction inside `BackgroundAvroWriter::hold_with`).
 - [ ] Profiled a 5-minute `signal_sampling` job on a live recording with
       standard Signals (`Midpoint`, `Microprice`, `TopOfBookImbalanceFitSignal`,
-      `PriceForNotionalFitSignal`, `PassiveOFIImpulse`,
+      `PriceForNotionalFitSignal`, `OFINet`,
       `TradeFlowImbalanceFitSignal`, `EventWeightedEMATradePriceFitSignal`)
       using both callgrind (`Ir`) and wall-clock + `MONTE_PROFILE=1` counters,
       and remediated parser/replay hotspots (see

@@ -151,7 +151,8 @@ use signals::{
     build_midpoint_signal, build_microprice_signal, build_price_for_size_signal,
     build_price_for_notional_signal, build_price_for_resting_quantity_signal, BollingerBandFactory,
     build_aggregate_signal, build_book_field_signal, build_candle_field_signal,
-    PassiveOfiFactory, build_implied_apy_signal, build_realized_apy_signal,
+    BookDiffSignal, OfiAddSignal, OfiCancelSignal, OfiNetSignal,
+    build_implied_apy_signal, build_realized_apy_signal,
     LinearCombinationSignal, ConstantSignal, InvalidSignal,
     CondSignal, TimeClockSignal, EmaSignal,
     WeightedEmaSignal, VolumeClockedEmaSignal, ExpressionSignal,
@@ -560,7 +561,10 @@ impl SignalRegistry {
         registry.register("BookField", build_book_field_signal);
         registry.register("CandleField", build_candle_field_signal);
         registry.register_factory::<signals::BookActivityFactory>("BookActivityImpulse");
-        registry.register_factory::<PassiveOfiFactory>("PassiveOFIImpulse");
+        registry.register_signal::<BookDiffSignal>();
+        registry.register_signal::<OfiAddSignal>();
+        registry.register_signal::<OfiCancelSignal>();
+        registry.register_signal::<OfiNetSignal>();
         registry.register("ImpliedApy", build_implied_apy_signal);
         registry.register("RealizedApy", build_realized_apy_signal);
         registry.register_signal::<LinearCombinationSignal>();

@@ -5,6 +5,7 @@ import sys
 import unittest
 
 from monte.signals import (
+    BookDiff,
     Constant,
     Midpoint,
     LinearCombination,
@@ -120,6 +121,10 @@ class SignalCodegenTests(unittest.TestCase):
                 generate({"custom_types": [], "signals": [{
                     "name": "Scale", "params": [{"type": "float", **field}], "outputs": [{"name": "out", "type": "number"}],
                 }]})
+
+    def test_integer_limits_are_reported_as_integers(self):
+        with self.assertRaisesRegex(ValueError, "^levels must be at least 1$"):
+            BookDiff("EX.A", levels=0)
 
     def test_constructor_arguments_cannot_hide_an_input_type(self):
         for kind, field in (("number", "Number"), ("text", "Text"), ("Changes", "Changes")):

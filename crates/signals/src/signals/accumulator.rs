@@ -509,14 +509,15 @@ mod tests {
         let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
-                    "PassiveOFIImpulse:ofi",
-                    "PassiveOFIImpulse",
+                    "BookDiff:diff",
+                    "BookDiff",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("band_bps", Value::from(0.0)),
                         ("unit", Value::String("base".to_owned())),
                     ],
                 ),
+                signal_config("OFINet:ofi", "OFINet", vec![("diff", Value::from("BookDiff:diff"))]),
                 signal_config(
                     "Accumulator:ofi_sum",
                     "Accumulator",
@@ -524,11 +525,11 @@ mod tests {
                         ("invalid_as_zero", Value::Bool(false)),
                         (
                             "input_signal",
-                            Value::String("PassiveOFIImpulse:ofi".to_owned()),
+                            Value::String("OFINet:ofi".to_owned()),
                         ),
                         (
                             "snap_signal",
-                            Value::String("PassiveOFIImpulse:ofi".to_owned()),
+                            Value::String("OFINet:ofi".to_owned()),
                         ),
                     ],
                 ),
@@ -539,12 +540,12 @@ mod tests {
 
         let acc = SignalId::from("Accumulator:ofi_sum");
 
-        // Packet 0: PassiveOFIImpulse is unseeded (invalid) before first book snapshot.
+        // Packet 0: OFINet is unseeded (invalid) before first book snapshot.
         runtime.on_before_end_of_packet();
         runtime.on_after_packet();
         assert!(!runtime.is_valid(&acc));
 
-        // Packet 1: snapshot seeds PassiveOFIImpulse to valid 0.0 -> accumulator recovers cleanly.
+        // Packet 1: snapshot seeds OFINet to valid 0.0 -> accumulator recovers cleanly.
         let mut feed = Feed::from_levels(
             "EX.A",
             vec![monte_feed::FeedBookLevel::aggregate(100.0, 10.0)],
@@ -566,7 +567,7 @@ mod tests {
         runtime.on_after_packet();
         assert_signal_number_close(&runtime, "Accumulator:ofi_sum", 5.0);
 
-        // Packet 3: book disconnects mid-run -> PassiveOFIImpulse invalid -> latches corrupted.
+        // Packet 3: book disconnects mid-run -> OFINet invalid -> latches corrupted.
         let mut empty = Feed::new("EX.A");
         runtime.apply_feed_subscriptions(&mut empty);
         let upd_clear = monte_feed::BookUpdate::new(3, monte_core::Side::Buy, 100.0, 15.0, 0.0);

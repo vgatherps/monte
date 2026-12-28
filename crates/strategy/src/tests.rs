@@ -5565,6 +5565,41 @@ fn engine_accepts_instrument_pnl_mark_signal_map() {
     );
 }
 
+#[test]
+fn saved_ofi_valuation_prices_the_strategy_on_book_updates() {
+    let config = StrategyConfig::from_json(r#"{
+        "actors": [{
+            "id": "Quoter:engine", "type": "Quoter", "instrument": "KURU1.MONUSDC",
+            "valuation": "LinearCombination:fair", "quantity": 1000,
+            "iterations_widen": 50, "iterations_max": 100, "baseline_edge_bps": 2,
+            "prop_skew_entry": 0.5, "prop_skew_exit": 0.25, "prop_maintain": 0.3
+        }],
+        "signals": [
+            {"id":"Midpoint:mid","type":"Midpoint","instrument":"KURU1.MONUSDC"},
+            {"id":"PassiveOFIImpulse:ofi","type":"PassiveOFIImpulse",
+             "instrument":"KURU1.MONUSDC","unit":"base","band_bps":0},
+            {"id":"LinearCombination:fair","type":"LinearCombination",
+             "signals":["Midpoint:mid","PassiveOFIImpulse:ofi"],"weights":[1,0.1]}
+        ],
+        "pnl_mark_signal":"LinearCombination:fair",
+        "feeds": [{"instrument":"KURU1.MONUSDC"}],
+        "pnl_monitor_params": {"drawdown_reduce":500,"drawdown_shutdown":1500}
+    }"#).unwrap();
+    let mut engine = StrategyEngine::from_config(
+        &config, &RuntimeBuildOptions::new(0.01), &SignalRegistry::with_builtins(),
+    ).unwrap();
+    let instrument = InstrumentId::from("KURU1.MONUSDC");
+    engine.on_market_data_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
+        1, instrument.clone(), vec![FeedBookLevel::aggregate(99., 10.)],
+        vec![FeedBookLevel::aggregate(101., 10.)],
+    ))).unwrap();
+    let cycle = engine.on_book_update(
+        instrument.clone(), BookUpdate::new(2, Side::Buy, 99., 10., 15.),
+    ).unwrap();
+    // A five-unit addition to the bid raises the valuation by 0.5.
+    assert_eq!(cycle.pnl_mark_values.unwrap()[&instrument], 100.5);
+}
+
 fn quoter_config(actor_id: &str) -> StrategyConfig {
     let config = serde_json::json!({
         "actors": [{

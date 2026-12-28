@@ -2086,8 +2086,8 @@ mod aggregate_books_for_tests {
              "metric":"gross_add", "levels":1, "unit":"base"},
             {"id":"normalized", "type":"BookActivityImpulse", "instrument":instrument,
              "levels":1, "unit":"normalized"},
-            {"id":"ofi", "type":"PassiveOFIImpulse", "instrument":instrument,
-             "levels":1, "unit":"base"}
+            {"id":"diff", "type":"BookDiff", "instrument":instrument, "levels":1, "unit":"base"},
+            {"id":"ofi", "type":"OFINet", "diff":"diff"}
         ]))
         .unwrap();
         let feeds: Vec<FeedConfig> =

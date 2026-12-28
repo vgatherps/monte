@@ -89,7 +89,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     upgrade_copies(signals, &mut aliases);
     let saved = signals.extract_if(.., |s| matches!(s.signal_type.as_deref(),
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse"
-            | "BlockchainAttr" | "MarketDataCounter" | "TradeImpactImpulse")
+            | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse")
     )).collect::<Vec<_>>();
     if saved.is_empty() && aliases.0.is_empty() { return Ok(aliases); }
     let mut ids: HashSet<_> = signals.iter().chain(&saved).filter_map(|s| s.id.clone()).collect();
@@ -98,7 +98,8 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
             && matches!(ty.as_str(),
                 "Trade" | "TradePacket" | "AggressorTrade" |
-                "Blockchain" | "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse")
+                "Blockchain" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet" |
+                "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
         }
@@ -129,7 +130,29 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             entry.insert(node.clone());
             Ok(node)
         };
-        let reference = if name == "TradeImpactImpulse" {
+        let reference = if name == "PassiveOFIImpulse" {
+            if let Some(levels) = params.get_mut("levels")
+                && levels.is_f64() && let Some(n) = levels.as_f64()
+                && n > 0.0 && n.fract() == 0.0 && n < usize::MAX as f64
+            {
+                *levels = Value::from(n as usize);
+            }
+            let component = params.remove("component").unwrap_or_else(|| "net".into());
+            let (ty, output) = match component.as_str() {
+                Some("net") => ("OFINet", ""),
+                Some("add") => ("OFIAdd", ".total"),
+                Some("queue_add") => ("OFIAdd", ".queue"),
+                Some("reprice_add") => ("OFIAdd", ".reprice"),
+                Some("cancel") => ("OFICancel", ".total"),
+                Some("queue_cancel") => ("OFICancel", ".queue"),
+                Some("reprice_cancel") => ("OFICancel", ".reprice"),
+                _ => return Err(invalid("component")),
+            };
+            let power = params.remove("power").unwrap_or_else(|| 1.into());
+            let diff = share("BookDiff", params)?;
+            let node = share(ty, Map::from_iter([("diff".into(), diff.to_string().into()), ("power".into(), power)]))?;
+            format!("{node}{output}")
+        } else if name == "TradeImpactImpulse" {
             let metric = params.remove("metric").unwrap_or_else(|| "signed_power_notional".into());
             let ty = match metric.as_str() {
                 Some("signed_power_notional") => "SignedPowerNotionalImpulse",

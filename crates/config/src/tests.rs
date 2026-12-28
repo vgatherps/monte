@@ -197,6 +197,7 @@ fn saved_signals_reject_unknown_outputs_even_when_unreferenced() {
         ("TradePacketAccumulatorImpulse", "attr", "aggressor_key"),
         ("AggressorTradeImpulse", "attr", "price"),
         ("TradeImpactImpulse", "metric", "sum"),
+        ("PassiveOFIImpulse", "component", "price"),
     ] {
         let spec = sampling_json(serde_json::json!({
             "signals": [{

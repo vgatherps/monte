@@ -28,6 +28,7 @@ from monte.signals import (
     LinearCombination,
     MarketDataCounts,
     Midpoint,
+    PassiveOFIImpulse,
     PreviousPacket,
     PriceForNotional,
     PriceForRestingQuantity,
@@ -189,16 +190,17 @@ class SignalSerializationTests(unittest.TestCase):
             "AggressorTradeImpulse": AggressorTrade(instrument),
         }
         root = Path(__file__).parent / "fixtures/signal_configs"
-        for name in [*nodes, "BlockchainAttr", "TradeImpactImpulse"]:
+        for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr", "TradeImpactImpulse"]:
             with self.subTest(name=name):
                 saved = json.loads((root / f"{name}.json").read_text())
                 loaded = deserialize_signal_closure(saved["signals"])
                 specs = {s["id"]: s for s in saved["signals"]}
                 for ref in saved["output_signals"]:
                     spec = specs[ref]
-                    if name == "TradeImpactImpulse":
+                    if name in ("PassiveOFIImpulse", "TradeImpactImpulse"):
                         params = {k: v for k, v in spec.items() if k not in ("id", "type")}
-                        expected = TradeImpactImpulse(**params)
+                        constructor = PassiveOFIImpulse if name == "PassiveOFIImpulse" else TradeImpactImpulse
+                        expected = constructor(**params)
                     elif name == "BlockchainAttr":
                         expected = BlockchainAttr(instrument, spec["attr"])
                     else:

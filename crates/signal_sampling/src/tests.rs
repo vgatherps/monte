@@ -72,12 +72,19 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
         ("AggressorTradeImpulse", json!([
             {"id":"trade","type":"AggressorTrade","instrument":INSTRUMENT}
         ]), aggressor),
+        ("PassiveOFIImpulse", json!([
+            {"id":"diff","type":"BookDiff","instrument":INSTRUMENT,"band_bps":20,"unit":"base",
+             "passive_only":false,"decay_bps":4,"levels":3},
+            {"id":"net","type":"OFINet","diff":"diff","power":0.75},
+            {"id":"add","type":"OFIAdd","diff":"diff","power":0.75},
+            {"id":"cancel","type":"OFICancel","diff":"diff","power":0.75}
+        ]), vec!["net","add.total","add.queue","add.reprice","cancel.total","cancel.queue","cancel.reprice"]),
     ] {
         let path = format!("{}/../../tests/fixtures/signal_configs/{name}.json", env!("CARGO_MANIFEST_DIR"));
         let saved = SignalSamplingConfig::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
         let prefix = match name {
             "MarketDataCounter" => "counts.",
-            "TradeImpactImpulse" => "",
+            "PassiveOFIImpulse" | "TradeImpactImpulse" => "",
             _ => "trade.",
         };
         let current: SignalSamplingConfig = serde_json::from_value(json!({
