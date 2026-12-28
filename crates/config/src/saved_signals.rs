@@ -38,7 +38,7 @@ impl SignalAliases {
 
 // Follow only legacy outputs. Named outputs in a new config must match the
 // explicitly chosen node; graph construction never infers a different type.
-fn upgrade_copies(signals: &mut [SignalConfig]) {
+fn upgrade_copies(signals: &mut [SignalConfig], aliases: &mut SignalAliases) {
     if !signals.iter().any(|s| matches!(s.signal_type.as_deref(), Some("Hold" | "PreviousPacket"))) {
         return;
     }
@@ -71,14 +71,22 @@ fn upgrade_copies(signals: &mut [SignalConfig]) {
         }
     }
     for (index, suffix) in versions {
-        signals[index].signal_type.as_mut().unwrap().push_str(suffix);
+        let copy = &mut signals[index];
+        let ty = copy.signal_type.as_mut().unwrap();
+        ty.push_str(suffix);
+        let id = copy.id.as_mut().unwrap();
+        if let Some((_, key)) = id.as_str().split_once(':') {
+            let new = SignalId::from(format!("{ty}:{key}"));
+            aliases.0.insert(id.to_string(), new.clone());
+            *id = new;
+        }
     }
 }
 
 /// Replace saved entries in place and return the references for their readers.
 pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases, ConfigError> {
-    upgrade_copies(signals);
     let mut aliases = SignalAliases::default();
+    upgrade_copies(signals, &mut aliases);
     let saved = signals.extract_if(.., |s| match s.signal_type.as_deref() {
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse") => s.params.contains_key("attr"),
         Some("BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
@@ -87,7 +95,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         Some("BollingerBand") => s.params.contains_key("output"),
         _ => false,
     }).collect::<Vec<_>>();
-    if saved.is_empty() { return Ok(aliases); }
+    if saved.is_empty() && aliases.0.is_empty() { return Ok(aliases); }
     let mut ids: HashSet<_> = signals.iter().chain(&saved).filter_map(|s| s.id.clone()).collect();
     let mut nodes = HashMap::new();
     for s in signals.iter() {

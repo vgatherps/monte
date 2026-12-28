@@ -769,6 +769,17 @@ fn ensure_kuru_venue(venue: &VenueConfig) -> Result<&KuruVenueConfig, RuntimeBui
 }
 
 #[cfg(test)]
+fn saved_copies(instrument: &str) -> serde_json::Value {
+    serde_json::json!([
+        {"id":"PreviousPacket:hash","type":"PreviousPacket","input_signal":"Hold:hash"},
+        {"id":"Hold:hash","type":"Hold","input_signal":"BlockchainAttr:hash","update_signal":"Now:n"},
+        {"id":"BlockchainAttr:hash","type":"BlockchainAttr","instrument":instrument,"attr":"TransactionHash"},
+        {"id":"PreviousPacket:time","type":"PreviousPacket","input_signal":"Now:n"},
+        {"id":"Now:n","type":"Now"}
+    ])
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -170,6 +170,25 @@ fn saved_copies_follow_the_original_column_in_either_order() {
 }
 
 #[test]
+fn saved_copy_ids_and_their_readers_survive_revalidation_without_selectors() {
+    let config = SignalSamplingConfig::from_json(r#"{
+        "signals":[
+            {"id":"Hold:h","type":"Hold","input_signal":"PreviousPacket:p","update_signal":"Now:n"},
+            {"id":"PreviousPacket:p","type":"PreviousPacket","input_signal":"Now:n"},
+            {"id":"Now:n","type":"Now"}
+        ],
+        "output_signals":["Hold:h"],
+        "samplers":[{"id":"ImpulseSampler:i","type":"ImpulseSampler","input_signal":"Hold:h"}],
+        "lookaheads":[{"id":"TimeLookahead:t","type":"TimeLookahead","seconds":1,"signal":"PreviousPacket:p"}]
+    }"#).unwrap();
+    config.validate().unwrap();
+    assert_eq!(config.signals[0].params["input_signal"], "PreviousPacketInteger:p");
+    assert_eq!(config.output_signals[0].as_str(), "HoldInteger:h");
+    assert_eq!(config.samplers[0].params["input_signal"], "HoldInteger:h");
+    assert_eq!(config.lookaheads[0].params["signal"], "PreviousPacketInteger:p");
+}
+
+#[test]
 fn saved_signals_reject_unknown_outputs_even_when_unreferenced() {
     for (name, selector, value) in [
         ("MarketDataCounter", "mode", "count"),
