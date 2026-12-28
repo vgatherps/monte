@@ -23,7 +23,7 @@ pub(crate) struct LevelIo<'a> {
 /// Price and quantity on both sides at one depth, best first.
 #[signal(name = "BookLevel", params = Self)]
 impl BookLevelSignal {
-    #[on(book(instrument))]
+    #[on(book(instrument, BookReach::adjusted(self.level.saturating_add(1), self.exclude_own_orders)))]
     fn update(&mut self, io: LevelIo<'_>, event: &FeedBookUpdate<'_>) {
         if self.exclude_own_orders {
             self.adjusted(io, event.feed.instrument());
@@ -66,7 +66,7 @@ pub(crate) struct CurveIo<'a> {
 /// AMM price ranges before fees at one book depth.
 #[signal(name = "BookCurve", params = Self)]
 impl BookCurveSignal {
-    #[on(book(instrument))]
+    #[on(book(instrument, BookReach::levels(self.level.saturating_add(1))))]
     fn update(&mut self, io: CurveIo<'_>, event: &FeedBookUpdate<'_>) {
         self.publish(event.feed.buy_book(), io.bid_near_price, io.bid_far_price);
         self.publish(event.feed.sell_book(), io.ask_near_price, io.ask_far_price);
@@ -99,8 +99,8 @@ mod tests {
         ).unwrap();
         let mut feed = Feed::from_levels("EX.A", vec![FeedBookLevel::aggregate(8., 1.)], vec![FeedBookLevel::aggregate(10., 2.)])
             .with_curves(Some(&BookCurves {
-                bids: vec![LevelCurve { price: 8., curve: CurveRange { near_price: 9., far_price: 8.1 } }],
-                asks: vec![LevelCurve { price: 10., curve: CurveRange { near_price: 9., far_price: 9.9 } }],
+                bids: vec![LevelCurve { price: 8., curve: CurveRange::new(9., 8.1) }],
+                asks: vec![LevelCurve { price: 10., curve: CurveRange::new(9., 9.9) }],
             }));
         graph.apply_feed_subscriptions(&mut feed);
         graph.on_book_update(&FeedBookUpdate::new(&feed, BookUpdate::new(1, Side::Buy, 8., 0., 1.)));

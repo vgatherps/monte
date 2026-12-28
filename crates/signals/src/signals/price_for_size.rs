@@ -16,7 +16,7 @@ pub(crate) struct PricesForSizeSignal {
 /// Bid, ask and mean execution prices for a base quantity.
 #[signal(name = "PricesForSize", params = Self)]
 impl PricesForSizeSignal {
-    #[on(book(instrument))]
+    #[on(book(instrument, BookReach::bps(self.max_depth_bps)))]
     fn update(&mut self, io: PriceIo<'_>, event: &FeedBookUpdate<'_>) {
         let pricing = io.pricing;
         let price = |side| pricing.price_for_size(

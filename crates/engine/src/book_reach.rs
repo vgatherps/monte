@@ -77,15 +77,14 @@ impl MarketDataEngine {
     /// the feed settings and policy overrides are in place.
     pub fn check_book_reach(&self) -> Result<(), BookReachError> {
         let mut problems = Vec::new();
-        for signal in self.signal_graph.signals() {
-            let reach = signal.book_reach();
-            for instrument in signal.book_update_subscriptions() {
+        for (id, books, reach) in self.signal_graph.book_reads() {
+            for instrument in books {
                 let Some(kept_bps) = self.max_book_depth_bps_for(instrument) else {
                     continue;
                 };
                 if reach.bps > kept_bps || reach.levels > MIN_RETAINED_LEVELS {
                     problems.push(BookReachProblem {
-                        signal: signal.id().clone(),
+                        signal: id.clone(),
                         instrument: instrument.clone(),
                         reach,
                         kept_bps,
@@ -127,7 +126,7 @@ mod tests {
 
     fn notional(instrument: &str, max_depth_bps: Option<f64>) -> Value {
         let mut signal = json!({
-            "type": "PriceForNotional", "instrument": instrument, "target_notional": 1000,
+            "type": "PricesForNotional", "instrument": instrument, "target_notional": 1000,
         });
         if let Some(bps) = max_depth_bps {
             signal["max_depth_bps"] = json!(bps);
@@ -184,8 +183,8 @@ mod tests {
     fn a_count_of_levels_may_not_pass_what_a_feed_never_trims() {
         let field = |level: usize| {
             json!({
-                "type": "BookField", "instrument": "COINBASE.BTCUSD",
-                "side": "bid", "field": "price", "level": level,
+                "type": "BookLevel", "instrument": "COINBASE.BTCUSD",
+                "level": level,
             })
         };
         // `level` counts from zero.
@@ -208,7 +207,7 @@ mod tests {
         };
         let field = |level: usize| {
             excluding(json!({
-                "type": "BookField", "side": "bid", "field": "price", "level": level,
+                "type": "BookLevel", "level": level,
             }))
         };
         for kind in ["Midpoint", "Microprice"] {
@@ -227,18 +226,18 @@ mod tests {
 
     #[test]
     fn signals_with_their_own_window_report_it() {
-        let ofi = |key: &str, value: f64| {
-            let mut signal = json!({"type": "PassiveOFIImpulse", "instrument": "COINBASE.BTCUSD"});
-            signal[key] = json!(value);
+        let ofi = |key: &str, value: Value| {
+            let mut signal = json!({"type": "BookDiff", "instrument": "COINBASE.BTCUSD"});
+            signal[key] = value;
             check(signal, json!({}))
         };
-        assert_eq!(ofi("band_bps", 15.0), Ok(()));
-        assert!(ofi("band_bps", 300.0).is_err());
-        assert_eq!(ofi("levels", 5.0), Ok(()));
-        assert!(ofi("levels", 21.0).is_err());
+        assert_eq!(ofi("band_bps", json!(15)), Ok(()));
+        assert!(ofi("band_bps", json!(300)).is_err());
+        assert_eq!(ofi("levels", json!(5)), Ok(()));
+        assert!(ofi("levels", json!(21)).is_err());
         let resting = |levels: usize, bps: f64| {
             let signal = json!({
-                "type": "PriceForRestingQuantity", "instrument": "COINBASE.BTCUSD",
+                "type": "PricesForRestingQuantity", "instrument": "COINBASE.BTCUSD",
                 "levels": levels, "max_depth_bps": bps,
             });
             check(signal, json!({}))

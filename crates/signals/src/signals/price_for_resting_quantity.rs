@@ -16,7 +16,7 @@ pub(crate) struct PricesForRestingQuantitySignal {
 /// Bid, ask and mean execution prices for the quantity resting on the opposite side.
 #[signal(name = "PricesForRestingQuantity", params = Self)]
 impl PricesForRestingQuantitySignal {
-    #[on(book(instrument))]
+    #[on(book(instrument, BookReach { levels: self.levels, ..BookReach::bps(Some(self.max_depth_bps)) }))]
     fn update(&mut self, io: PriceIo<'_>, event: &FeedBookUpdate<'_>) {
         let pricing = io.pricing;
         let price = |side| pricing.price_for_resting_quantity(

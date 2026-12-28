@@ -33,7 +33,7 @@ pub(crate) struct MidpointIo<'a> {
 /// Best bid/ask midpoint for one instrument.
 #[signal(name = "Midpoint", params = Self)]
 impl MidpointSignal {
-    #[on(book(instrument))]
+    #[on(book(instrument, BookReach::adjusted(1, self.exclude_own_orders)))]
     fn update(&mut self, io: MidpointIo<'_>, event: &FeedBookUpdate<'_>) {
         if self.exclude_own_orders {
             self.adjusted(io, event.feed.instrument());

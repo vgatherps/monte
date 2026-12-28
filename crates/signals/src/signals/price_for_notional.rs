@@ -16,7 +16,7 @@ pub(crate) struct PricesForNotionalSignal {
 /// Bid, ask and mean execution prices for a quote notional.
 #[signal(name = "PricesForNotional", params = Self)]
 impl PricesForNotionalSignal {
-    #[on(book(instrument))]
+    #[on(book(instrument, BookReach::bps(self.max_depth_bps)))]
     fn update(&mut self, io: PriceIo<'_>, event: &FeedBookUpdate<'_>) {
         let pricing = io.pricing;
         let price = |side| pricing.price_for_notional(

@@ -45,7 +45,7 @@ pub(crate) struct MicropriceIo<'a> {
 /// Best-level quantity-weighted midpoint for one instrument.
 #[signal(name = "Microprice", params = Self)]
 impl MicropriceSignal {
-    #[on(book(instrument))]
+    #[on(book(instrument, BookReach::adjusted(1, self.exclude_own_orders)))]
     fn update(&mut self, io: MicropriceIo<'_>, event: &FeedBookUpdate<'_>) {
         if self.exclude_own_orders {
             self.adjusted(io, event.feed.instrument());
