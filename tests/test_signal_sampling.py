@@ -706,8 +706,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
         for signal in (Hold(Constant(2), TimeClock(1)), PreviousPacket(Constant(1))):
             for ref in (signal.id, signal.to_json()):
                 with self.subTest(ref=ref):
-                    self.assertEqual(TimeLookahead(ref, 2).to_json()["signal"], signal.id)
-                    self.assertEqual(ImpulseSampler(ref).to_json()["input_signal"], signal.id)
+                    self.assertEqual(TimeLookahead(ref, 2).to_json()["signal"], ref)
+                    self.assertEqual(ImpulseSampler(ref).to_json()["input_signal"], ref)
 
     def test_impulse_sampler_serializes_signal_ref_and_dependencies(self) -> None:
         input_signal = Trade("COINBASE.MONUSD").signed_quantity
