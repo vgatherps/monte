@@ -153,8 +153,11 @@ class HourlyMarketStatsTests(unittest.TestCase):
                 ),
             )
             self.assertTrue(all(s["invalid_if_out_of_size"] for s in price_for_notional))
-            counters = [s for s in spec["signals"] if s["type"] == "MarketDataCounter"]
-            self.assertEqual(sorted(s["mode"] for s in counters), ["packets", "updates"])
+            counts, = [s["id"] for s in spec["signals"] if s["type"] == "MarketDataCounts"]
+            self.assertEqual(
+                [by_id[signal_id]["input_signal"] for signal_id in spec["output_signals"][-2:]],
+                [f"{counts}.packets", f"{counts}.updates"],
+            )
 
             self.assertEqual([row.hour for row in result.rows], list(range(24)))
             first, last = result.rows[0], result.rows[23]

@@ -8,7 +8,7 @@ import unittest
 
 from monte.candles import CandleSimulation, replay_candles
 from monte.signals import (
-    AggressorTradeImpulse,
+    AggressorTrade,
     CandleField,
     Cond,
     Constant,
@@ -121,7 +121,7 @@ class CandleSignalSamplingTests(unittest.TestCase):
             out.write_text("previous")
             for signal in (
                 Midpoint(INSTRUMENT),
-                AggressorTradeImpulse(INSTRUMENT, "count"),
+                AggressorTrade(INSTRUMENT).count,
                 CandleField("OKX.BTCUSDT", "close"),
                 ExternalScalar(INSTRUMENT, key="fair_value"),
                 TimeClock(1),

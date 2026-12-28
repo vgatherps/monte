@@ -491,8 +491,7 @@ mod tests {
     #[test]
     fn samples_once_per_trade_and_holds_through_impulse_cleanup() {
         let configs = vec![
-            crate::test_support::trade_attr_input("price"),
-            crate::test_support::trade_attr_input("quantity"),
+            signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
             signal_config(
                 "Expression:clock",
                 "Expression",
@@ -500,7 +499,7 @@ mod tests {
                     ("expression", Value::String("s0 != 0".to_owned())),
                     (
                         "signals",
-                        Value::Array(vec![Value::String("TradeAttrImpulse:quantity".to_owned())]),
+                        Value::Array(vec![Value::String("trade.quantity".to_owned())]),
                     ),
                 ],
             ),
@@ -514,10 +513,10 @@ mod tests {
                 "Constant",
                 vec![("value", Value::from(2.0))],
             ),
-            band_config("middle", "TradeAttrImpulse:price", "Expression:clock"),
-            band_config("upper", "TradeAttrImpulse:price", "Expression:clock"),
-            band_config("lower", "TradeAttrImpulse:price", "Expression:clock"),
-            band_config("percent_b", "TradeAttrImpulse:price", "Expression:clock"),
+            band_config("middle", "trade.price", "Expression:clock"),
+            band_config("upper", "trade.price", "Expression:clock"),
+            band_config("lower", "trade.price", "Expression:clock"),
+            band_config("percent_b", "trade.price", "Expression:clock"),
         ];
         let mut runtime =
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
@@ -591,7 +590,7 @@ mod tests {
     #[test]
     fn after_packet_impulse_reset_does_not_double_sample_with_persistent_clock() {
         let mut configs = vec![
-            crate::test_support::trade_attr_input("price"),
+            signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
             signal_config(
                 "Constant:clock",
                 "Constant",
@@ -611,7 +610,7 @@ mod tests {
         configs.extend(
             OUTPUTS
                 .iter()
-                .map(|output| band_config(output, "TradeAttrImpulse:price", "Constant:clock")),
+                .map(|output| band_config(output, "trade.price", "Constant:clock")),
         );
         let mut runtime =
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();

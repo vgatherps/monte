@@ -1,0 +1,22 @@
+{
+  "signals": [
+    {
+      "id": "TradeImpactImpulse:4918d0eb54d46eea",
+      "type": "TradeImpactImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "metric": "signed_power_notional",
+      "power": 0.5
+    },
+    {
+      "id": "TradeImpactImpulse:1bc6842545326469",
+      "type": "TradeImpactImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "metric": "impact_bps",
+      "power": 0.0
+    }
+  ],
+  "output_signals": [
+    "TradeImpactImpulse:4918d0eb54d46eea",
+    "TradeImpactImpulse:1bc6842545326469"
+  ]
+}

@@ -199,7 +199,7 @@ For each packet the Engine runs three phases; the exact callback order is in
 2. **End of packet (EOP).** Pre-reset signals such as `Accumulator` observe
    packet-final values; then actors may send orders and EOP samplers may
    write rows.
-3. **After packet.** Impulse signals such as `TradeAttrImpulse` reset and
+3. **After packet.** Impulse signals such as `Trade` reset and
    dependents recompute. Actors do not run and no rows are written.
 
 Around each timestamp `t`, `VenueEventLoop` delivers clock events strictly

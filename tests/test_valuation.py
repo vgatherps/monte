@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from monte.fitting import (
     load_signal,
@@ -13,6 +15,7 @@ from monte.fitting import (
 )
 from monte.signals import (
     Accumulator,
+    AggressorTrade,
     BlockchainAttr,
     BookField,
     Cond,
@@ -23,15 +26,16 @@ from monte.signals import (
     Hold,
     Invalid,
     LinearCombination,
-    MarketDataCounter,
+    MarketDataCounts,
     Midpoint,
     PreviousPacket,
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
     TimeClock,
-    TradeAttrImpulse,
-    TradePacketAccumulatorImpulse,
+    Trade,
+    TradeImpactImpulse,
+    TradePacket,
     VolumeClockedEMA,
     WeightedEMA,
     deserialize_signal,
@@ -102,8 +106,8 @@ class SignalSerializationTests(unittest.TestCase):
 
     def test_deserializes_supported_signal_types(self) -> None:
         midpoint = Midpoint("COINBASE.MONUSD")
-        trade_price = TradeAttrImpulse("BINANCE.MONUSDTP", "price")
-        trade_qty = TradeAttrImpulse("BINANCE.MONUSDTP", "quantity")
+        trade_price = Trade("BINANCE.MONUSDTP").price
+        trade_qty = Trade("BINANCE.MONUSDTP").quantity
         trade_clock = Expression("s0 != 0", [trade_qty])
         time_clock = TimeClock(1)
         length = Constant(5)
@@ -132,10 +136,10 @@ class SignalSerializationTests(unittest.TestCase):
             ),
             PriceForRestingQuantity("COINBASE.MONUSD", max_depth_bps=25, levels=2),
             trade_price,
-            TradePacketAccumulatorImpulse("BINANCE.MONUSDTP", "quantity"),
+            TradePacket("BINANCE.MONUSDTP").quantity,
             BlockchainAttr("KURU1.MONUSDC", "BlockNumber"),
             ExternalScalar("EXT_SYNTH.MONUSDC", "fair_value"),
-            MarketDataCounter("KURU1.MONUSDC", "packets"),
+            MarketDataCounts("KURU1.MONUSDC").packets,
             Invalid(),
             time_clock,
             PreviousPacket(trade_price),
@@ -162,40 +166,89 @@ class SignalSerializationTests(unittest.TestCase):
                     signal,
                 )
 
+    def test_old_selector_calls_pick_named_outputs(self) -> None:
+        from monte.signals import (
+            AggressorTradeImpulse, TradeAttrImpulse, TradePacketAccumulatorImpulse,
+        )
+
+        inst = "COINBASE.MONUSD"
+        for select, node in ((TradeAttrImpulse, Trade(inst)), (TradePacketAccumulatorImpulse, TradePacket(inst)),
+                             (AggressorTradeImpulse, AggressorTrade(inst))):
+            for field in node._outputs:
+                self.assertEqual(select(inst, field), getattr(node, field))
+            with self.assertRaises(ValueError):
+                select(inst, "unknown")
+
     def test_saved_outputs_match_the_current_constructors(self) -> None:
         instrument = "COINBASE.MONUSD"
+        trade = Trade(instrument)
+        nodes = {
+            "TradeAttrImpulse": trade,
+            "MarketDataCounter": MarketDataCounts(instrument),
+            "TradePacketAccumulatorImpulse": TradePacket(instrument),
+            "AggressorTradeImpulse": AggressorTrade(instrument),
+        }
         root = Path(__file__).parent / "fixtures/signal_configs"
-        name = "BlockchainAttr"
-        saved = json.loads((root / f"{name}.json").read_text())
-        loaded = deserialize_signal_closure(saved["signals"])
-        specs = {s["id"]: s for s in saved["signals"]}
-        for ref in saved["output_signals"]:
-            spec = specs[ref]
-            expected = BlockchainAttr(instrument, spec["attr"])
-            self.assertEqual(loaded[ref].id, expected.id)
-            self.assertEqual(loaded[ref].to_json(), expected.to_json())
-        self.assertEqual(len({id(loaded[r]._node) for r in saved["output_signals"]}), 1)
+        for name in [*nodes, "BlockchainAttr", "TradeImpactImpulse"]:
+            with self.subTest(name=name):
+                saved = json.loads((root / f"{name}.json").read_text())
+                loaded = deserialize_signal_closure(saved["signals"])
+                specs = {s["id"]: s for s in saved["signals"]}
+                for ref in saved["output_signals"]:
+                    spec = specs[ref]
+                    if name == "TradeImpactImpulse":
+                        params = {k: v for k, v in spec.items() if k not in ("id", "type")}
+                        expected = TradeImpactImpulse(**params)
+                    elif name == "BlockchainAttr":
+                        expected = BlockchainAttr(instrument, spec["attr"])
+                    else:
+                        expected = getattr(nodes[name], spec.get("attr") or spec.get("metric") or spec.get("mode") or spec["output"])
+                    self.assertEqual(loaded[ref].id, expected.id)
+                    self.assertEqual(loaded[ref].to_json(), expected.to_json())
+                if name in nodes or name == "BlockchainAttr":
+                    self.assertEqual(len({id(loaded[r]._node) for r in saved["output_signals"]}), 1)
 
-        # Replay the original file in Rust and the closure reserialized by Python.
-        outputs = [loaded[r] for r in saved["output_signals"]]
-        current = SignalSamplingSpec(
-            signals=outputs, output_signals=outputs,
-            samplers=[BookSampler(instrument), TradeSampler(instrument)],
-            feed_settings={instrument: {"caps_book_depth": False}},
-            init_ts="2026-06-28T14:45:00 GMT", start_ts="2026-06-28T15:01:00 GMT",
-            end_ts="2026-06-28T15:01:35 GMT", output_format="csv",
-        ).to_dict()
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "samples.csv"
-            rows = []
-            for payload in (current, current | saved):
-                SignalSampling.run_json(
-                    json.dumps(payload), output_path=path,
-                    env={"MARKET_DATA_ROOT": root.parent / "market_data"},
-                )
-                rows.append(path.read_text().splitlines()[1:])
-            self.assertTrue(rows[0])
-            self.assertEqual(*rows)
+                # Replay the original file in Rust and the closure reserialized by Python.
+                outputs = [loaded[r] for r in saved["output_signals"]]
+                current = SignalSamplingSpec(
+                    signals=outputs, output_signals=outputs,
+                    samplers=[BookSampler(instrument), TradeSampler(instrument)],
+                    feed_settings={instrument: {"caps_book_depth": False}},
+                    init_ts="2026-06-28T14:45:00 GMT", start_ts="2026-06-28T15:01:00 GMT",
+                    end_ts="2026-06-28T15:01:35 GMT", output_format="csv",
+                ).to_dict()
+                with TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "samples.csv"
+                    rows = []
+                    for payload in (current, current | saved):
+                        SignalSampling.run_json(
+                            json.dumps(payload), output_path=path,
+                            env={"MARKET_DATA_ROOT": root.parent / "market_data"},
+                        )
+                        rows.append(path.read_text().splitlines()[1:])
+                    self.assertTrue(rows[0])
+                    self.assertEqual(*rows)
+
+    def test_only_old_files_need_the_upgrade_binary(self) -> None:
+        trade = Trade("COINBASE.MONUSD")
+        saved = Path(__file__).parent / "fixtures/signal_configs/TradeAttrImpulse.json"
+        specs = json.loads(saved.read_text())["signals"]
+        with patch.dict(os.environ, {"MONTE_SIGNAL_SAMPLING_BINARY": "/missing/signal_sampling"}):
+            self.assertEqual(deserialize_signal(trade.price.id, [trade.to_json()]), trade.price)
+            with self.assertRaisesRegex(ValueError, "old signal format.*MONTE_SIGNAL_SAMPLING_BINARY.*--upgrade-signals"):
+                deserialize_signal_closure(specs)
+            specs[0]["instrument"] = "EX.B"
+            with self.assertRaisesRegex(ValueError, "id mismatch"):
+                deserialize_signal_closure(specs)
+
+    def test_only_inputs_resolve_signal_references(self) -> None:
+        trade = Trade("EX.A")
+        for key in (trade.price.id, Constant(1).id):
+            scalar = ExternalScalar("EX.B", key)
+            self.assertEqual(deserialize_signal(scalar.id, [scalar.to_json(), trade.to_json()]), scalar)
+        for ref in (trade.id, f"{trade.id}.bogus"):
+            with self.assertRaisesRegex(ValueError, "price.*quantity"):
+                deserialize_signal(ref, [trade.to_json()])
 
     def test_deserialize_rejects_id_mismatch(self) -> None:
         midpoint = Midpoint("COINBASE.MONUSD")

@@ -185,7 +185,7 @@ fn if_evaluates_only_selected_branch() {
 fn expression_updates_with_trade_attr_impulse_and_resets_after_packet() {
     let mut runtime = SignalGraph::from_configs(
         &[
-            signal_config("trade.signed_quantity", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "signed_quantity".into())]),
+            signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
             signal_config(
                 "Expression:is_trade",
                 "Expression",

@@ -13,21 +13,29 @@ Every Signal config has an `id` and a `type`; the Python wrappers in
 {SignalType}:{first_16_hex_chars_of_sha256(sorted_json_params)}
 ```
 
-Nested Signal parameters are represented by the nested Signal ID when computing
-the hash and when serializing the Rust config.
+A single-output Signal is its own value. When a node has several outputs,
+choose one by name. For example, `trade = Trade(instrument)`
+gives you `trade.price` and `trade.quantity`. Both refer to one node in the
+config, with references `<id>.price` and `<id>.quantity`. The hash includes
+these references for every input.
 
-In Python, pass `Signal` instances to constructors such as `EMA` and
-`Expression`. Passing a dictionary or an ID as a dependency raises
+Numeric inputs also accept finite Python numbers. `EMA(price, clock, 20)`
+uses a constant length of 20. Passing a dictionary, an ID, or a node with
+several outputs instead of one of its values raises
 `TypeError`. If you have serialized configs, use `deserialize_signal` from
 `monte.signals` with the complete list of configs for the Signal and its
 dependencies. This example smooths a saved Signal every second.
 
 ```python
-from monte.signals import Constant, EMA, TimeClock, deserialize_signal
+from monte.signals import EMA, TimeClock, deserialize_signal
 
 source = deserialize_signal(source_id, signal_specs)
-smoothed = EMA(input=source, clock=TimeClock(1), length=Constant(10))
+smoothed = EMA(input=source, clock=TimeClock(1), length=10)
 ```
+
+Monte converts saved trade, market data count and blockchain selectors to named
+outputs. Python needs a current `signal_sampling` binary to load these files.
+If you don't have Cargo installed, set `MONTE_SIGNAL_SAMPLING_BINARY` to the binary's path.
 
 Key rules:
 
@@ -91,14 +99,15 @@ Signals that expose trades, completed candles, chain metadata, or packet/update 
 
 | Signal | Description |
 | --- | --- |
-| [`TradeAttrImpulse`](trade-attr-impulse.md) | Per-trade impulse emitting `side`, `price`, `quantity`, or `signed_quantity`. |
-| [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md) | Packet-local trade aggregate impulse (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`). |
-| [`AggressorTradeImpulse`](aggressor-trade-impulse.md) | Running-mode aggressor trade impulse combining multi-fill sweeps by venue aggressor key (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`, `side`, `aggressor_key`). |
-| [`TradeImpactImpulse`](trade-impact-impulse.md) | Packet-local non-linear trade impact impulse (`signed_power_notional` or pre-mid `impact_bps` with configurable notional `power`). |
+| [`Trade`](trade-attr-impulse.md) | Per-trade impulse emitting `side`, `price`, `quantity`, or `signed_quantity`. |
+| [`TradePacket`](trade-packet-accumulator-impulse.md) | Packet-local trade aggregate impulse (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`). |
+| [`AggressorTrade`](aggressor-trade-impulse.md) | Running-mode aggressor trade impulse combining multi-fill sweeps by venue aggressor key (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`, `side`, `aggressor_key`). |
+| [`SignedPowerNotionalImpulse`](trade-impact-impulse.md) | Net buying minus selling in one packet, weighted by trade notional raised to `power`. |
+| [`TradeImpactBpsImpulse`](trade-impact-impulse.md) | Sum of weighted trade distances from the pre-trade midpoint in basis points. |
 | [`CandleField`](candle-field.md) | Open, high, low, close or base volume in historical candle replay. |
-| [`BlockchainAttr`](blockchain-attr.md) | Chain metadata carried by an on-chain feed (`BlockNumber`, `TransactionIndex`, `LogIndex`, `TransactionHash`). |
+| [`Blockchain`](blockchain-attr.md) | Chain metadata carried by an on-chain feed (`block_number`, `transaction_index`, `log_index`, `transaction_hash`). |
 | [`ExternalScalar`](external-scalar.md) | Keyed numeric scalar carried on an instrument's feed via `ScalarUpdate` events, with explicit invalidation. |
-| [`MarketDataCounter`](market-data-counter.md) | Cumulative count of subscribed packets or book/trade updates for an instrument. |
+| [`MarketDataCounts`](market-data-counter.md) | Cumulative counts of packets and source book and trade updates for one instrument. |
 
 ## Time And State Signals
 
@@ -152,7 +161,7 @@ Start with the simplest object that can express the idea:
 | Best executable reference price | [`Midpoint`](midpoint.md), [`PriceForNotional`](price-for-notional.md), [`PriceForSize`](price-for-size.md), or [`PriceForRestingQuantity`](price-for-resting-quantity.md) |
 | Reference price leaning toward the thinner side of the best level, optionally without our own orders | [`Microprice`](microprice.md) |
 | One book field for diagnostics or formulas | [`BookField`](book-field.md) |
-| Trade-time impulse or recent trade price | [`TradeAttrImpulse`](trade-attr-impulse.md), [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md), [`Hold`](hold.md), [`EMA`](ema.md), [`WeightedEMA`](weighted-ema.md), or [`VolumeClockedEMA`](volume-clocked-ema.md) |
+| Trade-time impulse or recent trade price | [`Trade`](trade-attr-impulse.md), [`TradePacket`](trade-packet-accumulator-impulse.md), [`Hold`](hold.md), [`EMA`](ema.md), [`WeightedEMA`](weighted-ema.md), or [`VolumeClockedEMA`](volume-clocked-ema.md) |
 | Fixed formula over existing values | [`Expression`](expression.md) |
 | Linear fitted fair value | [`LinearCombination`](linear-combination.md) |
 | Boosted-tree (XGBoost) fitted model | [`TreeEnsemble`](tree-ensemble.md) with `monte.fitting.xgboost_to_signal` |
@@ -212,20 +221,21 @@ Signals that read market data subscribe to the updates they need.
   [`PriceForRestingQuantity`](price-for-resting-quantity.md),
   [`BookField`](book-field.md), [`BookActivityImpulse`](book-activity-impulse.md),
   [`PassiveOFIImpulse`](passive-ofi-impulse.md),
-  [`TradeImpactImpulse`](trade-impact-impulse.md),
-  [`BlockchainAttr`](blockchain-attr.md),
-  [`MarketDataCounter`](market-data-counter.md). Book-update subscribers receive
+  [`TradeImpactBpsImpulse`](trade-impact-impulse.md),
+  [`Blockchain`](blockchain-attr.md),
+  [`MarketDataCounts`](market-data-counter.md). Book-update subscribers receive
   both single-level and multi-level book callbacks; see
   [Market-Data Callbacks](../concepts/signal-callbacks.md#market-data-callbacks).
-- **Trade-update subscribers:** [`TradeAttrImpulse`](trade-attr-impulse.md),
-  [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md),
-  [`TradeImpactImpulse`](trade-impact-impulse.md),
+- **Trade-update subscribers:** [`Trade`](trade-attr-impulse.md),
+  [`TradePacket`](trade-packet-accumulator-impulse.md),
+  [`SignedPowerNotionalImpulse`](trade-impact-impulse.md),
+  [`TradeImpactBpsImpulse`](trade-impact-impulse.md),
   [`BookActivityImpulse`](book-activity-impulse.md) with `passive_only=True`,
   [`PassiveOFIImpulse`](passive-ofi-impulse.md),
-  [`MarketDataCounter`](market-data-counter.md).
+  [`MarketDataCounts`](market-data-counter.md).
 - **Scalar-update subscribers:** [`ExternalScalar`](external-scalar.md).
 - **Direct `MarketDataUpdate` subscribers:**
-  [`AggressorTradeImpulse`](aggressor-trade-impulse.md) (reads raw trade
+  [`AggressorTrade`](aggressor-trade-impulse.md) (reads raw trade
   updates before `Feed` applies them so it can access venue-specific aggressor
   identifiers).
 - [`CandleField`](candle-field.md) subscribes to completed candles during historical replay.
@@ -243,10 +253,11 @@ Signals that read market data subscribe to the updates they need.
   [`RealizedApy`](realized-apy.md).
 - **Impulse Signals:** [`BookActivityImpulse`](book-activity-impulse.md),
   [`PassiveOFIImpulse`](passive-ofi-impulse.md),
-  [`TradeAttrImpulse`](trade-attr-impulse.md),
-  [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md),
-  [`TradeImpactImpulse`](trade-impact-impulse.md), and
-  [`AggressorTradeImpulse`](aggressor-trade-impulse.md). Their value lasts only
+  [`Trade`](trade-attr-impulse.md),
+  [`TradePacket`](trade-packet-accumulator-impulse.md),
+  [`SignedPowerNotionalImpulse`](trade-impact-impulse.md),
+  [`TradeImpactBpsImpulse`](trade-impact-impulse.md), and
+  [`AggressorTrade`](aggressor-trade-impulse.md). Their value lasts only
   for the packet that produced it and resets during after-packet cleanup. See
   [Impulses](../concepts/signals.md#impulses).
 

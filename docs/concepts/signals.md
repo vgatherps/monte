@@ -106,7 +106,7 @@ Every Signal has two outputs:
 ## Impulses
 
 An impulse Signal carries a value only within the packet that produced it.
-`TradeAttrImpulse` and `TradePacketAccumulatorImpulse` are impulses.
+`Trade` and `TradePacket` are impulses.
 
 - **They update during a packet,** so downstream consumers observe the packet
   value.

@@ -28,15 +28,22 @@ fn config_json(instruments: &[&str]) -> serde_json::Value {
                 "instrument": instrument, "side": side, "field": field, "level": 0}),
             );
         }
-        let trade = format!("TradeAttrImpulse:{i}");
-        signals.push(json!({"id": trade, "type": "TradeAttrImpulse", "instrument": instrument, "attr": "signed_quantity"}));
-        signals.push(json!({"id": format!("TradeAttrImpulse:price{i}"), "type": "TradeAttrImpulse", "instrument": instrument, "attr": "price"}));
+        let trade = format!("Trade:{i}");
+        signals.push(json!({"id": trade, "type": "Trade", "instrument": instrument}));
+        let trade = format!("{trade}.signed_quantity");
         signals.push(json!({"id": format!("Accumulator:{i}"), "type": "Accumulator", "input_signal": trade, "snap_signal": trade}));
         samplers.push(json!({"id": format!("TradeSampler:{i}"), "type": "TradeSampler", "instrument": instrument}));
         lookaheads.push(json!({"id": format!("TimeLookahead:{i}"), "type": "TimeLookahead", "signal": format!("BookField:{i}_bid_price"), "seconds": 10}));
         lookaheads.push(json!({"id": format!("TradeCountLookahead:{i}"), "type": "TradeCountLookahead", "signal": format!("BookField:{i}_bid_price"), "instrument": instrument, "length": 2}));
     }
-    let outputs: Vec<_> = signals.iter().map(|signal| signal["id"].clone()).collect();
+    let outputs: Vec<_> = signals.iter().flat_map(|signal| {
+        let id = signal["id"].as_str().unwrap();
+        if signal["type"] == "Trade" {
+            vec![format!("{id}.signed_quantity"), format!("{id}.price")]
+        } else {
+            vec![id.to_owned()]
+        }
+    }).collect();
     json!({
         "signals": signals, "output_signals": outputs, "samplers": samplers, "lookaheads": lookaheads,
         "feeds": instruments.iter().map(|instrument| json!({"instrument": instrument})).collect::<Vec<_>>(),
@@ -113,8 +120,8 @@ fn sampling_rejects_unknown_sampler_inputs_and_outputs_before_replay() {
         } else {
             let mut spec = json!({"type":sampler, "id":format!("{sampler}:s")});
             if sampler == "EOPSignalSampler" {
-                spec["input_signal"] = "TradeAttrImpulse:0".into();
-                spec["threshold"] = "TradeAttrImpulse:price0".into();
+                spec["input_signal"] = "Trade:0.quantity".into();
+                spec["threshold"] = "Trade:0.price".into();
                 spec["mode"] = "absolute".into();
             }
             spec[target] = "Midpoint:missing".into();
@@ -155,7 +162,7 @@ fn only_signals_whose_notifications_are_read_notify_and_output_is_unchanged() {
         let mut value = config_json(&["KURU1.MONUSDC"]);
         value["samplers"].as_array_mut().unwrap().push(json!({
             "id": "ImpulseSampler:trade", "type": "ImpulseSampler",
-            "input_signal": "TradeAttrImpulse:0",
+            "input_signal": "Trade:0.signed_quantity",
         }));
         value["lookaheads"].as_array_mut().unwrap().push(json!({
             "id": "SignalLookahead:bid", "type": "SignalLookahead",

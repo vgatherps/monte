@@ -233,8 +233,8 @@ fn event_handlers_read_the_current_event_through_a_computed_input() {
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<ReadTrade>();
     let signals: Vec<SignalConfig> = serde_json::from_value(json!([
-        {"id":"trade", "type":"TradeAttrImpulse", "instrument":"EX.A", "attr":"quantity"},
-        {"id":"double", "type":"LinearCombination", "signals":["trade"], "weights":[2.0]},
+        {"id":"trade", "type":"Trade", "instrument":"EX.A"},
+        {"id":"double", "type":"LinearCombination", "signals":["trade.quantity"], "weights":[2.0]},
         {"id":"seen", "type":"ReadTrade", "instrument":"EX.A", "doubled":"double"}
     ])).unwrap();
     let mut graph = SignalGraph::from_configs(&signals, &registry).unwrap();
@@ -593,6 +593,9 @@ fn value_types_are_checked_when_the_graph_is_built() {
             "signal dst invalid field {key}: needs {expected}, but {reference} outputs {actual}"
         ));
     }
+    let text = json!({"type":"AggressorTrade", "id":"src", "instrument":"EX.A"});
+    let err = build(text, total("src.aggressor_key")).unwrap_err();
+    assert_eq!(err.to_string(), "signal dst invalid field terms: needs number, but src.aggressor_key outputs text");
 }
 
 #[test]

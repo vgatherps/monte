@@ -40,14 +40,17 @@ impl SignalAliases {
 pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases, ConfigError> {
     let mut aliases = SignalAliases::default();
     let saved = signals.extract_if(.., |s| matches!(s.signal_type.as_deref(),
-        Some("BlockchainAttr")
+        Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse"
+            | "BlockchainAttr" | "MarketDataCounter" | "TradeImpactImpulse")
     )).collect::<Vec<_>>();
     if saved.is_empty() { return Ok(aliases); }
     let mut ids: HashSet<_> = signals.iter().chain(&saved).filter_map(|s| s.id.clone()).collect();
     let mut nodes = HashMap::new();
     for s in signals.iter() {
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
-            && ty == "Blockchain"
+            && matches!(ty.as_str(),
+                "Trade" | "TradePacket" | "AggressorTrade" |
+                "Blockchain" | "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
         }
@@ -78,16 +81,42 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             entry.insert(node.clone());
             Ok(node)
         };
-        let key = "attr";
-        let Some(Value::String(output)) = params.remove(key) else { return Err(invalid(key)); };
-        let (ty, output) = match (name, output.as_str()) {
-            ("BlockchainAttr", "BlockNumber") => ("Blockchain", "block_number"),
-            ("BlockchainAttr", "TransactionIndex") => ("Blockchain", "transaction_index"),
-            ("BlockchainAttr", "LogIndex") => ("Blockchain", "log_index"),
-            ("BlockchainAttr", "TransactionHash") => ("Blockchain", "transaction_hash"),
-            _ => return Err(invalid(key)),
+        let reference = if name == "TradeImpactImpulse" {
+            let metric = params.remove("metric").unwrap_or_else(|| "signed_power_notional".into());
+            let ty = match metric.as_str() {
+                Some("signed_power_notional") => "SignedPowerNotionalImpulse",
+                Some("impact_bps") => "TradeImpactBpsImpulse",
+                _ => return Err(invalid("metric")),
+            };
+            share(ty, params)?.to_string()
+        } else {
+            let key = match name {
+                "MarketDataCounter" => "mode",
+                _ => "attr",
+            };
+            let output = match (name, params.remove(key)) {
+                (_, Some(Value::String(value))) => value,
+                _ => return Err(invalid(key)),
+            };
+            let output = output.as_str();
+            let (ty, output) = match (name, output) {
+                ("MarketDataCounter", "packets" | "updates") => ("MarketDataCounts", output),
+                ("BlockchainAttr", "BlockNumber") => ("Blockchain", "block_number"),
+                ("BlockchainAttr", "TransactionIndex") => ("Blockchain", "transaction_index"),
+                ("BlockchainAttr", "LogIndex") => ("Blockchain", "log_index"),
+                ("BlockchainAttr", "TransactionHash") => ("Blockchain", "transaction_hash"),
+                ("TradeAttrImpulse", "side" | "price" | "quantity" | "signed_quantity") => ("Trade", output),
+                ("AggressorTradeImpulse", "side" | "aggressor_key") => ("AggressorTrade", output),
+                ("TradePacketAccumulatorImpulse" | "AggressorTradeImpulse",
+                    "count" | "quantity" | "signed_quantity" | "average_price" | "notional" |
+                    "buy_notional" | "sell_notional" | "min_price" | "max_price") => {
+                    let ty = if name == "TradePacketAccumulatorImpulse" { "TradePacket" } else { "AggressorTrade" };
+                    (ty, output)
+                }
+                _ => return Err(invalid(key)),
+            };
+            format!("{}.{output}", share(ty, params)?)
         };
-        let reference = format!("{}.{output}", share(ty, params)?);
         aliases.0.insert(id.to_string(), reference.into());
     }
     // Extensions can choose their own names for scalar and list inputs.

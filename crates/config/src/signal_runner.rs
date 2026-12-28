@@ -611,6 +611,19 @@ mod tests {
     }
 
     #[test]
+    fn saved_outputs_use_the_existing_node_when_settings_match() {
+        let mut input = valid_config_value();
+        input["signals"] = json!([
+            {"id":"TradeAttrImpulse:p","type":"TradeAttrImpulse","instrument":"BINANCE.BTCUSDT","attr":"price"},
+            {"id":"Trade:t","type":"Trade","instrument":"BINANCE.BTCUSDT"}
+        ]);
+        input["outputs"][0]["signal_id"] = json!("TradeAttrImpulse:p");
+        let config = SignalRunnerConfig::from_json(&input.to_string()).unwrap();
+        assert_eq!(config.signals.len(), 1);
+        assert_eq!(config.outputs[0].signal_id.as_str(), "Trade:t.price");
+    }
+
+    #[test]
     fn parses_valid_config_with_all_sink_variants() {
         let base = valid_config_value();
         let config = SignalRunnerConfig::from_json(&base.to_string()).expect("valid nats config");

@@ -97,12 +97,123 @@ const VALID_STRATEGY: &str = r#"
 
 #[test]
 fn saved_valuations_and_marks_follow_each_output() {
-    let spec = sampling_json(serde_json::json!({
-        "signals": [{
-            "type":"BlockchainAttr", "id":"BlockchainAttr:bad", "instrument":"EX.A", "attr":"Hash"
-        }]
-    }));
-    assert_validation_message_contains(SignalSamplingConfig::from_json(&spec), "invalid attr");
+    let mut strategy: Value = serde_json::from_str(VALID_STRATEGY).unwrap();
+    strategy["signals"] = serde_json::json!([
+        {"type":"TradeAttrImpulse","id":"TradeAttrImpulse:p","instrument":"KURU2.MONUSDC","attr":"price"},
+        {"type":"TradeAttrImpulse","id":"TradeAttrImpulse:q","instrument":"KURU2.MONUSDC","attr":"quantity"}
+    ]);
+    for actor in strategy["actors"].as_array_mut().unwrap() {
+        actor["valuation"] = "TradeAttrImpulse:p".into();
+    }
+    strategy["actors"][0]["bid_valuation"] = "TradeAttrImpulse:q".into();
+    strategy["actors"][0]["ask_valuation"] = "TradeAttrImpulse:p".into();
+    for mark in [serde_json::json!("TradeAttrImpulse:p"), serde_json::json!({"KURU2.MONUSDC":"TradeAttrImpulse:p"})] {
+        strategy["pnl_mark_signal"] = mark;
+        let config = StrategyConfig::from_json(&strategy.to_string()).unwrap();
+        let id = config.signals[0].id.as_ref().unwrap();
+        let price = SignalId::from(format!("{id}.price"));
+        assert!(config.actors.iter().all(|actor| actor.valuation() == &price));
+        let q = config.actors[0].as_quoter().unwrap();
+        assert_eq!(q.bid_valuation, Some(format!("{id}.quantity").into()));
+        assert_eq!(q.ask_valuation, Some(price.clone()));
+        assert_eq!(config.pnl_mark_signal.unwrap().signal_ids()[0].1, &price);
+    }
+}
+
+#[test]
+fn shared_saved_signals_keep_the_same_id_across_strategy_cases() {
+    let case = |outputs: &[&str]| {
+        let mut strategy: Value = serde_json::from_str(VALID_STRATEGY).unwrap();
+        let mut signals = vec![serde_json::json!({
+            "type":"LinearCombination","id":"LinearCombination:fair",
+            "weights":[1],"signals":["TradeAttrImpulse:price"]
+        })];
+        signals.extend(outputs.iter().map(|attr| serde_json::json!({
+            "type":"TradeAttrImpulse","id":format!("TradeAttrImpulse:{attr}"),
+            "instrument":"KURU2.MONUSDC","attr":attr
+        })));
+        strategy["signals"] = Value::Array(signals);
+        StrategyConfig::from_json(&strategy.to_string()).unwrap().signals
+    };
+    let expected = case(&["price", "quantity"]);
+    assert_eq!(expected, case(&["quantity", "price"]));
+    assert_eq!(expected, case(&["side", "price"]));
+    assert_eq!(expected, case(&["price"]));
+    let id = expected[1].id.as_ref().unwrap();
+    assert_eq!(expected[0].params["signals"][0], format!("{id}.price"));
+}
+
+#[test]
+fn saved_signals_reject_unknown_outputs_even_when_unreferenced() {
+    for (name, selector, value) in [
+        ("MarketDataCounter", "mode", "count"),
+        ("BlockchainAttr", "attr", "Hash"),
+        ("TradeAttrImpulse", "attr", "average_price"),
+        ("TradePacketAccumulatorImpulse", "attr", "aggressor_key"),
+        ("AggressorTradeImpulse", "attr", "price"),
+        ("TradeImpactImpulse", "metric", "sum"),
+    ] {
+        let spec = sampling_json(serde_json::json!({
+            "signals": [{
+                "type":name, "id":format!("{name}:bad"), "instrument":"EX.A",
+                "side":"bid", "level":0, (selector):value
+            }]
+        }));
+        assert_validation_message_contains(SignalSamplingConfig::from_json(&spec), &format!("invalid {selector}"));
+    }
+}
+
+#[test]
+fn saved_output_cannot_replace_a_different_signal_with_the_same_id() {
+    let saved = serde_json::json!({
+        "type":"TradeAttrImpulse", "id":"TradeAttrImpulse:p", "instrument":"EX.A", "attr":"price"
+    });
+    let mut signals: Vec<SignalConfig> = serde_json::from_value(serde_json::json!([saved])).unwrap();
+    upgrade_signals(&mut signals).unwrap();
+    signals[0].params.insert("instrument".into(), "EX.B".into());
+    signals.push(serde_json::from_value(saved).unwrap());
+    assert_validation_message_contains(upgrade_signals(&mut signals), "conflicting signal id");
+}
+
+#[test]
+fn saved_sampling_resolves_forward_references_and_extension_inputs() {
+    let config = SignalSamplingConfig::from_json(r#"{
+        "signals":[
+            {"id":"Hold:h","type":"Hold","input_signal":"TradeAttrImpulse:p","update_signal":"TradeAttrImpulse:q"},
+            {"id":"Custom:x","type":"Custom","source":"TradeAttrImpulse:q",
+             "terms":["TradeAttrImpulse:p","TradeAttrImpulse:q"],"label":"last TradeAttrImpulse:p"},
+            {"id":"ExternalScalar:key","type":"ExternalScalar","instrument":"EX.A","key":"TradeAttrImpulse:p"},
+            {"id":"TradeAttrImpulse:p","type":"TradeAttrImpulse","instrument":"EX.A","attr":"price"},
+            {"id":"TradeAttrImpulse:q","type":"TradeAttrImpulse","instrument":"EX.A","attr":"quantity"}
+        ],
+        "output_signals":["TradeAttrImpulse:q","TradeAttrImpulse:p"],
+        "samplers":[
+            {"id":"ImpulseSampler:i","type":"ImpulseSampler","input_signal":"TradeAttrImpulse:q"},
+            {"id":"EOPSignalSampler:e","type":"EOPSignalSampler","input_signal":"TradeAttrImpulse:p",
+             "threshold":"TradeAttrImpulse:q","mode":"absolute"}
+        ],
+        "lookaheads":[
+            {"id":"TimeLookahead:t","type":"TimeLookahead","seconds":1,"signal":"TradeAttrImpulse:p"},
+            {"id":"SignalLookahead:s","type":"SignalLookahead","clock_signal":"TradeAttrImpulse:p",
+             "threshold_signal":"TradeAttrImpulse:q","observation_signal":"TradeAttrImpulse:p"}
+        ]
+    }"#).unwrap();
+    assert_eq!(config.signals[2].params["key"], "TradeAttrImpulse:p");
+    let id = config.signals[3].id.as_ref().unwrap();
+    let (price, qty) = (format!("{id}.price"), format!("{id}.quantity"));
+    assert_eq!(config.output_signals, [SignalId::from(qty.as_str()), SignalId::from(price.as_str())]);
+    assert_eq!(config.signals[0].params["input_signal"], price);
+    assert_eq!(config.signals[0].params["update_signal"], qty);
+    assert_eq!(config.signals[1].params["source"], qty);
+    assert_eq!(config.signals[1].params["terms"], serde_json::json!([price, qty]));
+    assert_eq!(config.signals[1].params["label"], "last TradeAttrImpulse:p");
+    assert_eq!(config.samplers[0].params["input_signal"], qty);
+    assert_eq!(config.samplers[1].params["input_signal"], price);
+    assert_eq!(config.samplers[1].params["threshold"], qty);
+    assert_eq!(config.lookaheads[0].params["signal"], price);
+    assert_eq!(config.lookaheads[1].params["clock_signal"], price);
+    assert_eq!(config.lookaheads[1].params["threshold_signal"], qty);
+    assert_eq!(config.lookaheads[1].params["observation_signal"], price);
 }
 
 #[test]

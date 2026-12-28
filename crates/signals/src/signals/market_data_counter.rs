@@ -1,227 +1,103 @@
-//! `MarketDataCounter` signal.
-//!
-//! Parameters:
-//! - `instrument`: feed instrument to observe.
-//! - `mode`: `packets` or `updates`.
-//!
-//! Behavior:
-//! - Subscribes to book and trade updates for `instrument`.
-//! - Starts valid at integer `0`.
-//! - `updates` increments on every subscribed source book update or trade
-//!   callback.
-//! - `packets` increments only on the first subscribed source book update or
-//!   trade callback within a market data packet. The per-packet flag resets
-//!   during after-packet cleanup.
-//! - Synthetic book callbacks are ignored because they refresh local
-//!   book-derived signals after trade cleaning; they are not source market data
-//!   updates.
+use crate::prelude::*;
 
-use monte_config::SignalConfig;
-use monte_core::{InstrumentId, SignalId};
-use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate};
-
-use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, ValueType, required_id,
-    required_string_param,
-};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MarketDataCounterMode {
-    Packets,
-    Updates,
+#[derive(Params)]
+struct CountParams {
+    instrument: InstrumentId,
 }
 
-#[derive(Clone, Debug)]
-struct MarketDataCounterSignal {
-    id: SignalId,
-    book_update_subscriptions: Vec<InstrumentId>,
-    trade_update_subscriptions: Vec<InstrumentId>,
-    mode: MarketDataCounterMode,
-    count: i128,
-    counted_current_packet: bool,
-    value: SignalValue,
-    is_valid: bool,
-    dependencies: Vec<SignalId>,
+pub(crate) struct MarketDataCountsSignal {
+    instrument: InstrumentId,
+    packets: i128,
+    updates: i128,
+    counted_packet: bool,
 }
 
-impl Signal for MarketDataCounterSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn book_update_subscriptions(&self) -> &[InstrumentId] {
-        &self.book_update_subscriptions
-    }
-
-    fn trade_update_subscriptions(&self) -> &[InstrumentId] {
-        &self.trade_update_subscriptions
-    }
-
-    fn after_packet_subscribed(&self) -> bool {
-        self.mode == MarketDataCounterMode::Packets
-    }
-
-    /// The reset after a packet does nothing the second time.
-    fn sees_every_event(&self) -> bool {
-        false
-    }
-
-    fn on_book_update(&mut self, _ctx: &SignalContext, event: &FeedBookUpdate) -> SignalUpdate {
-        if event.is_synthetic {
-            return SignalUpdate::none();
-        }
-        self.increment_for_callback()
-    }
-
-    fn on_multi_level_book_update(
-        &mut self,
-        _ctx: &SignalContext,
-        _event: &FeedMultiLevelBookUpdate,
-    ) -> SignalUpdate {
-        self.increment_for_callback()
-    }
-
-    fn on_trade_update(&mut self, _ctx: &SignalContext, _event: &FeedTradeUpdate) -> SignalUpdate {
-        self.increment_for_callback()
-    }
-
-    fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        self.counted_current_packet = false;
-        SignalUpdate::none()
-    }
-
-    fn value_type(&self, _ctx: &SignalContext) -> ValueType {
-        ValueType::Integer
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
+#[derive(Io)]
+pub(crate) struct CountsIo<'a> {
+    packets: Output<'a, i128>,
+    updates: Output<'a, i128>,
 }
 
-impl MarketDataCounterSignal {
-    fn increment_for_callback(&mut self) -> SignalUpdate {
-        match self.mode {
-            MarketDataCounterMode::Updates => self.increment(),
-            MarketDataCounterMode::Packets => {
-                if self.counted_current_packet {
-                    SignalUpdate::none()
-                } else {
-                    self.counted_current_packet = true;
-                    self.increment()
-                }
-            }
+/// Count source book and trade updates and the packets that carried them.
+#[signal(name = "MarketDataCounts")]
+impl MarketDataCountsSignal {
+    #[init]
+    fn init(params: CountParams) -> Result<Self, BuildError> {
+        Ok(Self {
+            instrument: params.instrument,
+            packets: 0,
+            updates: 0,
+            counted_packet: false,
+        })
+    }
+
+    #[on(startup)]
+    fn start(&mut self, io: CountsIo<'_>) {
+        io.packets.set(0);
+        io.updates.set(0);
+    }
+
+    #[on(book(instrument))]
+    fn book(&mut self, io: CountsIo<'_>, event: &FeedBookUpdate<'_>) {
+        if !event.is_synthetic {
+            self.count(io);
         }
     }
 
-    fn increment(&mut self) -> SignalUpdate {
-        self.count += 1;
-        self.set_value_and_validity(Some(SignalValue::Integer(self.count)))
-    }
-}
-
-impl MutableSignalState for MarketDataCounterSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
+    #[on(trade(instrument))]
+    fn trade(&mut self, io: CountsIo<'_>, _: &FeedTradeUpdate<'_>) {
+        self.count(io);
     }
 
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_market_data_counter_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let mode = match required_string_param(config, "mode")?.as_str() {
-        "packets" => MarketDataCounterMode::Packets,
-        "updates" => MarketDataCounterMode::Updates,
-        other => {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "mode".to_owned(),
-                message: format!("must be packets or updates, got {other}"),
-            });
+    fn count(&mut self, io: CountsIo<'_>) {
+        if !self.counted_packet {
+            self.counted_packet = true;
+            self.packets += 1;
+            io.packets.set(self.packets);
         }
-    };
-    let instrument: InstrumentId = required_string_param(config, "instrument")?.into();
+        self.updates += 1;
+        io.updates.set(self.updates);
+    }
 
-    Ok(Box::new(MarketDataCounterSignal {
-        id: required_id(config)?,
-        book_update_subscriptions: vec![instrument.clone()],
-        trade_update_subscriptions: vec![instrument],
-        mode,
-        count: 0,
-        counted_current_packet: false,
-        value: SignalValue::Integer(0),
-        is_valid: true,
-        dependencies: Vec::new(),
-    }))
+    #[on(after_packet)]
+    fn rearm(&mut self) {
+        self.counted_packet = false;
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::{
-        SignalGraph, SignalRegistry,
+        SignalGraph, SignalRegistry, SignalValue,
         test_support::{apply_book, assert_notification, signal_config},
     };
-    use monte_core::Side;
-    use monte_feed::{Feed, FeedBookUpdate, FeedTradeUpdate, TradeUpdate};
-    use serde_json::Value;
+    use monte_core::{Side, SignalId};
+    use monte_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate, TradeUpdate};
 
-    #[test]
-    fn market_data_counter_counts_updates_and_packets() {
-        let mut runtime = SignalGraph::from_configs(
-            &[
-                signal_config(
-                    "MarketDataCounter:packets",
-                    "MarketDataCounter",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("mode", Value::String("packets".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "MarketDataCounter:updates",
-                    "MarketDataCounter",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("mode", Value::String("updates".to_owned())),
-                    ],
-                ),
-            ],
+    fn graph() -> SignalGraph {
+        SignalGraph::from_configs(
+            &[signal_config("counts", "MarketDataCounts", vec![("instrument", "EX.A".into())])],
             &SignalRegistry::with_builtins(),
         )
-        .unwrap();
+        .unwrap()
+    }
 
-        for id in ["MarketDataCounter:packets", "MarketDataCounter:updates"] {
-            assert!(runtime.is_valid(&SignalId::from(id)));
-            assert_eq!(
-                runtime.signal_value(&SignalId::from(id)),
-                Some(SignalValue::Integer(0))
-            );
+    fn assert_counts(runtime: &SignalGraph, packets: i128, updates: i128) {
+        for (id, count) in [("counts.packets", packets), ("counts.updates", updates)] {
+            let id = SignalId::from(id);
+            assert!(runtime.is_valid(&id));
+            assert_eq!(runtime.signal_value(&id), Some(SignalValue::Integer(count)));
         }
+    }
 
+    #[test]
+    fn only_the_first_update_in_each_packet_wakes_packet_readers() {
+        let mut runtime = graph();
+        assert_counts(&runtime, 0, 0);
         let updates = apply_book(&mut runtime, "EX.A", 10.0, 12.0);
-        assert_notification(&updates, "MarketDataCounter:packets", true, false);
-        assert_notification(&updates, "MarketDataCounter:updates", true, false);
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("MarketDataCounter:packets")),
-            Some(SignalValue::Integer(1))
-        );
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("MarketDataCounter:updates")),
-            Some(SignalValue::Integer(1))
-        );
+        assert_notification(&updates, "counts.packets", true, false);
+        assert_notification(&updates, "counts.updates", true, false);
+        assert_counts(&runtime, 1, 1);
 
         let mut feed = Feed::new("EX.A");
         runtime.apply_feed_subscriptions(&mut feed);
@@ -229,120 +105,26 @@ mod tests {
             &feed,
             TradeUpdate::new(1, Side::Buy, 10.25, 7.5),
         ));
-        assert!(
-            updates
-                .iter()
-                .all(|notification| notification.id != SignalId::from("MarketDataCounter:packets"))
-        );
-        assert_notification(&updates, "MarketDataCounter:updates", true, false);
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("MarketDataCounter:packets")),
-            Some(SignalValue::Integer(1))
-        );
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("MarketDataCounter:updates")),
-            Some(SignalValue::Integer(2))
-        );
+        assert_eq!(updates.len(), 1);
+        assert_notification(&updates, "counts.updates", true, false);
+        assert_counts(&runtime, 1, 2);
 
         assert!(runtime.on_after_packet().is_empty());
-        let updates = apply_book(&mut runtime, "EX.A", 10.0, 12.0);
-        assert_notification(&updates, "MarketDataCounter:packets", true, false);
-        assert_notification(&updates, "MarketDataCounter:updates", true, false);
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("MarketDataCounter:packets")),
-            Some(SignalValue::Integer(2))
-        );
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("MarketDataCounter:updates")),
-            Some(SignalValue::Integer(3))
-        );
+        let updates = runtime.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&feed, 2));
+        assert_notification(&updates, "counts.packets", true, false);
+        assert_notification(&updates, "counts.updates", true, false);
+        assert_counts(&runtime, 2, 3);
     }
 
     #[test]
-    fn market_data_counter_ignores_synthetic_book_updates() {
-        let mut runtime = SignalGraph::from_configs(
-            &[
-                signal_config(
-                    "MarketDataCounter:packets",
-                    "MarketDataCounter",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("mode", Value::String("packets".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "MarketDataCounter:updates",
-                    "MarketDataCounter",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("mode", Value::String("updates".to_owned())),
-                    ],
-                ),
-            ],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap();
+    fn synthetic_and_unrelated_updates_do_not_start_a_packet() {
+        let mut runtime = graph();
         let mut feed = Feed::new("EX.A");
         runtime.apply_feed_subscriptions(&mut feed);
-
-        let updates = runtime.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
-
-        assert!(updates.is_empty());
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("MarketDataCounter:packets")),
-            Some(SignalValue::Integer(0))
-        );
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("MarketDataCounter:updates")),
-            Some(SignalValue::Integer(0))
-        );
-    }
-
-    #[test]
-    fn market_data_counter_ignores_other_instruments() {
-        let mut runtime = SignalGraph::from_configs(
-            &[signal_config(
-                "MarketDataCounter:updates",
-                "MarketDataCounter",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("mode", Value::String("updates".to_owned())),
-                ],
-            )],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap();
-
+        assert!(runtime.on_book_update(&FeedBookUpdate::synthetic(&feed, 1)).is_empty());
         apply_book(&mut runtime, "EX.B", 10.0, 12.0);
-
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("MarketDataCounter:updates")),
-            Some(SignalValue::Integer(0))
-        );
-    }
-
-    #[test]
-    fn market_data_counter_rejects_unknown_mode() {
-        let error = SignalGraph::from_configs(
-            &[signal_config(
-                "MarketDataCounter:bad",
-                "MarketDataCounter",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("mode", Value::String("events".to_owned())),
-                ],
-            )],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap_err();
-
-        assert_eq!(
-            error,
-            BuildError::InvalidField {
-                signal: Some(SignalId::from("MarketDataCounter:bad")),
-                field: "mode".to_owned(),
-                message: "must be packets or updates, got events".to_owned(),
-            }
-        );
+        assert_counts(&runtime, 0, 0);
+        apply_book(&mut runtime, "EX.A", 10.0, 12.0);
+        assert_counts(&runtime, 1, 1);
     }
 }

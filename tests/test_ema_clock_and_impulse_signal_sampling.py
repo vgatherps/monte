@@ -3,13 +3,13 @@
 Uses synthetic Hyperliquid MON perpetual data (`BookSampler` + `TradeSampler`,
 238 rows) where trade packets do not emit synthetic book updates:
 
-1. A validity-toggling clock (`Cond(TradeAttrImpulse(signed_quantity) != 0,
+1. A validity-toggling clock (`Cond(Trade(signed_quantity) != 0,
    Constant(1.0), Invalid())`) driving `EMA`, `WeightedEMA`, and
    `BollingerBand` on `Microprice` (in ticks). After the first trade, each
    later trade flips the clock from invalid to valid with the same value
    (`1.0`), exercising validity-only clock ticks.
 2. A persistent clock (`Constant(1.0)`) with an impulse input
-   (`TradeAttrImpulse(signed_quantity)`) driving `EMA`, `WeightedEMA`,
+   (`Trade(signed_quantity)`) driving `EMA`, `WeightedEMA`,
    `VolumeClockedEMA`, and `BollingerBand`, exercising after-packet impulse
    cleanup between trade rows and subsequent book rows.
 """
@@ -23,7 +23,7 @@ from monte.signal_sampling import (
 )
 from monte.signals import (
     BollingerBand, BookField, Cond, Constant, EMA, Expression, Invalid,
-    Microprice, TradeAttrImpulse, VolumeClockedEMA, WeightedEMA,
+    Microprice, Trade, VolumeClockedEMA, WeightedEMA,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
 
@@ -37,8 +37,8 @@ BID = BookField(INSTRUMENT, "bid", "price", 0)
 BID_QUANTITY = BookField(INSTRUMENT, "bid", "quantity", 0)
 ASK_QUANTITY = BookField(INSTRUMENT, "ask", "quantity", 0)
 ASK = BookField(INSTRUMENT, "ask", "price", 0)
-TRADE_SIGNED_QTY = TradeAttrImpulse(INSTRUMENT, "signed_quantity")
-TRADE_PRICE = TradeAttrImpulse(INSTRUMENT, "price")
+TRADE_SIGNED_QTY = Trade(INSTRUMENT).signed_quantity
+TRADE_PRICE = Trade(INSTRUMENT).price
 
 MICROPRICE_TICKS = Expression(f"s0 * {TICKS}", [Microprice(INSTRUMENT)])
 ONE = Constant(1.0)

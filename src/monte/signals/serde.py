@@ -7,7 +7,7 @@ import os
 import subprocess
 from typing import Any, Callable, TypeVar, overload
 
-from . import book, component, generated, market_update, rates, trade
+from . import book, component, generated, market_update, rates
 from .signal import Integer, Number, Signal, Text, _Node, require
 from monte._hashing import canonical_json_digest
 
@@ -27,11 +27,6 @@ _BUILTINS.update({
     "ImpliedApy": rates.ImpliedApy,
     "RealizedApy": rates.RealizedApy,
     "CandleField": market_update.CandleField,
-    "MarketDataCounter": market_update.MarketDataCounter,
-    "TradeAttrImpulse": trade.TradeAttrImpulse,
-    "TradePacketAccumulatorImpulse": trade.TradePacketAccumulatorImpulse,
-    "AggressorTradeImpulse": trade.AggressorTradeImpulse,
-    "TradeImpactImpulse": trade.TradeImpactImpulse,
     "Midpoint": book.Midpoint,
     "Microprice": book.Microprice,
     "BookField": book.BookField,
@@ -125,6 +120,11 @@ def deserialize_signal_closure(
 def _needs_upgrade(specs: Iterable[Mapping[str, Any]]) -> bool:
     return any(
         spec.get("type") in (
+            "TradeAttrImpulse",
+            "TradePacketAccumulatorImpulse",
+            "AggressorTradeImpulse",
+            "MarketDataCounter",
+            "TradeImpactImpulse",
             "BlockchainAttr",
         )
         for spec in specs

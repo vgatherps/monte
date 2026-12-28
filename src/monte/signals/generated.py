@@ -32,6 +32,31 @@ class Accumulator(Number):
         })
 
 
+class AggressorTrade(_Node):
+    'Combine trade prints that share an aggressor key.'
+
+    instrument = Param[str]()
+    count = Output(Number)
+    quantity = Output(Number)
+    signed_quantity = Output(Number)
+    average_price = Output(Number)
+    notional = Output(Number)
+    buy_notional = Output(Number)
+    sell_notional = Output(Number)
+    min_price = Output(Number)
+    max_price = Output(Number)
+    side = Output(Number)
+    aggressor_key = Output(Text)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('AggressorTrade', {
+            'instrument': _params.string('instrument', instrument),
+        })
+
+
 class Blockchain(_Node):
     'Blockchain metadata on the latest book update for an instrument.'
 
@@ -169,6 +194,22 @@ class LinearCombination(Number):
         })
 
 
+class MarketDataCounts(_Node):
+    'Count source book and trade updates and the packets that carried them.'
+
+    instrument = Param[str]()
+    packets = Output(Integer)
+    updates = Output(Integer)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('MarketDataCounts', {
+            'instrument': _params.string('instrument', instrument),
+        })
+
+
 class Now(Integer):
     'Timestamp of the current packet or clock event in integer nanoseconds.'
 
@@ -176,6 +217,24 @@ class Now(Integer):
         self,
     ) -> None:
         super().__init__('Now', {
+        })
+
+
+class SignedPowerNotionalImpulse(Number):
+    'Sum signed trade notionals raised to a power within each packet.'
+    _defaults = {'power': 0.5}
+
+    instrument = Param[str]()
+    power = Param[int | float]()
+
+    def __init__(
+        self,
+        instrument: str,
+        power: int | float = 0.5,
+    ) -> None:
+        super().__init__('SignedPowerNotionalImpulse', {
+            'instrument': _params.string('instrument', instrument),
+            'power': _params.number('power', power, min=0.0),
         })
 
 
@@ -226,6 +285,65 @@ class TimeToExpiry(Number):
         super().__init__('TimeToExpiry', {
             'expiry_s': _params.number('expiry_s', expiry_s, integer=True, min=0, gt=0, lt=18446744074),
             'unit': _params.string('unit', unit, ('years', 'seconds')),
+        })
+
+
+class Trade(_Node):
+    'Emit the side, price, quantity and signed quantity of each trade.'
+
+    instrument = Param[str]()
+    side = Output(Number)
+    price = Output(Number)
+    quantity = Output(Number)
+    signed_quantity = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('Trade', {
+            'instrument': _params.string('instrument', instrument),
+        })
+
+
+class TradeImpactBpsImpulse(Number):
+    "Sum weighted distances from each trade's pre-trade midpoint in basis points."
+    _defaults = {'power': 0.5}
+
+    instrument = Param[str]()
+    power = Param[int | float]()
+
+    def __init__(
+        self,
+        instrument: str,
+        power: int | float = 0.5,
+    ) -> None:
+        super().__init__('TradeImpactBpsImpulse', {
+            'instrument': _params.string('instrument', instrument),
+            'power': _params.number('power', power, min=0.0),
+        })
+
+
+class TradePacket(_Node):
+    'Aggregate trades within each packet.'
+
+    instrument = Param[str]()
+    count = Output(Number)
+    quantity = Output(Number)
+    signed_quantity = Output(Number)
+    average_price = Output(Number)
+    notional = Output(Number)
+    buy_notional = Output(Number)
+    sell_notional = Output(Number)
+    min_price = Output(Number)
+    max_price = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('TradePacket', {
+            'instrument': _params.string('instrument', instrument),
         })
 
 
@@ -311,6 +429,7 @@ class WeightedEMA(Number):
 
 __all__ = [
     'Accumulator',
+    'AggressorTrade',
     'Blockchain',
     'Cond',
     'Constant',
@@ -319,10 +438,15 @@ __all__ = [
     'ExternalScalar',
     'Invalid',
     'LinearCombination',
+    'MarketDataCounts',
     'Now',
+    'SignedPowerNotionalImpulse',
     'TimeClock',
     'TimeLag',
     'TimeToExpiry',
+    'Trade',
+    'TradeImpactBpsImpulse',
+    'TradePacket',
     'TreeEnsemble',
     'VolumeClockedEMA',
     'WeightedEMA',

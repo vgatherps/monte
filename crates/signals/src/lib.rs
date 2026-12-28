@@ -151,14 +151,14 @@ use signals::{
     build_price_for_notional_signal, build_price_for_resting_quantity_signal, BollingerBandFactory,
     build_aggregate_signal, build_hold_signal, build_previous_packet_signal,
     build_book_field_signal, build_candle_field_signal, PassiveOfiFactory,
-    build_trade_attr_impulse_signal, TradePacketFactory, AggressorTradeFactory,
-    build_market_data_counter_signal, build_implied_apy_signal, build_realized_apy_signal,
-    build_trade_impact_impulse_signal, LinearCombinationSignal, ConstantSignal,
-    InvalidSignal, CondSignal, TimeClockSignal,
-    EmaSignal, WeightedEmaSignal, VolumeClockedEmaSignal,
-    ExpressionSignal, AccumulatorSignal, BlockchainSignal,
-    ExternalScalarSignal, NowSignal, TimeToExpirySignal,
-    TreeEnsembleSignal, TimeLagSignal,
+    build_implied_apy_signal, build_realized_apy_signal, LinearCombinationSignal,
+    ConstantSignal, InvalidSignal, CondSignal,
+    TimeClockSignal, EmaSignal, WeightedEmaSignal,
+    VolumeClockedEmaSignal, ExpressionSignal, AccumulatorSignal,
+    BlockchainSignal, ExternalScalarSignal, TradeSignal,
+    TradePacketSignal, AggressorTradeSignal, MarketDataCountsSignal,
+    NowSignal, TimeToExpirySignal, TreeEnsembleSignal,
+    TimeLagSignal, SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal,
 };
 pub use signals::PropagationGate;
 
@@ -562,13 +562,8 @@ impl SignalRegistry {
         registry.register("CandleField", build_candle_field_signal);
         registry.register_factory::<signals::BookActivityFactory>("BookActivityImpulse");
         registry.register_factory::<PassiveOfiFactory>("PassiveOFIImpulse");
-        registry.register("TradeAttrImpulse", build_trade_attr_impulse_signal);
-        registry.register_factory::<TradePacketFactory>("TradePacketAccumulatorImpulse");
-        registry.register_factory::<AggressorTradeFactory>("AggressorTradeImpulse");
-        registry.register("MarketDataCounter", build_market_data_counter_signal);
         registry.register("ImpliedApy", build_implied_apy_signal);
         registry.register("RealizedApy", build_realized_apy_signal);
-        registry.register("TradeImpactImpulse", build_trade_impact_impulse_signal);
         registry.register_signal::<LinearCombinationSignal>();
         registry.register_signal::<ConstantSignal>();
         registry.register_signal::<InvalidSignal>();
@@ -581,10 +576,16 @@ impl SignalRegistry {
         registry.register_signal::<AccumulatorSignal>();
         registry.register_signal::<BlockchainSignal>();
         registry.register_signal::<ExternalScalarSignal>();
+        registry.register_signal::<TradeSignal>();
+        registry.register_signal::<TradePacketSignal>();
+        registry.register_signal::<AggressorTradeSignal>();
+        registry.register_signal::<MarketDataCountsSignal>();
         registry.register_signal::<NowSignal>();
         registry.register_signal::<TimeToExpirySignal>();
         registry.register_signal::<TreeEnsembleSignal>();
         registry.register_signal::<TimeLagSignal>();
+        registry.register_signal::<SignedPowerNotionalImpulseSignal>();
+        registry.register_signal::<TradeImpactBpsImpulseSignal>();
         registry
     }
 
@@ -1946,12 +1947,7 @@ pub(crate) mod test_support {
                 vec![("instrument", Value::String("EX.B".to_owned()))],
             ),
             signal_config(
-                "TradeAttrImpulse:qty",
-                "TradeAttrImpulse",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("attr", Value::String("quantity".to_owned())),
-                ],
+                "trade", "Trade", vec![("instrument", "EX.A".into())],
             ),
             signal_config(
                 "Constant:one",
@@ -1965,7 +1961,7 @@ pub(crate) mod test_support {
                 vec![
                     (
                         "condition",
-                        Value::String("TradeAttrImpulse:qty".to_owned()),
+                        Value::String("trade.quantity".to_owned()),
                     ),
                     ("signal_if_true", Value::String("Constant:one".to_owned())),
                     ("signal_if_false", Value::String("Invalid:off".to_owned())),
@@ -1977,17 +1973,6 @@ pub(crate) mod test_support {
                 vec![("value", Value::from(3.0))],
             ),
         ]
-    }
-
-    pub(crate) fn trade_attr_input(attr: &str) -> SignalConfig {
-        signal_config(
-            &format!("TradeAttrImpulse:{attr}"),
-            "TradeAttrImpulse",
-            vec![
-                ("instrument", Value::String("EX.A".to_owned())),
-                ("attr", Value::String(attr.to_owned())),
-            ],
-        )
     }
 
     pub(crate) fn signal_config(

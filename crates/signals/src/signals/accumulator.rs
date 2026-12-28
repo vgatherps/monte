@@ -136,7 +136,7 @@ mod tests {
             &[
                 constant("Constant:input", 7.0),
                 constant("Constant:snap", 1.0),
-                signal_config("trade.signed_quantity", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "signed_quantity".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Accumulator:x",
                     "Accumulator",
@@ -261,9 +261,8 @@ mod tests {
         let impulse = |id, instrument: &str| {
             signal_config(
                 id,
-                "TradeAttrImpulse",
+                "Trade",
                 vec![
-                    ("attr", "quantity".into()),
                     ("instrument", Value::from(instrument)),
                 ],
             )
@@ -271,8 +270,8 @@ mod tests {
         let mut runtime = SignalGraph::from_configs(
             &[
                 constant("Constant:input", 1e308),
-                impulse("Trade:snap.quantity", "EX.A"),
-                impulse("Trade:reset.quantity", "EX.R"),
+                impulse("Trade:snap", "EX.A"),
+                impulse("Trade:reset", "EX.R"),
                 signal_config(
                     "Accumulator:x",
                     "Accumulator",
@@ -397,8 +396,8 @@ mod tests {
                     "Midpoint",
                     vec![("instrument", Value::String("EX.A".to_owned()))],
                 ),
-                signal_config("trade.quantity", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "quantity".into())]),
-                signal_config("reset.quantity", "TradeAttrImpulse", vec![("instrument", "EX.R".into()), ("attr", "quantity".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
+                signal_config("reset", "Trade", vec![("instrument", "EX.R".into())]),
                 signal_config(
                     "Accumulator:no_reset",
                     "Accumulator",

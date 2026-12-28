@@ -56,7 +56,7 @@ mod tests {
     fn cond_selects_branch_from_nonzero_condition() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade.signed_quantity", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "signed_quantity".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:true",
                     "Constant",
@@ -119,7 +119,7 @@ mod tests {
     fn cond_validity_follows_selected_branch() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade.signed_quantity", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "signed_quantity".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:selected",
                     "Constant",

@@ -1,0 +1,83 @@
+{
+  "signals": [
+    {
+      "id": "AggressorTradeImpulse:b47109c877120763",
+      "type": "AggressorTradeImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "count"
+    },
+    {
+      "id": "AggressorTradeImpulse:2d45cb73d7e6ff54",
+      "type": "AggressorTradeImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "quantity"
+    },
+    {
+      "id": "AggressorTradeImpulse:8887a0745447975b",
+      "type": "AggressorTradeImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "signed_quantity"
+    },
+    {
+      "id": "AggressorTradeImpulse:5df4c3721694fe40",
+      "type": "AggressorTradeImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "average_price"
+    },
+    {
+      "id": "AggressorTradeImpulse:a1cb01bd5b104c19",
+      "type": "AggressorTradeImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "notional"
+    },
+    {
+      "id": "AggressorTradeImpulse:25925b36c9d11480",
+      "type": "AggressorTradeImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "buy_notional"
+    },
+    {
+      "id": "AggressorTradeImpulse:15f045b04c59e9b8",
+      "type": "AggressorTradeImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "sell_notional"
+    },
+    {
+      "id": "AggressorTradeImpulse:bddfb9629fce39b3",
+      "type": "AggressorTradeImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "min_price"
+    },
+    {
+      "id": "AggressorTradeImpulse:a9c05352f56b31b8",
+      "type": "AggressorTradeImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "max_price"
+    },
+    {
+      "id": "AggressorTradeImpulse:85315811449c4b5a",
+      "type": "AggressorTradeImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "side"
+    },
+    {
+      "id": "AggressorTradeImpulse:27fe53bbe04be1d2",
+      "type": "AggressorTradeImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "aggressor_key"
+    }
+  ],
+  "output_signals": [
+    "AggressorTradeImpulse:b47109c877120763",
+    "AggressorTradeImpulse:2d45cb73d7e6ff54",
+    "AggressorTradeImpulse:8887a0745447975b",
+    "AggressorTradeImpulse:5df4c3721694fe40",
+    "AggressorTradeImpulse:a1cb01bd5b104c19",
+    "AggressorTradeImpulse:25925b36c9d11480",
+    "AggressorTradeImpulse:15f045b04c59e9b8",
+    "AggressorTradeImpulse:bddfb9629fce39b3",
+    "AggressorTradeImpulse:a9c05352f56b31b8",
+    "AggressorTradeImpulse:85315811449c4b5a",
+    "AggressorTradeImpulse:27fe53bbe04be1d2"
+  ]
+}
