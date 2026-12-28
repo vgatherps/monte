@@ -27,7 +27,7 @@ impl Params for () {
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Kind {
-    Float, Int, Bool, String, Instrument, Instruments, Floats, Trees,
+    Float, Int, Bool, String, Instrument, Floats, Trees,
     Choice { choices: &'static [&'static str] },
 }
 
@@ -68,11 +68,6 @@ impl Param for bool {
 impl Param for InstrumentId {
     const KIND: Kind = Kind::Instrument;
     fn parse(value: &Value) -> Option<Self> { value.as_str().filter(|s| !s.trim().is_empty()).map(Self::from) }
-}
-
-impl Param for Vec<InstrumentId> {
-    const KIND: Kind = Kind::Instruments;
-    fn parse(value: &Value) -> Option<Self> { value.as_array()?.iter().map(InstrumentId::parse).collect() }
 }
 
 impl Param for String {
@@ -124,7 +119,6 @@ impl Rule {
             Kind::Bool => "must be a boolean".into(),
             Kind::Floats => "must be an array of numbers".into(),
             Kind::Instrument | Kind::String => "must be a non-empty string".into(),
-            Kind::Instruments => "must be an array of instrument names".into(),
             _ => "invalid value".into(),
         }))?;
         self.check(value).map_err(invalid)?;

@@ -3,8 +3,6 @@ from typing import Any
 import struct
 import math
 
-from monte.market_data.venue_names import canonical_instrument_id
-
 
 def number(
     field: str,
@@ -36,12 +34,6 @@ def numbers(field: str, values: Iterable[int | float]) -> tuple[int | float, ...
     if isinstance(values, Mapping | str | bytes | bytearray):
         raise ValueError(f"{field} must be a sequence of numbers")
     return tuple(number(field, value) for value in values)
-
-
-def instruments(field: str, values: Iterable[str]) -> tuple[str, ...]:
-    if not isinstance(values, Iterable) or isinstance(values, Mapping | str | bytes | bytearray):
-        raise ValueError(f"{field} must be a sequence of instrument names")
-    return tuple(canonical_instrument_id(string(field, value)) for value in values)
 
 
 def boolean(field: str, value: bool) -> bool:

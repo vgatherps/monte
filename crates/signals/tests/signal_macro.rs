@@ -71,15 +71,15 @@ fn one_vector_subscribes_to_batches_and_a_union_of_raw_payloads() {
     use monte_feed::{BookUpdate, PublicTradeUpdate, ScalarUpdate};
 
     #[derive(Params)]
-    struct Markets { markets: Vec<InstrumentId> }
+    struct PairParams { left: InstrumentId, right: InstrumentId }
     struct Count { instruments: Vec<InstrumentId>, count: f64 }
     #[derive(Io)]
     struct CountIo<'a> { total: Output<'a, f64> }
     #[signal(name = "Count")]
     impl Count {
         #[init]
-        fn init(params: Markets) -> Result<Self, BuildError> {
-            Ok(Self { instruments: params.markets, count: 0.0 })
+        fn init(pair: PairParams) -> Result<Self, BuildError> {
+            Ok(Self { instruments: vec![pair.left, pair.right], count: 0.0 })
         }
 
         #[on(market_data(instruments, MarketDataUpdateFilter::LEVEL.union(MarketDataUpdateFilter::SCALAR)))]
@@ -97,26 +97,23 @@ fn one_vector_subscribes_to_batches_and_a_union_of_raw_payloads() {
 
     let mut registry = SignalRegistry::new();
     registry.register_signal::<Count>();
-    let config = serde_json::from_value(json!({
-        "type":"Count", "id":"n", "markets":["EX.A", "EX.B", "EX.C"],
-    })).unwrap();
+    let config = serde_json::from_value(json!({"type":"Count", "id":"n", "left":"EX.A", "right":"EX.B"})).unwrap();
     let mut graph = SignalGraph::from_configs(&[config], &registry).unwrap();
     let level = |instrument| MarketDataUpdate::book_update(instrument, BookUpdate::new(1, Side::Buy, 1., 0., 5.));
     graph.on_market_data_update(&level("EX.A"));
     graph.on_market_data_update(&MarketDataUpdate::scalar_update(ScalarUpdate::new(2, "EX.B", "x", Some(1.))));
     graph.on_market_data_update(&level("EX.C"));
-    graph.on_market_data_update(&level("EX.D"));
     graph.on_market_data_update(&MarketDataUpdate::public_trade_update(
         "EX.A", PublicTradeUpdate::TradeUpdate(TradeUpdate::new(3, Side::Buy, 1., 3.)),
     ));
-    assert_eq!(graph.signal_value(&"n".into()), Some(3.0.into()));
-    for instrument in ["EX.A", "EX.B", "EX.C", "EX.D"] {
+    assert_eq!(graph.signal_value(&"n".into()), Some(2.0.into()));
+    for instrument in ["EX.A", "EX.B", "EX.C"] {
         let mut feed = Feed::from_levels(instrument, vec![], vec![]);
         graph.apply_feed_subscriptions(&mut feed);
         assert!(graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 4)).is_empty());
         graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&feed, 5));
     }
-    assert_eq!(graph.signal_value(&"n".into()), Some(6.0.into()));
+    assert_eq!(graph.signal_value(&"n".into()), Some(4.0.into()));
 }
 
 #[derive(Params)]

@@ -42,11 +42,8 @@ class SignalCodegenTests(unittest.TestCase):
             },
             {
                 "name": "OrderChanges",
-                "doc": "Book changes for a basket and its reference market.",
-                "params": [
-                    {"name": "markets", "type": "instruments"},
-                    {"name": "right", "type": "instrument", "default": "EX.B"},
-                ],
+                "doc": "Book changes for two instruments.",
+                "params": [{"name": "left", "type": "instrument"}, {"name": "right", "type": "instrument", "default": "EX.B"}],
                 "outputs": [{"name": "out", "type": "Changes"}],
             },
             {
@@ -69,12 +66,9 @@ class SignalCodegenTests(unittest.TestCase):
         namespace = {"__name__": __name__}
         exec(source, namespace)
         self.assertNotIn("Midpoint", namespace)
-        changes = namespace["OrderChanges"](["EX.A", "KURU.MONUSDC", "EX.C"], "EX.B")
-        self.assertEqual(changes.markets, ("EX.A", "KURU1.MONUSDC", "EX.C"))
-        self.assertEqual(changes.required_instruments, {"EX.A", "KURU1.MONUSDC", "EX.C", "EX.B"})
-        for invalid in ("EX.A", ["EX.A", ""], [1]):
-            with self.subTest(markets=invalid), self.assertRaisesRegex(ValueError, "markets"):
-                namespace["OrderChanges"](invalid)
+        changes = namespace["OrderChanges"]("KURU.MONUSDC", "EX.B")
+        self.assertEqual(changes.left, "KURU1.MONUSDC")
+        self.assertEqual(changes.required_instruments, {"KURU1.MONUSDC", "EX.B"})
         self.assertIsInstance(changes, Signal)
         self.assertNotIsInstance(changes, Number)
         counted = namespace["CountChanges"](changes, 2, (1, 2.5))
