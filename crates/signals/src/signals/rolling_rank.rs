@@ -255,11 +255,11 @@ mod tests {
     #[test]
     fn rejects_invalid_parameters_and_separates_windows() {
         let registry = SignalRegistry::with_builtins();
-        assert!(registry.build(&config("rank", 1), &mut Default::default()).is_err());
+        assert!(registry.build(&config("rank", 1)).is_err());
         for invalid in [json!(1), json!(6), json!(2.5), json!(true)] {
             let mut cfg = config("rank", 5);
             cfg.params.insert("min_periods".into(), invalid);
-            assert!(registry.build(&cfg, &mut Default::default()).is_err());
+            assert!(registry.build(&cfg).is_err());
         }
         let mut early = config("early", 5);
         early.params.insert("min_periods".into(), json!(2));

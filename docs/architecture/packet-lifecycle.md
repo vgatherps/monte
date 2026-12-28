@@ -371,16 +371,16 @@ Consumers:
 
 ## After-Packet
 
-After EOP consumers have read packet-final values, the caller invokes
-`MarketDataEngine::on_after_packet` (for a synthetic time-clock packet, after
-`on_time_clock_cleanup`). Inside `SignalGraph`:
+After EOP consumers read the packet and any clock fall has propagated,
+`on_after_packet` resets the other impulses and advances `PreviousPacket`.
+The graph handles these cleanup changes together:
 
 1. Walk signals in topological order.
-2. Call `on_after_packet` on each signal with
-   `after_packet_subscribed() == true`.
+2. Run `#[on(after_packet)]` if a handler ran during this packet.
 3. Record value and validity changes.
-4. Recompute dependents of changed cleanup signals with
-   `on_after_packet_signal_changed`.
+4. Recompute dependents of changed cleanup signals. `#[on(change, cleanup)]`
+   runs the same handler again. A separate `#[on(cleanup)]` can refresh
+   outputs without resampling. `ignore_cleanup` skips these changes.
 
 - After consumers have seen the packet's trades, `Trade` resets to
   `0.0`. `TradePacket` invalidates `min_price` and `max_price`

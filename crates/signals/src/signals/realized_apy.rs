@@ -287,7 +287,7 @@ mod tests {
             ],
         ] {
             let config = signal_config(APY, "RealizedApy", params);
-            assert!(SignalRegistry::with_builtins().build(&config, &mut Default::default()).is_err());
+            assert!(SignalRegistry::with_builtins().build(&config).is_err());
         }
     }
 }

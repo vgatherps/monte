@@ -847,7 +847,7 @@ mod tests {
         let registry = SignalRegistry::with_builtins();
         let dependencies = |config: &monte_config::SignalConfig| {
             let mut ids = Vec::new();
-            registry.build(config, &mut Default::default()).unwrap().visit_inputs(&mut |_, id, _| ids.push(id.clone()));
+            registry.build(config).unwrap().visit_inputs(&mut |_, id, _| ids.push(id.clone()));
             ids
         };
         let mut config = band_config("input", "clock");
@@ -861,7 +861,7 @@ mod tests {
         }
         for bad in [Value::from(1.0), Value::from(true)] {
             config.params.insert("min_std".into(), bad);
-            assert!(matches!(registry.build(&config, &mut Default::default()), Err(crate::BuildError::InvalidField { field, .. }) if field == "min_std"));
+            assert!(matches!(registry.build(&config), Err(crate::BuildError::InvalidField { field, .. }) if field == "min_std"));
         }
     }
 

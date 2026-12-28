@@ -7,14 +7,13 @@
 //! An impulse is a signal whose value is meaningful only within the market data
 //! packet that produced it. Impulse signals typically set a non-zero value from
 //! a feed callback, allow downstream readers to observe it, then subscribe to
-//! `on_after_packet` and reset themselves before the next packet.
+//! `#[on(after_packet)]` and reset themselves before the next packet.
 //! Signals that need final packet values before after-packet cleanup subscribe
-//! to `on_before_end_of_packet`, which runs after packet feed callbacks and
-//! before `on_after_packet`.
+//! to `#[on(before_end_of_packet)]`, which runs after packet feed callbacks and
+//! before `#[on(after_packet)]`.
 
 extern crate self as monte_signals;
 
-use run::{Bind, Edge, Phase, Wakes};
 use monte_config::SignalConfig;
 use monte_core::{Candle, InstrumentId, SignalId};
 use monte_feed::{
@@ -23,6 +22,7 @@ use monte_feed::{
 };
 use pending::PendingSignals;
 use rustc_hash::FxHashMap;
+#[cfg(test)]
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -31,9 +31,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(feature = "profiling")]
 use std::time::Instant;
 
-mod book_pricing;
-mod candles;
-mod context;
 #[doc(hidden)]
 pub mod author;
 #[doc(hidden)]
@@ -125,19 +122,27 @@ pub mod prelude {
     pub use monte_signals_macros::{Choice, Io, Params, signal};
 }
 
-use author::{Io, PortType, Ports};
-mod run;
-mod nodes;
+mod book_pricing;
+mod candles;
+mod context;
 mod event_scope;
-mod own_orders;
 mod packet;
+mod nodes;
+mod own_orders;
 mod pending;
 mod profile;
+mod run;
 mod signals;
 
-use context::SignalIndices;
-pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, SignalValue, ValueType};
+use run::{Bind, Edge, Phase, Wakes};
+
+pub use context::ValueType;
+use author::PortType;
+use author::{Io, Ports};
+use context::{SignalContext, SignalIndices};
+pub use context::{SignalSnapshot, SignalUpdate, SignalValue};
 pub use own_orders::{AdjustedLevel, OwnLevel, OwnRestingOrders};
+#[cfg(feature = "profiling")]
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
 pub use profile::{SignalEventPhaseProfile, SignalGraphProfile, SignalProfile, TimedCounter};
@@ -148,66 +153,20 @@ pub use profile::{
 };
 pub use signals::{Hold, PreviousPacket};
 use signals::{
-    BookActivitySignal, RollingRankSignal, EwCovarianceSignal,
-    RealizedApySignal, MidpointSignal, MicropriceSignal,
-    PricesForSizeSignal, PricesForNotionalSignal, PricesForRestingQuantitySignal,
-    LinearCombinationSignal, ConstantSignal, InvalidSignal,
-    CondSignal, TimeClockSignal, EmaSignal,
-    WeightedEmaSignal, BollingerBandsSignal, VolumeClockedEmaSignal,
-    ExpressionSignal, AccumulatorSignal, RunningStatsSignal,
-    BookLevelSignal, BookCurveSignal, CandleSignal,
-    BookDiffSignal, OfiAddSignal, OfiCancelSignal,
-    OfiNetSignal, BlockchainSignal, ExternalScalarSignal,
-    TradeSignal, TradePacketSignal, AggressorTradeSignal,
-    MarketDataCountsSignal, NowSignal, TimeToExpirySignal,
-    ImpliedApySignal, TreeEnsembleSignal, TimeLagSignal,
-    SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal,
+    BookActivitySignal, RollingRankSignal, EwCovarianceSignal, RealizedApySignal,
+    AggressorTradeSignal, BollingerBandsSignal, BookDiffSignal, OfiAddSignal,
+    OfiCancelSignal, OfiNetSignal, TradePacketSignal,
+    AccumulatorSignal, TradeSignal, RunningStatsSignal, BlockchainSignal,
+    BookLevelSignal, BookCurveSignal, CandleSignal, CondSignal, ConstantSignal,
+    EmaSignal, ExpressionSignal, ImpliedApySignal, ExternalScalarSignal,
+    InvalidSignal, LinearCombinationSignal,
+    MarketDataCountsSignal, MicropriceSignal, MidpointSignal,
+    NowSignal, PricesForNotionalSignal,
+    PricesForRestingQuantitySignal, PricesForSizeSignal, TimeClockSignal,
+    TimeLagSignal, TimeToExpirySignal,
+    SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal, TreeEnsembleSignal,
+    VolumeClockedEmaSignal, WeightedEmaSignal,
 };
-pub use signals::PropagationGate;
-
-/// Bitmask of [`monte_feed::MarketDataUpdatePayload`] kinds a signal wants
-/// delivered via [`Signal::on_market_data_update`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MarketDataUpdateFilter(u8);
-
-impl MarketDataUpdateFilter {
-    pub const SNAPSHOT: Self = Self(1 << 0);
-    pub const LEVEL: Self = Self(1 << 1);
-    pub const ORDER: Self = Self(1 << 2);
-    pub const TRADE_ORDER: Self = Self(1 << 3);
-    pub const PUBLIC_TRADE: Self = Self(1 << 4);
-    pub const ACCOUNT_TRADE: Self = Self(1 << 5);
-    pub const ORDER_LIFECYCLE: Self = Self(1 << 6);
-    pub const SCALAR: Self = Self(1 << 7);
-    pub const TRADES: Self = Self(Self::PUBLIC_TRADE.0 | Self::TRADE_ORDER.0);
-    pub const ALL: Self = Self(0xff);
-
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    pub const fn bits(self) -> u8 {
-        self.0
-    }
-
-    pub(crate) fn payload_kind_index(payload: &monte_feed::MarketDataUpdatePayload) -> usize {
-        use monte_feed::MarketDataUpdatePayload as P;
-        match payload {
-            P::Snapshot(_) => 0,
-            P::Level(_) => 1,
-            P::Order(_) => 2,
-            P::TradeOrder(_) => 3,
-            P::PublicTrade(_) => 4,
-            P::AccountTrade(_) => 5,
-            P::OrderLifecycle(_) => 6,
-            P::Scalar(_) => 7,
-        }
-    }
-
-    pub(crate) const fn contains_kind_index(self, kind_index: usize) -> bool {
-        (self.0 & (1u8 << kind_index)) != 0
-    }
-}
 
 /// How deep a signal reads each book it subscribes to, on either side.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -254,237 +213,47 @@ impl Default for BookReach {
     fn default() -> Self { Self::BEST }
 }
 
-pub trait Signal {
-    fn id(&self) -> &SignalId;
-    fn dependencies(&self) -> &[SignalId];
+/// Bitmask of [`monte_feed::MarketDataUpdatePayload`] kinds a signal wants
+/// delivered to a `#[on(market_data(...))]` handler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MarketDataUpdateFilter(u8);
 
-    /// The dependency, if any, that must be active (valid, finite, and nonzero)
-    /// for this signal to do anything when a dependency changes, as `clock` is
-    /// for `EMA`. The graph then does not call the signal for a change that
-    /// happens while the clock is idle, including the clock turning off.
-    ///
-    /// Return it only if [`Self::on_signal_update`],
-    /// [`Self::on_signal_valid_update`], and
-    /// [`Self::on_after_packet_signal_changed`] all return no changes and leave
-    /// the signal's state alone while the clock is idle. A signal that rearms
-    /// when its clock turns off (`Aggregate`), or that applies another
-    /// dependency right away (`BollingerBand` with `num_std`), must not.
-    ///
-    /// It must be one of [`Self::dependencies`], and the graph reads it once,
-    /// when it is built.
-    fn gating_clock(&self) -> Option<&SignalId> {
-        None
+impl MarketDataUpdateFilter {
+    pub const SNAPSHOT: Self = Self(1 << 0);
+    pub const LEVEL: Self = Self(1 << 1);
+    pub const ORDER: Self = Self(1 << 2);
+    pub const TRADE_ORDER: Self = Self(1 << 3);
+    pub const PUBLIC_TRADE: Self = Self(1 << 4);
+    pub const ACCOUNT_TRADE: Self = Self(1 << 5);
+    pub const ORDER_LIFECYCLE: Self = Self(1 << 6);
+    pub const SCALAR: Self = Self(1 << 7);
+    pub const TRADES: Self = Self(Self::PUBLIC_TRADE.0 | Self::TRADE_ORDER.0);
+    pub const ALL: Self = Self(0xff);
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
     }
 
-    fn book_update_subscriptions(&self) -> &[InstrumentId] {
-        &[]
+    pub const fn bits(self) -> u8 {
+        self.0
     }
 
-    /// How deep this signal reads the books in `book_update_subscriptions`.
-    /// Override it when that is past the best level: a feed can drop deeper
-    /// levels (`max_book_depth_bps`), and the engine refuses to run a signal
-    /// that reads past what its feed keeps.
-    fn book_reach(&self) -> BookReach {
-        BookReach::BEST
-    }
-
-    fn trade_update_subscriptions(&self) -> &[InstrumentId] {
-        &[]
-    }
-
-    fn scalar_update_subscriptions(&self) -> &[InstrumentId] {
-        &[]
-    }
-
-    fn candle_instrument(&self) -> Option<&InstrumentId> {
-        None
-    }
-
-    /// Instruments whose raw, venue-specific [`MarketDataUpdate`]s this signal
-    /// subscribes to directly (bypassing `Feed` normalization).
-    fn market_data_update_subscriptions(&self) -> &[InstrumentId] {
-        &[]
-    }
-
-    /// Payload kinds delivered to [`Self::on_market_data_update`]. Defaults to
-    /// [`MarketDataUpdateFilter::ALL`].
-    fn market_data_update_filter(&self) -> MarketDataUpdateFilter {
-        MarketDataUpdateFilter::ALL
-    }
-
-    fn after_packet_subscribed(&self) -> bool {
-        false
-    }
-
-    /// When `true` (and [`Self::after_packet_subscribed`] is `true`), the graph
-    /// only invokes [`Self::on_after_packet`] for packets in which this signal
-    /// reported a value or validity change or explicitly requested cleanup
-    /// via [`Self::needs_after_packet_cleanup`].
-    fn after_packet_only_when_updated(&self) -> bool {
-        false
-    }
-
-    /// Called after a feed callback returns no changes, only for subscribers
-    /// that opt into [`Self::after_packet_only_when_updated`]. Return true to
-    /// schedule [`Self::on_after_packet`] without notifying dependents now.
-    /// Multiple requests in the same packet schedule just one callback.
-    fn needs_after_packet_cleanup(&self) -> bool {
-        false
-    }
-
-    fn before_end_of_packet_subscribed(&self) -> bool {
-        false
-    }
-
-    /// Whether an event that changes none of this signal's inputs can still
-    /// change what it publishes, then or later, as `TimeLag` samples its input
-    /// whenever `now_ns` advances. Strategies simulated in one batch share a
-    /// signal only when it cannot, or when they take exactly the same events.
-    ///
-    /// The default says it can for every signal called on such events. Override
-    /// it only when those calls do nothing, such as a reset of a value already
-    /// reset.
-    fn sees_every_event(&self) -> bool {
-        self.now_subscribed()
-            || self.before_end_of_packet_subscribed()
-            || (self.after_packet_subscribed() && !self.after_packet_only_when_updated())
-    }
-
-    /// The interval, in nanoseconds, of the time clock this signal pulses
-    /// on, if any. The graph calls `on_time_clock` only on ticks where a clock
-    /// with exactly this interval fires.
-    fn time_clock_interval_ns(&self) -> Option<u64> {
-        None
-    }
-
-    /// Whether to call `on_now_changed` when the graph's `now_ns` advances to
-    /// a new value, before the event that advanced it is applied.
-    fn now_subscribed(&self) -> bool {
-        false
-    }
-
-    /// Instruments whose own resting orders this signal reads, through
-    /// `SignalContext::own_resting_orders`. The graph calls
-    /// `on_own_resting_orders_update` when they change on one of them.
-    fn own_resting_order_subscriptions(&self) -> &[InstrumentId] {
-        &[]
-    }
-
-    /// Number of external levels needed on each own-order subscription,
-    /// in [bid, ask] order.
-    fn adjusted_depth(&self) -> [usize; 2] {
-        [0, 0]
-    }
-
-    /// Resolves each `Dependency` the signal reads through. The graph calls this
-    /// once, after building its context and before any callback.
-    ///
-    /// Resolved indices hold for the graph's lifetime because the graph never
-    /// adds, removes, or reorders signals. Any change that rebuilds the
-    /// context's index map must call this again on every signal: indices
-    /// follow topological order, so one insertion can shift the rest, and a
-    /// stale index reads the wrong signal rather than panicking.
-    fn resolve_dependencies(&mut self, _ctx: &SignalContext) {}
-
-    /// The type of every valid value this signal publishes. Override it for a
-    /// signal that publishes integers or text, or passes an input's value
-    /// through ([`SignalContext::dependency_value_type`]).
-    ///
-    /// The graph calls this once, after [`Self::resolve_dependencies`], so the
-    /// type cannot change during a run. Signal sampling's `npy` output fails on
-    /// a value of another type.
-    fn value_type(&self, _ctx: &SignalContext) -> ValueType {
-        ValueType::Number
-    }
-
-    fn on_book_update(&mut self, _ctx: &SignalContext, _event: &FeedBookUpdate) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn on_multi_level_book_update(
-        &mut self,
-        ctx: &SignalContext,
-        event: &FeedMultiLevelBookUpdate,
-    ) -> SignalUpdate {
-        self.on_book_update(ctx, &event.as_book_update())
-    }
-
-    fn on_trade_update(&mut self, _ctx: &SignalContext, _event: &FeedTradeUpdate) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn on_scalar_update(
-        &mut self,
-        _ctx: &SignalContext,
-        _event: &FeedScalarUpdate,
-    ) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn on_candle(&mut self, _ctx: &SignalContext, _candle: &Candle) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    /// Invoked when a raw [`MarketDataUpdate`] arrives for an instrument in
-    /// [`Self::market_data_update_subscriptions`], before `Feed` applies it.
-    fn on_market_data_update(
-        &mut self,
-        _ctx: &SignalContext,
-        _event: &MarketDataUpdate,
-    ) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn on_signal_update(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn on_signal_valid_update(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn on_before_end_of_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn on_after_packet_signal_changed(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn on_time_clock(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn on_time_clock_cleanup(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn on_now_changed(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn on_own_resting_orders_update(
-        &mut self,
-        _ctx: &SignalContext,
-        _instrument: &InstrumentId,
-    ) -> SignalUpdate {
-        SignalUpdate::none()
-    }
-
-    fn value(&self) -> SignalValue;
-    fn is_valid(&self) -> bool;
-
-    /// Returns the output the graph caches. An override must return the same
-    /// value and validity as `(self.value(), self.is_valid())`.
-    fn snapshot(&self) -> SignalSnapshot {
-        SignalSnapshot {
-            value: self.value(),
-            is_valid: self.is_valid(),
+    pub(crate) fn payload_kind_index(payload: &monte_feed::MarketDataUpdatePayload) -> usize {
+        use monte_feed::MarketDataUpdatePayload as P;
+        match payload {
+            P::Snapshot(_) => 0,
+            P::Level(_) => 1,
+            P::Order(_) => 2,
+            P::TradeOrder(_) => 3,
+            P::PublicTrade(_) => 4,
+            P::AccountTrade(_) => 5,
+            P::OrderLifecycle(_) => 6,
+            P::Scalar(_) => 7,
         }
+    }
+
+    pub(crate) const fn contains_kind_index(self, kind_index: usize) -> bool {
+        (self.0 & (1u8 << kind_index)) != 0
     }
 }
 
@@ -524,24 +293,9 @@ struct Constructor {
     schema: author::SignalSchema,
 }
 
-pub type SignalConstructor = fn(&SignalConfig) -> Result<Box<dyn Signal>, BuildError>;
-
-/// One factory per registered type per graph. Implementations group outputs by
-/// their computation parameters and retain shared state through the outputs.
-pub trait SignalFactory {
-    fn build(&mut self, config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError>;
-}
-
-#[derive(Clone)]
-enum Registered {
-    Handler(Constructor),
-    Single(SignalConstructor),
-    Factory(fn() -> Box<dyn SignalFactory>),
-}
-
 #[derive(Clone, Default)]
 pub struct SignalRegistry {
-    constructors: BTreeMap<String, Registered>,
+    constructors: BTreeMap<String, Constructor>,
     custom_types: BTreeMap<&'static str, std::any::TypeId>,
 }
 
@@ -610,10 +364,10 @@ impl SignalRegistry {
             assert_eq!(*self.custom_types.entry(ty.name).or_insert(ty.id), ty.id,
                 "different custom types share the name {:?}", ty.name);
         }
-        self.constructors.insert(schema.name.to_string(), Registered::Handler(Constructor {
+        self.constructors.insert(schema.name.to_string(), Constructor {
             build: |config| Ok(Box::new(author::build::<C>(config)?)),
             schema,
-        }));
+        });
     }
 
     /// Constructor arguments and port types for generated Python Signals.
@@ -623,53 +377,15 @@ impl SignalRegistry {
             signals: Vec<&'a author::SignalSchema>,
             custom_types: Vec<&'static str>,
         }
-        let signals = self.constructors.values().filter_map(|c| match c {
-            Registered::Handler(handler) => Some(&handler.schema),
-            _ => None,
-        }).collect();
+        let signals = self.constructors.values().map(|c| &c.schema).collect();
         Dump { signals, custom_types: self.custom_types.keys().copied().collect() }
     }
 
-    pub fn register(&mut self, signal_type: impl Into<String>, constructor: SignalConstructor) {
-        self.constructors
-            .insert(signal_type.into(), Registered::Single(constructor));
-    }
-
-    /// Register a factory that is created lazily for each graph and signal type.
-    /// The factory is dropped after construction. Returned signals must retain
-    /// any state they share at runtime.
-    pub fn register_factory<F: SignalFactory + Default + 'static>(&mut self, signal_type: &str) {
-        self.constructors.insert(
-            signal_type.into(),
-            Registered::Factory(|| Box::<F>::default()),
-        );
-    }
-
-    pub fn signal_types(&self) -> impl Iterator<Item = &str> {
-        self.constructors.keys().map(String::as_str)
-    }
-
-    fn build<'a>(
-        &self,
-        config: &'a SignalConfig,
-        factories: &mut BTreeMap<&'a str, Box<dyn SignalFactory>>,
-    ) -> Result<Box<dyn Bind>, BuildError> {
-        let signal_type = required_signal_type(config)?;
-        let Some(constructor) = self.constructors.get(signal_type) else {
-            return Err(BuildError::UnknownSignalType(signal_type.to_owned()));
-        };
-        let signal = match constructor {
-            Registered::Handler(handler) => {
-                handler.schema.check_keys(config)?;
-                return (handler.build)(config);
-            }
-            Registered::Single(build) => build(config),
-            Registered::Factory(create) => factories
-                .entry(signal_type)
-                .or_insert_with(create)
-                .build(config),
-        }?;
-        Ok(Box::new(run::Legacy(signal)))
+    fn build(&self, config: &SignalConfig) -> Result<Box<dyn Bind>, BuildError> {
+        let ty = config.signal_type.as_deref().ok_or_else(|| BuildError::missing(config, "type"))?;
+        let constructor = self.constructors.get(ty).ok_or_else(|| BuildError::UnknownSignalType(ty.to_owned()))?;
+        constructor.schema.check_keys(config)?;
+        (constructor.build)(config)
     }
 }
 
@@ -710,8 +426,6 @@ pub struct SignalGraph {
     context: SignalContext,
     storage: author::Storage,
     value_types: Vec<PortType>,
-    reasons: Vec<run::Reasons>,
-    always_after: Vec<usize>,
     order: Vec<SignalId>,
     dependencies: Vec<Vec<usize>>,
     /// Active handlers that need cleanup.
@@ -776,80 +490,76 @@ impl SignalGraph {
 
     fn build_graph<const GATE: bool>(configs: &[SignalConfig], registry: &SignalRegistry) -> Result<Self, BuildError> {
         let graph_id = NEXT_GRAPH_ID.fetch_add(1, Ordering::Relaxed);
-        let mut factories = BTreeMap::new();
-        let mut definitions: BTreeMap<SignalId, Box<dyn Bind>> = BTreeMap::new();
+        let mut definitions = BTreeMap::new();
         for config in configs {
-            let definition = registry.build(config, &mut factories)?;
+            let definition = registry.build(config)?;
             let id = config.id.clone().ok_or_else(|| BuildError::missing(config, "id"))?;
             if definitions.insert(id.clone(), definition).is_some() {
                 return Err(BuildError::DuplicateSignal(id));
             }
         }
 
+        // Each node runs once. Its outputs occupy consecutive slots in declaration order.
         let mut references = BTreeMap::new();
         let mut ports = BTreeMap::new();
         for (id, definition) in &definitions {
             let specs = definition.outputs();
-            let count = specs.map_or(1, <[_]>::len);
-            let mut outputs = Vec::with_capacity(count);
-            for i in 0..count {
-                let reference = if count == 1 { id.clone() } else { SignalId::from(format!("{id}.{}", specs.unwrap()[i].key)) };
-                if references.insert(reference.clone(), id).is_some() {
+            let mut outputs = Vec::with_capacity(specs.len());
+            for port in specs {
+                let reference = if specs.len() == 1 { id.clone() } else { SignalId::from(format!("{id}.{}", port.key)) };
+                let ty = port.value;
+                if references.insert(reference.clone(), (id, ty)).is_some() {
                     return Err(BuildError::DuplicateSignal(reference));
                 }
                 outputs.push(reference);
             }
             ports.insert(id, outputs);
         }
+
         let mut parents = BTreeMap::new();
         for (id, definition) in &definitions {
             let mut inputs = Vec::new();
             let mut error = None;
-            definition.visit_inputs(&mut |field, dep, _| {
+            definition.visit_inputs(&mut |field, dep, expected| {
                 if error.is_some() { return; }
-                if let Some(source) = references.get(dep) {
-                    inputs.push((*source).clone());
-                } else if definition.outputs().is_none() {
-                    error = Some(BuildError::UnknownDependency { signal: id.clone(), dependency: dep.clone() });
-                } else {
-                    error = Some(BuildError::InvalidField { signal: Some(id.clone()), field: field.into(),
-                        message: unknown_reference(dep, definitions.keys(), references.keys()) });
-                }
+                let message = match references.get(dep) {
+                    Some((_, actual)) if !expected.accepts(*actual) =>
+                        format!("needs {}, but {dep} outputs {}", expected.name(), actual.name()),
+                    Some((source, _)) => {
+                        inputs.push((*source).clone());
+                        return;
+                    }
+                    None => unknown_reference(dep, definitions.keys(), references.keys()),
+                };
+                error = Some(BuildError::InvalidField {
+                    signal: Some(id.clone()), field: field.into(), message,
+                });
             });
             if let Some(error) = error { return Err(error); }
             parents.insert(id.clone(), inputs);
         }
         let order = topological_order(&parents)?;
         let node_indices = Self::build_signal_indices(&order);
+
         let mut outputs = Vec::with_capacity(references.len());
         let mut producers = Vec::with_capacity(references.len());
+        let mut value_types = Vec::with_capacity(references.len());
+        let mut snapshots = Vec::with_capacity(references.len());
         for (index, id) in order.iter().enumerate() {
-            for reference in ports.remove(id).unwrap() {
+            for (reference, port) in ports.remove(id).unwrap().into_iter().zip(definitions[id].outputs()) {
+                let ty = port.value;
+                let value = match ty {
+                    PortType::Integer => SignalValue::Integer(0),
+                    PortType::Text => SignalValue::Text(String::new()),
+                    _ => SignalValue::default(),
+                };
+                snapshots.push(SignalSnapshot { value, is_valid: false });
                 outputs.push(reference);
                 producers.push(index);
+                value_types.push(ty);
             }
         }
-        let snapshots = vec![SignalSnapshot { value: SignalValue::default(), is_valid: false }; outputs.len()];
         let mut context = SignalContext::new(Self::build_signal_indices(&outputs), snapshots);
-        let mut value_types: Vec<PortType> = Vec::with_capacity(outputs.len());
-        for id in &order {
-            let definition = definitions.get_mut(id).unwrap();
-            let first = value_types.len();
-            if definition.outputs().is_some() {
-                let mut error = None;
-                definition.visit_inputs(&mut |field, dep, expected| {
-                    let actual = value_types[context.signal_indices[dep]];
-                    if error.is_none() && !expected.accepts(actual) {
-                        error = Some(BuildError::InvalidField {
-                            signal: Some(id.clone()), field: field.into(),
-                            message: format!("needs {}, but {dep} outputs {}", expected.name(), actual.name()),
-                        });
-                    }
-                });
-                if let Some(error) = error { return Err(error); }
-            }
-            definition.prepare(&mut context, first, &mut value_types);
-        }
         let dependencies = order.iter().map(|id| {
             let mut slots = Vec::with_capacity(parents[id].len());
             definitions[id].visit_inputs(&mut |_, dep, _| slots.push(context.signal_indices[dep]));
@@ -861,7 +571,6 @@ impl SignalGraph {
             order.iter().enumerate().filter_map(|(i, id)| subscribed(&*definitions[id]).then_some(i)).collect()
         };
         let before_end_of_packet_subscribers = subscribers(|d| d.subscriptions().before);
-        let always_after = subscribers(|d| d.always_after());
         let now_subscribers = subscribers(|d| d.subscriptions().now);
         let mut time_clock_subscribers = Vec::new();
         for (index, id) in order.iter().enumerate() {
@@ -897,7 +606,7 @@ impl SignalGraph {
                     }
                 }
                 let slot = next_slot;
-                next_slot += definition.outputs().map_or(1, <[_]>::len);
+                next_slot += definition.outputs().len();
                 definition.bind(index, slot, &context, &mut storage, &mut dependents[slot..next_slot])
             })
             .collect();
@@ -912,8 +621,6 @@ impl SignalGraph {
             context,
             storage,
             value_types,
-            reasons: vec![run::Reasons::default(); order.len().div_ceil(64)],
-            always_after,
             order,
             dependencies,
             dirty_after_packet: PendingSignals::default(),
@@ -1332,7 +1039,7 @@ impl SignalGraph {
     }
 
     fn finish_packet(&mut self, phase: Phase<'_>, notifications: &mut Vec<SignalNotification>) {
-        if self.always_after.is_empty() && self.dirty_after_packet.is_empty() && self.clock_resets.is_empty() {
+        if self.dirty_after_packet.is_empty() && self.clock_resets.is_empty() {
             #[cfg(feature = "profiling")]
             if self.profile.enabled() { self.profile.end_packet(); }
             return;
@@ -1599,10 +1306,6 @@ pub enum BuildError {
     },
     UnknownSignalType(String),
     DuplicateSignal(SignalId),
-    UnknownDependency {
-        signal: SignalId,
-        dependency: SignalId,
-    },
     DependencyCycle(Vec<SignalId>),
 }
 
@@ -1627,9 +1330,6 @@ impl fmt::Display for BuildError {
                 write!(f, "unknown signal type {signal_type}")
             }
             Self::DuplicateSignal(id) => write!(f, "duplicate signal {id}"),
-            Self::UnknownDependency { signal, dependency } => {
-                write!(f, "signal {signal} depends on unknown signal {dependency}")
-            }
             Self::DependencyCycle(cycle) => {
                 let cycle = cycle
                     .iter()
@@ -1651,234 +1351,6 @@ impl BuildError {
 
     pub fn invalid(config: &SignalConfig, field: &str, message: impl Into<String>) -> Self {
         Self::InvalidField { signal: config.id.clone(), field: field.into(), message: message.into() }
-    }
-}
-
-pub trait MutableSignalState {
-    fn value_mut(&mut self) -> &mut SignalValue;
-    fn valid_mut(&mut self) -> &mut bool;
-
-    fn set_number_and_validity(&mut self, next: Option<f64>) -> SignalUpdate {
-        self.set_value_and_validity(next.map(SignalValue::Number))
-    }
-
-    fn set_value_and_validity(&mut self, next: Option<SignalValue>) -> SignalUpdate {
-        let new_validity = next.is_some();
-        let stored = self.value_mut();
-        // On invalidation a retained NaN still compares unequal to itself.
-        let value_dirty = *stored != *next.as_ref().unwrap_or(stored);
-        if let Some(value) = next {
-            *stored = value;
-        }
-        let old_validity = std::mem::replace(self.valid_mut(), new_validity);
-        SignalUpdate {
-            value_dirty,
-            validity_changed: old_validity != new_validity,
-        }
-    }
-}
-
-pub fn required_id(config: &SignalConfig) -> Result<SignalId, BuildError> {
-    config.id.clone().ok_or_else(|| BuildError::MissingField {
-        signal: None,
-        field: "id".to_owned(),
-    })
-}
-
-fn required_signal_type(config: &SignalConfig) -> Result<&str, BuildError> {
-    config
-        .signal_type
-        .as_deref()
-        .ok_or_else(|| BuildError::MissingField {
-            signal: config.id.clone(),
-            field: "type".to_owned(),
-        })
-}
-
-pub fn required_string_param(config: &SignalConfig, field: &str) -> Result<String, BuildError> {
-    match config.params.get(field) {
-        Some(Value::String(value)) => Ok(value.clone()),
-        Some(_) => Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-            message: "must be a string".to_owned(),
-        }),
-        None => Err(BuildError::MissingField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-        }),
-    }
-}
-
-pub fn required_f64_param(config: &SignalConfig, field: &str) -> Result<f64, BuildError> {
-    match config.params.get(field).and_then(Value::as_f64) {
-        Some(value) => Ok(value),
-        None if config.params.contains_key(field) => Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-            message: "must be a number".to_owned(),
-        }),
-        None => Err(BuildError::MissingField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-        }),
-    }
-}
-
-pub fn optional_f64_param(config: &SignalConfig, field: &str) -> Result<Option<f64>, BuildError> {
-    match config.params.get(field).and_then(Value::as_f64) {
-        Some(value) => Ok(Some(value)),
-        None if config.params.contains_key(field) => Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-            message: "must be a number".to_owned(),
-        }),
-        None => Ok(None),
-    }
-}
-
-pub fn optional_bool_param(
-    config: &SignalConfig,
-    field: &str,
-    default: bool,
-) -> Result<bool, BuildError> {
-    match config.params.get(field).and_then(Value::as_bool) {
-        Some(value) => Ok(value),
-        None if config.params.contains_key(field) => Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-            message: "must be a boolean".to_owned(),
-        }),
-        None => Ok(default),
-    }
-}
-
-pub fn optional_usize_param(
-    config: &SignalConfig,
-    field: &str,
-    default: usize,
-) -> Result<usize, BuildError> {
-    match config.params.get(field).and_then(Value::as_u64) {
-        Some(value) => usize::try_from(value).map_err(|_| BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-            message: "must fit in usize".to_owned(),
-        }),
-        None if config.params.contains_key(field) => Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-            message: "must be a non-negative integer".to_owned(),
-        }),
-        None => Ok(default),
-    }
-}
-
-pub fn required_usize_param(config: &SignalConfig, field: &str) -> Result<usize, BuildError> {
-    match config.params.get(field).and_then(Value::as_u64) {
-        Some(value) => usize::try_from(value).map_err(|_| BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-            message: "must fit in usize".to_owned(),
-        }),
-        None if config.params.contains_key(field) => Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-            message: "must be a non-negative integer".to_owned(),
-        }),
-        None => Err(BuildError::MissingField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-        }),
-    }
-}
-
-pub fn required_f64_array_param(config: &SignalConfig, field: &str) -> Result<Vec<f64>, BuildError> {
-    let Some(Value::Array(values)) = config.params.get(field) else {
-        return if config.params.contains_key(field) {
-            Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: field.to_owned(),
-                message: "must be an array".to_owned(),
-            })
-        } else {
-            Err(BuildError::MissingField {
-                signal: config.id.clone(),
-                field: field.to_owned(),
-            })
-        };
-    };
-
-    values
-        .iter()
-        .map(|value| {
-            value.as_f64().ok_or_else(|| BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: field.to_owned(),
-                message: "array values must be numbers".to_owned(),
-            })
-        })
-        .collect()
-}
-
-pub fn required_signal_id_array_param(
-    config: &SignalConfig,
-    field: &str,
-) -> Result<Vec<SignalId>, BuildError> {
-    let Some(Value::Array(values)) = config.params.get(field) else {
-        return if config.params.contains_key(field) {
-            Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: field.to_owned(),
-                message: "must be an array".to_owned(),
-            })
-        } else {
-            Err(BuildError::MissingField {
-                signal: config.id.clone(),
-                field: field.to_owned(),
-            })
-        };
-    };
-
-    values
-        .iter()
-        .map(|value| match value {
-            Value::String(value) => Ok(SignalId::from(value.as_str())),
-            _ => Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: field.to_owned(),
-                message: "array values must be signal id strings".to_owned(),
-            }),
-        })
-        .collect()
-}
-
-pub fn required_signal_id_param(config: &SignalConfig, field: &str) -> Result<SignalId, BuildError> {
-    match config.params.get(field) {
-        Some(Value::String(value)) => Ok(SignalId::from(value.as_str())),
-        Some(_) => Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-            message: "must be a signal id string".to_owned(),
-        }),
-        None => Err(BuildError::MissingField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-        }),
-    }
-}
-
-pub fn optional_signal_id_param(
-    config: &SignalConfig,
-    field: &str,
-) -> Result<Option<SignalId>, BuildError> {
-    match config.params.get(field) {
-        Some(Value::String(value)) => Ok(Some(SignalId::from(value.as_str()))),
-        Some(Value::Null) | None => Ok(None),
-        Some(_) => Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: field.to_owned(),
-            message: "must be a signal id string or null".to_owned(),
-        }),
     }
 }
 
@@ -1951,7 +1423,21 @@ pub(crate) mod test_support {
     use monte_core::Side;
     use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
 
-    // Each trade makes the clock valid again with the same value of one.
+    pub(crate) fn signal_config(
+        id: &str,
+        signal_type: &str,
+        params: Vec<(&str, Value)>,
+    ) -> SignalConfig {
+        SignalConfig {
+            id: Some(SignalId::from(id)),
+            signal_type: Some(signal_type.to_owned()),
+            params: params
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect(),
+        }
+    }
+
     pub(crate) fn validity_clock_inputs() -> Vec<SignalConfig> {
         vec![
             signal_config(
@@ -1986,21 +1472,6 @@ pub(crate) mod test_support {
                 vec![("value", Value::from(3.0))],
             ),
         ]
-    }
-
-    pub(crate) fn signal_config(
-        id: &str,
-        signal_type: &str,
-        params: Vec<(&str, Value)>,
-    ) -> SignalConfig {
-        SignalConfig {
-            id: Some(SignalId::from(id)),
-            signal_type: Some(signal_type.to_owned()),
-            params: params
-                .into_iter()
-                .map(|(key, value)| (key.to_owned(), value))
-                .collect(),
-        }
     }
 
     pub(crate) fn apply_book(

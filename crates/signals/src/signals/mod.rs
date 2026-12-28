@@ -39,18 +39,20 @@ mod tree_ensemble;
 mod volume_clocked_ema;
 mod weighted_ema;
 
+pub(crate) use book_activity_impulse::BookActivitySignal;
+pub(crate) use rolling_rank::RollingRankSignal;
+pub(crate) use ew_covariance::EwCovarianceSignal;
+pub(crate) use realized_apy::RealizedApySignal;
 pub(crate) use accumulator::AccumulatorSignal;
 pub(crate) use aggregate::RunningStatsSignal;
 pub(crate) use aggressor_trade_impulse::AggressorTradeSignal;
 pub(crate) use blockchain_attr::BlockchainSignal;
 pub(crate) use bollinger_band::BollingerBandsSignal;
-pub(crate) use book_activity_impulse::BookActivitySignal;
 pub(crate) use book_field::{BookLevelSignal, BookCurveSignal};
 pub(crate) use candle_field::CandleSignal;
 pub(crate) use cond::CondSignal;
 pub(crate) use constant::ConstantSignal;
 pub(crate) use ema::EmaSignal;
-pub(crate) use ew_covariance::EwCovarianceSignal;
 pub(crate) use expression::ExpressionSignal;
 pub(crate) use external_scalar::ExternalScalarSignal;
 pub use hold::Hold;
@@ -66,8 +68,6 @@ pub use previous_packet::PreviousPacket;
 pub(crate) use price_for_notional::PricesForNotionalSignal;
 pub(crate) use price_for_resting_quantity::PricesForRestingQuantitySignal;
 pub(crate) use price_for_size::PricesForSizeSignal;
-pub(crate) use realized_apy::RealizedApySignal;
-pub(crate) use rolling_rank::RollingRankSignal;
 pub(crate) use time_clock::TimeClockSignal;
 pub(crate) use time_lag::TimeLagSignal;
 pub(crate) use time_to_expiry::TimeToExpirySignal;
@@ -78,25 +78,6 @@ pub(crate) use tree_ensemble::TreeEnsembleSignal;
 pub(crate) use volume_clocked_ema::VolumeClockedEmaSignal;
 pub(crate) use weighted_ema::WeightedEmaSignal;
 
-/// Deduplicates `on_signal_update` and `on_signal_valid_update` calls within a
-/// single dependency propagation pass.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PropagationGate {
-    last_propagation_id: Option<u64>,
-}
-
-impl PropagationGate {
-    /// Returns `true` on the first call for a propagation pass and `false` on
-    /// subsequent calls within the same pass.
-    pub fn enter(&mut self, ctx: &crate::SignalContext) -> bool {
-        let propagation_id = ctx.propagation_id();
-        if self.last_propagation_id == Some(propagation_id) {
-            return false;
-        }
-        self.last_propagation_id = Some(propagation_id);
-        true
-    }
-}
 #[inline]
 fn side_sign(side: monte_core::Side) -> f64 {
     match side {

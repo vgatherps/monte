@@ -13,10 +13,11 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-monte-config = { path = "../../crates/config" }
 monte-core = { path = "../../crates/core" }
-monte-feed = { path = "../../crates/feed" }
 monte-runtime = { path = "../../crates/runtime" }
 monte-signal-sampling = { path = "../../crates/signal_sampling" }
 monte-signals = { path = "../../crates/signals" }
 tikv-jemallocator = "0.6"
+
+[dev-dependencies]
+monte-feed = { path = "../../crates/feed" }

@@ -31,7 +31,7 @@ Key takeaways:
 | **Train / serve parity** | Poor — subtle differences in timestamps, fills, or rounding creep in during rewrites | Moderate — live and sim match only if every strategy is carefully kept in sync | Exact — one serialized graph runs in sampling, simulation, and live |
 | **Regime filters** | Often live in a notebook filter and get forgotten in prod | Scattered `if` checks duplicated across strategies | Signals in the graph (`Cond`, spread/staleness guards) enforced everywhere |
 | **Shared computation** | N/A offline; often duplicated in prod | Every strategy recomputes its own midpoints, EMAs, and trade flow | Content-hashed nodes are instantiated and computed once |
-| **Callback ordering** | Vectorized columns hide event-order bugs | Fragile — depends on manual call order inside `on_book` / `on_trade` | Topological sort over explicit `dependencies()` |
+| **Callback ordering** | Vectorized columns hide event-order bugs | Fragile — depends on manual call order inside `on_book` / `on_trade` | Each Signal runs after the Signals that supply its inputs |
 | **Missing / stale data** | `NaN`s handled ad hoc in pandas | Easy to accidentally trade on a stale float or `0.0` | Explicit `(value, is_valid)` pair checked by every consumer |
 | **Iteration speed** | Fast to prototype, slow and risky to ship | Slow — every experiment requires editing and rebuilding strategy code | Fast — compose existing Rust primitives from Python without recompiling |
 
@@ -60,7 +60,7 @@ A Signal compresses high-dimensional, streaming market data (every level of mult
 When Signals are small, single-purpose nodes:
 
 - **Most research ideas need zero Rust changes.** Cross-venue fair values, spread-adjusted signals, EMA-smoothed impulses, and regime switches are composed directly in Python from existing library Signals (`Midpoint`, `Microprice`, `PriceForSize`, `EMA`, `LinearCombination`, `Expression`, `Cond`, `Hold`).
-- **Custom Rust is reserved for genuine new state.** When an idea needs custom streaming state or raw venue-specific metadata (such as reconstructing multi-print sweeps via `Signal::on_market_data_update`), you write one focused, reusable Rust `Signal` instead of burying that state inside a single strategy.
+- **Custom Rust is reserved for genuine new state.** When an idea needs custom streaming state or raw venue-specific metadata (such as reconstructing multi-print sweeps via a `market_data` handler), you write one focused, reusable Rust `Signal` instead of burying that state inside a single strategy.
 - **Every intermediate node is inspectable.** Because sub-Signals are named nodes in the graph, you can sample any intermediate feature in `signal_sampling` or inspect it in `Signal Viewer` without adding temporary logging code.
 
 ## 3. Deduplication and Minimal Hot-Path Work

@@ -65,8 +65,9 @@ impl SignalGraph {
     pub fn event_sensitive_nodes(&self) -> impl Iterator<Item = (&SignalId, impl Iterator<Item = &SignalId>)> {
         let mut local = vec![false; self.order.len()];
         self.order.iter().enumerate().filter_map(move |(index, id)| {
+            let subs = self.nodes[index].subscriptions();
             let inputs = &self.dependencies[index];
-            local[index] = self.nodes[index].sees_every_event() || inputs.iter().any(|&slot| local[self.producers[slot]]);
+            local[index] = subs.now || subs.before || inputs.iter().any(|&slot| local[self.producers[slot]]);
             local[index].then(|| (id, inputs.iter().map(|&slot| &self.outputs[slot])))
         })
     }
