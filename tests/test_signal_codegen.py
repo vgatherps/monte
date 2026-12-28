@@ -33,6 +33,36 @@ class SignalCodegenTests(unittest.TestCase):
         expected = generate(json.loads(dump))
         self.assertEqual(Path(generated.__file__).read_text(), expected)
 
+    def test_extension_registers_a_custom_version_of_a_builtin_family(self):
+        from importlib.util import module_from_spec, spec_from_file_location
+        from tempfile import TemporaryDirectory
+        from monte.signals import Hold, PreviousPacket
+        from monte.signals._codegen import generate
+
+        signals = [{"name": "TouchSource", "outputs": [{"name": "out", "type": "Touch"}]}]
+        for family in ("Hold", "PreviousPacket"):
+            inputs = [{"name": "input_signal", "type": "Touch", "kind": "one"}]
+            if family == "Hold":
+                inputs.append({"name": "update_signal", "type": "number", "kind": "one"})
+            signals.append({"name": family + "Touch", "generic": family, "inputs": inputs,
+                            "outputs": [{"name": "out", "type": "Touch"}]})
+        for signal in signals:
+            self.addCleanup(unregister_signal_type, signal["name"])
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "touch.py"
+            path.write_text(generate({"signals": signals, "custom_types": ["Touch"]}, module="touch"))
+            spec = spec_from_file_location("touch", path)
+            module = module_from_spec(spec)
+            spec.loader.exec_module(module)
+        held = Hold(module.TouchSource(), 1)
+        previous = PreviousPacket(held)
+        self.assertIsInstance(held, module.Touch)
+        self.assertIsInstance(previous, module.Touch)
+        self.assertEqual(held.to_json()["type"], "HoldTouch")
+        self.assertEqual(previous.to_json()["type"], "PreviousPacketTouch")
+        specs = [node.to_json() for node in previous.closure()]
+        self.assertEqual(deserialize_signal(previous.id, specs), previous)
+
     def test_extension_shares_custom_inputs_and_skips_builtins(self):
         signals = [
             {

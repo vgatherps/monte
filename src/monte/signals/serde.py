@@ -206,7 +206,12 @@ def register_signal_type(
 
 def unregister_signal_type(type_name: str) -> None:
     """Remove a previously registered custom signal type, if present."""
-    _CUSTOM_SIGNAL_TYPES.pop(type_name, None)
+    constructor = _CUSTOM_SIGNAL_TYPES.pop(type_name, None)
+    if isinstance(constructor, type) and hasattr(constructor, "_variants"):
+        variants = constructor._variants
+        kind = getattr(constructor, "_value_type", None)
+        if variants.get(kind) is constructor:
+            del variants[kind]
 
 
 def registered_signal_types() -> dict[str, _Constructor]:

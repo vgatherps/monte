@@ -168,6 +168,7 @@ def _wrapper(signal, extension, variants):
         yield ""
     if variants:
         kinds = {_base(v["outputs"][0]["type"]): v["name"] for v in variants}
+        yield "    _variants: dict[type[Signal], type[Signal]] = {}"
         yield "    _value_type: type[Signal]"
         yield "    _type: str"
         for kind in reversed(kinds):
@@ -182,10 +183,9 @@ def _wrapper(signal, extension, variants):
         yield f"        if cls is {name}:"
         index = order.index(source)
         yield f"            source = args[{index}] if len(args) > {index} else kwargs.get({source!r})"
-        for kind in kinds:
-            if kind != "Number":
-                yield f"            if isinstance(source, {kind}):"
-                yield f"                return object.__new__(_{name}{kind})"
+        yield "            for kind, variant in cls._variants.items():"
+        yield "                if isinstance(source, kind):"
+        yield "                    return object.__new__(variant)"
         yield f"            cls = _{name}Number"
         yield "        return object.__new__(cls)"
         yield ""
@@ -205,6 +205,10 @@ def _wrapper(signal, extension, variants):
             yield f"class _{name}{kind}({parent}, {kind}):"
             yield f"    _type = {concrete!r}"
             yield f"    _value_type = {kind}"
+        yield ""
+        for kind in kinds:
+            if kind != "Number":
+                yield f"{name}._variants[{kind}] = _{name}{kind}"
 
 
 def generate(schema, module=None):
@@ -225,9 +229,23 @@ def generate(schema, module=None):
     signals = [s for s in signals if s.get("generic", s["name"]) == s["name"]]
     wrappers = [line for signal in signals
                 for line in _wrapper(signal, module, variants.get(signal["name"]))]
+    shared = []
+    if module:
+        for family, versions in variants.items():
+            if family not in _BUILTINS:
+                continue
+            shared.append(family)
+            for version in versions:
+                kind = _base(version["outputs"][0]["type"])
+                concrete = version["name"]
+                wrappers.extend([
+                    "", "", f"@register_signal_type(type_name={concrete!r})",
+                    f"class _{family}{kind}({family}, {kind}):",
+                    f"    _type = {concrete!r}", f"    _value_type = {kind}", "",
+                    f"{family}._variants[{kind}] = _{family}{kind}",
+                ])
     used = _references("\n".join(wrappers))
     custom = []
-    shared = []
     for kind in schema["custom_types"]:
         base = _base(kind)
         if base not in used:

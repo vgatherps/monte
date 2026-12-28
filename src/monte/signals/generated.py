@@ -389,6 +389,7 @@ class Hold(Signal):
     input_signal = Param[Number | Integer | Text]()
     update_signal = Param[Number]()
 
+    _variants: dict[type[Signal], type[Signal]] = {}
     _value_type: type[Signal]
     _type: str
     @overload
@@ -412,10 +413,9 @@ class Hold(Signal):
     def __new__(cls, *args, **kwargs):
         if cls is Hold:
             source = args[0] if len(args) > 0 else kwargs.get('input_signal')
-            if isinstance(source, Integer):
-                return object.__new__(_HoldInteger)
-            if isinstance(source, Text):
-                return object.__new__(_HoldText)
+            for kind, variant in cls._variants.items():
+                if isinstance(source, kind):
+                    return object.__new__(variant)
             cls = _HoldNumber
         return object.__new__(cls)
 
@@ -443,6 +443,9 @@ class _HoldInteger(_HoldNumber, Integer):
 class _HoldText(Hold, Text):
     _type = 'HoldText'
     _value_type = Text
+
+Hold._variants[Integer] = _HoldInteger
+Hold._variants[Text] = _HoldText
 
 
 class ImpliedApy(Number):
@@ -626,6 +629,7 @@ class PreviousPacket(Signal):
 
     input_signal = Param[Number | Integer | Text]()
 
+    _variants: dict[type[Signal], type[Signal]] = {}
     _value_type: type[Signal]
     _type: str
     @overload
@@ -646,10 +650,9 @@ class PreviousPacket(Signal):
     def __new__(cls, *args, **kwargs):
         if cls is PreviousPacket:
             source = args[0] if len(args) > 0 else kwargs.get('input_signal')
-            if isinstance(source, Integer):
-                return object.__new__(_PreviousPacketInteger)
-            if isinstance(source, Text):
-                return object.__new__(_PreviousPacketText)
+            for kind, variant in cls._variants.items():
+                if isinstance(source, kind):
+                    return object.__new__(variant)
             cls = _PreviousPacketNumber
         return object.__new__(cls)
 
@@ -675,6 +678,9 @@ class _PreviousPacketInteger(_PreviousPacketNumber, Integer):
 class _PreviousPacketText(PreviousPacket, Text):
     _type = 'PreviousPacketText'
     _value_type = Text
+
+PreviousPacket._variants[Integer] = _PreviousPacketInteger
+PreviousPacket._variants[Text] = _PreviousPacketText
 
 
 class PricesForNotional(_Node):
