@@ -222,6 +222,7 @@ class SignalSerializationTests(unittest.TestCase):
                 current = SignalSamplingSpec(
                     signals=outputs, output_signals=outputs,
                     samplers=[BookSampler(instrument), TradeSampler(instrument)],
+                    feed_settings={instrument: {"caps_book_depth": False}},
                     init_ts="2026-06-28T14:45:00 GMT", start_ts="2026-06-28T15:01:00 GMT",
                     end_ts="2026-06-28T15:01:35 GMT", output_format="csv",
                 ).to_dict()

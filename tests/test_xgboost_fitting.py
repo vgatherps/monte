@@ -240,7 +240,7 @@ class XgboostFittingTests(unittest.TestCase):
                 sig = xgboost_to_signal(payload, features)
                 self.assertEqual(
                     [tree["split_conditions"] for tree in sig.trees],
-                    [[0.1, -0.125, 1.5, 0.25, 0.625], [0.0, -0.2, 0.4]],
+                    [(0.1, -0.125, 1.5, 0.25, 0.625), (0.0, -0.2, 0.4)],
                 )
 
     def test_early_stopping_best_iteration_and_iteration_range(self) -> None:

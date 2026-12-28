@@ -1,6 +1,6 @@
 """Sample, at each OKX MON/USDT trade, how long ago COINBASE.MONUSD last traded.
 
-`Hold(Now(), TradeAttrImpulse(COINBASE.MONUSD, price))` latches `now_ns` on
+`Hold(Now(), TradeAttrImpulse(COINBASE.MONUSD).price)` latches `now_ns` on
 each Coinbase trade, so `Now() - Hold(...)` is the age of the last Coinbase
 trade, in seconds. Replay stamps both venues' packets with the recorder's
 receive time, and both were recorded on one host, so the age reads one clock.
@@ -18,10 +18,9 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from monte.signal_sampling import SignalSampling, SignalSamplingSpec, TradeSampler
-from monte.signals import TradeAttrImpulse, Expression, Hold, Now, TradeAttrImpulse
+from monte.signals import Expression, Hold, Now, TradeAttrImpulse
 from tests.signal_sampling_fixture import assert_matches_fixture
 from tests.venue_sampling import book_level_fields, trade_fields
-
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures"
 STEM = "okx_monusdt_coinbase_trade_age_2026-10-29_204400_204600"

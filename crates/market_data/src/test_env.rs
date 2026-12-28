@@ -819,10 +819,9 @@ pub(crate) fn assert_one_aggressor_order(
     use monte_signals::{SignalGraph, SignalRegistry, SignalValue};
 
     let config = serde_json::from_value(serde_json::json!({
-        "id": "count",
+        "id": "aggressor",
         "type": "AggressorTradeImpulse",
-        "instrument": instrument.as_str(),
-        "attr": "count"
+        "instrument": instrument.as_str()
     }))
     .unwrap();
     let mut graph = SignalGraph::from_configs(&[config], &SignalRegistry::with_builtins()).unwrap();
@@ -830,7 +829,7 @@ pub(crate) fn assert_one_aggressor_order(
         graph.on_market_data_update(update);
     }
     assert_eq!(
-        graph.signal_value(&monte_core::SignalId::from("count")),
+        graph.signal_value(&monte_core::SignalId::from("aggressor.count")),
         Some(SignalValue::Number(fills as f64)),
         "fills of one taker order"
     );
