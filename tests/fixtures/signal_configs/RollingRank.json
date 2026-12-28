@@ -1,0 +1,70 @@
+{
+  "signals": [
+    {
+      "id": "Midpoint:28a51140ae0ab274",
+      "type": "Midpoint",
+      "instrument": "COINBASE.MONUSD"
+    },
+    {
+      "id": "TimeClock:1980eeb3d9637145",
+      "type": "TimeClock",
+      "interval_seconds": 1
+    },
+    {
+      "id": "RollingRank:607f7742d7409886",
+      "type": "RollingRank",
+      "input": "Midpoint:28a51140ae0ab274",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "window": 2,
+      "output": "rank"
+    },
+    {
+      "id": "RollingRank:6a739e908a6b2f7e",
+      "type": "RollingRank",
+      "input": "Midpoint:28a51140ae0ab274",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "window": 2,
+      "output": "q25"
+    },
+    {
+      "id": "RollingRank:9104ca053d6d3c5c",
+      "type": "RollingRank",
+      "input": "Midpoint:28a51140ae0ab274",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "window": 2,
+      "output": "median"
+    },
+    {
+      "id": "RollingRank:2e89ac72e6dffcb3",
+      "type": "RollingRank",
+      "input": "Midpoint:28a51140ae0ab274",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "window": 2,
+      "output": "q75"
+    },
+    {
+      "id": "RollingRank:b3f4ee31a4f4e561",
+      "type": "RollingRank",
+      "input": "Midpoint:28a51140ae0ab274",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "window": 2,
+      "output": "iqr"
+    },
+    {
+      "id": "RollingRank:0cc6f3344371f786",
+      "type": "RollingRank",
+      "input": "Midpoint:28a51140ae0ab274",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "window": 2,
+      "output": "scaled"
+    }
+  ],
+  "output_signals": [
+    "RollingRank:607f7742d7409886",
+    "RollingRank:6a739e908a6b2f7e",
+    "RollingRank:9104ca053d6d3c5c",
+    "RollingRank:2e89ac72e6dffcb3",
+    "RollingRank:b3f4ee31a4f4e561",
+    "RollingRank:0cc6f3344371f786"
+  ]
+}

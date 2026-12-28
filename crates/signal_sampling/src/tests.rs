@@ -83,6 +83,19 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
             {"id":"length","type":"Constant","value":20}, {"id":"width","type":"Constant","value":2.0},
             {"id":"band","type":"BollingerBands","input":"trade.price","clock":"clock","length":"length","num_std":"width"}
         ]), vec!["middle","upper","lower","percent_b"]),
+        ("BookActivityImpulse", json!([
+            {"id":"node", "type":"BookActivity", "instrument":INSTRUMENT}
+        ]), vec!["gross_cancel_normalized", "bid_add_base", "ask_cancel_notional"]),
+        ("RollingRank", json!([
+            {"id":"mid", "type":"Midpoint", "instrument":INSTRUMENT},
+            {"id":"clock", "type":"TimeClock", "interval_seconds":1},
+            {"id":"node", "type":"RollingRankStats", "input":"mid", "clock":"clock", "window":2}
+        ]), vec!["rank", "q25", "median", "q75", "iqr", "scaled"]),
+        ("EWCovariance", json!([
+            {"id":"mid", "type":"Midpoint", "instrument":INSTRUMENT},
+            {"id":"clock", "type":"TimeClock", "interval_seconds":1},
+            {"id":"node", "type":"EWCovarianceStats", "x":"mid", "y":"mid", "clock":"clock", "min_samples":2}
+        ]), vec!["beta", "corr", "cov", "residual", "r2"]),
         ("PassiveOFIImpulse", json!([
             {"id":"diff","type":"BookDiff","instrument":INSTRUMENT,"band_bps":20,"unit":"base",
              "passive_only":false,"decay_bps":4,"levels":3},
@@ -95,6 +108,7 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
         let saved = SignalSamplingConfig::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
         let prefix = match name {
             "BollingerBand" => "band.",
+            "BookActivityImpulse" | "RollingRank" | "EWCovariance" => "node.",
             "MarketDataCounter" => "counts.",
             "PassiveOFIImpulse" | "TradeImpactImpulse" | "Aggregate" => "",
             _ => "trade.",

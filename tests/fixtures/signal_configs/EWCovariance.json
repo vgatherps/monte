@@ -1,0 +1,86 @@
+{
+  "signals": [
+    {
+      "id": "Midpoint:28a51140ae0ab274",
+      "type": "Midpoint",
+      "instrument": "COINBASE.MONUSD"
+    },
+    {
+      "id": "TimeClock:1980eeb3d9637145",
+      "type": "TimeClock",
+      "interval_seconds": 1
+    },
+    {
+      "id": "EWCovariance:78b2c5af9014468f",
+      "type": "EWCovariance",
+      "x": "Midpoint:28a51140ae0ab274",
+      "y": "Midpoint:28a51140ae0ab274",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "output": "beta",
+      "half_life_s": 300.0,
+      "min_samples": 2,
+      "min_var": 1e-12,
+      "demean": true,
+      "min_w_sum": 0.0
+    },
+    {
+      "id": "EWCovariance:64d97e7fc949c9e7",
+      "type": "EWCovariance",
+      "x": "Midpoint:28a51140ae0ab274",
+      "y": "Midpoint:28a51140ae0ab274",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "output": "corr",
+      "half_life_s": 300.0,
+      "min_samples": 2,
+      "min_var": 1e-12,
+      "demean": true,
+      "min_w_sum": 0.0
+    },
+    {
+      "id": "EWCovariance:24dca5cd30373aea",
+      "type": "EWCovariance",
+      "x": "Midpoint:28a51140ae0ab274",
+      "y": "Midpoint:28a51140ae0ab274",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "output": "cov",
+      "half_life_s": 300.0,
+      "min_samples": 2,
+      "min_var": 1e-12,
+      "demean": true,
+      "min_w_sum": 0.0
+    },
+    {
+      "id": "EWCovariance:b63ddff392179980",
+      "type": "EWCovariance",
+      "x": "Midpoint:28a51140ae0ab274",
+      "y": "Midpoint:28a51140ae0ab274",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "output": "residual",
+      "half_life_s": 300.0,
+      "min_samples": 2,
+      "min_var": 1e-12,
+      "demean": true,
+      "min_w_sum": 0.0
+    },
+    {
+      "id": "EWCovariance:b1fee51714e715bd",
+      "type": "EWCovariance",
+      "x": "Midpoint:28a51140ae0ab274",
+      "y": "Midpoint:28a51140ae0ab274",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "output": "r2",
+      "half_life_s": 300.0,
+      "min_samples": 2,
+      "min_var": 1e-12,
+      "demean": true,
+      "min_w_sum": 0.0
+    }
+  ],
+  "output_signals": [
+    "EWCovariance:78b2c5af9014468f",
+    "EWCovariance:64d97e7fc949c9e7",
+    "EWCovariance:24dca5cd30373aea",
+    "EWCovariance:b63ddff392179980",
+    "EWCovariance:b1fee51714e715bd"
+  ]
+}

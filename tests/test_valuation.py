@@ -194,7 +194,13 @@ class SignalSerializationTests(unittest.TestCase):
     def test_saved_outputs_match_the_current_constructors(self) -> None:
         instrument = "COINBASE.MONUSD"
         trade = Trade(instrument)
+        from monte.signals import BookActivity, EWCovarianceStats, RollingRankStats
+
+        mid = Midpoint(instrument)
         nodes = {
+            "BookActivityImpulse": BookActivity(instrument),
+            "RollingRank": RollingRankStats(mid, TimeClock(1), 2),
+            "EWCovariance": EWCovarianceStats(mid, mid, TimeClock(1), min_samples=2),
             "PriceForSize": PricesForSize(instrument, 100),
             "PriceForNotional": PricesForNotional(instrument, 100),
             "PriceForRestingQuantity": PricesForRestingQuantity(instrument, 100),
@@ -216,6 +222,8 @@ class SignalSerializationTests(unittest.TestCase):
                         params = {k: v for k, v in spec.items() if k not in ("id", "type")}
                         constructor = PassiveOFIImpulse if name == "PassiveOFIImpulse" else TradeImpactImpulse
                         expected = constructor(**params)
+                    elif name == "BookActivityImpulse":
+                        expected = getattr(nodes[name], f"{spec['metric']}_{spec['unit']}")
                     elif name == "BookField":
                         output = f"{spec['side']}_{spec['field']}"
                         book = BookCurve if spec["field"] in ("near_price", "far_price") else BookLevel
