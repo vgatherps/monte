@@ -147,7 +147,7 @@ impl Phase<'_> {
     }
 }
 
-pub(super) trait Node {
+pub(super) trait Node: nodes::Place {
     /// Return only the wakes in this node's word. Later words go into `run`.
     fn call(&mut self, run: &mut Run<'_>) -> u64;
     fn packet_formula(&mut self) -> Option<&mut dyn packet::PacketFormula> { None }
@@ -205,7 +205,7 @@ impl Run<'_> {
         local
     }
 
-    fn reset_clocks(&mut self, nodes: &mut [Box<dyn run::Node>]) {
+    fn reset_clocks(&mut self, nodes: &mut nodes::Nodes) {
         self.phase = Phase::ClockReset;
         while let Some(index) = self.clock_resets.first() {
             self.clock_resets.remove(index);
@@ -214,13 +214,13 @@ impl Run<'_> {
     }
 
     #[inline]
-    fn event_node(&mut self, nodes: &mut [Box<dyn run::Node>], index: usize) {
+    fn event_node(&mut self, nodes: &mut nodes::Nodes, index: usize) {
         if matches!(self.phase, Phase::BeforeEndOfPacket) && !self.pending.is_empty() { self.drain(nodes, index); }
         self.run_node(nodes, index);
     }
 
     #[inline]
-    fn run_node(&mut self, nodes: &mut [Box<dyn run::Node>], index: usize) {
+    fn run_node(&mut self, nodes: &mut nodes::Nodes, index: usize) {
         if self.scopes.is_some_and(|s| !s.reaches(index, matches!(self.phase, Phase::Now))) { return; }
         let local = nodes[index].call(self);
         if local != 0 {
@@ -228,7 +228,7 @@ impl Run<'_> {
         }
     }
 
-    fn drain(&mut self, nodes: &mut [Box<dyn run::Node>], through: usize) {
+    fn drain(&mut self, nodes: &mut nodes::Nodes, through: usize) {
         let phase = self.phase;
         if !phase.is_cleanup() && !self.propagating {
             self.context.advance_propagation_id();

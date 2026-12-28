@@ -34,6 +34,7 @@ mod candles;
 mod context;
 mod author;
 mod run;
+mod nodes;
 mod event_scope;
 mod own_orders;
 mod packet;
@@ -535,7 +536,7 @@ pub struct SignalGraph {
     packet_plan: Option<Box<packet::PacketPlan>>,
     batching: bool,
     id: u64,
-    nodes: Vec<Box<dyn run::Node>>,
+    nodes: nodes::Nodes,
     node_indices: SignalIndices,
     outputs: Vec<SignalId>,
     producers: Vec<usize>,
