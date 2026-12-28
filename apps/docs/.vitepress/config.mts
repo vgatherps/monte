@@ -341,13 +341,13 @@ const config = withMermaid({
             items: [
               { text: "Midpoint", link: "/signals/midpoint" },
               { text: "Microprice", link: "/signals/microprice" },
-              { text: "PriceForSize", link: "/signals/price-for-size" },
-              { text: "PriceForNotional", link: "/signals/price-for-notional" },
+              { text: "PricesForSize", link: "/signals/price-for-size" },
+              { text: "PricesForNotional", link: "/signals/price-for-notional" },
               {
-                text: "PriceForRestingQuantity",
+                text: "PricesForRestingQuantity",
                 link: "/signals/price-for-resting-quantity",
               },
-              { text: "BookField", link: "/signals/book-field" },
+              { text: "BookLevel and BookCurve", link: "/signals/book-field" },
               { text: "Order Flow Imbalance", link: "/signals/ofi" },
               { text: "BookActivityImpulse", link: "/signals/book-activity-impulse" },
             ],

@@ -89,6 +89,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     upgrade_copies(signals, &mut aliases);
     let saved = signals.extract_if(.., |s| matches!(s.signal_type.as_deref(),
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse"
+            | "BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity" | "BookActivityImpulse"
             | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse")
     )).collect::<Vec<_>>();
     if saved.is_empty() && aliases.0.is_empty() { return Ok(aliases); }
@@ -98,7 +99,9 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
             && matches!(ty.as_str(),
                 "Trade" | "TradePacket" | "AggressorTrade" |
-                "Blockchain" | "BookDiff" | "OFIAdd" | "OFICancel" | "OFINet" |
+                "Blockchain" | "BookLevel" | "BookCurve" | "BookActivity" |
+                "PricesForSize" | "PricesForNotional" | "PricesForRestingQuantity" |
+"BookDiff" | "OFIAdd" | "OFICancel" | "OFINet" |
                 "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
@@ -130,7 +133,32 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             entry.insert(node.clone());
             Ok(node)
         };
-        let reference = if name == "PassiveOFIImpulse" {
+        let reference = if name == "BookField" {
+            let side = params.remove("side");
+            let Some(side @ ("bid" | "ask")) = side.as_ref().and_then(Value::as_str) else { return Err(invalid("side")) };
+            let field = params.remove("field");
+            let Some(Value::String(field)) = field else { return Err(invalid("field")) };
+            if params.get("level").and_then(Value::as_u64).ok_or_else(|| invalid("level"))? == 0 {
+                params.remove("level");
+            }
+            if params.get("exclude_own_orders") == Some(&Value::Bool(false)) { params.remove("exclude_own_orders"); }
+            let kind = match field.as_str() {
+                "price" | "quantity" => "BookLevel",
+                "near_price" | "far_price" if params.contains_key("exclude_own_orders") => return Err(invalid("exclude_own_orders")),
+                "near_price" | "far_price" => "BookCurve",
+                _ => return Err(invalid("field")),
+            };
+            format!("{}.{side}_{field}", share(kind, params)?)
+        } else if let Some(kind) = name.strip_prefix("PriceFor") {
+            if kind == "RestingQuantity" {
+                if params.get("levels").and_then(Value::as_u64) == Some(1) { params.remove("levels"); }
+            } else if params.get("invalid_if_out_of_size") == Some(&Value::Bool(true)) {
+                params.remove("invalid_if_out_of_size");
+            }
+            let metric = params.remove("metric").unwrap_or_else(|| "mean".into());
+            let Some(output @ ("bid" | "ask" | "mean")) = metric.as_str() else { return Err(invalid("metric")) };
+            format!("{}.{output}", share(&format!("PricesFor{kind}"), params)?)
+        } else if name == "PassiveOFIImpulse" {
             if let Some(levels) = params.get_mut("levels")
                 && levels.is_f64() && let Some(n) = levels.as_f64()
                 && n > 0.0 && n.fract() == 0.0 && n < usize::MAX as f64
@@ -152,6 +180,14 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             let diff = share("BookDiff", params)?;
             let node = share(ty, Map::from_iter([("diff".into(), diff.to_string().into()), ("power".into(), power)]))?;
             format!("{node}{output}")
+        } else if name == "BookActivityImpulse" {
+            let metric = params.remove("metric").unwrap_or_else(|| "gross_cancel".into());
+            let unit = params.remove("unit").unwrap_or_else(|| "normalized".into());
+            let Some(metric @ ("gross_add" | "gross_cancel" | "net_liquidity" | "bid_add" | "ask_add" | "bid_cancel" | "ask_cancel")) = metric.as_str() else { return Err(invalid("metric")) };
+            let Some(unit @ ("base" | "notional" | "normalized")) = unit.as_str() else { return Err(invalid("unit")) };
+            if params.get("levels").and_then(Value::as_u64) == Some(3) { params.remove("levels"); }
+            if params.get("passive_only") == Some(&Value::Bool(true)) { params.remove("passive_only"); }
+            format!("{}.{metric}_{unit}", share("BookActivity", params)?)
         } else if name == "TradeImpactImpulse" {
             let metric = params.remove("metric").unwrap_or_else(|| "signed_power_notional".into());
             let ty = match metric.as_str() {

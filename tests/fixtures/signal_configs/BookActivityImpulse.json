@@ -1,0 +1,36 @@
+{
+  "signals": [
+    {
+      "id": "BookActivityImpulse:f862a5a5c05820a7",
+      "type": "BookActivityImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "metric": "gross_cancel",
+      "levels": 3,
+      "unit": "normalized",
+      "passive_only": true
+    },
+    {
+      "id": "BookActivityImpulse:b78a34f7376ae5a1",
+      "type": "BookActivityImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "metric": "bid_add",
+      "levels": 3,
+      "unit": "base",
+      "passive_only": true
+    },
+    {
+      "id": "BookActivityImpulse:8ad6ee6a24e7b188",
+      "type": "BookActivityImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "metric": "ask_cancel",
+      "levels": 3,
+      "unit": "notional",
+      "passive_only": true
+    }
+  ],
+  "output_signals": [
+    "BookActivityImpulse:f862a5a5c05820a7",
+    "BookActivityImpulse:b78a34f7376ae5a1",
+    "BookActivityImpulse:8ad6ee6a24e7b188"
+  ]
+}

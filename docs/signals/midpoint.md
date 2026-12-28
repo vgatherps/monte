@@ -27,7 +27,8 @@ to gate out wide spreads, or [`PriceForNotional`](price-for-notional.md) /
 ## Behavior And Validity
 
 - Starts invalid until the first book update for `instrument`.
-- Updates on every book update for `instrument`.
+- Updates on every book update for `instrument`. When excluding own orders,
+  also updates when only those orders change.
 - **Excluding own orders (`exclude_own_orders=true`):** a level holding only our
   own quantity is skipped, as in
   [`Microprice`](microprice.md#behavior-and-validity). Set it when an Actor is

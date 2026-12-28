@@ -1,6 +1,6 @@
 use crate::book_pricing::BookPricingCache;
 use crate::own_orders::{AdjustedBook, OwnRestingOrders};
-use monte_core::{InstrumentId, Side, SignalId};
+use monte_core::{InstrumentId, SignalId};
 use monte_feed::Feed;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 /// Each signal's index in the graph, looked up on every cycle by the
 /// strategy's valuations and on every book update. Hashed rather than kept in
 /// a tree: a tree lookup compares the id against a dozen keys, and ids of one
-/// type share a long prefix (`PriceForNotional:`), so each comparison reads
+/// type share a long prefix (`PricesForNotional:`), so each comparison reads
 /// most of both strings. Nothing iterates it, so its order never shows.
 pub(crate) type SignalIndices = rustc_hash::FxHashMap<SignalId, usize>;
 
@@ -369,59 +369,6 @@ impl SignalContext {
         if !self.adjusted_books.is_empty() {
             self.capture_book(feed);
         }
-    }
-
-    pub fn price_for_size(
-        &self,
-        feed: &Feed,
-        side: Side,
-        target_qty: f64,
-        invalid_if_out_of_size: bool,
-        max_depth_bps: Option<f64>,
-    ) -> Option<f64> {
-        self.book_pricing_cache.borrow_mut().price_for_size(
-            feed,
-            side,
-            target_qty,
-            invalid_if_out_of_size,
-            max_depth_bps,
-        )
-    }
-
-    pub fn price_for_notional(
-        &self,
-        feed: &Feed,
-        side: Side,
-        target_notional: f64,
-        invalid_if_out_of_size: bool,
-        max_depth_bps: Option<f64>,
-    ) -> Option<f64> {
-        self.book_pricing_cache.borrow_mut().price_for_notional(
-            feed,
-            side,
-            target_notional,
-            invalid_if_out_of_size,
-            max_depth_bps,
-        )
-    }
-
-    pub fn resting_quantity(&self, feed: &Feed, side: Side, levels: usize) -> Option<f64> {
-        self.book_pricing_cache
-            .borrow_mut()
-            .resting_quantity(feed, side, levels)
-    }
-
-    pub fn price_for_resting_quantity(
-        &self,
-        feed: &Feed,
-        resting_side: Side,
-        levels: usize,
-        max_size: Option<f64>,
-        max_depth_bps: f64,
-    ) -> Option<f64> {
-        self.book_pricing_cache
-            .borrow_mut()
-            .price_for_resting_quantity(feed, resting_side, levels, max_size, max_depth_bps)
     }
 }
 

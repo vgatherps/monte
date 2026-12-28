@@ -17,7 +17,9 @@ from monte.signals import (
     Accumulator,
     AggressorTrade,
     BlockchainAttr,
+    BookCurve,
     BookField,
+    BookLevel,
     Cond,
     Constant,
     EMA,
@@ -33,6 +35,9 @@ from monte.signals import (
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
+    PricesForNotional,
+    PricesForRestingQuantity,
+    PricesForSize,
     TimeClock,
     Trade,
     TradeImpactImpulse,
@@ -183,14 +188,20 @@ class SignalSerializationTests(unittest.TestCase):
     def test_saved_outputs_match_the_current_constructors(self) -> None:
         instrument = "COINBASE.MONUSD"
         trade = Trade(instrument)
+        from monte.signals import BookActivity
+
         nodes = {
+            "BookActivityImpulse": BookActivity(instrument),
+            "PriceForSize": PricesForSize(instrument, 100),
+            "PriceForNotional": PricesForNotional(instrument, 100),
+            "PriceForRestingQuantity": PricesForRestingQuantity(instrument, 100),
             "TradeAttrImpulse": trade,
             "MarketDataCounter": MarketDataCounts(instrument),
             "TradePacketAccumulatorImpulse": TradePacket(instrument),
             "AggressorTradeImpulse": AggressorTrade(instrument),
         }
         root = Path(__file__).parent / "fixtures/signal_configs"
-        for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr", "TradeImpactImpulse"]:
+        for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr", "BookField", "TradeImpactImpulse"]:
             with self.subTest(name=name):
                 saved = json.loads((root / f"{name}.json").read_text())
                 loaded = deserialize_signal_closure(saved["signals"])
@@ -201,6 +212,13 @@ class SignalSerializationTests(unittest.TestCase):
                         params = {k: v for k, v in spec.items() if k not in ("id", "type")}
                         constructor = PassiveOFIImpulse if name == "PassiveOFIImpulse" else TradeImpactImpulse
                         expected = constructor(**params)
+                    elif name == "BookActivityImpulse":
+                        expected = getattr(nodes[name], f"{spec['metric']}_{spec['unit']}")
+                    elif name == "BookField":
+                        output = f"{spec['side']}_{spec['field']}"
+                        book = BookCurve if spec["field"] in ("near_price", "far_price") else BookLevel
+                        expected = getattr(book(instrument), output)
+                        self.assertEqual(BookField(instrument, spec["side"], spec["field"]), expected)
                     elif name == "BlockchainAttr":
                         expected = BlockchainAttr(instrument, spec["attr"])
                     else:

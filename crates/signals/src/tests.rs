@@ -1,5 +1,7 @@
 use super::test_support::{apply_book, apply_book_from_levels, assert_notification, signal_config};
 use super::*;
+use crate::prelude::{Output, signal};
+use monte_signals_macros::Io;
 use monte_core::Side;
 use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
 use std::collections::BTreeSet;
@@ -31,6 +33,35 @@ fn filtered_diamond_propagates_once_across_multiple_pending_words() {
     assert_eq!(graph.signal_value(&last), Some(33.0.into()));
     let updates = apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]);
     assert_eq!(notification_summary(&updates), [("node:130".to_owned(), false, true)]);
+}
+
+#[test]
+fn equal_zero_changes_sign_only_when_it_becomes_valid_again() {
+    use serde_json::json;
+
+    let configs = [
+        signal_config("mid", "Midpoint", vec![("instrument", json!("EX.A"))]),
+        signal_config("zero", "Expression", vec![
+            ("signals", json!(["mid"])),
+            ("expression", json!("(2 - s0) * 0")),
+        ]),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let zero = SignalId::from("zero");
+    apply_book(&mut graph, "EX.A", 0.5, 1.5);
+    let changes = apply_book(&mut graph, "EX.A", 2.5, 3.5);
+    assert!(changes.iter().all(|note| note.id != zero));
+    let published = graph.signal_snapshot(&zero).unwrap();
+    assert!(published.is_valid);
+    assert_eq!(published.value.as_f64().unwrap().to_bits(), 0.0f64.to_bits());
+    apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]);
+    let invalid = graph.signal_snapshot(&zero).unwrap();
+    assert!(!invalid.is_valid);
+    assert_eq!(invalid.value.as_f64().unwrap().to_bits(), 0.0f64.to_bits());
+    apply_book(&mut graph, "EX.A", 2.5, 3.5);
+    let restored = graph.signal_snapshot(&zero).unwrap();
+    assert!(restored.is_valid);
+    assert_eq!(restored.value.as_f64().unwrap().to_bits(), (-0.0f64).to_bits());
 }
 
 #[test]
@@ -711,6 +742,44 @@ fn custom_signal_types_build_from_config() {
         graph.signal_value(&SignalId::from("PrivateAlpha:0123456789abcdef")),
         Some(SignalValue::Number(42.0))
     );
+}
+
+#[test]
+fn trade_handlers_price_the_book_after_trade_impact() {
+    use crate::prelude::{BookPricing, Params};
+    use monte_feed::TradeUpdate;
+
+    #[derive(Params)]
+    struct TradeAsk { instrument: InstrumentId }
+    #[derive(Io)]
+    struct TradeAskIo<'a> { pricing: BookPricing<'a>, ask: Output<'a, f64> }
+    #[signal(name = "TradeAsk", params = Self)]
+    impl TradeAsk {
+        #[on(trade(instrument))]
+        fn trade(&mut self, io: TradeAskIo<'_>, event: &FeedTradeUpdate<'_>) {
+            io.ask.set_or_invalidate(io.pricing.price_for_size(event.feed, Side::Sell, 1., true, None));
+        }
+    }
+
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<TradeAsk>();
+    let configs = [
+        signal_config("prices", "PricesForSize", vec![("instrument", "EX.A".into()), ("target_qty", 1.into())]),
+        signal_config("trade", "TradeAsk", vec![("instrument", "EX.A".into())]),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let mut feed = Feed::from_levels(
+        "EX.A",
+        vec![FeedBookLevel::aggregate(9., 2.)],
+        vec![FeedBookLevel::aggregate(10., 1.), FeedBookLevel::aggregate(11., 2.)],
+    );
+    graph.apply_feed_subscriptions(&mut feed);
+    graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&feed, 1));
+    assert_eq!(graph.signal_value(&"prices.ask".into()), Some(10.0.into()));
+    let trade = TradeUpdate::new(2, Side::Buy, 10., 1.);
+    assert!(feed.apply_trade_impact(&trade));
+    graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
+    assert_eq!(graph.signal_value(&"trade".into()), Some(11.0.into()));
 }
 
 #[test]

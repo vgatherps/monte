@@ -148,19 +148,19 @@ pub use profile::{
 };
 pub use signals::{Hold, PreviousPacket};
 use signals::{
-    build_midpoint_signal, build_microprice_signal, build_price_for_size_signal,
-    build_price_for_notional_signal, build_price_for_resting_quantity_signal, BollingerBandFactory,
-    build_aggregate_signal, build_book_field_signal, build_candle_field_signal,
-    BookDiffSignal, OfiAddSignal, OfiCancelSignal, OfiNetSignal,
-    build_implied_apy_signal, build_realized_apy_signal,
-    LinearCombinationSignal, ConstantSignal, InvalidSignal,
-    CondSignal, TimeClockSignal, EmaSignal,
-    WeightedEmaSignal, VolumeClockedEmaSignal, ExpressionSignal,
-    AccumulatorSignal, BlockchainSignal, ExternalScalarSignal,
-    TradeSignal, TradePacketSignal, AggressorTradeSignal,
-    MarketDataCountsSignal, NowSignal, TimeToExpirySignal,
-    TreeEnsembleSignal, TimeLagSignal, SignedPowerNotionalImpulseSignal,
-    TradeImpactBpsImpulseSignal,
+    BollingerBandFactory, build_aggregate_signal, build_candle_field_signal,
+    build_implied_apy_signal, build_realized_apy_signal, BookActivitySignal,
+    MidpointSignal, MicropriceSignal, PricesForSizeSignal,
+    PricesForNotionalSignal, PricesForRestingQuantitySignal, LinearCombinationSignal,
+    ConstantSignal, InvalidSignal, CondSignal,
+    TimeClockSignal, EmaSignal, WeightedEmaSignal,
+    VolumeClockedEmaSignal, ExpressionSignal, AccumulatorSignal,
+    BookLevelSignal, BookCurveSignal, BookDiffSignal,
+    OfiAddSignal, OfiCancelSignal, OfiNetSignal,
+    BlockchainSignal, ExternalScalarSignal, TradeSignal,
+    TradePacketSignal, AggressorTradeSignal, MarketDataCountsSignal,
+    NowSignal, TimeToExpirySignal, TreeEnsembleSignal,
+    TimeLagSignal, SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal,
 };
 pub use signals::PropagationGate;
 
@@ -233,6 +233,11 @@ impl BookReach {
             levels,
             ..Self::BEST
         }
+    }
+
+    pub fn adjusted(levels: usize, exclude_own: bool) -> Self {
+        let raw = if exclude_own { own_orders::raw_depth(levels) } else { levels };
+        Self { own_levels: raw - levels, ..Self::levels(raw) }
     }
 
     /// `None` is no limit.
@@ -546,27 +551,19 @@ impl SignalRegistry {
 
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
-        registry.register("Midpoint", build_midpoint_signal);
-        registry.register("Microprice", build_microprice_signal);
-        registry.register("PriceForSize", build_price_for_size_signal);
-        registry.register("PriceForNotional", build_price_for_notional_signal);
-        registry.register(
-            "PriceForRestingQuantity",
-            build_price_for_resting_quantity_signal,
-        );
         registry.register_factory::<signals::EwCovarianceFactory>("EWCovariance");
         registry.register_factory::<BollingerBandFactory>("BollingerBand");
         registry.register_factory::<signals::RollingRankFactory>("RollingRank");
         registry.register("Aggregate", build_aggregate_signal);
-        registry.register("BookField", build_book_field_signal);
         registry.register("CandleField", build_candle_field_signal);
-        registry.register_factory::<signals::BookActivityFactory>("BookActivityImpulse");
-        registry.register_signal::<BookDiffSignal>();
-        registry.register_signal::<OfiAddSignal>();
-        registry.register_signal::<OfiCancelSignal>();
-        registry.register_signal::<OfiNetSignal>();
         registry.register("ImpliedApy", build_implied_apy_signal);
         registry.register("RealizedApy", build_realized_apy_signal);
+        registry.register_signal::<BookActivitySignal>();
+        registry.register_signal::<MidpointSignal>();
+        registry.register_signal::<MicropriceSignal>();
+        registry.register_signal::<PricesForSizeSignal>();
+        registry.register_signal::<PricesForNotionalSignal>();
+        registry.register_signal::<PricesForRestingQuantitySignal>();
         registry.register_signal::<LinearCombinationSignal>();
         registry.register_signal::<ConstantSignal>();
         registry.register_signal::<InvalidSignal>();
@@ -583,6 +580,12 @@ impl SignalRegistry {
         registry.register_signal::<PreviousPacket<f64>>();
         registry.register_signal::<PreviousPacket<i128>>();
         registry.register_signal::<PreviousPacket<String>>();
+        registry.register_signal::<BookLevelSignal>();
+        registry.register_signal::<BookCurveSignal>();
+        registry.register_signal::<BookDiffSignal>();
+        registry.register_signal::<OfiAddSignal>();
+        registry.register_signal::<OfiCancelSignal>();
+        registry.register_signal::<OfiNetSignal>();
         registry.register_signal::<BlockchainSignal>();
         registry.register_signal::<ExternalScalarSignal>();
         registry.register_signal::<TradeSignal>();

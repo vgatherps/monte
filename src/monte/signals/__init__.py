@@ -3,14 +3,12 @@
 from .generated import *
 from .generated import BookChange
 from .book import (
-    Midpoint,
-    Microprice,
     BookField,
     PriceForSize,
     PriceForNotional,
     PriceForRestingQuantity,
-    BookActivityImpulse,
     PassiveOFIImpulse,
+    BookActivityImpulse,
 )
 from .market_update import (
     BlockchainAttr,
@@ -53,10 +51,13 @@ __all__ = [
     "Blockchain",
     "BlockchainAttr",
     "BollingerBand",
+    "BookActivity",
     "BookActivityImpulse",
     "BookChange",
+    "BookCurve",
     "BookDiff",
     "BookField",
+    "BookLevel",
     "CandleField",
     "Cond",
     "Constant",
@@ -84,6 +85,9 @@ __all__ = [
     "PriceForNotional",
     "PriceForRestingQuantity",
     "PriceForSize",
+    "PricesForNotional",
+    "PricesForRestingQuantity",
+    "PricesForSize",
     "RealizedApy",
     "RollingRank",
     "SIGNAL_MODULES_ENV",

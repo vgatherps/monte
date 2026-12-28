@@ -33,7 +33,7 @@ source = deserialize_signal(source_id, signal_specs)
 smoothed = EMA(input=source, clock=TimeClock(1), length=10)
 ```
 
-Monte converts saved trade, market data count, OFI and blockchain selectors to named
+Monte converts saved book, price, trade, market data count, OFI and blockchain selectors to named
 outputs. Python needs a current `signal_sampling` binary to load these files.
 If you don't have Cargo installed, set `MONTE_SIGNAL_SAMPLING_BINARY` to the binary's path.
 
@@ -56,8 +56,8 @@ Key rules:
   simulates filling an order across successive book levels to compute a
   size-weighted fill price; without `max_depth_bps` (in basis points;
   `1 bps = 0.01%`), a stray far-away order can dominate
-  [`PriceForNotional`](price-for-notional.md) or
-  [`PriceForSize`](price-for-size.md). The fit signals and signal families
+  [`PricesForNotional`](price-for-notional.md) or
+  [`PricesForSize`](price-for-size.md). The fit signals and signal families
   default to 25 bps, so their feature names carry `_d25`; deep walks may need a
   wider limit.
 
@@ -86,10 +86,11 @@ instrument's order book.
 | --- | --- |
 | [`Midpoint`](midpoint.md) | Best bid/ask midpoint: `(best_bid + best_ask) / 2`, optionally excluding this strategy's own resting orders. |
 | [`Microprice`](microprice.md) | Best-level quantity-weighted midpoint, optionally excluding this strategy's own resting orders. |
-| [`PriceForSize`](price-for-size.md) | Average fill price (VWAP) to execute a target base quantity, with optional `max_depth_bps`. |
-| [`PriceForNotional`](price-for-notional.md) | Average fill price (VWAP) to execute a target quote notional, with optional `max_depth_bps`. |
-| [`PriceForRestingQuantity`](price-for-resting-quantity.md) | Depth price inferred by walking opposite-side liquidity for the quantity resting on the inside levels. |
-| [`BookField`](book-field.md) | Price, quantity, or AMM curve range (`near_price`, `far_price`) at a zero-indexed aggregate book level, optionally excluding this strategy's own resting orders. |
+| [`PricesForSize`](price-for-size.md) | Average fill price (VWAP) to execute a target base quantity, with optional `max_depth_bps`. |
+| [`PricesForNotional`](price-for-notional.md) | Average fill price (VWAP) to execute a target quote notional, with optional `max_depth_bps`. |
+| [`PricesForRestingQuantity`](price-for-resting-quantity.md) | Depth price inferred by walking opposite-side liquidity for the quantity resting on the inside levels. |
+| [`BookLevel`](book-field.md) | Price and quantity on both sides at one depth, optionally excluding this strategy's orders. |
+| [`BookCurve`](book-field.md) | Near and far prices on both sides at one AMM depth. |
 | [`BookDiff`, `OFIAdd`, `OFICancel`, `OFINet`](ofi.md) | Compare books once and sum signed additions, cancellations or net flow within a packet. |
 | [`BookActivityImpulse`](book-activity-impulse.md) | Packet additions, cancellations and net liquidity across both sides or per side, with optional trade deductions. |
 
@@ -158,9 +159,9 @@ Start with the simplest object that can express the idea:
 
 | Need | Prefer |
 | --- | --- |
-| Best executable reference price | [`Midpoint`](midpoint.md), [`PriceForNotional`](price-for-notional.md), [`PriceForSize`](price-for-size.md), or [`PriceForRestingQuantity`](price-for-resting-quantity.md) |
+| Best executable reference price | [`Midpoint`](midpoint.md), [`PricesForNotional`](price-for-notional.md), [`PricesForSize`](price-for-size.md), or [`PricesForRestingQuantity`](price-for-resting-quantity.md) |
 | Reference price leaning toward the thinner side of the best level, optionally without our own orders | [`Microprice`](microprice.md) |
-| One book field for diagnostics or formulas | [`BookField`](book-field.md) |
+| One book field for diagnostics or formulas | [`BookLevel`](book-field.md) |
 | Trade-time impulse or recent trade price | [`Trade`](trade-attr-impulse.md), [`TradePacket`](trade-packet-accumulator-impulse.md), [`Hold`](hold.md), [`EMA`](ema.md), [`WeightedEMA`](weighted-ema.md), or [`VolumeClockedEMA`](volume-clocked-ema.md) |
 | Fixed formula over existing values | [`Expression`](expression.md) |
 | Linear fitted fair value | [`LinearCombination`](linear-combination.md) |
@@ -198,11 +199,11 @@ signal sampling, and strategy simulation all see it. Patterns:
 Example spread-filtered midpoint:
 
 ```python
-from monte.signals import BookField, Cond, Expression, Invalid, Midpoint
+from monte.signals import BookLevel, Cond, Expression, Invalid, Midpoint
 
 instrument = "KURU2.MONUSDC"
-bid = BookField(instrument, side="bid", field="price")
-ask = BookField(instrument, side="ask", field="price")
+top = BookLevel(instrument)
+bid, ask = top.bid_price, top.ask_price
 # Relative spread (ask - bid) / midpoint <= 1%; wide spreads make midpoint unreliable.
 spread_ok = Expression("(s1 - s0) * 2 / (s1 + s0) <= 0.01", [bid, ask])
 fair_value = Cond(spread_ok, Midpoint(instrument), Invalid())
@@ -216,23 +217,23 @@ The same construction is available as `SpreadFilteredMidpointFitSignal` in
 Signals that read market data subscribe to the updates they need.
 
 - **Book-update subscribers:** [`Midpoint`](midpoint.md),
-  [`Microprice`](microprice.md), [`PriceForSize`](price-for-size.md),
-  [`PriceForNotional`](price-for-notional.md),
-  [`PriceForRestingQuantity`](price-for-resting-quantity.md),
-  [`BookField`](book-field.md), [`BookActivityImpulse`](book-activity-impulse.md),
-  [OFI signals](ofi.md),
+  [`Microprice`](microprice.md), [`PricesForSize`](price-for-size.md),
+  [`PricesForNotional`](price-for-notional.md),
+  [`PricesForRestingQuantity`](price-for-resting-quantity.md),
+  [`BookLevel`](book-field.md), [OFI signals](ofi.md),
   [`TradeImpactBpsImpulse`](trade-impact-impulse.md),
   [`Blockchain`](blockchain-attr.md),
   [`MarketDataCounts`](market-data-counter.md). Book-update subscribers receive
+  [`BookActivityImpulse`](book-activity-impulse.md),
   both single-level and multi-level book callbacks; see
   [Market-Data Callbacks](../concepts/signal-callbacks.md#market-data-callbacks).
 - **Trade-update subscribers:** [`Trade`](trade-attr-impulse.md),
   [`TradePacket`](trade-packet-accumulator-impulse.md),
   [`SignedPowerNotionalImpulse`](trade-impact-impulse.md),
   [`TradeImpactBpsImpulse`](trade-impact-impulse.md),
-  [`BookActivityImpulse`](book-activity-impulse.md) with `passive_only=True`,
   [OFI signals](ofi.md),
   [`MarketDataCounts`](market-data-counter.md).
+  [`BookActivityImpulse`](book-activity-impulse.md) with `passive_only=True`,
 - **Scalar-update subscribers:** [`ExternalScalar`](external-scalar.md).
 - **Direct `MarketDataUpdate` subscribers:**
   [`AggressorTrade`](aggressor-trade-impulse.md) (reads raw trade

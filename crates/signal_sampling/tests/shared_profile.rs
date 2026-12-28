@@ -10,9 +10,8 @@ fn shared_profile_counts_each_input_and_times_loading_once() {
     fs::write(&spec, serde_json::json!({
         "start_ts": "2026-06-29T01:00:00Z", "end_ts": "2026-06-29T01:01:00Z",
         "feeds": [{"instrument": "COINBASE.MONUSD"}],
-        "signals": [{"id": "BookField:ask", "type": "BookField", "instrument": "COINBASE.MONUSD",
-                     "side": "ask", "field": "price", "level": 0}],
-        "output_signals": ["BookField:ask"],
+        "signals": [{"id": "BookLevel:top", "type": "BookLevel", "instrument": "COINBASE.MONUSD"}],
+        "output_signals": ["BookLevel:top.ask_price"],
         "samplers": [{"id": "ClockSampler:second", "type": "ClockSampler", "interval_ms": 1000}]
     }).to_string()).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_signal_sampling"))

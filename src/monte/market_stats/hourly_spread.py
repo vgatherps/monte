@@ -15,7 +15,7 @@ from monte.market_data.colo import (
 )
 from monte.signal_sampling import ClockSampler, SignalSamplingSpec
 from monte.signal_sampling.historical_research import HistoricalResearchClient, HistoricalResearchConfig
-from monte.signals import Expression, PriceForSize
+from monte.signals import Expression, Number, PricesForSize
 from monte.market_stats._common import (
     DAY_HOURS,
     DEFAULT_CHANNEL,
@@ -231,9 +231,9 @@ def lot_spread_signals(
     *,
     instrument: str,
     lot_size: int | float,
-) -> tuple[PriceForSize, PriceForSize, Expression]:
-    bid = PriceForSize(instrument=instrument, target_qty=lot_size, metric="bid")
-    ask = PriceForSize(instrument=instrument, target_qty=lot_size, metric="ask")
+) -> tuple[Number, Number, Expression]:
+    prices = PricesForSize(instrument, lot_size)
+    bid, ask = prices.bid, prices.ask
     spread = Expression(SPREAD_EXPRESSION, [bid, ask])
     return bid, ask, spread
 
@@ -246,8 +246,8 @@ def spread_signal_sampling_spec(
     output_path: str | Path,
     lot_size: int | float = DEFAULT_LOT_SIZE,
     sample_interval_ms: int = DEFAULT_SAMPLE_INTERVAL_MS,
-    bid: PriceForSize | None = None,
-    ask: PriceForSize | None = None,
+    bid: Number | None = None,
+    ask: Number | None = None,
     spread: Expression | None = None,
 ) -> SignalSamplingSpec:
     if spread is None:
@@ -381,7 +381,7 @@ def arg_parser() -> argparse.ArgumentParser:
         prog="hourly-spread",
         description=(
             "Compute hourly average lot-size spread by running signal sampling over "
-            "bid/ask PriceForSize signals sampled by ClockSampler."
+            "bid/ask PricesForSize outputs sampled by ClockSampler."
         ),
     )
     parser.add_argument(

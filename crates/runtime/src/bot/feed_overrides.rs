@@ -800,8 +800,8 @@ mod tests {
                 .as_array_mut()
                 .unwrap()
                 .push(serde_json::json!({
-                    "id": "PriceForNotional:unlimited",
-                    "type": "PriceForNotional",
+                    "id": "PricesForNotional:unlimited",
+                    "type": "PricesForNotional",
                     "instrument": "BINANCE.XAUTUSDTP",
                     "target_notional": 1000
                 }));
@@ -817,7 +817,7 @@ mod tests {
         };
 
         let error = build(serde_json::json!({})).unwrap_err();
-        assert!(error.contains("PriceForNotional:unlimited"), "{error}");
+        assert!(error.contains("PricesForNotional:unlimited"), "{error}");
         assert!(
             error.contains("BINANCE.XAUTUSDTP.max_book_depth_bps"),
             "{error}"

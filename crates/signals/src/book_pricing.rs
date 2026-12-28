@@ -5,8 +5,8 @@ use std::collections::VecDeque;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BookPricingCache {
     instrument: Option<InstrumentId>,
-    bid: BookSidePricing,
-    ask: BookSidePricing,
+    bid: Option<BookSidePricing>,
+    ask: Option<BookSidePricing>,
 }
 
 impl BookPricingCache {
@@ -16,8 +16,14 @@ impl BookPricingCache {
     /// always of the same feed, and finding it unchanged spares cloning its
     /// ID again, on every book change.
     pub(crate) fn clear(&mut self) {
-        self.bid.levels.clear();
-        self.ask.levels.clear();
+        self.clear_sides();
+    }
+
+    fn clear_sides(&mut self) {
+        for side in [&mut self.bid, &mut self.ask].into_iter().flatten() {
+            side.levels.clear();
+            side.next_level_index = 0;
+        }
     }
 
     pub(crate) fn price_for_size(
@@ -71,30 +77,16 @@ impl BookPricingCache {
     ) {
         match side {
             Side::Buy => (
-                &mut self.bid,
+                self.bid.get_or_insert_with(BookSidePricing::default),
                 feed.buy_book().levels(),
                 feed.buy_book().curves(),
             ),
             Side::Sell => (
-                &mut self.ask,
+                self.ask.get_or_insert_with(BookSidePricing::default),
                 feed.sell_book().levels(),
                 feed.sell_book().curves(),
             ),
         }
-    }
-
-    pub(crate) fn resting_quantity(
-        &mut self,
-        feed: &Feed,
-        side: Side,
-        levels: usize,
-    ) -> Option<f64> {
-        self.ensure_feed(feed);
-        let feed_levels = match side {
-            Side::Buy => feed.buy_book().levels(),
-            Side::Sell => feed.sell_book().levels(),
-        };
-        resting_quantity(feed_levels, levels)
     }
 
     pub(crate) fn price_for_resting_quantity(
@@ -142,11 +134,10 @@ impl BookPricingCache {
         }
     }
 
-    #[inline]
     fn ensure_feed(&mut self, feed: &Feed) {
         if self.instrument.as_ref() != Some(feed.instrument()) {
             self.instrument = Some(feed.instrument().clone());
-            self.clear();
+            self.clear_sides();
         }
     }
 }
@@ -154,6 +145,7 @@ impl BookPricingCache {
 #[derive(Clone, Debug, Default)]
 struct BookSidePricing {
     levels: Vec<BookPricingLevel>,
+    next_level_index: usize,
 }
 
 impl BookSidePricing {
@@ -260,31 +252,27 @@ impl BookSidePricing {
         side: Side,
         mut done: impl FnMut(&BookPricingLevel) -> bool,
     ) {
-        let (mut cumulative_qty, mut cumulative_notional) = match self.levels.last() {
-            Some(last) if done(last) => return,
-            Some(last) => (last.cumulative_qty, last.cumulative_notional),
-            None => (0.0, 0.0),
-        };
-        for feed_level in feed_levels.iter().skip(self.levels.len()) {
+        while self.levels.last().is_none_or(|level| !done(level))
+            && self.next_level_index < feed_levels.len()
+        {
+            let feed_level = &feed_levels[self.next_level_index];
+            let prior = self.levels.last().copied().unwrap_or_default();
             let quantity = feed_level.quantity();
-            cumulative_qty += quantity;
-            cumulative_notional += level_notional(feed_level, curves, side, quantity);
-            let level = BookPricingLevel {
+            let curve = curves.get(feed_level.price);
+            self.levels.push(BookPricingLevel {
                 price: feed_level.price,
                 quantity,
-                curve: curves.get(feed_level.price),
-                cumulative_qty,
-                cumulative_notional,
-            };
-            self.levels.push(level);
-            if done(&level) {
-                break;
-            }
+                curve,
+                cumulative_qty: prior.cumulative_qty + quantity,
+                cumulative_notional: prior.cumulative_notional
+                    + level_notional(feed_level, curves, side, quantity),
+            });
+            self.next_level_index += 1;
         }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 struct BookPricingLevel {
     price: f64,
     quantity: f64,
@@ -319,18 +307,6 @@ fn level_notional(level: &FeedBookLevel, curves: &CurveTable, side: Side, quanti
         Some(curve) => curve.notional_for_quantity(side, level.price, level.quantity(), quantity),
         None => quantity * level.price,
     }
-}
-
-fn resting_quantity(feed_levels: &VecDeque<FeedBookLevel>, levels: usize) -> Option<f64> {
-    if levels == 0 || feed_levels.len() < levels {
-        return None;
-    }
-    let quantity = feed_levels
-        .iter()
-        .take(levels)
-        .map(FeedBookLevel::quantity)
-        .sum::<f64>();
-    (quantity > 0.0).then_some(quantity)
 }
 
 fn resting_quantity_and_average_price(

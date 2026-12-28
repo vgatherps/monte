@@ -14,7 +14,7 @@ from monte.signal_sampling import (
     SignalSamplingSpec,
     TradeSampler,
 )
-from monte.signals import BookField, Microprice, Signal, Trade
+from monte.signals import BookLevel, Microprice, Signal, Trade
 from tests.signal_sampling_fixture import assert_matches_fixture
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -23,12 +23,8 @@ MARKET_DATA_ROOT = FIXTURES_DIR / "market_data"
 
 def book_level_fields(instrument: str, level: int = 0) -> tuple[Signal, ...]:
     """Return both sides of one book level in fixture column order."""
-    return (
-        BookField(instrument, "bid", "price", level),
-        BookField(instrument, "bid", "quantity", level),
-        BookField(instrument, "ask", "quantity", level),
-        BookField(instrument, "ask", "price", level),
-    )
+    book = BookLevel(instrument, level)
+    return book.bid_price, book.bid_quantity, book.ask_quantity, book.ask_price
 
 
 def trade_fields(instrument: str) -> tuple[Signal, Signal]:

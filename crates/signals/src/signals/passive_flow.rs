@@ -1,8 +1,6 @@
 //! Common operations for passive book flow. Projections choose their window,
 //! weighting, and how to revise an earlier contribution after a partial fill.
 use crate::prelude::Choice;
-use crate::BuildError;
-use monte_config::SignalConfig;
 use monte_core::Side;
 use monte_feed::{Feed, TradeUpdate};
 use rustc_hash::FxHashMap;
@@ -17,29 +15,6 @@ pub(super) enum Unit {
 }
 
 impl Unit {
-    pub(super) fn parse(config: &SignalConfig, default: Self) -> Result<Self, BuildError> {
-        let Some(raw) = config.params.get("unit") else {
-            return Ok(default);
-        };
-        let Some(s) = raw.as_str() else {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "unit".to_owned(),
-                message: "must be a string".to_owned(),
-            });
-        };
-        match s {
-            "notional" => Ok(Self::Notional),
-            "base" => Ok(Self::Base),
-            "normalized" => Ok(Self::Normalized),
-            other => Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "unit".to_owned(),
-                message: format!("must be notional, base, or normalized, got {other}"),
-            }),
-        }
-    }
-
     pub(super) fn price_weight(self, price: f64) -> f64 {
         match self {
             Self::Base => 1.0,

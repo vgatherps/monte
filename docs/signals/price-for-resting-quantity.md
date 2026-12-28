@@ -1,4 +1,4 @@
-# PriceForRestingQuantity
+# PricesForRestingQuantity
 
 Depth-aware book price inferred by summing resting quantity across the inside
 levels (the top/best levels closest to the midpoint) of one side and walking
@@ -21,14 +21,13 @@ without hardcoding a fixed clip size.
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID |
 | `max_depth_bps` | `int \| float` | required | Must be finite and non-negative |
-| `metric` | `str` | `"mean"` | `"bid"`, `"ask"`, or `"mean"` |
 | `levels` | `int` | `1` | Must be a positive integer |
 | `max_size` | `int \| float \| None` | `None` | Optional; when present, must be positive |
 
 ## Behavior And Validity
 
 - Starts invalid until the first book update for `instrument`.
-- **`metric`:**
+- **Outputs:**
   - `ask`: sums quantity resting on the inside (best) `levels` bids, optionally
     caps that quantity at `max_size`, then walks ask depth and emits the average
     fill price to buy that quantity.
@@ -51,21 +50,24 @@ without hardcoding a fixed clip size.
     200 bps by default on many venues), or the config fails to load.
 - **AMM pool levels:** levels drawn from an AMM pool (UNIV3, UNIV4, SLIPSTREAM) are priced
   along their curve range rather than at their far-edge price.
-- **Invalid when:** the resting side required by `metric` has fewer than
+- **Invalid when:** the resting side required by an output has fewer than
   `levels` levels.
 
 ## Python Usage
 
-```python
-from monte.signals import PriceForRestingQuantity
+Read `.bid`, `.ask` or `.mean` from the same node. The mean is valid only
+when both sides are valid. `PriceForRestingQuantity(..., metric="mean")` still returns the
+same output.
 
-pfrq = PriceForRestingQuantity(
+```python
+from monte.signals import PricesForRestingQuantity
+
+pfrq = PricesForRestingQuantity(
     "KURU2.MONUSDC",
     max_depth_bps=25,
-    metric="mean",
     levels=1,
     max_size=10_000,
-)
+).mean
 ```
 
 ## FitSignal

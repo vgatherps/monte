@@ -79,6 +79,70 @@ class Blockchain(_Node):
         })
 
 
+class BookActivity(_Node):
+    'Packet additions and cancellations across a uniform top-of-book window.'
+    _defaults = {'levels': 3, 'passive_only': True}
+
+    instrument = Param[str]()
+    levels = Param[int]()
+    passive_only = Param[bool]()
+    gross_add_base = Output(Number)
+    gross_cancel_base = Output(Number)
+    net_liquidity_base = Output(Number)
+    bid_add_base = Output(Number)
+    ask_add_base = Output(Number)
+    bid_cancel_base = Output(Number)
+    ask_cancel_base = Output(Number)
+    gross_add_notional = Output(Number)
+    gross_cancel_notional = Output(Number)
+    net_liquidity_notional = Output(Number)
+    bid_add_notional = Output(Number)
+    ask_add_notional = Output(Number)
+    bid_cancel_notional = Output(Number)
+    ask_cancel_notional = Output(Number)
+    gross_add_normalized = Output(Number)
+    gross_cancel_normalized = Output(Number)
+    net_liquidity_normalized = Output(Number)
+    bid_add_normalized = Output(Number)
+    ask_add_normalized = Output(Number)
+    bid_cancel_normalized = Output(Number)
+    ask_cancel_normalized = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+        levels: int = 3,
+        passive_only: bool = True,
+    ) -> None:
+        super().__init__('BookActivity', {
+            'instrument': _params.string('instrument', instrument),
+            'levels': _params.number('levels', levels, integer=True, min=1, lt=21),
+            'passive_only': _params.boolean('passive_only', passive_only),
+        })
+
+
+class BookCurve(_Node):
+    'AMM price ranges before fees at one book depth.'
+    _defaults = {'level': 0}
+
+    instrument = Param[str]()
+    level = Param[int]()
+    bid_near_price = Output(Number)
+    bid_far_price = Output(Number)
+    ask_near_price = Output(Number)
+    ask_far_price = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+        level: int = 0,
+    ) -> None:
+        super().__init__('BookCurve', {
+            'instrument': _params.string('instrument', instrument),
+            'level': _params.number('level', level, integer=True, min=0),
+        })
+
+
 class BookDiff(BookChange):
     'Compare successive books once for all OFI signals on this instrument.'
     _defaults = {'band_bps': 15, 'unit': 'notional', 'passive_only': True, 'decay_bps': None, 'levels': None}
@@ -106,6 +170,31 @@ class BookDiff(BookChange):
             'passive_only': _params.boolean('passive_only', passive_only),
             'decay_bps': None if decay_bps is None else _params.number('decay_bps', decay_bps, gt=0.0),
             'levels': None if levels is None else _params.number('levels', levels, integer=True, min=1),
+        })
+
+
+class BookLevel(_Node):
+    'Price and quantity on both sides at one depth, best first.'
+    _defaults = {'level': 0, 'exclude_own_orders': False}
+
+    instrument = Param[str]()
+    level = Param[int]()
+    exclude_own_orders = Param[bool]()
+    bid_price = Output(Number)
+    bid_quantity = Output(Number)
+    ask_price = Output(Number)
+    ask_quantity = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+        level: int = 0,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('BookLevel', {
+            'instrument': _params.string('instrument', instrument),
+            'level': _params.number('level', level, integer=True, min=0),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
         })
 
 
@@ -310,6 +399,42 @@ class MarketDataCounts(_Node):
         })
 
 
+class Microprice(Number):
+    'Best-level quantity-weighted midpoint for one instrument.'
+    _defaults = {'exclude_own_orders': False}
+
+    instrument = Param[str]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('Microprice', {
+            'instrument': _params.string('instrument', instrument),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
+class Midpoint(Number):
+    'Best bid/ask midpoint for one instrument.'
+    _defaults = {'exclude_own_orders': False}
+
+    instrument = Param[str]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('Midpoint', {
+            'instrument': _params.string('instrument', instrument),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
 class Now(Integer):
     'Timestamp of the current packet or clock event in integer nanoseconds.'
 
@@ -441,6 +566,87 @@ class _PreviousPacketText(PreviousPacket, Text):
 
 PreviousPacket._variants[Integer] = _PreviousPacketInteger
 PreviousPacket._variants[Text] = _PreviousPacketText
+
+
+class PricesForNotional(_Node):
+    'Bid, ask and mean execution prices for a quote notional.'
+    _defaults = {'invalid_if_out_of_size': True, 'max_depth_bps': None}
+
+    instrument = Param[str]()
+    target_notional = Param[int | float]()
+    invalid_if_out_of_size = Param[bool]()
+    max_depth_bps = Param[int | float | None]()
+    bid = Output(Number)
+    ask = Output(Number)
+    mean = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+        target_notional: int | float,
+        invalid_if_out_of_size: bool = True,
+        max_depth_bps: int | float | None = None,
+    ) -> None:
+        super().__init__('PricesForNotional', {
+            'instrument': _params.string('instrument', instrument),
+            'target_notional': _params.number('target_notional', target_notional, gt=0.0),
+            'invalid_if_out_of_size': _params.boolean('invalid_if_out_of_size', invalid_if_out_of_size),
+            'max_depth_bps': None if max_depth_bps is None else _params.number('max_depth_bps', max_depth_bps, min=0.0),
+        })
+
+
+class PricesForRestingQuantity(_Node):
+    'Bid, ask and mean execution prices for the quantity resting on the opposite side.'
+    _defaults = {'levels': 1, 'max_size': None}
+
+    instrument = Param[str]()
+    max_depth_bps = Param[int | float]()
+    levels = Param[int]()
+    max_size = Param[int | float | None]()
+    bid = Output(Number)
+    ask = Output(Number)
+    mean = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+        max_depth_bps: int | float,
+        levels: int = 1,
+        max_size: int | float | None = None,
+    ) -> None:
+        super().__init__('PricesForRestingQuantity', {
+            'instrument': _params.string('instrument', instrument),
+            'max_depth_bps': _params.number('max_depth_bps', max_depth_bps, min=0.0),
+            'levels': _params.number('levels', levels, integer=True, min=0, gt=0),
+            'max_size': None if max_size is None else _params.number('max_size', max_size, gt=0.0),
+        })
+
+
+class PricesForSize(_Node):
+    'Bid, ask and mean execution prices for a base quantity.'
+    _defaults = {'invalid_if_out_of_size': True, 'max_depth_bps': None}
+
+    instrument = Param[str]()
+    target_qty = Param[int | float]()
+    invalid_if_out_of_size = Param[bool]()
+    max_depth_bps = Param[int | float | None]()
+    bid = Output(Number)
+    ask = Output(Number)
+    mean = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+        target_qty: int | float,
+        invalid_if_out_of_size: bool = True,
+        max_depth_bps: int | float | None = None,
+    ) -> None:
+        super().__init__('PricesForSize', {
+            'instrument': _params.string('instrument', instrument),
+            'target_qty': _params.number('target_qty', target_qty, gt=0.0),
+            'invalid_if_out_of_size': _params.boolean('invalid_if_out_of_size', invalid_if_out_of_size),
+            'max_depth_bps': None if max_depth_bps is None else _params.number('max_depth_bps', max_depth_bps, min=0.0),
+        })
 
 
 class SignedPowerNotionalImpulse(Number):
@@ -664,7 +870,10 @@ __all__ = [
     'Accumulator',
     'AggressorTrade',
     'Blockchain',
+    'BookActivity',
+    'BookCurve',
     'BookDiff',
+    'BookLevel',
     'Cond',
     'Constant',
     'EMA',
@@ -674,11 +883,16 @@ __all__ = [
     'Invalid',
     'LinearCombination',
     'MarketDataCounts',
+    'Microprice',
+    'Midpoint',
     'Now',
     'OFIAdd',
     'OFICancel',
     'OFINet',
     'PreviousPacket',
+    'PricesForNotional',
+    'PricesForRestingQuantity',
+    'PricesForSize',
     'SignedPowerNotionalImpulse',
     'TimeClock',
     'TimeLag',

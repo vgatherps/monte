@@ -128,7 +128,7 @@ mod tests {
 
     fn notional(instrument: &str, max_depth_bps: Option<f64>) -> Value {
         let mut signal = json!({
-            "type": "PriceForNotional", "instrument": instrument, "target_notional": 1000,
+            "type": "PricesForNotional", "instrument": instrument, "target_notional": 1000,
         });
         if let Some(bps) = max_depth_bps {
             signal["max_depth_bps"] = json!(bps);
@@ -185,8 +185,8 @@ mod tests {
     fn a_count_of_levels_may_not_pass_what_a_feed_never_trims() {
         let field = |level: usize| {
             json!({
-                "type": "BookField", "instrument": "COINBASE.BTCUSD",
-                "side": "bid", "field": "price", "level": level,
+                "type": "BookLevel", "instrument": "COINBASE.BTCUSD",
+                "level": level,
             })
         };
         // `level` counts from zero.
@@ -209,7 +209,7 @@ mod tests {
         };
         let field = |level: usize| {
             excluding(json!({
-                "type": "BookField", "side": "bid", "field": "price", "level": level,
+                "type": "BookLevel", "level": level,
             }))
         };
         for kind in ["Midpoint", "Microprice"] {
@@ -239,7 +239,7 @@ mod tests {
         assert!(ofi("levels", json!(21)).is_err());
         let resting = |levels: usize, bps: f64| {
             let signal = json!({
-                "type": "PriceForRestingQuantity", "instrument": "COINBASE.BTCUSD",
+                "type": "PricesForRestingQuantity", "instrument": "COINBASE.BTCUSD",
                 "levels": levels, "max_depth_bps": bps,
             });
             check(signal, json!({}))

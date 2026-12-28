@@ -628,6 +628,10 @@ impl<'a> OwnOrders<'a> {
         self.0.own_resting_orders(instrument)
     }
 
+    pub(crate) fn best(self, instrument: &InstrumentId) -> (Option<crate::AdjustedLevel>, Option<crate::AdjustedLevel>) {
+        self.0.adjusted_books[instrument].best()
+    }
+
     /// The level after removing our resting orders, best first on each side.
     pub fn level(self, instrument: &InstrumentId, side: monte_core::Side, index: usize) -> Option<crate::AdjustedLevel> {
         self.0.adjusted_books.get(instrument)?.reader_level(self.1, side, index)

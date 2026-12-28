@@ -1,4 +1,4 @@
-# PriceForNotional
+# PricesForNotional
 
 Average fill price (VWAP — Volume-Weighted Average Price) to execute a target
 quote notional (order value in the quote currency, e.g. `$1,000` USDC on
@@ -19,14 +19,13 @@ very different unit prices and as an asset's price moves over time.
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID |
 | `target_notional` | `int \| float` | required | Must be positive (quote units) |
-| `metric` | `str` | `"mean"` | `"bid"`, `"ask"`, or `"mean"` |
 | `invalid_if_out_of_size` | `bool` | `true` | If `true`, becomes invalid when displayed depth is insufficient |
 | `max_depth_bps` | `int \| float \| None` | `None` | Optional; must be finite and non-negative |
 
 ## Behavior And Validity
 
 - Starts invalid until the first book update for `instrument`.
-- **`metric`:**
+- **Outputs:**
   - `bid`: walks aggregate bid depth by cumulative `price * quantity` (along
     the curve for AMM levels) and emits the average fill price for a sale
     receiving `target_notional`.
@@ -34,7 +33,7 @@ very different unit prices and as an asset's price moves over time.
     purchase spending `target_notional`.
   - `mean`: emits the average of the `bid` and `ask` VWAP prices.
 - **AMM pool levels:** levels drawn from an AMM pool (UNIV3, UNIV4, SLIPSTREAM) carry the
-  curve range they cover, and `PriceForNotional` prices them along the curve
+  curve range they cover, and `PricesForNotional` prices them along the curve
   (exactly what the pool charges for that portion) rather than at the level's
   far-edge price.
 - **Depth limits (`max_depth_bps`, in basis points where `1 bps = 0.01%`):**
@@ -63,15 +62,18 @@ very different unit prices and as an asset's price moves over time.
 
 ## Python Usage
 
-```python
-from monte.signals import PriceForNotional
+Read `.bid`, `.ask` or `.mean` from the same node. The mean is valid only
+when both sides are valid. `PriceForNotional(..., metric="mean")` still returns the
+same output.
 
-pfn = PriceForNotional(
+```python
+from monte.signals import PricesForNotional
+
+pfn = PricesForNotional(
     "KURU2.XAUT0USDC",
     target_notional=1_000,
-    metric="mean",
     max_depth_bps=25,
-)
+).mean
 ```
 
 ## FitSignal

@@ -1,96 +1,29 @@
-//! `PriceForNotional` signal.
-//!
-//! Parameters:
-//! - `instrument`: feed instrument to observe.
-//! - `target_notional`: positive quote-asset notional to walk through aggregate
-//!   book depth.
-//! - `metric`: `mean`, `bid`, or `ask`. Defaults to `mean` when omitted.
-//! - `invalid_if_out_of_size`: if `true`, insufficient displayed depth makes
-//!   the signal invalid. Defaults to `true`.
-//! - `max_depth_bps`: optional non-negative limit, in basis points from the
-//!   best level on the walked side. Omitted walks the whole displayed book.
-//!
-//! Behavior:
-//! - Subscribes to book updates for `instrument`.
-//! - `mean` walks bid depth to price a sale receiving `target_notional`, walks
-//!   ask depth to price a purchase spending `target_notional`, and emits the
-//!   average of those two VWAP prices. It is invalid unless both sides have
-//!   enough displayed notional.
-//! - `bid` walks only bid depth and emits the average fill price for a sale
-//!   receiving `target_notional`.
-//! - `ask` walks only ask depth and emits the average fill price for a purchase
-//!   spending `target_notional`.
-//! - When `invalid_if_out_of_size` is `false`, the outermost available level on
-//!   a non-empty side is treated as having all remaining notional.
-//! - With `max_depth_bps`, levels priced beyond the limit are ignored, so stray
-//!   far-away orders cannot drag the average. Depth missing inside the limit
-//!   makes the signal invalid, or with `invalid_if_out_of_size = false` is
-//!   priced at the limit price, matching `PriceForRestingQuantity`.
-
-use monte_config::SignalConfig;
+use super::book_price::PriceIo;
+use crate::prelude::*;
 use monte_core::Side;
-use monte_feed::Feed;
 
-use super::book_price::{BookPriceSignal, BookSidePricer, book_price_metric};
-use crate::{
-    BookReach, BuildError, Signal, SignalContext, optional_bool_param, optional_f64_param,
-    required_f64_param,
-};
-
-#[derive(Clone, Debug)]
-struct NotionalPricer {
+#[derive(Params)]
+pub(crate) struct PricesForNotionalSignal {
+    instrument: InstrumentId,
+    #[param(gt = 0)]
     target_notional: f64,
+    #[param(default = true)]
     invalid_if_out_of_size: bool,
+    #[param(min = 0)]
     max_depth_bps: Option<f64>,
 }
 
-impl BookSidePricer for NotionalPricer {
-    fn price(&self, ctx: &SignalContext, feed: &Feed, side: Side) -> Option<f64> {
-        ctx.price_for_notional(
-            feed,
-            side,
-            self.target_notional,
-            self.invalid_if_out_of_size,
-            self.max_depth_bps,
-        )
+/// Bid, ask and mean execution prices for a quote notional.
+#[signal(name = "PricesForNotional", params = Self)]
+impl PricesForNotionalSignal {
+    #[on(book(instrument, BookReach::bps(self.max_depth_bps)))]
+    fn update(&mut self, io: PriceIo<'_>, event: &FeedBookUpdate<'_>) {
+        let pricing = io.pricing;
+        let price = |side| pricing.price_for_notional(
+            event.feed, side, self.target_notional, self.invalid_if_out_of_size, self.max_depth_bps,
+        );
+        io.publish(price(Side::Buy), price(Side::Sell));
     }
-
-    fn reach(&self) -> BookReach {
-        BookReach::bps(self.max_depth_bps)
-    }
-}
-
-pub(crate) fn build_price_for_notional_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let target_notional = required_f64_param(config, "target_notional")?;
-    if target_notional <= 0.0 {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "target_notional".to_owned(),
-            message: "must be positive".to_owned(),
-        });
-    }
-    let metric = book_price_metric(config)?;
-    let invalid_if_out_of_size = optional_bool_param(config, "invalid_if_out_of_size", true)?;
-    let max_depth_bps = optional_f64_param(config, "max_depth_bps")?;
-    if max_depth_bps.is_some_and(|value| value < 0.0) {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "max_depth_bps".to_owned(),
-            message: "must be non-negative".to_owned(),
-        });
-    }
-
-    Ok(Box::new(BookPriceSignal::build(
-        config,
-        metric,
-        NotionalPricer {
-            target_notional,
-            invalid_if_out_of_size,
-            max_depth_bps,
-        },
-    )?))
 }
 
 #[cfg(test)]
@@ -104,34 +37,15 @@ mod tests {
     use serde_json::Value;
 
     #[test]
-    fn price_for_notional_metric_selects_bid_ask_or_mean_fill_price() {
+    fn price_for_notional_publishes_bid_ask_and_mean_fill_price() {
         let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
-                    "PriceForNotional:bid",
-                    "PriceForNotional",
+                    "prices",
+                    "PricesForNotional",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_notional", Value::from(60)),
-                        ("metric", Value::String("bid".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "PriceForNotional:ask",
-                    "PriceForNotional",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("target_notional", Value::from(60)),
-                        ("metric", Value::String("ask".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "PriceForNotional:mean",
-                    "PriceForNotional",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("target_notional", Value::from(60)),
-                        ("metric", Value::String("mean".to_owned())),
                     ],
                 ),
             ],
@@ -146,36 +60,18 @@ mod tests {
             vec![(10.0, 5.0), (11.0, 2.0)],
         );
 
-        assert_signal_number_close(&runtime, "PriceForNotional:bid", 96.0 / 11.0);
-        assert_signal_number_close(&runtime, "PriceForNotional:ask", 132.0 / 13.0);
-        assert_signal_number_close(&runtime, "PriceForNotional:mean", 1350.0 / 143.0);
+        assert_signal_number_close(&runtime, "prices.bid", 96.0 / 11.0);
+        assert_signal_number_close(&runtime, "prices.ask", 132.0 / 13.0);
+        assert_signal_number_close(&runtime, "prices.mean", 1350.0 / 143.0);
     }
 
     #[test]
-    fn price_for_notional_single_side_metrics_only_require_the_selected_side() {
+    fn price_for_notional_outputs_have_independent_validity() {
         let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
-                    "PriceForNotional:bid",
-                    "PriceForNotional",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("target_notional", Value::from(60)),
-                        ("metric", Value::String("bid".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "PriceForNotional:ask",
-                    "PriceForNotional",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("target_notional", Value::from(60)),
-                        ("metric", Value::String("ask".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "PriceForNotional:mean",
-                    "PriceForNotional",
+                    "prices",
+                    "PricesForNotional",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_notional", Value::from(60)),
@@ -193,9 +89,9 @@ mod tests {
             vec![(10.0, 1.0)],
         );
 
-        assert!(runtime.is_valid(&SignalId::from("PriceForNotional:bid")));
-        assert!(!runtime.is_valid(&SignalId::from("PriceForNotional:ask")));
-        assert!(!runtime.is_valid(&SignalId::from("PriceForNotional:mean")));
+        assert!(runtime.is_valid(&SignalId::from("prices.bid")));
+        assert!(!runtime.is_valid(&SignalId::from("prices.ask")));
+        assert!(!runtime.is_valid(&SignalId::from("prices.mean")));
     }
 
     #[test]
@@ -203,28 +99,8 @@ mod tests {
         let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
-                    "PriceForNotional:bid",
-                    "PriceForNotional",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("target_notional", Value::from(1000)),
-                        ("metric", Value::String("bid".to_owned())),
-                        ("invalid_if_out_of_size", Value::Bool(false)),
-                    ],
-                ),
-                signal_config(
-                    "PriceForNotional:ask",
-                    "PriceForNotional",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("target_notional", Value::from(1000)),
-                        ("metric", Value::String("ask".to_owned())),
-                        ("invalid_if_out_of_size", Value::Bool(false)),
-                    ],
-                ),
-                signal_config(
-                    "PriceForNotional:mean",
-                    "PriceForNotional",
+                    "prices",
+                    "PricesForNotional",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_notional", Value::from(1000)),
@@ -243,20 +119,20 @@ mod tests {
             vec![(10.0, 1.0)],
         );
 
-        assert_signal_number_close(&runtime, "PriceForNotional:bid", 1600.0 / 199.0);
-        assert_signal_number_close(&runtime, "PriceForNotional:ask", 10.0);
-        assert_signal_number_close(&runtime, "PriceForNotional:mean", 1795.0 / 199.0);
-        assert!(runtime.is_valid(&SignalId::from("PriceForNotional:bid")));
-        assert!(runtime.is_valid(&SignalId::from("PriceForNotional:ask")));
-        assert!(runtime.is_valid(&SignalId::from("PriceForNotional:mean")));
+        assert_signal_number_close(&runtime, "prices.bid", 1600.0 / 199.0);
+        assert_signal_number_close(&runtime, "prices.ask", 10.0);
+        assert_signal_number_close(&runtime, "prices.mean", 1795.0 / 199.0);
+        assert!(runtime.is_valid(&SignalId::from("prices.bid")));
+        assert!(runtime.is_valid(&SignalId::from("prices.ask")));
+        assert!(runtime.is_valid(&SignalId::from("prices.mean")));
     }
 
     #[test]
     fn price_for_notional_rejects_non_positive_target() {
         let error = SignalGraph::from_configs(
             &[signal_config(
-                "PriceForNotional:depth",
-                "PriceForNotional",
+                "depth",
+                "PricesForNotional",
                 vec![
                     ("instrument", Value::String("EX.A".to_owned())),
                     ("target_notional", Value::from(0)),
@@ -269,9 +145,9 @@ mod tests {
         assert_eq!(
             error,
             BuildError::InvalidField {
-                signal: Some(SignalId::from("PriceForNotional:depth")),
+                signal: Some(SignalId::from("depth")),
                 field: "target_notional".to_owned(),
-                message: "must be positive".to_owned(),
+                message: "must be greater than 0".to_owned(),
             }
         );
     }
@@ -282,53 +158,48 @@ mod tests {
         let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
-                    "PriceForNotional:unbounded",
-                    "PriceForNotional",
+                    "unbounded",
+                    "PricesForNotional",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_notional", Value::from(1000)),
-                        ("metric", Value::String("bid".to_owned())),
                         ("invalid_if_out_of_size", Value::Bool(false)),
                     ],
                 ),
                 signal_config(
-                    "PriceForNotional:limited",
-                    "PriceForNotional",
+                    "limited",
+                    "PricesForNotional",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_notional", Value::from(1000)),
-                        ("metric", Value::String("bid".to_owned())),
                         ("invalid_if_out_of_size", Value::Bool(false)),
                         ("max_depth_bps", Value::from(50)),
                     ],
                 ),
                 signal_config(
-                    "PriceForNotional:limited_strict",
-                    "PriceForNotional",
+                    "limited_strict",
+                    "PricesForNotional",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_notional", Value::from(1000)),
-                        ("metric", Value::String("bid".to_owned())),
                         ("max_depth_bps", Value::from(50)),
                     ],
                 ),
                 signal_config(
-                    "PriceForNotional:limited_in_size",
-                    "PriceForNotional",
+                    "limited_in_size",
+                    "PricesForNotional",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_notional", Value::from(400)),
-                        ("metric", Value::String("bid".to_owned())),
                         ("max_depth_bps", Value::from(50)),
                     ],
                 ),
                 signal_config(
-                    "PriceForNotional:limited_short_book",
-                    "PriceForNotional",
+                    "limited_short_book",
+                    "PricesForNotional",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_notional", Value::from(2000)),
-                        ("metric", Value::String("ask".to_owned())),
                         ("invalid_if_out_of_size", Value::Bool(false)),
                         ("max_depth_bps", Value::from(50)),
                     ],
@@ -349,31 +220,30 @@ mod tests {
         let unbounded_qty = 10.0 + (1000.0 - 500.0 - stray_notional) / 0.02;
         assert_signal_number_close(
             &runtime,
-            "PriceForNotional:unbounded",
+            "unbounded.bid",
             1000.0 / unbounded_qty,
         );
         assert_signal_number_close(
             &runtime,
-            "PriceForNotional:limited",
+            "limited.bid",
             1000.0 / (5.0 + 500.0 / 99.5),
         );
-        assert!(!runtime.is_valid(&SignalId::from("PriceForNotional:limited_strict")));
-        assert_signal_number_close(&runtime, "PriceForNotional:limited_in_size", 100.0);
-        assert!(runtime.is_valid(&SignalId::from("PriceForNotional:limited_in_size")));
+        assert!(!runtime.is_valid(&SignalId::from("limited_strict.bid")));
+        assert_signal_number_close(&runtime, "limited_in_size.bid", 100.0);
+        assert!(runtime.is_valid(&SignalId::from("limited_in_size.bid")));
         // The ask book ends inside the limit, so the shortfall uses its last level.
-        assert_signal_number_close(&runtime, "PriceForNotional:limited_short_book", 101.0);
+        assert_signal_number_close(&runtime, "limited_short_book.ask", 101.0);
     }
 
     #[test]
     fn price_for_notional_rejects_negative_max_depth_bps() {
         let error = SignalGraph::from_configs(
             &[signal_config(
-                "PriceForNotional:depth",
-                "PriceForNotional",
+                "depth",
+                "PricesForNotional",
                 vec![
                     ("instrument", Value::String("EX.A".to_owned())),
                     ("target_notional", Value::from(1000)),
-                    ("metric", Value::String("bid".to_owned())),
                     ("max_depth_bps", Value::from(-1)),
                 ],
             )],
@@ -384,9 +254,9 @@ mod tests {
         assert_eq!(
             error,
             BuildError::InvalidField {
-                signal: Some(SignalId::from("PriceForNotional:depth")),
+                signal: Some(SignalId::from("depth")),
                 field: "max_depth_bps".to_owned(),
-                message: "must be non-negative".to_owned(),
+                message: "must be at least 0".to_owned(),
             }
         );
     }
