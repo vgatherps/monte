@@ -74,7 +74,7 @@ mod tests {
     fn weighted_ema_matches_ema_notional_over_ema_quantity_for_uneven_trades() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Expression:clock",
                     "Expression",
@@ -183,7 +183,7 @@ mod tests {
                     "Midpoint",
                     vec![("instrument", Value::String("EX.B".to_owned()))],
                 ),
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:one",
                     "Constant",
@@ -239,7 +239,7 @@ mod tests {
     fn overflow_invalidates_weighted_ema_without_emitting_infinity() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:clock",
                     "Constant",
@@ -276,7 +276,7 @@ mod tests {
     fn zero_weight_samples_hold_the_average_until_the_next_weighted_one() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:length",
                     "Constant",
@@ -316,7 +316,7 @@ mod tests {
     fn after_packet_impulse_reset_does_not_double_sample_with_persistent_clock() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:one",
                     "Constant",

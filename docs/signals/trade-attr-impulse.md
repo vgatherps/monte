@@ -1,4 +1,4 @@
-# TradeAttrImpulse
+# Trade
 
 Per-trade [impulse](../concepts/signals.md#impulses) that reports the price,
 quantity, side, and signed quantity of each trade.
@@ -25,15 +25,17 @@ quantity, side, and signed quantity of each trade.
 - Resets to `0.0` during after-packet cleanup after downstream consumers have
   observed the trade value. If a packet contains multiple trades, downstream
   subscribers see each trade callback in order; use
-  [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md) if you
+  [`TradePacket`](trade-packet-accumulator-impulse.md) if you
   want a single packet-level aggregate instead.
 
 ## Python Usage
 
-```python
-from monte.signals import Hold, TradeAttrImpulse
+`TradeAttrImpulse(instrument, "price")` selects `Trade(instrument).price`.
 
-trade = TradeAttrImpulse("COINBASE.MONUSD")
+```python
+from monte.signals import Hold, Trade
+
+trade = Trade("COINBASE.MONUSD")
 trade_price = trade.price
 trade_qty = trade.quantity
 last_trade_price = Hold(input_signal=trade_price, update_signal=trade_qty)
@@ -44,7 +46,7 @@ last_trade_price = Hold(input_signal=trade_price, update_signal=trade_qty)
 See [Fit Signals](fit-signals.md) for what a `FitSignal` is and how it adds
 fitting metadata and a stable feature name.
 
-`TradeAttrImpulse` has no standalone `FitSignal` wrapper, but it drives:
+`Trade` has no standalone `FitSignal` wrapper, but it drives:
 
 - [`EventWeightedEMATradePriceFitSignal`](fit-signals.md#eventweightedematradepricefitsignal)
 - [`VolumeClockedEMATradePriceFitSignal`](fit-signals.md#volumeclockedematradepricefitsignal)
@@ -52,9 +54,9 @@ fitting metadata and a stable feature name.
 
 ## Related Signals
 
-- [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md):
+- [`TradePacket`](trade-packet-accumulator-impulse.md):
   aggregates all trades within one packet.
-- [`AggressorTradeImpulse`](aggressor-trade-impulse.md): combines multi-print
+- [`AggressorTrade`](aggressor-trade-impulse.md): combines multi-print
   taker sweeps across fills and packets using venue aggressor keys.
 - [`Hold`](hold.md), [`WeightedEMA`](weighted-ema.md),
   [`VolumeClockedEMA`](volume-clocked-ema.md): common consumers of trade

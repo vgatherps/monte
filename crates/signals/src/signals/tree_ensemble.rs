@@ -716,7 +716,7 @@ mod tests {
         }]);
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "TreeEnsemble:imp",
                     "TreeEnsemble",
@@ -738,7 +738,7 @@ mod tests {
         ));
         assert_signal_number_close(&runtime, "TreeEnsemble:imp", 10.0);
 
-        // After-packet resets TradeAttrImpulse to 0.0 -> TreeEnsemble should reset to 0.0
+        // After-packet resets Trade to 0.0 -> TreeEnsemble should reset to 0.0
         let cleanup = runtime.on_after_packet();
         assert_notification(&cleanup, "TreeEnsemble:imp", true, false);
         assert_signal_number_close(&runtime, "TreeEnsemble:imp", 0.0);

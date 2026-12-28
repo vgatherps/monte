@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from monte.signal_sampling import SignalSampling, SignalSamplingSpec, TradeSampler
-from monte.signals import TradeAttrImpulse
+from monte.signals import Trade
 from tests.signal_sampling_fixture import assert_matches_fixture
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -15,8 +15,8 @@ class LighterTradeSignalSamplingTests(unittest.TestCase):
     def test_lighter_batch_last_trade(self) -> None:
         instrument = "LIGHTER.BTCUSDCP"
         signals = [
-            TradeAttrImpulse(instrument).price,
-            TradeAttrImpulse(instrument).signed_quantity,
+            Trade(instrument).price,
+            Trade(instrument).signed_quantity,
         ]
         with TemporaryDirectory() as tmp:
             output = Path(tmp) / "trades.csv"

@@ -6,7 +6,7 @@ from typing import ClassVar
 from monte.fit_signals.base import FitSignal
 from monte.signals import (
     Expression,
-    TradeAttrImpulse,
+    Trade,
     VolumeClockedEMA,
     WeightedEMA,
 )
@@ -26,7 +26,7 @@ class EventWeightedEMATradePriceFitSignal(FitSignal):
         return f"trade_ew_vwap_l{self.length}_{self.instrument}"
 
     def get_signal(self) -> WeightedEMA:
-        trade = TradeAttrImpulse(self.instrument)
+        trade = Trade(self.instrument)
         trade_clock = Expression("s0 != 0", [trade.quantity])
         return WeightedEMA(
             input=trade.price,
@@ -50,7 +50,7 @@ class VolumeClockedEMATradePriceFitSignal(FitSignal):
         return f"trade_volume_clocked_ema_hl{self.half_life}_{self.instrument}"
 
     def get_signal(self) -> VolumeClockedEMA:
-        trade = TradeAttrImpulse(self.instrument)
+        trade = Trade(self.instrument)
         return VolumeClockedEMA(
             input=trade.price,
             weight=trade.quantity,

@@ -8,11 +8,11 @@ or `scaled` to retain the size of an unusual move.
 ## Python example
 
 ```python
-from monte.signals import RollingRank, TradeAttrImpulse
+from monte.signals import RollingRank, Trade
 
 instrument = "BINANCE.MONUSDTP"
-quantity = TradeAttrImpulse(instrument, "signed_quantity")
-trade = TradeAttrImpulse(instrument, "price")
+quantity = Trade(instrument).signed_quantity
+trade = Trade(instrument).price
 rank = RollingRank(quantity, trade, window=100, min_periods=20)
 scaled = RollingRank(quantity, trade, window=100, output="scaled")
 ```
@@ -98,5 +98,5 @@ the implementation at construction from the fixed window size.
 Both implementations use linear storage and give the same exact ranks and
 interpolated quartiles. The tree uses more memory for distinct values.
 
-Use [BollingerBand](bollinger-band.md) for exponentially weighted mean and
+Use [BollingerBands](bollinger-band.md) for exponentially weighted mean and
 standard deviation bands when older observations should fade gradually.

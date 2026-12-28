@@ -1,9 +1,9 @@
-"""Signal sampling test for AggressorTradeImpulse on BINANCE.MONUSDTP.
+"""Signal sampling test for AggressorTrade on BINANCE.MONUSDTP.
 
-Samples every trade fill via ImpulseSampler on AggressorTradeImpulse(INSTRUMENT).notional
-alongside sibling AggressorTradeImpulse attributes (count, quantity,
+Samples every trade fill via ImpulseSampler on AggressorTrade(INSTRUMENT).notional
+alongside sibling AggressorTrade attributes (count, quantity,
 signed_quantity, average_price, buy_notional, sell_notional, side,
-aggressor_key) and market context (top-of-book bid/ask and TradeAttrImpulse),
+aggressor_key) and market context (top-of-book bid/ask and Trade),
 verifying both running multi-fill accumulation and sibling-signal sampling
 consistency.
 """
@@ -20,8 +20,8 @@ from monte.signal_sampling import (
     TradeSampler,
 )
 from monte.signals import (
-    AggressorTradeImpulse,
-    TradeAttrImpulse,
+    AggressorTrade,
+    Trade,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture, trades_lead
 from tests.venue_sampling import book_level_fields
@@ -36,8 +36,8 @@ END_TS = "2026-06-23T09:05:00Z"
 
 context = [
     *book_level_fields(INSTRUMENT),
-    TradeAttrImpulse(INSTRUMENT).price,
-    TradeAttrImpulse(INSTRUMENT).signed_quantity,
+    Trade(INSTRUMENT).price,
+    Trade(INSTRUMENT).signed_quantity,
 ]
 
 agg_attrs = (
@@ -53,7 +53,7 @@ agg_attrs = (
     "min_price",
     "max_price",
 )
-sweep = AggressorTradeImpulse(INSTRUMENT)
+sweep = AggressorTrade(INSTRUMENT)
 agg = {attr: getattr(sweep, attr) for attr in agg_attrs}
 sampler = ImpulseSampler(agg["notional"])
 

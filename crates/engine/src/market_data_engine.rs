@@ -2821,8 +2821,8 @@ mod scalar_feed_tests {
             }))
             .unwrap(),
             serde_json::from_value(json!({
-                "id": "TradeAttrImpulse:t",
-                "type": "TradeAttrImpulse",
+                "id": "Trade:t",
+                "type": "Trade",
                 "instrument": "EXT_TRADE.MONUSDC"
             }))
             .unwrap(),

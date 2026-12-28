@@ -160,7 +160,7 @@ mod tests {
     }
 
     fn packet_quantity_config() -> SignalConfig {
-        signal_config("packet", "TradePacketAccumulatorImpulse", vec![("instrument", "EX.A".into())])
+        signal_config("packet", "TradePacket", vec![("instrument", "EX.A".into())])
     }
 
     fn apply_trade(runtime: &mut SignalGraph, sequence: u64, quantity: f64) {

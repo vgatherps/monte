@@ -615,12 +615,12 @@ mod tests {
         let mut input = valid_config_value();
         input["signals"] = json!([
             {"id":"TradeAttrImpulse:p","type":"TradeAttrImpulse","instrument":"BINANCE.BTCUSDT","attr":"price"},
-            {"id":"TradeAttrImpulse:t","type":"TradeAttrImpulse","instrument":"BINANCE.BTCUSDT"}
+            {"id":"Trade:t","type":"Trade","instrument":"BINANCE.BTCUSDT"}
         ]);
         input["outputs"][0]["signal_id"] = json!("TradeAttrImpulse:p");
         let config = SignalRunnerConfig::from_json(&input.to_string()).unwrap();
         assert_eq!(config.signals.len(), 1);
-        assert_eq!(config.outputs[0].signal_id.as_str(), "TradeAttrImpulse:t.price");
+        assert_eq!(config.outputs[0].signal_id.as_str(), "Trade:t.price");
     }
 
     #[test]

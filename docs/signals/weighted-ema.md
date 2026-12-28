@@ -46,9 +46,9 @@ weighted_ema = num / den
 ## Python Usage
 
 ```python
-from monte.signals import TradeAttrImpulse, WeightedEMA
+from monte.signals import Trade, WeightedEMA
 
-trade = TradeAttrImpulse("COINBASE.MONUSD")
+trade = Trade("COINBASE.MONUSD")
 trade_price = trade.price
 trade_qty = trade.quantity
 
@@ -68,7 +68,7 @@ See [Fit Signals](fit-signals.md) for what a `FitSignal` is and how it adds
 fitting metadata and a stable feature name.
 
 - [`EventWeightedEMATradePriceFitSignal`](fit-signals.md#eventweightedematradepricefitsignal):
-  `price_centered` recipe wrapping `TradeAttrImpulse` and `WeightedEMA`.
+  `price_centered` recipe wrapping `Trade` and `WeightedEMA`.
 
 ## Related Signals
 

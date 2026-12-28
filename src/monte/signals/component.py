@@ -36,6 +36,19 @@ class TreeEnsemble(generated.TreeEnsemble):
                 raise ValueError(f"trees[{i}] contains a cycle") from exc
 
 
+def BollingerBand(
+    input: Number | float,
+    clock: Number | float,
+    length: Number | float,
+    num_std: Number | float,
+    output: str,
+    min_std: Number | float | None = None,
+) -> Number:
+    if output not in generated.BollingerBands._outputs:
+        raise ValueError("output must be one of " + ", ".join(generated.BollingerBands._outputs))
+    return getattr(generated.BollingerBands(input, clock, length, num_std, min_std), output)
+
+
 def Aggregate(
     input_signal: Number | float,
     mode: str,

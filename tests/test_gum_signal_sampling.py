@@ -20,13 +20,13 @@ from monte.signal_sampling import (
     TradeSampler,
 )
 from monte.signals import (
-    AggressorTradeImpulse,
+    AggressorTrade,
     BookField,
     MarketDataCounter,
     Microprice,
     Midpoint,
     PriceForNotional,
-    TradeAttrImpulse,
+    Trade,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
 
@@ -92,8 +92,8 @@ class GumSignalSamplingTests(unittest.TestCase):
             PriceForNotional(INSTRUMENT, 10_000.0, metric="bid"),
             PriceForNotional(INSTRUMENT, 1_000.0, metric="ask"),
             PriceForNotional(INSTRUMENT, 10_000.0, metric="ask"),
-            TradeAttrImpulse(INSTRUMENT).signed_quantity,
-            TradeAttrImpulse(INSTRUMENT).price,
+            Trade(INSTRUMENT).signed_quantity,
+            Trade(INSTRUMENT).price,
             MarketDataCounter(INSTRUMENT, "packets"),
             MarketDataCounter(INSTRUMENT, "updates"),
         ]
@@ -119,15 +119,15 @@ class GumSignalSamplingTests(unittest.TestCase):
         # One row per packet.
         self.assertEqual(values[-1][-2:], [PACKETS, UPDATES])
         self.assertEqual(len(rows), PACKETS)
-        # `TradeAttrImpulse` reports the last fill of a packet.
+        # `Trade` reports the last fill of a packet.
         self.assertEqual(traded, [fills[-1] for fills in FILLS])
         assert_matches_fixture(self, output, FIXTURES / "gum_zecusdcp_2026-12-23.csv")
 
     def test_a_fill_never_moves_the_book(self) -> None:
         signals = [
             *TOP,
-            TradeAttrImpulse(INSTRUMENT).signed_quantity,
-            TradeAttrImpulse(INSTRUMENT).price,
+            Trade(INSTRUMENT).signed_quantity,
+            Trade(INSTRUMENT).price,
         ]
         samplers = [
             BookSampler(INSTRUMENT, intra_packet=True),
@@ -149,7 +149,7 @@ class GumSignalSamplingTests(unittest.TestCase):
     def test_aggressor_counts_intra_packet_and_across_transactions(self) -> None:
         # The second through fourth fills are unrelated sells in the same
         # chain second. Fills 7–8 and 10–11 each share a transaction.
-        count = AggressorTradeImpulse(INSTRUMENT).count
+        count = AggressorTrade(INSTRUMENT).count
         output = sample([count], [TradeSampler(INSTRUMENT, intra_packet=True)])
         counts = [int(float(row[count.id])) for row in csv.DictReader(output.splitlines())]
         self.assertEqual(counts, [1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 2, 1, 1])

@@ -1,4 +1,4 @@
-//! `BollingerBand` signal.
+//! `BollingerBands` signal.
 //!
 //! Parameters:
 //! - `input`: signal id whose numeric value is sampled.
@@ -68,7 +68,7 @@ impl BandState {
 }
 
 #[derive(Default)]
-pub(crate) struct BollingerBandSignal {
+pub(crate) struct BollingerBandsSignal {
     state: Option<BandState>,
     std_dev: f64,
 }
@@ -87,8 +87,8 @@ pub(crate) struct BandIo<'a> {
 }
 
 /// Compute exponentially weighted Bollinger bands.
-#[signal(name = "BollingerBand")]
-impl BollingerBandSignal {
+#[signal(name = "BollingerBands")]
+impl BollingerBandsSignal {
     #[on(change)]
     fn sample(&mut self, io: BandIo<'_>) {
         if io.clock.active() {
@@ -149,7 +149,7 @@ mod tests {
     fn band_config(input: &str, clock: &str) -> monte_config::SignalConfig {
         signal_config(
             "band",
-            "BollingerBand",
+            "BollingerBands",
             vec![
                 ("input", Value::String(input.to_owned())),
                 ("clock", Value::String(clock.to_owned())),
@@ -167,7 +167,7 @@ mod tests {
             {"id":"c:len", "type":"Constant", "value":3.0},
             {"id":"c:std", "type":"Constant", "value":1.0},
             {"id":"a", "type":"Accumulator", "input_signal":"c:x", "snap_signal":"c:one"},
-            {"id":"band", "type":"BollingerBand", "input":"a", "clock":"c:one",
+            {"id":"band", "type":"BollingerBands", "input":"a", "clock":"c:one",
              "length":"c:len", "num_std":"c:std"},
             {"id":"b2", "type":"Accumulator", "input_signal":"c:x", "snap_signal":"c:one"}
         ]))
@@ -203,7 +203,7 @@ mod tests {
         let mut configs = vec![
             signal_config("clock", "Constant", vec![("value", 1.0.into())]),
             signal_config("Constant:length", "Constant", vec![("value", 3.0.into())]),
-            signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+            signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
         ];
         let mut config = band_config("trade.price", "clock");
         config.params.insert("num_std".into(), "trade.quantity".into());
@@ -338,7 +338,7 @@ mod tests {
     #[test]
     fn samples_once_per_trade_and_holds_through_impulse_cleanup() {
         let configs = vec![
-            signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+            signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
             signal_config(
                 "Expression:clock",
                 "Expression",
@@ -386,7 +386,7 @@ mod tests {
                 "Midpoint",
                 vec![("instrument", Value::String("EX.B".to_owned()))],
             ),
-            signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+            signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
             signal_config(
                 "Constant:one",
                 "Constant",
@@ -460,7 +460,7 @@ mod tests {
     #[test]
     fn after_packet_impulse_reset_does_not_double_sample_with_persistent_clock() {
         let mut configs = vec![
-            signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+            signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
             signal_config(
                 "Constant:clock",
                 "Constant",

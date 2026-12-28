@@ -1,4 +1,4 @@
-//! `TradePacketAccumulatorImpulse` signal.
+//! `TradePacket` signal.
 //!
 //! Parameters:
 //! - `instrument`: feed instrument to observe.
@@ -73,7 +73,7 @@ impl TradePacket {
     }
 }
 
-pub(crate) struct TradePacketAccumulatorImpulseSignal {
+pub(crate) struct TradePacketSignal {
     instrument: InstrumentId,
     packet: TradePacket,
 }
@@ -95,8 +95,8 @@ pub(crate) struct PacketIo<'a> {
 }
 
 /// Aggregate trades within each packet.
-#[signal(name = "TradePacketAccumulatorImpulse")]
-impl TradePacketAccumulatorImpulseSignal {
+#[signal(name = "TradePacket")]
+impl TradePacketSignal {
     #[init]
     fn init(params: TradeParams) -> Result<Self, BuildError> {
         Ok(Self {
@@ -145,9 +145,9 @@ mod tests {
     #[test]
     fn packet_outputs_notify_before_their_dependents() {
         let configs: Vec<SignalConfig> = serde_json::from_value(serde_json::json!([
-            {"id":"packet", "type":"TradePacketAccumulatorImpulse", "instrument":"EX.A"},
+            {"id":"packet", "type":"TradePacket", "instrument":"EX.A"},
             {"id":"twice", "type":"Expression", "expression":"s0 * 2", "signals":["packet.count"]},
-            {"id":"other", "type":"TradePacketAccumulatorImpulse", "instrument":"EX.B"}
+            {"id":"other", "type":"TradePacket", "instrument":"EX.B"}
         ]))
         .unwrap();
         let mut graph =
@@ -170,7 +170,7 @@ mod tests {
     fn accumulates_trade_packet_values_until_after_packet_cleanup() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("packet", "TradePacketAccumulatorImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("packet", "TradePacket", vec![("instrument", "EX.A".into())]),
             ],
             &SignalRegistry::with_builtins(),
         )
@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn splits_notional_by_side_and_tracks_the_price_range() {
-        let configs = [signal_config("packet", "TradePacketAccumulatorImpulse", vec![("instrument", "EX.A".into())])];
+        let configs = [signal_config("packet", "TradePacket", vec![("instrument", "EX.A".into())])];
         let mut runtime =
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
         let id = |attr: &str| format!("packet.{attr}");

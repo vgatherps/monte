@@ -14,7 +14,7 @@ Every Signal config has an `id` and a `type`; the Python wrappers in
 ```
 
 A single-output Signal is its own value. When a node has several outputs,
-choose one by name. For example, `trade = TradeAttrImpulse(instrument)`
+choose one by name. For example, `trade = Trade(instrument)`
 gives you `trade.price` and `trade.quantity`. Both refer to one node in the
 config, with references `<id>.price` and `<id>.quantity`. The hash includes
 these references for every input.
@@ -101,9 +101,9 @@ Signals that expose trades, completed candles, chain metadata, or packet/update 
 
 | Signal | Description |
 | --- | --- |
-| [`TradeAttrImpulse`](trade-attr-impulse.md) | Per-trade impulse emitting `side`, `price`, `quantity`, or `signed_quantity`. |
-| [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md) | Packet-local trade aggregate impulse (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`). |
-| [`AggressorTradeImpulse`](aggressor-trade-impulse.md) | Running-mode aggressor trade impulse combining multi-fill sweeps by venue aggressor key (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`, `side`, `aggressor_key`). |
+| [`Trade`](trade-attr-impulse.md) | Per-trade impulse emitting `side`, `price`, `quantity`, or `signed_quantity`. |
+| [`TradePacket`](trade-packet-accumulator-impulse.md) | Packet-local trade aggregate impulse (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`). |
+| [`AggressorTrade`](aggressor-trade-impulse.md) | Running-mode aggressor trade impulse combining multi-fill sweeps by venue aggressor key (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`, `side`, `aggressor_key`). |
 | [`SignedPowerNotionalImpulse`](trade-impact-impulse.md) | Net buying minus selling in one packet, weighted by trade notional raised to `power`. |
 | [`TradeImpactBpsImpulse`](trade-impact-impulse.md) | Sum of weighted trade distances from the pre-trade midpoint in basis points. |
 | [`Candle`](candle-field.md) | Open, high, low, close or base volume in historical candle replay. |
@@ -136,7 +136,7 @@ Exponential moving averages and dispersion bands over Signal inputs.
 | [`WeightedEMA`](weighted-ema.md) | Quantity- or weight-weighted exponential moving average updated on a clock signal. |
 | [`VolumeClockedEMA`](volume-clocked-ema.md) | Exponential moving average whose decay advances by observed volume (`half_life`), with optional bias correction. |
 | [`EWCovariance`](ew-covariance.md) | Clocked, exponentially weighted covariance, correlation, regression slope, residual or R² for two numeric Signals. |
-| [`BollingerBand`](bollinger-band.md) | Exponentially weighted Bollinger band output (`middle`, `upper`, `lower`, or `percent_b`) on an explicit clock. |
+| [`BollingerBands`](bollinger-band.md) | Exponentially weighted Bollinger band output (`middle`, `upper`, `lower`, or `percent_b`) on an explicit clock. |
 | [`RollingRank`](rolling-rank.md) | Clocked percentile rank, quartiles, interquartile range, or median-centered scaling over a fixed sample window. |
 
 ## Math And Control-Flow Signals
@@ -163,7 +163,7 @@ Start with the simplest object that can express the idea:
 | Best executable reference price | [`Midpoint`](midpoint.md), [`PricesForNotional`](price-for-notional.md), [`PricesForSize`](price-for-size.md), or [`PricesForRestingQuantity`](price-for-resting-quantity.md) |
 | Reference price leaning toward the thinner side of the best level, optionally without our own orders | [`Microprice`](microprice.md) |
 | One book field for diagnostics or formulas | [`BookLevel`](book-field.md) |
-| Trade-time impulse or recent trade price | [`TradeAttrImpulse`](trade-attr-impulse.md), [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md), [`Hold`](hold.md), [`EMA`](ema.md), [`WeightedEMA`](weighted-ema.md), or [`VolumeClockedEMA`](volume-clocked-ema.md) |
+| Trade-time impulse or recent trade price | [`Trade`](trade-attr-impulse.md), [`TradePacket`](trade-packet-accumulator-impulse.md), [`Hold`](hold.md), [`EMA`](ema.md), [`WeightedEMA`](weighted-ema.md), or [`VolumeClockedEMA`](volume-clocked-ema.md) |
 | Fixed formula over existing values | [`Expression`](expression.md) |
 | Linear fitted fair value | [`LinearCombination`](linear-combination.md) |
 | Boosted-tree (XGBoost) fitted model | [`TreeEnsemble`](tree-ensemble.md) with `monte.fitting.xgboost_to_signal` |
@@ -175,7 +175,7 @@ Start with the simplest object that can express the idea:
 | Remaining time to maturity or annualized implied APY from PT/YT prices | [`TimeToExpiry`](time-to-expiry.md) and [`ImpliedApy`](implied-apy.md) |
 | What an asset actually earned over the last hours or days | [`RealizedApy`](realized-apy.md) |
 | Percentile rank or distance from the median in interquartile ranges | [`RollingRank`](rolling-rank.md) (`rank`, `scaled`) |
-| Recent range or dispersion of a value, or where it sits in that range | [`BollingerBand`](bollinger-band.md) (`upper`, `lower`, `percent_b`) on the same clock as an [`EMA`](ema.md) |
+| Recent range or dispersion of a value, or where it sits in that range | [`BollingerBands`](bollinger-band.md) (`upper`, `lower`, `percent_b`) on the same clock as an [`EMA`](ema.md) |
 
 For recurring multi-Signal constructions and model features with fitting
 metadata, see [Fit Signals](fit-signals.md).
@@ -228,8 +228,8 @@ Signals that read market data subscribe to the updates they need.
   [`BookActivityImpulse`](book-activity-impulse.md),
   both single-level and multi-level book callbacks; see
   [Market-Data Callbacks](../concepts/signal-callbacks.md#market-data-callbacks).
-- **Trade-update subscribers:** [`TradeAttrImpulse`](trade-attr-impulse.md),
-  [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md),
+- **Trade-update subscribers:** [`Trade`](trade-attr-impulse.md),
+  [`TradePacket`](trade-packet-accumulator-impulse.md),
   [`SignedPowerNotionalImpulse`](trade-impact-impulse.md),
   [`TradeImpactBpsImpulse`](trade-impact-impulse.md),
   [OFI signals](ofi.md),
@@ -237,7 +237,7 @@ Signals that read market data subscribe to the updates they need.
   [`BookActivityImpulse`](book-activity-impulse.md) with `passive_only=True`,
 - **Scalar-update subscribers:** [`ExternalScalar`](external-scalar.md).
 - **Direct `MarketDataUpdate` subscribers:**
-  [`AggressorTradeImpulse`](aggressor-trade-impulse.md) (reads raw trade
+  [`AggressorTrade`](aggressor-trade-impulse.md) (reads raw trade
   updates before `Feed` applies them so it can access venue-specific aggressor
   identifiers).
 - [`Candle`](candle-field.md) subscribes to completed candles during historical replay.
@@ -246,7 +246,7 @@ Signals that read market data subscribe to the updates they need.
   [`Hold`](hold.md), [`PreviousPacket`](previous-packet.md),
   [`TimeLag`](time-lag.md), [`Expression`](expression.md), [`EMA`](ema.md),
   [`WeightedEMA`](weighted-ema.md), [`VolumeClockedEMA`](volume-clocked-ema.md),
-  [`BollingerBand`](bollinger-band.md), [`RollingRank`](rolling-rank.md),
+  [`BollingerBands`](bollinger-band.md), [`RollingRank`](rolling-rank.md),
   [`LinearCombination`](linear-combination.md),
   [`ImpliedApy`](implied-apy.md), [`RealizedApy`](realized-apy.md),
   [`TreeEnsemble`](tree-ensemble.md).
@@ -255,11 +255,11 @@ Signals that read market data subscribe to the updates they need.
   [`RealizedApy`](realized-apy.md).
 - **Impulse Signals:** [`BookActivityImpulse`](book-activity-impulse.md),
   [`PassiveOFIImpulse`](ofi.md),
-  [`TradeAttrImpulse`](trade-attr-impulse.md),
-  [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md),
+  [`Trade`](trade-attr-impulse.md),
+  [`TradePacket`](trade-packet-accumulator-impulse.md),
   [`SignedPowerNotionalImpulse`](trade-impact-impulse.md),
   [`TradeImpactBpsImpulse`](trade-impact-impulse.md), and
-  [`AggressorTradeImpulse`](aggressor-trade-impulse.md). Their value lasts only
+  [`AggressorTrade`](aggressor-trade-impulse.md). Their value lasts only
   for the packet that produced it and resets during after-packet cleanup. See
   [Impulses](../concepts/signals.md#impulses).
 

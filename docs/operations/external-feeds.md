@@ -594,7 +594,7 @@ For example, `external/binance/btcusdt/bbo/2026/11/23/...avro` indexes under
 
 - Distinct live envelopes that share the same nanosecond timestamp stay
   separate packets on replay, preserving end-of-packet (EOP) boundaries,
-  impulse Signals (`TradeAttrImpulse`, `OFINet`), `BookSampler`,
+  impulse Signals (`Trade`, `OFINet`), `BookSampler`,
   and `ExternalScalar` transitions.
 - Quantity scaling from
   [instrument metadata](../reference/instrument-metadata.md) is applied once

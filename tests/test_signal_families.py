@@ -47,8 +47,8 @@ from monte.signals import (
     PriceForRestingQuantity,
     PriceForSize,
     TimeClock,
-    TradeAttrImpulse,
-    TradePacketAccumulatorImpulse,
+    Trade,
+    TradePacket,
     VolumeClockedEMA,
     WeightedEMA,
 )
@@ -271,8 +271,8 @@ class SignalFamiliesTests(unittest.TestCase):
             lengths=[5, 20],
         )
 
-        trade_price = TradeAttrImpulse("BINANCE.MONUSDTP").price
-        trade_quantity = TradeAttrImpulse("BINANCE.MONUSDTP").quantity
+        trade_price = Trade("BINANCE.MONUSDTP").price
+        trade_quantity = Trade("BINANCE.MONUSDTP").quantity
         trade_clock = Expression("s0 != 0", [trade_quantity])
         expected = [
             WeightedEMA(
@@ -324,8 +324,8 @@ class SignalFamiliesTests(unittest.TestCase):
             half_lives=[1000, 10000],
         )
 
-        trade_price = TradeAttrImpulse("BINANCE.MONUSDTP").price
-        trade_quantity = TradeAttrImpulse("BINANCE.MONUSDTP").quantity
+        trade_price = Trade("BINANCE.MONUSDTP").price
+        trade_quantity = Trade("BINANCE.MONUSDTP").quantity
         expected = [
             VolumeClockedEMA(
                 input=trade_price,
@@ -367,7 +367,7 @@ class SignalFamiliesTests(unittest.TestCase):
         self,
     ) -> None:
         fit_signal = CumulativeTradeVolumeFitSignal("BINANCE.MONUSDTP")
-        packet_quantity = TradePacketAccumulatorImpulse("BINANCE.MONUSDTP").quantity
+        packet_quantity = TradePacket("BINANCE.MONUSDTP").quantity
         expected = Accumulator(
             input_signal=packet_quantity,
             snap_signal=packet_quantity,
@@ -457,8 +457,8 @@ class SignalFamiliesTests(unittest.TestCase):
             self.concrete_signals(fit_signals),
             [
                 VolumeClockedEMA(
-                    input=TradeAttrImpulse("BINANCE.MONUSDTP").side,
-                    weight=TradeAttrImpulse("BINANCE.MONUSDTP").quantity,
+                    input=Trade("BINANCE.MONUSDTP").side,
+                    weight=Trade("BINANCE.MONUSDTP").quantity,
                     half_life=Constant(half_life),
                     bias_corrected=True,
                 )

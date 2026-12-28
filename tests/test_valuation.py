@@ -15,9 +15,9 @@ from monte.fitting import (
 )
 from monte.signals import (
     Accumulator,
-    AggressorTradeImpulse,
+    AggressorTrade,
     BlockchainAttr,
-    BollingerBand,
+    BollingerBands,
     BookCurve,
     BookField,
     BookLevel,
@@ -41,9 +41,9 @@ from monte.signals import (
     PricesForRestingQuantity,
     PricesForSize,
     TimeClock,
-    TradeAttrImpulse,
+    Trade,
     TradeImpactImpulse,
-    TradePacketAccumulatorImpulse,
+    TradePacket,
     VolumeClockedEMA,
     WeightedEMA,
     deserialize_signal,
@@ -114,8 +114,8 @@ class SignalSerializationTests(unittest.TestCase):
 
     def test_deserializes_supported_signal_types(self) -> None:
         midpoint = Midpoint("COINBASE.MONUSD")
-        trade_price = TradeAttrImpulse("BINANCE.MONUSDTP").price
-        trade_qty = TradeAttrImpulse("BINANCE.MONUSDTP").quantity
+        trade_price = Trade("BINANCE.MONUSDTP").price
+        trade_qty = Trade("BINANCE.MONUSDTP").quantity
         trade_clock = Expression("s0 != 0", [trade_qty])
         time_clock = TimeClock(1)
         length = Constant(5)
@@ -144,7 +144,7 @@ class SignalSerializationTests(unittest.TestCase):
             ),
             PriceForRestingQuantity("COINBASE.MONUSD", max_depth_bps=25, levels=2),
             trade_price,
-            TradePacketAccumulatorImpulse("BINANCE.MONUSDTP").quantity,
+            TradePacket("BINANCE.MONUSDTP").quantity,
             BlockchainAttr("KURU1.MONUSDC", "BlockNumber"),
             ExternalScalar("EXT_SYNTH.MONUSDC", "fair_value"),
             MarketDataCounts("KURU1.MONUSDC").packets,
@@ -174,18 +174,35 @@ class SignalSerializationTests(unittest.TestCase):
                     signal,
                 )
 
+    def test_old_selector_calls_pick_named_outputs(self) -> None:
+        from monte.signals import (
+            AggressorTradeImpulse, BollingerBand, TradeAttrImpulse, TradePacketAccumulatorImpulse,
+        )
+
+        inst = "COINBASE.MONUSD"
+        for select, node in ((TradeAttrImpulse, Trade(inst)), (TradePacketAccumulatorImpulse, TradePacket(inst)),
+                             (AggressorTradeImpulse, AggressorTrade(inst))):
+            for field in node._outputs:
+                self.assertEqual(select(inst, field), getattr(node, field))
+            with self.assertRaises(ValueError):
+                select(inst, "unknown")
+        args = (Trade(inst).price, TimeClock(1), Constant(20), Constant(2))
+        self.assertEqual(BollingerBand(*args, output="upper"), BollingerBands(*args).upper)
+        floor = Constant(1)
+        self.assertEqual(BollingerBand(*args, "lower", floor), BollingerBands(*args, min_std=floor).lower)
+
     def test_saved_outputs_match_the_current_constructors(self) -> None:
         instrument = "COINBASE.MONUSD"
-        trade = TradeAttrImpulse(instrument)
+        trade = Trade(instrument)
         nodes = {
             "PriceForSize": PricesForSize(instrument, 100),
             "PriceForNotional": PricesForNotional(instrument, 100),
             "PriceForRestingQuantity": PricesForRestingQuantity(instrument, 100),
             "TradeAttrImpulse": trade,
             "MarketDataCounter": MarketDataCounts(instrument),
-            "TradePacketAccumulatorImpulse": TradePacketAccumulatorImpulse(instrument),
-            "AggressorTradeImpulse": AggressorTradeImpulse(instrument),
-            "BollingerBand": BollingerBand(trade.price, TimeClock(1), 20, 2.0),
+            "TradePacketAccumulatorImpulse": TradePacket(instrument),
+            "AggressorTradeImpulse": AggressorTrade(instrument),
+            "BollingerBand": BollingerBands(trade.price, TimeClock(1), 20, 2.0),
         }
         root = Path(__file__).parent / "fixtures/signal_configs"
         for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr", "BookField", "TradeImpactImpulse", "Aggregate"]:
@@ -239,7 +256,7 @@ class SignalSerializationTests(unittest.TestCase):
                     self.assertEqual(*rows)
 
     def test_only_old_files_need_the_upgrade_binary(self) -> None:
-        trade = TradeAttrImpulse("COINBASE.MONUSD")
+        trade = Trade("COINBASE.MONUSD")
         saved = Path(__file__).parent / "fixtures/signal_configs/TradeAttrImpulse.json"
         specs = json.loads(saved.read_text())["signals"]
         with patch.dict(os.environ, {"MONTE_SIGNAL_SAMPLING_BINARY": "/missing/signal_sampling"}):
@@ -251,7 +268,7 @@ class SignalSerializationTests(unittest.TestCase):
                 deserialize_signal_closure(specs)
 
     def test_only_inputs_resolve_signal_references(self) -> None:
-        trade = TradeAttrImpulse("EX.A")
+        trade = Trade("EX.A")
         for key in (trade.price.id, Constant(1).id):
             scalar = ExternalScalar("EX.B", key)
             self.assertEqual(deserialize_signal(scalar.id, [scalar.to_json(), trade.to_json()]), scalar)

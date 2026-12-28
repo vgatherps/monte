@@ -783,13 +783,13 @@ pub(crate) fn parity_signals(instrument: &str) -> Vec<monte_config::SignalConfig
             "instrument": instrument
         },
         {
-            "id": "TradePacketAccumulatorImpulse:flow",
-            "type": "TradePacketAccumulatorImpulse",
+            "id": "TradePacket:flow",
+            "type": "TradePacket",
             "instrument": instrument
         },
         {
-            "id": "AggressorTradeImpulse:count",
-            "type": "AggressorTradeImpulse",
+            "id": "AggressorTrade:count",
+            "type": "AggressorTrade",
             "instrument": instrument
         }
     ]))
@@ -808,7 +808,7 @@ pub(crate) fn assert_live_matches_archive(
     assert_live_replay_equivalence(instrument.into(), live, replay, &parity_signals(instrument));
 }
 
-/// Check that `AggressorTradeImpulse` counts the trades in `packets` as one
+/// Check that `AggressorTrade` counts the trades in `packets` as one
 /// taker order with `fills` fills. One order can fill both Retail Price
 /// Improvement (RPI) and ordinary orders.
 pub(crate) fn assert_one_aggressor_order(
@@ -820,7 +820,7 @@ pub(crate) fn assert_one_aggressor_order(
 
     let config = serde_json::from_value(serde_json::json!({
         "id": "aggressor",
-        "type": "AggressorTradeImpulse",
+        "type": "AggressorTrade",
         "instrument": instrument.as_str()
     }))
     .unwrap();

@@ -154,9 +154,9 @@ pub use profile::{
 pub use signals::{Hold, PreviousPacket};
 use signals::{
     BookActivitySignal, RollingRankSignal, EwCovarianceSignal, RealizedApySignal,
-    AggressorTradeImpulseSignal, BollingerBandSignal, BookDiffSignal, OfiAddSignal,
-    OfiCancelSignal, OfiNetSignal, TradePacketAccumulatorImpulseSignal,
-    AccumulatorSignal, TradeAttrImpulseSignal, RunningStatsSignal, BlockchainSignal,
+    AggressorTradeSignal, BollingerBandsSignal, BookDiffSignal, OfiAddSignal,
+    OfiCancelSignal, OfiNetSignal, TradePacketSignal,
+    AccumulatorSignal, TradeSignal, RunningStatsSignal, BlockchainSignal,
     BookLevelSignal, BookCurveSignal, CandleSignal, CondSignal, ConstantSignal,
     EmaSignal, ExpressionSignal, ImpliedApySignal, ExternalScalarSignal,
     InvalidSignal, LinearCombinationSignal,
@@ -320,7 +320,7 @@ impl SignalRegistry {
         registry.register_signal::<TimeClockSignal>();
         registry.register_signal::<EmaSignal>();
         registry.register_signal::<WeightedEmaSignal>();
-        registry.register_signal::<BollingerBandSignal>();
+        registry.register_signal::<BollingerBandsSignal>();
         registry.register_signal::<VolumeClockedEmaSignal>();
         registry.register_signal::<ExpressionSignal>();
         registry.register_signal::<AccumulatorSignal>();
@@ -340,9 +340,9 @@ impl SignalRegistry {
         registry.register_signal::<OfiNetSignal>();
         registry.register_signal::<BlockchainSignal>();
         registry.register_signal::<ExternalScalarSignal>();
-        registry.register_signal::<TradeAttrImpulseSignal>();
-        registry.register_signal::<TradePacketAccumulatorImpulseSignal>();
-        registry.register_signal::<AggressorTradeImpulseSignal>();
+        registry.register_signal::<TradeSignal>();
+        registry.register_signal::<TradePacketSignal>();
+        registry.register_signal::<AggressorTradeSignal>();
         registry.register_signal::<MarketDataCountsSignal>();
         registry.register_signal::<NowSignal>();
         registry.register_signal::<TimeToExpirySignal>();
@@ -1438,7 +1438,7 @@ pub(crate) mod test_support {
                 vec![("instrument", Value::String("EX.B".to_owned()))],
             ),
             signal_config(
-                "trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())],
+                "trade", "Trade", vec![("instrument", "EX.A".into())],
             ),
             signal_config(
                 "Constant:one",

@@ -249,7 +249,7 @@ outputs:
 
 | Column | `RunningStats` output |
 | --- | --- |
-| `trade_count`, `base_volume`, `notional`, `buy_notional`, `sell_notional` | `sum` of `TradePacketAccumulatorImpulse` fields |
+| `trade_count`, `base_volume`, `notional`, `buy_notional`, `sell_notional` | `sum` of `TradePacket` fields |
 | `min_trade_price`, `max_trade_price` | `min` / `max` of packet `min_price` / `max_price` |
 | `avg_bbo_spread_bps`, `spread_bps_<notional>` | `mean` of BBO spread and `PriceForNotional` spreads on a 60s `TimeClock` (`--sample-interval-ms`) |
 | `start_price` | `first` BBO midpoint on that clock |

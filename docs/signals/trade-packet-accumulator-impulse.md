@@ -1,12 +1,12 @@
-# TradePacketAccumulatorImpulse
+# TradePacket
 
 Packet-local [impulse](../concepts/signals.md#impulses) Signal that aggregates
 all trades for an instrument within a single market-data packet.
 
 When a single market-data packet or on-chain block carries multiple trades,
-[`TradeAttrImpulse`](trade-attr-impulse.md) overwrites its value on each trade
+[`Trade`](trade-attr-impulse.md) overwrites its value on each trade
 so end-of-packet consumers (such as [`Accumulator`](accumulator.md) or
-`EOPSignalSampler`) only see the last print. `TradePacketAccumulatorImpulse`
+`EOPSignalSampler`) only see the last print. `TradePacket`
 sums every trade inside the packet so nothing is dropped at the packet boundary.
 
 - **Feed subscription:** trade updates for `instrument`
@@ -45,10 +45,12 @@ Aggregates every trade for `instrument` observed within the current packet:
 
 ## Python Usage
 
-```python
-from monte.signals import Accumulator, TradePacketAccumulatorImpulse
+`TradePacketAccumulatorImpulse(instrument, "quantity")` selects `TradePacket(instrument).quantity`.
 
-packet_qty = TradePacketAccumulatorImpulse("COINBASE.MONUSD").quantity
+```python
+from monte.signals import Accumulator, TradePacket
+
+packet_qty = TradePacket("COINBASE.MONUSD").quantity
 cumulative_qty = Accumulator(input_signal=packet_qty, snap_signal=packet_qty)
 ```
 
@@ -57,16 +59,16 @@ cumulative_qty = Accumulator(input_signal=packet_qty, snap_signal=packet_qty)
 See [Fit Signals](fit-signals.md) for what a `FitSignal` is and how it adds
 fitting metadata and a stable feature name.
 
-`TradePacketAccumulatorImpulse` has no standalone `FitSignal` wrapper, but it
+`TradePacket` has no standalone `FitSignal` wrapper, but it
 drives:
 
 - [`CumulativeTradeVolumeFitSignal`](fit-signals.md#cumulativetradevolumefitsignal)
 
 ## Related Signals
 
-- [`TradeAttrImpulse`](trade-attr-impulse.md): emits each individual trade
+- [`Trade`](trade-attr-impulse.md): emits each individual trade
   separately instead of aggregating per packet.
-- [`AggressorTradeImpulse`](aggressor-trade-impulse.md): groups multi-print
+- [`AggressorTrade`](aggressor-trade-impulse.md): groups multi-print
   taker sweeps by aggressor identity rather than stopping at packet boundaries.
 - [`Accumulator`](accumulator.md): accumulates packet-local values across
   packets.

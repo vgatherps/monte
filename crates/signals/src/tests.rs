@@ -900,7 +900,7 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
             signal_config("Constant:one", "Constant", vec![("value", Value::from(1.0))]),
             signal_config("Now:n", "Now", vec![]),
             signal_config("chain", "Blockchain", vec![("instrument", string("EX.A"))]),
-            signal_config("trades", "AggressorTradeImpulse", vec![("instrument", string("EX.A"))]),
+            signal_config("trades", "AggressorTrade", vec![("instrument", string("EX.A"))]),
             copy("PreviousPacket:number", "PreviousPacket", "Constant:one"),
             copy("PreviousPacket:a", "PreviousPacketText", "Hold:hash"),
             signal_config(

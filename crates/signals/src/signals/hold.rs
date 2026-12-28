@@ -120,7 +120,7 @@ mod tests {
     fn trade_price_runtime() -> SignalGraph {
         SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Hold:last_trade_price",
                     "Hold",

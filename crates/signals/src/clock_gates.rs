@@ -32,7 +32,7 @@ fn configs() -> Vec<SignalConfig> {
         config("b", "Midpoint", json!({"instrument": "EX.B"})),
         config(
             "qty",
-            "TradeAttrImpulse",
+            "Trade",
             json!({"instrument": "EX.A"}),
         ),
         config("one", "Constant", json!({"value": 1.0})),
@@ -60,7 +60,7 @@ fn configs() -> Vec<SignalConfig> {
         ),
         config(
             "clock_impulse_node",
-            "TradeAttrImpulse",
+            "Trade",
             json!({"instrument": "EX.A"}),
         ),
         expression("clock_packet", "mod(s0, 2) == 0", &["packets.count"]),
@@ -133,7 +133,7 @@ fn configs() -> Vec<SignalConfig> {
             // Clocked signals that must still run while the clock is idle.
             add(
                 "band",
-                "BollingerBand",
+                "BollingerBands",
                 json!({
                     "input": input, "clock": clock, "length": "length",
                     "num_std": "b",

@@ -56,7 +56,7 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
     let packet = ["count", "quantity", "signed_quantity", "average_price", "notional",
                   "buy_notional", "sell_notional", "min_price", "max_price"];
     let aggressor = [packet.as_slice(), &["side", "aggressor_key"]].concat();
-    let trade = json!({"id":"trade","type":"TradeAttrImpulse","instrument":INSTRUMENT});
+    let trade = json!({"id":"trade","type":"Trade","instrument":INSTRUMENT});
     for (name, signals, outputs) in [
         ("Aggregate", json!([
             {"id":"counts","type":"MarketDataCounts","instrument":INSTRUMENT},
@@ -73,15 +73,15 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
         ]), vec!["packets","updates"]),
         ("TradeAttrImpulse", json!([trade]), vec!["side","price","quantity","signed_quantity"]),
         ("TradePacketAccumulatorImpulse", json!([
-            {"id":"trade","type":"TradePacketAccumulatorImpulse","instrument":INSTRUMENT}
+            {"id":"trade","type":"TradePacket","instrument":INSTRUMENT}
         ]), packet.to_vec()),
         ("AggressorTradeImpulse", json!([
-            {"id":"trade","type":"AggressorTradeImpulse","instrument":INSTRUMENT}
+            {"id":"trade","type":"AggressorTrade","instrument":INSTRUMENT}
         ]), aggressor),
         ("BollingerBand", json!([
             trade, {"id":"clock","type":"TimeClock","interval_seconds":1},
             {"id":"length","type":"Constant","value":20}, {"id":"width","type":"Constant","value":2.0},
-            {"id":"band","type":"BollingerBand","input":"trade.price","clock":"clock","length":"length","num_std":"width"}
+            {"id":"band","type":"BollingerBands","input":"trade.price","clock":"clock","length":"length","num_std":"width"}
         ]), vec!["middle","upper","lower","percent_b"]),
         ("PassiveOFIImpulse", json!([
             {"id":"diff","type":"BookDiff","instrument":INSTRUMENT,"band_bps":20,"unit":"base",
@@ -154,12 +154,12 @@ fn trade_sampler_snapshots_signals_at_packet_end_by_default() {
           ],
           "signals": [
             {
-              "id": "TradeAttrImpulse:a",
-              "type": "TradeAttrImpulse",
+              "id": "Trade:a",
+              "type": "Trade",
               "instrument": "KURU1.MONUSDC"
             }
           ],
-          "output_signals": ["TradeAttrImpulse:a.signed_quantity"],
+          "output_signals": ["Trade:a.signed_quantity"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
@@ -209,12 +209,12 @@ fn trade_sampler_intra_packet_snapshots_signals_at_callback_time() {
           ],
           "signals": [
             {
-              "id": "TradeAttrImpulse:a",
-              "type": "TradeAttrImpulse",
+              "id": "Trade:a",
+              "type": "Trade",
               "instrument": "KURU1.MONUSDC"
             }
           ],
-          "output_signals": ["TradeAttrImpulse:a.signed_quantity"],
+          "output_signals": ["Trade:a.signed_quantity"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
@@ -263,17 +263,17 @@ fn impulse_sampler_coalesces_with_trade_sampler_rows() {
             {
               "id": "ImpulseSampler:signed",
               "type": "ImpulseSampler",
-              "input_signal": "TradeAttrImpulse:a.signed_quantity"
+              "input_signal": "Trade:a.signed_quantity"
             }
           ],
           "signals": [
             {
-              "id": "TradeAttrImpulse:a",
-              "type": "TradeAttrImpulse",
+              "id": "Trade:a",
+              "type": "Trade",
               "instrument": "KURU1.MONUSDC"
             }
           ],
-          "output_signals": ["TradeAttrImpulse:a.signed_quantity"],
+          "output_signals": ["Trade:a.signed_quantity"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
@@ -318,12 +318,12 @@ fn trade_sampler_can_sample_once_at_end_of_packet_by_default() {
           ],
           "signals": [
             {
-              "id": "TradePacketAccumulatorImpulse:a",
-              "type": "TradePacketAccumulatorImpulse",
+              "id": "TradePacket:a",
+              "type": "TradePacket",
               "instrument": "KURU1.MONUSDC"
             }
           ],
-          "output_signals": ["TradePacketAccumulatorImpulse:a.signed_quantity"],
+          "output_signals": ["TradePacket:a.signed_quantity"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
@@ -701,12 +701,12 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
               "instrument": "KURU1.MONUSDC"
             },
             {
-              "id": "TradeAttrImpulse:a",
-              "type": "TradeAttrImpulse",
+              "id": "Trade:a",
+              "type": "Trade",
               "instrument": "KURU1.MONUSDC"
             }
           ],
-          "output_signals": ["BookLevel:top.bid_quantity", "TradeAttrImpulse:a.signed_quantity"],
+          "output_signals": ["BookLevel:top.bid_quantity", "Trade:a.signed_quantity"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
@@ -1060,15 +1060,15 @@ fn eop_sampling(mode: &str, sampler_id: &str) -> (MarketDataEngine, SignalSampli
                 {{
                   "id": "{sampler_id}",
                   "type": "EOPSignalSampler",
-                  "input_signal": "TradeAttrImpulse:a.signed_quantity",
+                  "input_signal": "Trade:a.signed_quantity",
                   "threshold": "Constant:threshold",
                   "mode": "{mode}"
                 }}
               ],
               "signals": [
                 {{
-                  "id": "TradeAttrImpulse:a",
-                  "type": "TradeAttrImpulse",
+                  "id": "Trade:a",
+                  "type": "Trade",
                   "instrument": "KURU1.MONUSDC"
                 }},
                 {{
@@ -1077,7 +1077,7 @@ fn eop_sampling(mode: &str, sampler_id: &str) -> (MarketDataEngine, SignalSampli
                   "value": 5.0
                 }}
               ],
-              "output_signals": ["TradeAttrImpulse:a.signed_quantity"],
+              "output_signals": ["Trade:a.signed_quantity"],
               "feeds": [{{ "instrument": "KURU1.MONUSDC" }}],
               "start_ts": 0,
               "end_ts": 1000,
@@ -1152,14 +1152,14 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
           "samplers": [{ "id": "EndSampler:end", "type": "EndSampler" }],
           "signals": [
             {
-              "id": "TradePacketAccumulatorImpulse:a",
-              "type": "TradePacketAccumulatorImpulse",
+              "id": "TradePacket:a",
+              "type": "TradePacket",
               "instrument": "KURU1.MONUSDC"
             },
             {
               "id": "RunningStats:volume",
               "type": "RunningStats",
-              "input_signal": "TradePacketAccumulatorImpulse:a.quantity",
+              "input_signal": "TradePacket:a.quantity",
               "start_ns": 100
             },
             { "id": "Now:now", "type": "Now" }
@@ -1241,8 +1241,8 @@ fn volume_lookahead_handles_multiple_thresholds_non_positive_qty_and_rebasing() 
           ],
           "signals": [
             {
-              "id": "TradeAttrImpulse:a",
-              "type": "TradeAttrImpulse",
+              "id": "Trade:a",
+              "type": "Trade",
               "instrument": "KURU1.MONUSDC"
             }
           ],
@@ -1250,19 +1250,19 @@ fn volume_lookahead_handles_multiple_thresholds_non_positive_qty_and_rebasing() 
             {
               "id": "VolumeLookahead:small",
               "type": "VolumeLookahead",
-              "signal": "TradeAttrImpulse:a.price",
+              "signal": "Trade:a.price",
               "instrument": "KURU1.MONUSDC",
               "volume": 1.0
             },
             {
               "id": "VolumeLookahead:large",
               "type": "VolumeLookahead",
-              "signal": "TradeAttrImpulse:a.price",
+              "signal": "Trade:a.price",
               "instrument": "KURU1.MONUSDC",
               "volume": 10000000.0
             }
           ],
-          "output_signals": ["TradeAttrImpulse:a.price"],
+          "output_signals": ["Trade:a.price"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 10000,
@@ -1331,8 +1331,8 @@ fn signal_lookahead_min_heap_handles_out_of_order_and_equal_targets_with_streami
           ],
           "signals": [
             {
-              "id": "TradeAttrImpulse:a",
-              "type": "TradeAttrImpulse",
+              "id": "Trade:a",
+              "type": "Trade",
               "instrument": "KURU1.MONUSDC"
             }
           ],
@@ -1340,12 +1340,12 @@ fn signal_lookahead_min_heap_handles_out_of_order_and_equal_targets_with_streami
             {
               "id": "SignalLookahead:sig_la",
               "type": "SignalLookahead",
-              "observation_signal": "TradeAttrImpulse:a.price",
-              "clock_signal": "TradeAttrImpulse:a.price",
-              "threshold_signal": "TradeAttrImpulse:a.quantity"
+              "observation_signal": "Trade:a.price",
+              "clock_signal": "Trade:a.price",
+              "threshold_signal": "Trade:a.quantity"
             }
           ],
-          "output_signals": ["TradeAttrImpulse:a.price"],
+          "output_signals": ["Trade:a.price"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 10000,
@@ -1405,10 +1405,10 @@ fn time_lookahead_handles_a_backwards_step_in_replay_order() {
             {"id": "TradeSampler:any", "type": "TradeSampler", "instrument": "KURU1.MONUSDC"}
         ],
         "signals": [
-            {"id": "TradePacketAccumulatorImpulse:quantity", "type": "TradePacketAccumulatorImpulse",
+            {"id": "TradePacket:quantity", "type": "TradePacket",
              "instrument": "KURU1.MONUSDC"},
             {"id": "RunningStats:volume", "type": "RunningStats",
-             "input_signal": "TradePacketAccumulatorImpulse:quantity.quantity", "start_ns": 0}
+             "input_signal": "TradePacket:quantity.quantity", "start_ns": 0}
         ],
         "lookaheads": [
             {"id": "TimeLookahead:volume", "type": "TimeLookahead",

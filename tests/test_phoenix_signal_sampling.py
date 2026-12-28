@@ -19,7 +19,7 @@ from monte.signals import (
     MarketDataCounter,
     Microprice,
     PriceForNotional,
-    TradeAttrImpulse,
+    Trade,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
 
@@ -59,8 +59,8 @@ def _sample_instrument(
         Microprice(instrument, exclude_own_orders=True),
         bid_10k,
         ask_10k,
-        TradeAttrImpulse(instrument).signed_quantity,
-        TradeAttrImpulse(instrument).price,
+        Trade(instrument).signed_quantity,
+        Trade(instrument).price,
         packets,
     ]
     samplers = [

@@ -18,8 +18,8 @@ fn config_json(instruments: &[&str]) -> serde_json::Value {
         vec![json!({"id": "ClockSampler:second", "type": "ClockSampler", "interval_ms": 1000})];
     for (i, instrument) in instruments.iter().enumerate() {
         signals.push(json!({"id": format!("BookLevel:{i}"), "type": "BookLevel", "instrument": instrument}));
-        let trade = format!("TradeAttrImpulse:{i}");
-        signals.push(json!({"id": trade, "type": "TradeAttrImpulse", "instrument": instrument}));
+        let trade = format!("Trade:{i}");
+        signals.push(json!({"id": trade, "type": "Trade", "instrument": instrument}));
         let trade = format!("{trade}.signed_quantity");
         signals.push(json!({"id": format!("Accumulator:{i}"), "type": "Accumulator", "input_signal": trade, "snap_signal": trade}));
         samplers.push(json!({"id": format!("TradeSampler:{i}"), "type": "TradeSampler", "instrument": instrument}));
@@ -30,7 +30,7 @@ fn config_json(instruments: &[&str]) -> serde_json::Value {
         let id = signal["id"].as_str().unwrap();
         if signal["type"] == "BookLevel" {
             ["bid_price", "bid_quantity", "ask_quantity", "ask_price"].map(|name| format!("{id}.{name}")).to_vec()
-        } else if signal["type"] == "TradeAttrImpulse" {
+        } else if signal["type"] == "Trade" {
             vec![format!("{id}.signed_quantity"), format!("{id}.price")]
         } else {
             vec![id.to_owned()]
@@ -47,13 +47,13 @@ fn config_json(instruments: &[&str]) -> serde_json::Value {
 fn trace_labels_name_the_selected_book_and_trade_columns() {
     let mut spec = config(&["COINBASE.MONUSD"]);
     spec.end_ts = Some(json!("2026-06-29T01:00:00.001Z"));
-    spec.output_signals = vec!["TradeAttrImpulse:0.quantity".into(), "BookLevel:0.bid_price".into()];
+    spec.output_signals = vec!["Trade:0.quantity".into(), "BookLevel:0.bid_price".into()];
     let mut run = crate::trace::HistoricalSignalTraceRun::new_with_registry(
         spec, Some(fixture_root()), vec![], &monte_signals::SignalRegistry::with_builtins(),
     ).unwrap();
     let trace: serde_json::Value = serde_json::from_str(&run.run_json(1, Default::default()).unwrap()).unwrap();
     assert_eq!(trace["signals"], json!([
-        {"id":"TradeAttrImpulse:0.quantity", "label":"trade_quantity"},
+        {"id":"Trade:0.quantity", "label":"trade_quantity"},
         {"id":"BookLevel:0.bid_price", "label":"best_bid_price_0"},
     ]));
 }
@@ -142,7 +142,7 @@ fn only_signals_whose_notifications_are_read_notify_and_output_is_unchanged() {
         let mut value = config_json(&["KURU1.MONUSDC"]);
         value["samplers"].as_array_mut().unwrap().push(json!({
             "id": "ImpulseSampler:trade", "type": "ImpulseSampler",
-            "input_signal": "TradeAttrImpulse:0.signed_quantity",
+            "input_signal": "Trade:0.signed_quantity",
         }));
         value["lookaheads"].as_array_mut().unwrap().push(json!({
             "id": "SignalLookahead:bid", "type": "SignalLookahead",

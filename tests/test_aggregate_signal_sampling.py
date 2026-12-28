@@ -22,8 +22,8 @@ from monte.signals import (
     MarketDataCounts,
     RunningStats,
     TimeClock,
-    TradeAttrImpulse,
-    TradePacketAccumulatorImpulse,
+    Trade,
+    TradePacket,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture, trades_lead
 
@@ -41,13 +41,13 @@ context = [
     BookField(INSTRUMENT, "bid", "quantity", 0),
     BookField(INSTRUMENT, "ask", "quantity", 0),
     ask,
-    TradeAttrImpulse(INSTRUMENT).signed_quantity,
-    TradeAttrImpulse(INSTRUMENT).price,
+    Trade(INSTRUMENT).signed_quantity,
+    Trade(INSTRUMENT).price,
 ]
 clock = TimeClock(10)
 midpoint = Expression("(s0+s1)/2", [bid, ask])
 spread = Expression("(s1-s0)/((s1+s0)/2)", [bid, ask])
-packet = TradePacketAccumulatorImpulse(INSTRUMENT)
+packet = TradePacket(INSTRUMENT)
 counts = MarketDataCounts(INSTRUMENT)
 packets = counts.packets
 updates = counts.updates

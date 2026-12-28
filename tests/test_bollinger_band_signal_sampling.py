@@ -1,4 +1,4 @@
-"""Sample `BollingerBand` on synthetic Binance MON/USDT perpetual data.
+"""Sample `BollingerBands` on synthetic Binance MON/USDT perpetual data.
 
 The bands are the textbook setup on one-second bars: the midpoint sampled by
 `TimeClock(1)`, `length=20`, `num_std=2`. The input is the midpoint in ticks
@@ -18,7 +18,7 @@ from monte.signal_sampling import (
     ClockSampler, EOPSignalSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
 from monte.signals import (
-    BollingerBand, Constant, EMA, Expression, Midpoint, TimeClock,
+    BollingerBands, Constant, EMA, Expression, Midpoint, TimeClock,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture, trades_lead
 from tests.venue_sampling import book_level_fields, trade_fields
@@ -33,7 +33,7 @@ MIDPOINT_TICKS = Expression("s0 * 100000", [MIDPOINT])
 CLOCK = TimeClock(1)
 LENGTH = Constant(20.0)
 NUM_STD = Constant(2.0)
-BANDS = BollingerBand(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD)
+BANDS = BollingerBands(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD)
 EMA_MIDPOINT = EMA(MIDPOINT_TICKS, CLOCK, LENGTH)
 # 1 while the midpoint is above the upper band or below the lower band, as of
 # the last sample.
@@ -111,13 +111,13 @@ class BollingerBandSignalSamplingTests(unittest.TestCase):
     def test_min_std_floors_band_width_and_keeps_percent_b_valid(self):
         floor = 10.0
         floored = {
-            output: getattr(BollingerBand(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD, min_std=floor), output)
+            output: getattr(BollingerBands(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD, min_std=floor), output)
             for output in ("middle", "upper", "lower", "percent_b")
         }
         # Distinct IDs from unfloored bands, and min_std=None matches omitted default.
         self.assertNotEqual(floored["percent_b"].id, BANDS.percent_b.id)
         self.assertEqual(
-            BollingerBand(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD, min_std=None).percent_b.id,
+            BollingerBands(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD, min_std=None).percent_b.id,
             BANDS.percent_b.id,
         )
         with TemporaryDirectory() as tmp:

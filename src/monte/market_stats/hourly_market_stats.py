@@ -26,7 +26,7 @@ from monte.signals import (
     Number,
     RunningStats,
     TimeClock,
-    TradePacketAccumulatorImpulse,
+    TradePacket,
 )
 from monte.market_stats._common import (
     DAY_HOURS,
@@ -203,7 +203,7 @@ def market_stats_signals(
     def window(signal: Number, sample_signal: Number | None = None) -> RunningStats:
         return RunningStats(signal, sample_signal, start_ns=start_ns)
 
-    packet = TradePacketAccumulatorImpulse(instrument)
+    packet = TradePacket(instrument)
     counts = MarketDataCounts(instrument)
 
     def spread_bps(bid_signal: Number, ask_signal: Number) -> Number:

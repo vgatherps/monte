@@ -18,7 +18,7 @@ from monte.signal_sampling import (
     TradeSampler,
 )
 from monte.signals import (
-    Midpoint, SignedPowerNotionalImpulse, TradeAttrImpulse,
+    Midpoint, SignedPowerNotionalImpulse, Trade,
     TradeImpactBpsImpulse, TradeImpactImpulse,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture

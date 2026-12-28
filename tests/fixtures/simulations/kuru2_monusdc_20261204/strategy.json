@@ -49,15 +49,15 @@
       "type": "Midpoint"
     },
     {
-      "id": "TradeAttrImpulse:71aefd900ddb458a",
+      "id": "Trade:71aefd900ddb458a",
       "instrument": "BINANCE.MONUSDTP",
-      "type": "TradeAttrImpulse"
+      "type": "Trade"
     },
     {
       "expression": "s0 != 0",
       "id": "Expression:5f6619d0d8604ed0",
       "signals": [
-        "TradeAttrImpulse:71aefd900ddb458a.quantity"
+        "Trade:71aefd900ddb458a.quantity"
       ],
       "type": "Expression"
     },
@@ -69,10 +69,10 @@
     {
       "clock": "Expression:5f6619d0d8604ed0",
       "id": "WeightedEMA:7236b7abf9e7a665",
-      "input": "TradeAttrImpulse:71aefd900ddb458a.price",
+      "input": "Trade:71aefd900ddb458a.price",
       "length": "Constant:36060134d807a85b",
       "type": "WeightedEMA",
-      "weight": "TradeAttrImpulse:71aefd900ddb458a.quantity"
+      "weight": "Trade:71aefd900ddb458a.quantity"
     },
     {
       "id": "PriceForNotional:f4ff93f3ec11c22a",
@@ -208,15 +208,15 @@
       "type": "PriceForNotional"
     },
     {
-      "id": "TradeAttrImpulse:28a51140ae0ab274",
+      "id": "Trade:28a51140ae0ab274",
       "instrument": "COINBASE.MONUSD",
-      "type": "TradeAttrImpulse"
+      "type": "Trade"
     },
     {
       "expression": "s0 != 0",
       "id": "Expression:8cbaecc3ed2b3ae8",
       "signals": [
-        "TradeAttrImpulse:28a51140ae0ab274.quantity"
+        "Trade:28a51140ae0ab274.quantity"
       ],
       "type": "Expression"
     },
@@ -228,10 +228,10 @@
     {
       "clock": "Expression:8cbaecc3ed2b3ae8",
       "id": "WeightedEMA:142f11ba808756bd",
-      "input": "TradeAttrImpulse:28a51140ae0ab274.price",
+      "input": "Trade:28a51140ae0ab274.price",
       "length": "Constant:971f7d8618808060",
       "type": "WeightedEMA",
-      "weight": "TradeAttrImpulse:28a51140ae0ab274.quantity"
+      "weight": "Trade:28a51140ae0ab274.quantity"
     },
     {
       "id": "LinearCombination:841933d6d91c4ffc",

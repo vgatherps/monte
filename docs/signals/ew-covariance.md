@@ -154,4 +154,4 @@ print(beta.id, corr.id, resid.id)
 
 - [TimeClock](time-clock.md) supplies regular sampling pulses.
 - [EMA](ema.md) smooths a single input.
-- [BollingerBand](bollinger-band.md) measures dispersion around a moving average.
+- [BollingerBands](bollinger-band.md) measures dispersion around a moving average.

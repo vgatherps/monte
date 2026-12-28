@@ -32,7 +32,7 @@ from monte.signals import (
     ImpliedApy,
     Midpoint,
     RealizedApy,
-    TradeAttrImpulse,
+    Trade,
     deserialize_signal_closure,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
@@ -59,8 +59,8 @@ def sampling_spec(output_path):
         BookField(PT_INSTRUMENT, "bid", "quantity", 0),
         BookField(PT_INSTRUMENT, "ask", "quantity", 0),
         BookField(PT_INSTRUMENT, "ask", "price", 0),
-        TradeAttrImpulse(PT_INSTRUMENT).signed_quantity,
-        TradeAttrImpulse(PT_INSTRUMENT).price,
+        Trade(PT_INSTRUMENT).signed_quantity,
+        Trade(PT_INSTRUMENT).price,
         ImpliedApy(Midpoint(PT_INSTRUMENT), EXPIRY_S),
         INDEX,
         FULL_10M,

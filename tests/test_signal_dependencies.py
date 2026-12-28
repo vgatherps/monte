@@ -7,10 +7,10 @@ from monte._hashing import canonical_json_digest
 from monte.strategy import Aggressor
 from monte.signals import (
     Accumulator,
-    AggressorTradeImpulse,
+    AggressorTrade,
     Aggregate,
     RunningStats,
-    BollingerBand,
+    BollingerBands,
     RollingRank,
     BookField,
     Cond,
@@ -101,7 +101,7 @@ class SignalDependencyTests(unittest.TestCase):
                 self.fail("signal chose a branch while building the graph")
 
     def test_text_is_not_numeric(self) -> None:
-        key = AggressorTradeImpulse("EX.A").aggressor_key
+        key = AggressorTrade("EX.A").aggressor_key
         with self.assertRaises(TypeError):
             key + 1
         with self.assertRaisesRegex(TypeError, "input.*Number.*Text"):
@@ -144,13 +144,13 @@ class SignalDependencyTests(unittest.TestCase):
             RunningStats(price, clock).sum,
             Hold(price, clock),
             TimeLag(price, 1),
-            BollingerBand(price, clock, length, weight).upper,
+            BollingerBands(price, clock, length, weight).upper,
             PreviousPacket(price),
             Cond(clock, price, weight),
             EMA(price, clock, length),
             EWCovariance(price, weight, clock),
             WeightedEMA(price, weight, clock, length),
-            BollingerBand(price, clock, length, weight, min_std=weight).percent_b,
+            BollingerBands(price, clock, length, weight, min_std=weight).percent_b,
             RollingRank(price, clock, 20),
             VolumeClockedEMA(price, weight, length),
             ImpliedApy(price, expiry_s=1_900_000_000),

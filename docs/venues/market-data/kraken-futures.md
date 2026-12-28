@@ -34,7 +34,7 @@ The [trade](https://docs.kraken.com/exchange/api-reference/unified-ws/trade) sub
 
 ### Clock and latency
 
-Both channels carry RFC 3339 timestamps with fractional seconds. The recorder preserves nanoseconds and uses socket receive time for replay. Each trade retains its numeric ID in `source_sequence`. Each live update carries its own venue timestamp, so trades with different execution times in a single read stay distinct for signals such as `AggressorTradeImpulse`. Minute images use recorder time. Delivery delay varied on both channels during the capture.
+Both channels carry RFC 3339 timestamps with fractional seconds. The recorder preserves nanoseconds and uses socket receive time for replay. Each trade retains its numeric ID in `source_sequence`. Each live update carries its own venue timestamp, so trades with different execution times in a single read stay distinct for signals such as `AggressorTrade`. Minute images use recorder time. Delivery delay varied on both channels during the capture.
 
 ::: details Transport comparison on 2026-12-20
 A 150 s simultaneous capture from one VM matched 503 PF_XBTUSD prints one to one by side, price, size and venue time within 5 ms. The table uses local millisecond receive times. The VM was compiling during the capture, so these tails include scheduling delays.

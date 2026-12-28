@@ -88,11 +88,10 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let mut aliases = SignalAliases::default();
     upgrade_copies(signals, &mut aliases);
     let saved = signals.extract_if(.., |s| match s.signal_type.as_deref() {
-        Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse") => s.params.contains_key("attr"),
+        Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand") => true,
         Some("BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
             | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse" | "Aggregate"
             | "RollingRank" | "EWCovariance" | "BookActivityImpulse") => true,
-        Some("BollingerBand") => s.params.contains_key("output"),
         _ => false,
     }).collect::<Vec<_>>();
     if saved.is_empty() && aliases.0.is_empty() { return Ok(aliases); }
@@ -101,8 +100,8 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     for s in signals.iter() {
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
             && matches!(ty.as_str(),
-                "TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" |
-                "BollingerBand" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" |
+                "Trade" | "TradePacket" | "AggressorTrade" |
+                "BollingerBands" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" |
                 "PricesForSize" | "PricesForNotional" | "PricesForRestingQuantity" |
                 "BookDiff" | "OFIAdd" | "OFICancel" | "BookActivity" | "RollingRankStats" | "EWCovarianceStats" |
                 "OFINet" | "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse" | "RunningStats")
@@ -223,12 +222,15 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 ("BlockchainAttr", "TransactionIndex") => ("Blockchain", "transaction_index"),
                 ("BlockchainAttr", "LogIndex") => ("Blockchain", "log_index"),
                 ("BlockchainAttr", "TransactionHash") => ("Blockchain", "transaction_hash"),
-                ("BollingerBand", "middle" | "upper" | "lower" | "percent_b")
-                | ("TradeAttrImpulse", "side" | "price" | "quantity" | "signed_quantity")
-                | ("AggressorTradeImpulse", "side" | "aggressor_key")
-                | ("TradePacketAccumulatorImpulse" | "AggressorTradeImpulse",
+                ("BollingerBand", "middle" | "upper" | "lower" | "percent_b") => ("BollingerBands", output),
+                ("TradeAttrImpulse", "side" | "price" | "quantity" | "signed_quantity") => ("Trade", output),
+                ("AggressorTradeImpulse", "side" | "aggressor_key") => ("AggressorTrade", output),
+                ("TradePacketAccumulatorImpulse" | "AggressorTradeImpulse",
                     "count" | "quantity" | "signed_quantity" | "average_price" | "notional" |
-                    "buy_notional" | "sell_notional" | "min_price" | "max_price") => (name, output),
+                    "buy_notional" | "sell_notional" | "min_price" | "max_price") => {
+                    let ty = if name == "TradePacketAccumulatorImpulse" { "TradePacket" } else { "AggressorTrade" };
+                    (ty, output)
+                }
                 _ => return Err(invalid(key)),
             };
             format!("{}.{output}", share(ty, params)?)

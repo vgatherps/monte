@@ -102,12 +102,11 @@ def deserialize_signal_closure(
 def _needs_upgrade(specs: Iterable[Mapping[str, Any]]) -> bool:
     return any(
         spec.get("type") in (
-            "RollingRank", "EWCovariance", "BookActivityImpulse",
+            "RollingRank", "EWCovariance", "BookActivityImpulse", "BollingerBand",
+            "TradeAttrImpulse", "TradePacketAccumulatorImpulse", "AggressorTradeImpulse",
             "PassiveOFIImpulse", "CandleField", "BlockchainAttr", "MarketDataCounter", "TradeImpactImpulse", "Aggregate",
             "BookField", "PriceForSize", "PriceForNotional", "PriceForRestingQuantity",
         )
-        or (spec.get("type") == "BollingerBand" and "output" in spec)
-        or (spec.get("type") in ("TradeAttrImpulse", "TradePacketAccumulatorImpulse", "AggressorTradeImpulse") and "attr" in spec)
         for spec in specs
     )
 

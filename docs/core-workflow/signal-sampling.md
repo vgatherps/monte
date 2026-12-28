@@ -177,7 +177,7 @@ from monte.signal_sampling import (
 - `ImpulseSampler`: fires during market-data update processing when its
   `input_signal` emits a value or validity notification. Meant for impulses
   (one-packet event pulses that reset at packet end) such as
-  `TradeAttrImpulse`, but not restricted to them.
+  `Trade`, but not restricted to them.
 - `EndSampler`: fires once, at `end_ts`, after every packet and clock event
   before it. Paired with `RunningStats` whose `start_ns` is the window
   start, its row holds a window's statistics, such as one hour's trade count,
@@ -284,9 +284,9 @@ Common output Signals, from `monte.signals` (grouped under
 - `BookField`: `price` or `quantity` of a bid or ask book level.
 - `Blockchain`: on-chain venue metadata such as block number, transaction
   index, log index, and transaction hash.
-- `TradeAttrImpulse`: trade `side`, `price`, `quantity`, and
+- `Trade`: trade `side`, `price`, `quantity`, and
   `signed_quantity`.
-- `TradePacketAccumulatorImpulse`: packet-local trade attributes aggregated
+- `TradePacket`: packet-local trade attributes aggregated
   before after-packet cleanup.
 - `MarketDataCounts`: cumulative packet and update counts.
 
@@ -389,7 +389,7 @@ format npy`. See [Host Roles](../operations/host-roles.md) to set up a host.
 
 Next steps:
 
-- add `TradeAttrImpulse` Signals and a `TradeSampler`.
+- add `Trade` Signals and a `TradeSampler`.
 - add `BookField` Signals for BBO fields.
 - add `Expression` Signals for spread, midpoint, or transformed features.
 - run with [profiling](profiling.md) when a run is unexpectedly slow.

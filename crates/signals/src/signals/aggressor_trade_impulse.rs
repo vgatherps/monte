@@ -1,4 +1,4 @@
-//! `AggressorTradeImpulse` signal.
+//! `AggressorTrade` signal.
 //!
 //! Groups fills by aggressor using the venue's raw [`MarketDataUpdate`]:
 //! `taker_order_id` on Coinbase and Lighter, `(tx_hash, taker_user)` on
@@ -52,7 +52,7 @@ impl Aggressor {
     }
 }
 
-pub(crate) struct AggressorTradeImpulseSignal {
+pub(crate) struct AggressorTradeSignal {
     instrument: InstrumentId,
     open: Aggressor,
 }
@@ -76,8 +76,8 @@ pub(crate) struct AggressorIo<'a> {
 }
 
 /// Combine trade prints that share an aggressor key.
-#[signal(name = "AggressorTradeImpulse")]
-impl AggressorTradeImpulseSignal {
+#[signal(name = "AggressorTrade")]
+impl AggressorTradeSignal {
     #[init]
     fn init(params: TradeParams) -> Result<Self, BuildError> {
         Ok(Self {
@@ -294,7 +294,7 @@ mod tests {
         params.insert("instrument".to_owned(), json!(instrument));
         SignalConfig {
             id: Some(SignalId::from(id)),
-            signal_type: Some("AggressorTradeImpulse".to_owned()),
+            signal_type: Some("AggressorTrade".to_owned()),
             params,
         }
     }
@@ -302,7 +302,7 @@ mod tests {
     #[test]
     fn dependents_of_every_aggressor_output_see_each_print() {
         let configs: Vec<SignalConfig> = serde_json::from_value(json!([
-            {"id":"trade", "type":"AggressorTradeImpulse", "instrument":"EX.A"},
+            {"id":"trade", "type":"AggressorTrade", "instrument":"EX.A"},
             {"id":"fills", "type":"Expression", "expression":"s0 * 2", "signals":["trade.count"]},
             {"id":"size", "type":"Expression", "expression":"s0 * 2", "signals":["trade.quantity"]}
         ]))

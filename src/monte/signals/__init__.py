@@ -12,7 +12,7 @@ from .market_update import BlockchainAttr, CandleField, MarketDataCounter
 from .generated import *
 from .generated import BookChange
 from .component import (
-    Aggregate, EWCovariance, LinearCombination, RealizedApy, RollingRank, RollingRankStats, TreeEnsemble,
+    Aggregate, BollingerBand, EWCovariance, LinearCombination, RealizedApy, RollingRank, RollingRankStats, TreeEnsemble,
 )
 from .serde import (
     SIGNAL_MODULES_ENV,
@@ -23,13 +23,14 @@ from .serde import (
     unregister_signal_type,
 )
 from .signal import Integer, JsonObject, Number, Signal, Text
-from .trade import TradeImpactImpulse
+from .trade import AggressorTradeImpulse, TradeAttrImpulse, TradeImpactImpulse, TradePacketAccumulatorImpulse
 
 __all__ = [
     "Accumulator",
     "Aggregate",
     "Blockchain",
     "BlockchainAttr",
+    "BollingerBands",
     "BollingerBand",
     "BookActivity",
     "BookActivityImpulse",
@@ -81,10 +82,13 @@ __all__ = [
     "TimeClock",
     "TimeLag",
     "TimeToExpiry",
+    "AggressorTrade",
     "AggressorTradeImpulse",
+    "Trade",
     "TradeAttrImpulse",
     "TradeImpactBpsImpulse",
     "TradeImpactImpulse",
+    "TradePacket",
     "TradePacketAccumulatorImpulse",
     "TreeEnsemble",
     "VolumeClockedEMA",

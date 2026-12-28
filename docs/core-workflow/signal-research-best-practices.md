@@ -82,7 +82,7 @@ as `BBO`, `Microprice`, `bps`, and `markout`), see the
   - Own-instrument `Microprice` imbalance (`(Microprice - Midpoint) / Midpoint`)
   - Leader-venue midpoint gaps (`(leader_mid - target_mid) / target_mid`)
   - Aggressive trade flow EMAs (signed taker volume — buys minus sells — via
-    `TradePacketAccumulatorImpulse`)
+    `TradePacket`)
 - Confirm that regularized regression or forward stepwise selection actually
   selects the new Signal and improves out-of-sample R².
 

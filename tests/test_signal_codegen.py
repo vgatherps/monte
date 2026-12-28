@@ -5,7 +5,7 @@ import sys
 import unittest
 
 from monte.signals import (
-    BollingerBand,
+    BollingerBands,
     BookDiff,
     Constant,
     Midpoint,
@@ -133,7 +133,7 @@ class SignalCodegenTests(unittest.TestCase):
         namespace = {"__name__": __name__}
         exec(source, namespace)
         mixed = namespace["Mixed"]()
-        for signal in (Midpoint("EX.A"), BollingerBand(1, 1, 10, 2), mixed, mixed.count):
+        for signal in (Midpoint("EX.A"), BollingerBands(1, 1, 10, 2), mixed, mixed.count):
             with self.subTest(signal=signal.name):
                 with self.assertRaises(AttributeError):
                     signal.foo = 1
@@ -188,8 +188,8 @@ class SignalCodegenTests(unittest.TestCase):
                 TreeEnsemble([], invalid)
 
     def test_labels_omit_defaults_and_keep_selected_output(self):
-        band = BollingerBand(Midpoint("OKX.MONUSDT"), TimeClock(1), Constant(10), Constant(2)).lower
+        band = BollingerBands(Midpoint("OKX.MONUSDT"), TimeClock(1), Constant(10), Constant(2)).lower
         self.assertEqual(
             band.readable_str(),
-            "BollingerBand(input=Midpoint, clock=TimeClock, length=10, num_std=2).lower",
+            "BollingerBands(input=Midpoint, clock=TimeClock, length=10, num_std=2).lower",
         )

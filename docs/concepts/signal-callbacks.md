@@ -106,15 +106,15 @@ Every callback follows the same topological-order rule; they differ only in
 
 | What the Signal needs | Declare | Implement | Examples |
 | --- | --- | --- | --- |
-| Raw payload before the local `Feed` changes | `#[on(market_data(instrument, MarketDataUpdateFilter::TRADES))]` | `&MarketDataUpdate` | `AggressorTradeImpulse` |
+| Raw payload before the local `Feed` changes | `#[on(market_data(instrument, MarketDataUpdateFilter::TRADES))]` | `&MarketDataUpdate` | `AggressorTrade` |
 | Updated book | `#[on(book(instrument))]` | `&FeedBookUpdate` | `Midpoint`, `BookLevel`, `BookCurve` |
 | Multi-level update or snapshot | `#[on(multi_book(instrument))]` | `&FeedMultiLevelBookUpdate` | `BookDiff` |
-| Normalized trade prints | `#[on(trade(instrument))]` | `&FeedTradeUpdate` | `TradeAttrImpulse` |
+| Normalized trade prints | `#[on(trade(instrument))]` | `&FeedTradeUpdate` | `Trade` |
 | Scalar feed values | `#[on(scalar(instrument))]` | Handler taking `&FeedScalarUpdate` | `ExternalScalar` |
 | Completed candles during [historical candle replay](../core-workflow/candle-replay.md) | `#[on(candle(instrument))]` | Handler taking `&Candle` | [`Candle`](../signals/candle-field.md) |
 | Outputs of other Signals | `Input` or `Inputs` fields | `#[on(change, cleanup)]` or `#[on(change, ignore_cleanup)]` | `Expression`, `LinearCombination`, `Hold`, `EMA` |
 | A packet-final value | `#[on(before_end_of_packet)]` | Packet-final handler | `Accumulator`, `RunningStats` |
-| Resetting a one-shot impulse after consumers read the packet | `#[on(after_packet)]` | Reset handler | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse`, `AggressorTradeImpulse` |
+| Resetting a one-shot impulse after consumers read the packet | `#[on(after_packet)]` | Reset handler | `Trade`, `TradePacket`, `AggressorTrade` |
 | Reflecting post-read cleanup resets | Input dependencies | `#[on(change, cleanup)]` | `Expression`, `Cond`, `LinearCombination` |
 | Synthetic periodic timer ticks | `#[on(clock(interval_ns))]` | Clock handler, then `after_packet` for a pulse | `TimeClock` |
 | Event timestamp whenever it advances | `#[on(now)]` | Read `io.now.ns()` from `now: Now<'a>` | `ImpliedApy`, `Now` |
@@ -152,7 +152,7 @@ declare inputs on the `Io` struct. The graph resolves them at startup.
 It calls `change` once per propagation pass for either kind of change.
 Use `get()` for the current value or `fired()` for a valid value that
 notified in this pass. During cleanup, `EMA` ignores resets and
-`BollingerBand` refreshes its outputs without taking another sample.
+`BollingerBands` refreshes its outputs without taking another sample.
 `TimeLag` records its input in `#[on(change, cleanup)]` and publishes the
 lagged observation in `#[on(now)]`.
 

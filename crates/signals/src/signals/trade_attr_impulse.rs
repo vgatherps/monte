@@ -6,7 +6,7 @@ use super::side_sign;
 use crate::prelude::*;
 
 #[derive(Params)]
-pub(crate) struct TradeAttrImpulseSignal { instrument: InstrumentId }
+pub(crate) struct TradeSignal { instrument: InstrumentId }
 
 #[derive(Io)]
 pub(crate) struct TradeAttrIo<'a> {
@@ -17,8 +17,8 @@ pub(crate) struct TradeAttrIo<'a> {
 }
 
 /// Emit the side, price, quantity and signed quantity of each trade.
-#[signal(name = "TradeAttrImpulse", params = Self)]
-impl TradeAttrImpulseSignal {
+#[signal(name = "Trade", params = Self)]
+impl TradeSignal {
     #[on(trade(instrument))]
     fn trade(&mut self, io: TradeAttrIo<'_>, event: &FeedTradeUpdate<'_>) {
         let side = side_sign(event.update.side);
@@ -52,7 +52,7 @@ mod tests {
     fn trade_attr_impulse_reads_trade_update_attrs() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
             ],
             &SignalRegistry::with_builtins(),
         )
@@ -120,7 +120,7 @@ mod tests {
     fn trade_attr_impulse_resets_after_packet_and_updates_dependencies() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "LinearCombination:tai1",
                     "LinearCombination",
@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn trade_attr_impulse_notifies_on_repeated_values() {
         let mut runtime = SignalGraph::from_configs(
-            &[signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())])],
+            &[signal_config("trade", "Trade", vec![("instrument", "EX.A".into())])],
             &SignalRegistry::with_builtins(),
         )
         .unwrap();

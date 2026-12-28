@@ -40,9 +40,9 @@ same effect as many same-price smaller updates with the same total volume.
 ## Python Usage
 
 ```python
-from monte.signals import TradeAttrImpulse, VolumeClockedEMA
+from monte.signals import Trade, VolumeClockedEMA
 
-trade = TradeAttrImpulse("COINBASE.MONUSD")
+trade = Trade("COINBASE.MONUSD")
 
 # Volume-clocked trade price:
 vc_price = VolumeClockedEMA(

@@ -13,8 +13,8 @@ pub(crate) fn signal_column(signal: &SignalConfig, output: Option<&str>) -> Stri
                 let level = signal.params.get("level").and_then(JsonValue::as_u64).unwrap_or(0);
                 format!("best_{name}_{level}")
             }
-            Some("TradeAttrImpulse") => format!("trade_{name}"),
-            Some("TradePacketAccumulatorImpulse") => format!("trade_packet_{name}"),
+            Some("Trade") => format!("trade_{name}"),
+            Some("TradePacket") => format!("trade_packet_{name}"),
             _ => format!("{}.{name}", signal.id.as_ref().unwrap()),
         };
     }

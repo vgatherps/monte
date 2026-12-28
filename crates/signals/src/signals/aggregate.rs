@@ -121,7 +121,7 @@ mod tests {
 
     fn graph(windows: Vec<monte_config::SignalConfig>) -> SignalGraph {
         let mut configs = vec![
-            signal_config("packet", "TradePacketAccumulatorImpulse", vec![("instrument", "EX.A".into())]),
+            signal_config("packet", "TradePacket", vec![("instrument", "EX.A".into())]),
             signal_config("counts", "MarketDataCounts", vec![("instrument", "EX.A".into())]),
             signal_config("clock", "TimeClock", vec![("interval_seconds", 1.into())]),
         ];

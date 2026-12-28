@@ -22,7 +22,7 @@ after-packet cleanup.
   only if their valuation changed. See
   [Clock Ticks](../architecture/packet-lifecycle.md#clock-ticks).
 - Commonly used as the `clock` input to [`EMA`](ema.md),
-  [`WeightedEMA`](weighted-ema.md), or [`BollingerBand`](bollinger-band.md), or
+  [`WeightedEMA`](weighted-ema.md), or [`BollingerBands`](bollinger-band.md), or
   as the `sample_signal` of [`RunningStats`](aggregate.md) for fixed-time sampling.
 
 ## Python Usage
@@ -42,5 +42,5 @@ mid_ema = EMA(
 
 - [`Now`](now.md): timestamp in integer nanoseconds of the current packet or
   clock event.
-- [`EMA`](ema.md), [`BollingerBand`](bollinger-band.md),
+- [`EMA`](ema.md), [`BollingerBands`](bollinger-band.md),
   [`RunningStats`](aggregate.md): Signals commonly driven by `TimeClock`.

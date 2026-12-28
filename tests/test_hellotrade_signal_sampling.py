@@ -85,7 +85,7 @@ class HelloTradeWireRecordingTests(unittest.TestCase):
 def sample_recorded_data(data_root, output_dir, diagnostics=None):
     import csv
     from monte.signal_sampling import BookSampler, TradeSampler, SignalSampling, SignalSamplingSpec
-    from monte.signals import BookField, TradeAttrImpulse
+    from monte.signals import BookField, Trade
     rows = []
     columns = ['timestamp', 'BP', 'BQ', 'AQ', 'AP', 'trade_signed_quantity', 'trade_price', 'book', 'trade']
     for raw, instrument in MARKETS:
@@ -94,7 +94,7 @@ def sample_recorded_data(data_root, output_dir, diagnostics=None):
         end = max(int(p.stem.split('_')[1]) for p in files)
         signals = [BookField(instrument, side, field, 0) for side,field in
                    [('bid','price'),('bid','quantity'),('ask','quantity'),('ask','price')]]
-        signals += [TradeAttrImpulse(instrument).signed_quantity,TradeAttrImpulse(instrument).price]
+        signals += [Trade(instrument).signed_quantity,Trade(instrument).price]
         book, trade = BookSampler(instrument, intra_packet=True), TradeSampler(instrument, intra_packet=True)
         output = output_dir / f'{raw}.csv'
         spec = SignalSamplingSpec(signals=signals,output_signals=signals,samplers=[book,trade],

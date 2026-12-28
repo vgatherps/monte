@@ -230,7 +230,7 @@ mod tests {
         // The condition becomes valid as the weight fires. Count the trade once.
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config("Invalid:off", "Invalid", vec![]),
                 signal_config(
                     "Cond:trade_price",
@@ -304,7 +304,7 @@ mod tests {
         }
         SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:half_life",
                     "Constant",
@@ -335,7 +335,7 @@ mod tests {
         // The same size becomes valid again after cleanup. Both trades count.
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("other", "TradeAttrImpulse", vec![("instrument", "EX.B".into())]),
+                signal_config("other", "Trade", vec![("instrument", "EX.B".into())]),
                 signal_config(
                     "Hold:in_price",
                     "Hold",
@@ -350,7 +350,7 @@ mod tests {
                         ),
                     ],
                 ),
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Expression:is_buy",
                     "Expression",
@@ -428,7 +428,7 @@ mod tests {
     fn negative_weight_becoming_valid_invalidates_ema() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:half_life",
                     "Constant",
@@ -473,7 +473,7 @@ mod tests {
     fn after_packet_impulse_reset_does_not_double_sample_with_persistent_weight() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:weight",
                     "Constant",

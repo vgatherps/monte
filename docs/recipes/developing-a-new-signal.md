@@ -69,7 +69,7 @@ true value ticks up by 1–2 bps:
 | `180 ms` | A taker sweeps (aggressively fills all remaining size at) the last `8` at `3000.01`; BBO ticks to `3000.01 / 3000.02` | **`3000.015`** (`+0.33 bps`) | `+8` | `0` (trade excluded) |
 
 At `40 ms`, `lead_mids` is still flat because the ask level has not broken
-(been completely cleared) yet. `TradePacketAccumulatorImpulse` is still zero
+(been completely cleared) yet. `TradePacket` is still zero
 because no trade has printed. `Microprice` sees a thin ask, though it cannot
 tell whether that ask has been thin for ten seconds or five market makers just
 pulled their quotes at once.
@@ -210,7 +210,7 @@ Here is the full sequence of changes we made in this loop:
 
 | Problem we saw | What it looked like in the data | What we changed |
 | --- | --- | --- |
-| Aggressive fills | Double-counted `TradePacketAccumulatorImpulse` | Subtract same-packet trades with the leading-trade identity |
+| Aggressive fills | Double-counted `TradePacket` | Subtract same-packet trades with the leading-trade identity |
 | Target bounce | Inverted `t = -18` to `-46` weights | Target `Microprice(t + h) - Midpoint(t)` instead of `ΔMicroprice` |
 | Thin-book spikes | `10,000+` outliers blew up OOS MSE | Normalize by `max(prev_depth, new_depth)` |
 | Passive adds diluted cancels | 40–55% contemporaneous R², weak forward R² | Split `add` and `cancel` into separate components |
@@ -511,7 +511,7 @@ Two implementation details prevent subtle bugs:
 ### Isolate Passive Flow Across Venue Archetypes
 
 A naive book diff counts every aggressive buy trade that eats resting ask
-depth as positive book OFI, double-counting `TradePacketAccumulatorImpulse`.
+depth as positive book OFI, double-counting `TradePacket`.
 Venues also deliver trades and book updates in different orders (see
 [Handling Leading Trades](../analysis/leading-trades.md)):
 
@@ -558,7 +558,7 @@ Finally, pin the behavior with unit tests and a real-data sampling fixture:
      319 non-zero packets.
    - Includes BBO context (`best_bid_price_0`, `best_bid_quantity_0`,
      `best_ask_quantity_0`, `best_ask_price_0`),
-     `TradeAttrImpulse(instrument).signed_quantity`, and `TradeAttrImpulse(instrument).price`.
+     `Trade(instrument).signed_quantity`, and `Trade(instrument).price`.
    - Hand-check sample rows against BBO deltas (for example, a BBO bid drop of
      `-38,541` at `0.02119` produces `-816.68379` in both band and BBO
      notional columns, `0` in `add`, and `-816.68379` in `cancel`).

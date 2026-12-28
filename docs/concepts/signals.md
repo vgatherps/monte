@@ -43,7 +43,7 @@ is expected. The same settings give the same ID.
 
 ```python
 from monte.signals import (
-    BollingerBand,
+    BollingerBands,
     BookField,
     Expression,
     LinearCombination,
@@ -66,7 +66,7 @@ fair_value = LinearCombination(
     signals=[depth_price, okx_midpoint],
 )
 
-bands = BollingerBand(fair_value, TimeClock(1), length=20, num_std=2.0)
+bands = BollingerBands(fair_value, TimeClock(1), length=20, num_std=2.0)
 width = bands.upper - bands.lower
 
 kuru2_spread_bps = Expression(
@@ -109,7 +109,7 @@ Each output has its own value and validity flag:
 ## Impulses
 
 An impulse Signal carries a value only within the packet that produced it.
-`TradeAttrImpulse` and `TradePacketAccumulatorImpulse` are impulses.
+`Trade` and `TradePacket` are impulses.
 
 - **They update during a packet,** so downstream consumers observe the packet
   value.

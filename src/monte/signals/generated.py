@@ -36,7 +36,7 @@ class Accumulator(Number):
         })
 
 
-class AggressorTradeImpulse(_Node):
+class AggressorTrade(_Node):
     'Combine trade prints that share an aggressor key.'
 
     instrument = Param[str]()
@@ -56,7 +56,7 @@ class AggressorTradeImpulse(_Node):
         self,
         instrument: str,
     ) -> None:
-        super().__init__('AggressorTradeImpulse', {
+        super().__init__('AggressorTrade', {
             'instrument': _params.string('instrument', instrument),
         })
 
@@ -79,7 +79,7 @@ class Blockchain(_Node):
         })
 
 
-class BollingerBand(_Node):
+class BollingerBands(_Node):
     'Compute exponentially weighted Bollinger bands.'
     _defaults = {'min_std': None}
     _inputs = ('input', 'clock', 'length', 'num_std', 'min_std')
@@ -102,7 +102,7 @@ class BollingerBand(_Node):
         num_std: Number | float,
         min_std: Number | float | None = None,
     ) -> None:
-        super().__init__('BollingerBand', {
+        super().__init__('BollingerBands', {
             'input': _input('input', input, Number),
             'clock': _input('clock', clock, Number),
             'length': _input('length', length, Number),
@@ -909,7 +909,7 @@ class TimeToExpiry(Number):
         })
 
 
-class TradeAttrImpulse(_Node):
+class Trade(_Node):
     'Emit the side, price, quantity and signed quantity of each trade.'
 
     instrument = Param[str]()
@@ -922,7 +922,7 @@ class TradeAttrImpulse(_Node):
         self,
         instrument: str,
     ) -> None:
-        super().__init__('TradeAttrImpulse', {
+        super().__init__('Trade', {
             'instrument': _params.string('instrument', instrument),
         })
 
@@ -945,7 +945,7 @@ class TradeImpactBpsImpulse(Number):
         })
 
 
-class TradePacketAccumulatorImpulse(_Node):
+class TradePacket(_Node):
     'Aggregate trades within each packet.'
 
     instrument = Param[str]()
@@ -963,7 +963,7 @@ class TradePacketAccumulatorImpulse(_Node):
         self,
         instrument: str,
     ) -> None:
-        super().__init__('TradePacketAccumulatorImpulse', {
+        super().__init__('TradePacket', {
             'instrument': _params.string('instrument', instrument),
         })
 
@@ -1058,9 +1058,9 @@ _VARIANTS = {
 
 __all__ = [
     'Accumulator',
-    'AggressorTradeImpulse',
+    'AggressorTrade',
     'Blockchain',
-    'BollingerBand',
+    'BollingerBands',
     'BookActivity',
     'BookCurve',
     'BookDiff',
@@ -1094,9 +1094,9 @@ __all__ = [
     'TimeClock',
     'TimeLag',
     'TimeToExpiry',
-    'TradeAttrImpulse',
+    'Trade',
     'TradeImpactBpsImpulse',
-    'TradePacketAccumulatorImpulse',
+    'TradePacket',
     'TreeEnsemble',
     'VolumeClockedEMA',
     'WeightedEMA',

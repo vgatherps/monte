@@ -97,14 +97,14 @@ at zero resets to that value. For example, `sigmoid(s0)` returns to `0.5`.
 ## Python Usage
 
 ```python
-from monte.signals import BookField, Expression, TradeAttrImpulse
+from monte.signals import BookField, Expression, Trade
 
 bid = BookField("KURU2.MONUSDC", side="bid", field="price")
 ask = BookField("KURU2.MONUSDC", side="ask", field="price")
 
 rel_spread = Expression("(s1 - s0) * 2 / (s1 + s0)", [bid, ask])
 
-quantity = TradeAttrImpulse("BINANCE.MONUSDTP", "signed_quantity")
+quantity = Trade("BINANCE.MONUSDTP").signed_quantity
 bounded_quantity = Expression("tanh(s0 / 10000)", [quantity])
 log_size = Expression("log1p(abs(s0))", [quantity])
 compressed_quantity = Expression("asinh(s0 / 10000)", [quantity])

@@ -378,8 +378,8 @@ and advances `PreviousPacket`. The graph handles these changes together:
    runs the same handler again. A separate `#[on(cleanup)]` can refresh
    outputs without resampling. `ignore_cleanup` skips these changes.
 
-- After consumers have seen the packet's trades, `TradeAttrImpulse` resets to
-  `0.0`. `TradePacketAccumulatorImpulse` invalidates `min_price` and `max_price`
+- After consumers have seen the packet's trades, `Trade` resets to
+  `0.0`. `TradePacket` invalidates `min_price` and `max_price`
   and resets the other outputs to `0.0`.
 - Strategy actors are not called.
 - Signal sampling records after-packet notifications for lookahead

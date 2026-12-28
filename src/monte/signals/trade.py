@@ -1,5 +1,23 @@
-from .generated import SignedPowerNotionalImpulse, TradeImpactBpsImpulse
-from .signal import Number
+from .generated import AggressorTrade, SignedPowerNotionalImpulse, Trade, TradeImpactBpsImpulse, TradePacket
+from .signal import Number, Text
+
+
+def _attribute(node: Trade | TradePacket | AggressorTrade, attr: str) -> Number | Text:
+    if attr not in node._outputs:
+        raise ValueError("attr must be one of " + ", ".join(node._outputs))
+    return getattr(node, attr)
+
+
+def TradeAttrImpulse(instrument: str, attr: str) -> Number:
+    return _attribute(Trade(instrument), attr)
+
+
+def TradePacketAccumulatorImpulse(instrument: str, attr: str) -> Number:
+    return _attribute(TradePacket(instrument), attr)
+
+
+def AggressorTradeImpulse(instrument: str, attr: str) -> Number | Text:
+    return _attribute(AggressorTrade(instrument), attr)
 
 
 def TradeImpactImpulse(

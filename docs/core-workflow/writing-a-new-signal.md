@@ -149,9 +149,9 @@ one method when they call for the same work, as in `Double`.
 
 | `#[on(...)]` | When it runs | Example |
 | --- | --- | --- |
-| `startup` | Once when the graph starts | `TradeAttrImpulse` starts at zero |
+| `startup` | Once when the graph starts | `Trade` starts at zero |
 | `change` | Once per propagation pass when an input changes value or validity | [Expression](../../crates/signals/src/signals/expression.rs) |
-| `cleanup` | An input changes during packet cleanup | [BollingerBand](../../crates/signals/src/signals/bollinger_band.rs) recomputes without sampling again |
+| `cleanup` | An input changes during packet cleanup | [BollingerBands](../../crates/signals/src/signals/bollinger_band.rs) recomputes without sampling again |
 | `change, ignore_cleanup` | Ignore input resets during cleanup | [VolumeClockedEMA](../../crates/signals/src/signals/volume_clocked_ema.rs) |
 | `change, while_active(clock)` | Skip the handler while the clock is invalid or zero | [EMA](../../crates/signals/src/signals/ema.rs) |
 | `book(instrument)` | After the feed applies a book update; takes `&FeedBookUpdate<'_>` | Read the best bid and ask |
@@ -160,12 +160,12 @@ one method when they call for the same work, as in `Double`.
 | `scalar(instrument)` | A keyed value or invalidation; takes `&FeedScalarUpdate<'_>` | [ExternalScalar](../../crates/signals/src/signals/external_scalar.rs) |
 | `candle(instrument)` | At candle close in historical replay; takes `&Candle` | [Candle](../../crates/signals/src/signals/candle_field.rs) |
 | `clock(interval_ns)` | Each tick of this positive `u64` nanosecond interval; `Option<u64>` skips ticks when `None` | [TimeClock](../../crates/signals/src/signals/time_clock.rs) |
-| `trade(instrument)` | A normalized trade; takes `&FeedTradeUpdate<'_>` | [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs) |
-| `market_data(instrument, MarketDataUpdateFilter::TRADES)` | Before the feed applies a matching raw update; takes `&MarketDataUpdate` | [AggressorTradeImpulse](../../crates/signals/src/signals/aggressor_trade_impulse.rs) |
+| `trade(instrument)` | A normalized trade; takes `&FeedTradeUpdate<'_>` | [Trade](../../crates/signals/src/signals/trade_attr_impulse.rs) |
+| `market_data(instrument, MarketDataUpdateFilter::TRADES)` | Before the feed applies a matching raw update; takes `&MarketDataUpdate` | [AggressorTrade](../../crates/signals/src/signals/aggressor_trade_impulse.rs) |
 | `now` | The timestamp advances, before feed updates | [ImpliedApy](../../crates/signals/src/signals/implied_apy.rs) |
 | `before_end_of_packet` | Once per packet, with settled inputs, before consumers read | [Accumulator](../../crates/signals/src/signals/accumulator.rs) |
 | `before_end_of_packet(self.sample_at_packet_end)` | Subscribe only if the condition is true when the graph starts | [RunningStats](../../crates/signals/src/signals/aggregate.rs) |
-| `after_packet` | After consumers read, if a handler ran since the last cleanup, even without a write | [TradeAttrImpulse](../../crates/signals/src/signals/trade_attr_impulse.rs) |
+| `after_packet` | After consumers read, if a handler ran since the last cleanup, even without a write | [Trade](../../crates/signals/src/signals/trade_attr_impulse.rs) |
 
 The event loop schedules the intervals declared by the graph. Use
 `after_packet` to reset a pulse after readers see it. Candle replay accepts
@@ -201,7 +201,7 @@ if `emit` published a valid value again.
 ## Sharing Computation Across Outputs
 
 Give each output its own `Output` field. For example,
-[`BollingerBand`](../../crates/signals/src/signals/bollinger_band.rs) updates
+[`BollingerBands`](../../crates/signals/src/signals/bollinger_band.rs) updates
 one mean and variance for `middle`, `upper`, `lower`, and `percent_b`. The
 config contains one node. In Python, `bands.upper` and `bands.lower` read
 two outputs of that node. Use a single output directly.
@@ -340,7 +340,7 @@ Write `docs/signals/<kebab-case-name>.md` so a researcher can choose the
 Signal, reproduce its output and validity from a sequence of events, and use
 it in Python without reading Rust. Match the depth to the calculation.
 See [Now](../signals/now.md) for a simple source and
-[BollingerBand](../signals/bollinger-band.md) for multiple outputs.
+[BollingerBands](../signals/bollinger-band.md) for multiple outputs.
 
 - **Overview.** Explain what the Signal measures, when to use it, and how to
   interpret the result. List dependencies, feed subscriptions, and whether
@@ -422,8 +422,8 @@ using your example event sequence. [Measure the baseline](#measuring-efficiency)
     such as `signal > X` can sample only meaningful changes.
   - market context columns: `BookLevel(instrument)` outputs
     `bid_price`, `bid_quantity`, `ask_quantity`, `ask_price`,
-    `TradeAttrImpulse(instrument).signed_quantity`, and
-    `TradeAttrImpulse(instrument).price`.
+    `Trade(instrument).signed_quantity`, and
+    `Trade(instrument).price`.
 - Inspect new fixtures directly and review `git diff tests/fixtures` for
   existing ones. Account for every changed row, column, timestamp, and value.
   Resolve unexplained changes and rerun without regeneration.

@@ -1,4 +1,4 @@
-# BollingerBand
+# BollingerBands
 
 Computes exponentially weighted Bollinger bands on an explicit `clock` signal.
 
@@ -61,18 +61,20 @@ percent_b     = 0.5 + residual / (2 * num_std * effective_std)
   node ID followed by `.upper`.
 ## Python Usage
 
+`BollingerBand(input, clock, length, num_std, output="upper")` selects `BollingerBands(input, clock, length, num_std).upper`.
+
 ```python
-from monte.signals import BollingerBand, Midpoint, TimeClock
+from monte.signals import BollingerBands, Midpoint, TimeClock
 
 mid = Midpoint("COINBASE.MONUSD")
 clock = TimeClock(interval_seconds=1.0)
-bands = BollingerBand(mid, clock, 60, 2.0)
+bands = BollingerBands(mid, clock, 60, 2.0)
 width = bands.upper - bands.lower
 pct_b = bands.percent_b
 ```
 
 ## Related Signals
 
-- [`EMA`](ema.md): identical to `BollingerBand(...).middle` without
+- [`EMA`](ema.md): identical to `BollingerBands(...).middle` without
   tracking variance.
 - [`TimeClock`](time-clock.md): typical `clock` input for fixed-interval bands.

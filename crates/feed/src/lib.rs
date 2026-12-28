@@ -2824,7 +2824,7 @@ mod tests {
     fn feed_subscriptions_contains_subscriber_checks_all_update_kinds() {
         let mut subs = FeedSubscriptions::new();
         let book_id = SignalId::from("Midpoint:b");
-        let trade_id = SignalId::from("TradeAttrImpulse:t");
+        let trade_id = SignalId::from("Trade:t");
         let scalar_id = SignalId::from("ExternalScalar:s");
         let other_id = SignalId::from("Midpoint:other");
 

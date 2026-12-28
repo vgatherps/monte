@@ -165,7 +165,7 @@ mod tests {
                     "Midpoint",
                     vec![("instrument", Value::String("EX.B".to_owned()))],
                 ),
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:one",
                     "Constant",
@@ -229,7 +229,7 @@ mod tests {
     fn overflow_invalidates_ema_instead_of_emitting_infinity() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Expression:scaled",
                     "Expression",
@@ -292,7 +292,7 @@ mod tests {
 
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "EX.A".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:clock",
                     "Constant",

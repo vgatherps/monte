@@ -15,7 +15,7 @@ from monte.signal_runner import (
     UnixSink,
     run_signal_runner_binary,
 )
-from monte.signals import Cond, Constant, EMA, Invalid, LinearCombination, Midpoint, TimeClock, TradeAttrImpulse
+from monte.signals import Cond, Constant, EMA, Invalid, LinearCombination, Midpoint, TimeClock, Trade
 
 
 class SignalRunnerConfigTests(unittest.TestCase):
@@ -70,7 +70,7 @@ class SignalRunnerConfigTests(unittest.TestCase):
         self.assertEqual(config.to_json(), config.to_json())
 
     def test_json_round_trip_preserves_structure_and_sinks(self) -> None:
-        trade = TradeAttrImpulse("BINANCE.ETHUSDT")
+        trade = Trade("BINANCE.ETHUSDT")
         shifted = trade.price + 1.5
         for sink in (
             NatsSink(),

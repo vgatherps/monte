@@ -245,7 +245,7 @@ mod tests {
     fn invalidates_on_out_of_range_price_overflow_and_after_packet_impulse_reset() {
         let mut graph = SignalGraph::from_configs(
             &[
-                signal_config("trade", "TradeAttrImpulse", vec![("instrument", "PENDLE.143.PT".into())]),
+                signal_config("trade", "Trade", vec![("instrument", "PENDLE.143.PT".into())]),
                 signal_config(
                     "ImpliedApy:trd",
                     "ImpliedApy",
@@ -276,7 +276,7 @@ mod tests {
         graph.set_now_ns(ts);
 
         // Trade impulse produces a valid ImpliedApy during the packet and invalidates on cleanup
-        // when TradeAttrImpulse resets to 0.0.
+        // when Trade resets to 0.0.
         let mut feed = Feed::new("PENDLE.143.PT");
         graph.apply_feed_subscriptions(&mut feed);
         graph.on_trade_update(&FeedTradeUpdate::new(

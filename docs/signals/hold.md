@@ -29,9 +29,9 @@ Latches and holds the most recent `input_signal` value observed whenever
 ## Python Usage
 
 ```python
-from monte.signals import Hold, TradeAttrImpulse
+from monte.signals import Hold, Trade
 
-trade = TradeAttrImpulse("COINBASE.MONUSD")
+trade = Trade("COINBASE.MONUSD")
 trade_price = trade.price
 trade_qty = trade.quantity
 last_trade_price = Hold(input_signal=trade_price, update_signal=trade_qty)
@@ -49,5 +49,5 @@ to latch the estimated ratio only when the reference move exceeds `tol`.
 ## Related Signals
 
 - [`PreviousPacket`](previous-packet.md): delays a Signal by one packet.
-- [`TradeAttrImpulse`](trade-attr-impulse.md): commonly paired with `Hold` to
+- [`Trade`](trade-attr-impulse.md): commonly paired with `Hold` to
   retain the most recent trade attribute across packets.
