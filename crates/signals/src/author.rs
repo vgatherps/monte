@@ -3,13 +3,44 @@ pub use monte_config::SignalConfig;
 use monte_core::{InstrumentId, Side, SignalId};
 use monte_feed::Feed;
 use serde::Serialize;
+use std::any::{Any, TypeId};
 use std::cell::Cell;
 
+/// A named value travels between signals, never to a sampled column.
+pub trait Value: 'static {
+    const NAME: &'static str;
+}
+
 #[derive(Clone, Copy)]
-pub enum PortType { Number }
+pub enum PortType {
+    Number,
+    Integer,
+    Text,
+    Named(&'static NamedType),
+}
+
+#[doc(hidden)]
+pub struct NamedType {
+    pub(crate) id: TypeId,
+    pub(crate) name: &'static str,
+}
 
 impl PortType {
-    pub(crate) fn name(self) -> &'static str { "number" }
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Number => "number",
+            Self::Integer => "integer",
+            Self::Text => "text",
+            Self::Named(ty) => ty.name,
+        }
+    }
+
+    pub(crate) fn accepts(self, actual: Self) -> bool {
+        match (self, actual) {
+            (Self::Number, Self::Integer) => true,
+            _ => self.name() == actual.name(),
+        }
+    }
 }
 
 impl ValueKind for f64 {
@@ -37,6 +68,75 @@ impl ValueKind for f64 {
         if equal.is_some() && cell.get() == self { return; }
         cell.set(self);
         out.flags.set(if equal.is_some() { VALID } else { VALID | EMITTED });
+    }
+}
+
+impl ValueKind for i128 {
+    type Cell = Cell<Stored>;
+    type Read<'a> = i128;
+    type Source<'a> = &'a SignalContext;
+    fn source<'a>(call: &'a Call<'a>) -> Self::Source<'a> { call.ctx }
+    fn read(input: Resolved<'_, Self>) -> Option<Self> {
+        let snapshot = input.source.snapshot_by_index(input.index).filter(|s| s.is_valid)?;
+        match snapshot.value { SignalValue::Integer(n) => Some(n), _ => None }
+    }
+    fn cell<'a>(call: &'a Call<'a>, ordinal: usize) -> &'a Self::Cell { call.extra(ordinal) }
+    const TYPE: PortType = PortType::Integer;
+    fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
+        store_column(out, SignalValue::Integer(self), equal.is_none());
+    }
+}
+
+impl ValueKind for String {
+    type Cell = Cell<Stored>;
+    type Read<'a> = &'a str;
+    type Source<'a> = &'a SignalContext;
+    fn source<'a>(call: &'a Call<'a>) -> Self::Source<'a> { call.ctx }
+    fn read(input: Resolved<'_, Self>) -> Option<&str> {
+        let snapshot = input.source.snapshot_by_index(input.index).filter(|s| s.is_valid)?;
+        match &snapshot.value { SignalValue::Text(text) => Some(text), _ => None }
+    }
+    fn cell<'a>(call: &'a Call<'a>, ordinal: usize) -> &'a Self::Cell { call.extra(ordinal) }
+    const TYPE: PortType = PortType::Text;
+    fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
+        store_column(out, SignalValue::Text(self), equal.is_none());
+    }
+}
+
+fn store_column<T: ValueKind<Cell = Cell<Stored>>>(out: Output<'_, T>, value: SignalValue, emit: bool) {
+    let cell = out.cell;
+    let mut data = cell.take().unwrap_or_else(|| Box::<SignalValue>::default());
+    *data.downcast_mut::<SignalValue>().unwrap() = value;
+    cell.set(Some(data));
+    out.flags.set(VALID | COLUMN | if emit { EMITTED } else { 0 });
+}
+
+impl<T: Value> ValueKind for T {
+    type Cell = Cell<Stored>;
+    type Read<'a> = &'a T;
+    type Source<'a> = &'a Call<'a>;
+    fn source<'a>(call: &'a Call<'a>) -> Self::Source<'a> { call }
+    fn read(input: Resolved<'_, Self>) -> Option<&T> {
+        input.source.ctx.snapshot_by_index(input.index).filter(|s| s.is_valid)?;
+        input.source.inputs.get(input.index)?.as_ref()?.downcast_ref::<T>()
+    }
+    fn cell<'a>(call: &'a Call<'a>, ordinal: usize) -> &'a Self::Cell { call.extra(ordinal) }
+    const TYPE: PortType = PortType::Named(&NamedType {
+        id: TypeId::of::<T>(), name: T::NAME,
+    });
+    #[inline(always)]
+    fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
+        let cell = out.cell;
+        let mut changed = true;
+        if let Some(mut data) = cell.take() {
+            let old = data.downcast_mut::<T>().unwrap();
+            changed = !equal.is_some_and(|eq| eq(old, &self));
+            if changed { *old = self; }
+            cell.set(Some(data));
+        } else {
+            cell.set(Some(Box::new(self)));
+        }
+        out.flags.set(if changed { VALID | EMITTED } else { VALID });
     }
 }
 
@@ -154,6 +254,16 @@ pub trait PortValue: ValueKind + Clone {
 impl PortValue for f64 {
     fn capture(value: f64) -> Self { value }
 }
+impl PortValue for i128 {
+    fn capture(value: i128) -> Self { value }
+}
+impl PortValue for String {
+    fn capture(value: &str) -> Self { value.to_owned() }
+}
+impl<T: Value + Clone> PortValue for T {
+    fn capture(value: &T) -> Self { value.clone() }
+}
+
 pub(crate) type InputVisitor<'a> = dyn FnMut(&'static str, &SignalId, PortType) + 'a;
 
 pub(crate) struct Binding<C: Calculation> {
@@ -169,6 +279,12 @@ impl<C: Calculation> Binding<C> {
     }
 
     pub fn resolve(&self, first: usize, ctx: &SignalContext, storage: &mut Storage) -> Slots<C> {
+        // Reserve the reusable publication slot before the first event.
+        for (i, port) in Ports::<C>::OUTPUTS.iter().enumerate() {
+            if matches!(port.value, PortType::Integer | PortType::Text) {
+                storage.values[first + i] = Some(Box::<SignalValue>::default());
+            }
+        }
         let index = |id: &SignalId| ctx.signal_indices[id] as u32;
         let inputs = Ports::<C>::inputs().zip(&self.inputs).flat_map(|(spec, ids)| {
             let offsets = if matches!(spec.kind, Kind::List) {
@@ -243,6 +359,9 @@ pub fn schema<C: Calculation, P: crate::params::Params>(doc: &'static str) -> Si
     let outputs = Ports::<C>::OUTPUTS.iter().map(Spec::describe).collect();
     let suffix = match C::VARIANT {
         None | Some(PortType::Number) => "",
+        Some(PortType::Integer) => "Integer",
+        Some(PortType::Text) => "Text",
+        Some(PortType::Named(ty)) => ty.name,
     };
     let name = if suffix.is_empty() { C::NAME.into() } else { format!("{}{suffix}", C::NAME).into() };
     let generic = C::VARIANT.map(|_| C::NAME);
@@ -287,14 +406,18 @@ pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<Binding<C>,
 const VALID: u8 = 1;
 const EMITTED: u8 = 2;
 const INVALID: u8 = 4;
+const COLUMN: u8 = 8;
+type Stored = Option<Box<dyn Any>>;
+
 pub(crate) struct Storage {
     visible: usize,
+    values: Vec<Stored>,
     lists: Vec<u32>,
 }
 
 impl Storage {
     pub fn new(visible: usize) -> Self {
-        Self { visible, lists: vec![] }
+        Self { visible, values: (0..visible).map(|_| None).collect(), lists: vec![] }
     }
 
     pub fn finish(&mut self, ctx: &mut SignalContext) {
@@ -306,11 +429,14 @@ impl Storage {
 
     #[inline(always)]
     pub fn call<'a>(&'a mut self, ctx: &'a SignalContext, slots: &'a [u32], flags: &'a [Cell<u8>]) -> Call<'a> {
-        Call { ctx, numbers: &ctx.numeric, slots, flags, lists: &self.lists }
+        // Every node has an output. Topological order puts all its inputs before it.
+        let (inputs, outputs) = self.values.split_at_mut(slots[0] as usize);
+        Call { ctx, numbers: &ctx.numeric, slots, flags, lists: &self.lists, inputs,
+            outputs: Cell::from_mut(outputs).as_slice_of_cells() }
     }
 
     #[inline(always)]
-    pub fn finish_output(&mut self, ctx: &mut SignalContext, index: usize, _spec: &Spec, bits: u8) -> SignalUpdate {
+    pub fn finish_output(&mut self, ctx: &mut SignalContext, index: usize, spec: &Spec, bits: u8) -> SignalUpdate {
         // SAFETY: only visible slots can set a change flag.
         let (snapshot, n) = unsafe {
             (ctx.snapshots.get_unchecked_mut(index), ctx.numeric.get_unchecked(index))
@@ -319,8 +445,14 @@ impl Storage {
         let mut update = SignalUpdate { validity_changed: snapshot.is_valid != valid,
             value_dirty: valid && bits & EMITTED != 0 };
         snapshot.is_valid = valid;
+        if matches!(spec.value, PortType::Named(_)) { return update; }
         if !valid {
             n.set(f64::NAN);
+        } else if bits & COLUMN != 0 {
+            let value = self.values[index].as_mut().unwrap().downcast_mut::<SignalValue>().unwrap();
+            update.value_dirty |= snapshot.value != *value;
+            if update.value_dirty { std::mem::swap(&mut snapshot.value, value); }
+            n.set(SignalContext::numeric_value(snapshot));
         } else if let SignalValue::Number(old) = &mut snapshot.value {
             update.value_dirty |= *old != n.get();
             if update.value_dirty || update.validity_changed { *old = n.get(); } else { n.set(*old); }
@@ -336,6 +468,8 @@ pub struct Call<'a> {
     slots: &'a [u32],
     flags: &'a [Cell<u8>],
     lists: &'a [u32],
+    inputs: &'a [Stored],
+    outputs: &'a [Cell<Stored>],
 }
 
 impl<'a> Call<'a> {
@@ -345,6 +479,9 @@ impl<'a> Call<'a> {
         let start = *cursor;
         *cursor += T::SPEC.width();
         T::view(self, start)
+    }
+    fn extra(&self, ordinal: usize) -> &Cell<Stored> {
+        &self.outputs[self.slots[ordinal] as usize - self.inputs.len()]
     }
 }
 

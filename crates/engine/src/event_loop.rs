@@ -545,12 +545,12 @@ mod tests {
         #[derive(Params)]
         struct CustomClock { interval_ns: Option<u64> }
         #[derive(Io)]
-        struct Tick<'a> { time: Output<'a, f64>, now: Now<'a> }
+        struct Tick<'a> { time: Output<'a, i128>, now: Now<'a> }
         #[signal(name = "CustomClock", params = Self)]
         impl CustomClock {
             #[on(clock(interval_ns))]
             fn tick(&mut self, io: Tick<'_>) {
-                io.time.set(io.now.ns() as f64);
+                io.time.set(io.now.ns().into());
             }
         }
         let mut registry = SignalRegistry::with_builtins();
@@ -592,7 +592,7 @@ mod tests {
             let id = SignalId::from("custom");
             assert_eq!(graph.is_valid(&id), expected != 0);
             if expected != 0 {
-                assert_eq!(graph.signal_value(&id), Some(SignalValue::Number(expected as f64)));
+                assert_eq!(graph.signal_value(&id), Some(SignalValue::Integer(expected.into())));
             }
             graph.on_after_packet();
         }

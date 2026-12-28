@@ -432,8 +432,18 @@ pub(super) trait Bind {
 impl<C: Calculation> Bind for Binding<C> {
     fn prepare(&mut self, ctx: &mut SignalContext, _slot: usize, types: &mut Vec<PortType>) {
         for output in Ports::<C>::OUTPUTS {
+            let value = match output.value {
+                PortType::Integer => SignalValue::Integer(0),
+                PortType::Text => SignalValue::Text(String::new()),
+                _ => SignalValue::default(),
+            };
+            ctx.snapshots[types.len()].value = value;
             types.push(output.value);
-            ctx.push_value_type(ValueType::Number);
+            ctx.push_value_type(match output.value {
+                PortType::Integer => ValueType::Integer,
+                PortType::Text => ValueType::Text,
+                _ => ValueType::Number,
+            });
         }
     }
     fn outputs(&self) -> Option<&'static [author::Spec]> {
@@ -575,7 +585,11 @@ impl Bind for Legacy {
     fn prepare(&mut self, ctx: &mut SignalContext, slot: usize, types: &mut Vec<PortType>) {
         self.0.resolve_dependencies(ctx);
         let ty = self.0.value_type(ctx);
-        types.push(PortType::Number);
+        types.push(match ty {
+            ValueType::Integer => PortType::Integer,
+            ValueType::Text => PortType::Text,
+            ValueType::Number => PortType::Number,
+        });
         ctx.push_value_type(ty);
         let snapshot = self.0.snapshot();
         ctx.numeric[slot].set(SignalContext::numeric_value(&snapshot));
