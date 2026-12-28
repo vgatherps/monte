@@ -29,9 +29,10 @@ at one depth. `BookCurve` exposes `bid_near_price`, `bid_far_price`,
   moves continuously along the pool's bonding curve from `near_price` (where a
   taker starts) to `far_price` (where consuming the entire level ends), both
   before pool fees (`near_price` at `level=0` is the pool's exact spot price).
-  On these pools, `bid_price` or `ask_price` gives the conservative full-level boundary
-  price a taker receives after pool fees. Only UNIV3, UNIV4, and SLIPSTREAM
-  levels carry curve ranges.
+  On UNIV3 and UNIV4, each side’s price equals its `far_price` before fees. Include
+  [taker costs](../venues/market-data/univ4.md#using-pre-fee-prices) separately
+  when comparing prices across venues. SLIPSTREAM includes the fee in
+  `price`. Only these three venues carry curve ranges.
 - **Excluding own orders (`exclude_own_orders=true`):** our quantity is taken off
   each level first and a level left empty is skipped, as in
   [`Microprice`](microprice.md#behavior-and-validity), so `level` counts the

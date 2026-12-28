@@ -1,7 +1,7 @@
 use crate::{
     ActorConfig, ActorFields, ArchiveSource, FeedConfig, FeedSettings,
-    GlobalPositionProjectorConfig, LookaheadConfig, PnlMarkSignalConfig, PnlMonitorParams,
-    PostTradeConfig, PriceChangeMode, QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig,
+    GlobalPositionProjectorConfig, LookaheadConfig, PnlMonitorParams, PostTradeConfig,
+    PriceChangeMode, PriceSignalConfig, QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig,
     VenueConfig,
 };
 use monte_core::venue_capabilities::{ModifySupport, venue_capabilities};
@@ -195,6 +195,7 @@ pub(crate) fn validate_lookaheads(
 
 pub(crate) fn validate_actors(
     actors: &[ActorConfig],
+    strategy: &StrategyConfig,
     global_projectors: &BTreeMap<String, usize>,
     errors: &mut Vec<ValidationError>,
 ) {
@@ -227,10 +228,22 @@ pub(crate) fn validate_actors(
             }
         }
 
+        if let Some(signal) = fields.baseline_edge_bps.signal()
+            && !strategy.has_signal_source(signal)
+        {
+            errors.push(ValidationError::new(
+                format!("{path}.baseline_edge_bps"),
+                format!("unknown signal {signal}"),
+            ));
+        }
+
         // Iterations divide by the quantity, so it must be positive.
         validate_positive_option(Some(fields.quantity), &format!("{owner}.quantity"), errors);
+        if let Some(edge) = fields.baseline_edge_bps.fixed() {
+            let path = format!("{owner}.baseline_edge_bps");
+            validate_non_negative_option(Some(edge), &path, errors);
+        }
         for (field, value) in [
-            ("baseline_edge_bps", fields.baseline_edge_bps),
             ("prop_skew_entry", fields.prop_skew_entry),
             ("prop_skew_exit", fields.prop_skew_exit),
         ] {
@@ -667,6 +680,13 @@ pub(crate) fn validate_feed_settings(
                 "must be a non-negative number of basis points, or 0 to keep every level",
             ));
         }
+        if let Some(seconds) = settings.max_feed_silence_seconds {
+            validate_silence_limit(
+                format!("{owner}.max_feed_silence_seconds"),
+                seconds,
+                errors,
+            );
+        }
         if let Some(channel) = &settings.archive_channel {
             let valid = !channel.is_empty()
                 && !channel.starts_with('_')
@@ -714,12 +734,16 @@ pub(crate) fn validate_max_feed_silence(
                 "names an instrument with no feed",
             ));
         }
-        if !(seconds.is_finite() && *seconds > 0.0 && *seconds <= MAX_FEED_SILENCE_SECONDS) {
-            errors.push(ValidationError::new(
-                owner,
-                format!("must be a positive number of seconds, at most {MAX_FEED_SILENCE_SECONDS}"),
-            ));
-        }
+        validate_silence_limit(owner, *seconds, errors);
+    }
+}
+
+fn validate_silence_limit(owner: String, seconds: f64, errors: &mut Vec<ValidationError>) {
+    if !(seconds.is_finite() && seconds > 0.0 && seconds <= MAX_FEED_SILENCE_SECONDS) {
+        errors.push(ValidationError::new(
+            owner,
+            format!("must be a positive number of seconds, at most {MAX_FEED_SILENCE_SECONDS}"),
+        ));
     }
 }
 
@@ -811,12 +835,13 @@ fn validate_private_key_env(venue: &VenueConfig, errors: &mut Vec<ValidationErro
 /// transactions cannot. A venue that sets no `private_key_env` signs with
 /// `STRATEGY_PRIVATE_KEY`. Two names holding the same key are refused at
 /// startup, when the keys are read.
-fn validate_separate_signing_keys(
+pub(crate) fn validate_separate_signing_keys(
     venues: &[VenueConfig],
     listed_venues: bool,
     errors: &mut Vec<ValidationError>,
 ) {
     let mut by_key: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut by_keypair_file: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (index, venue) in venues.iter().enumerate() {
         if !venue.signs_with_key() {
             continue;
@@ -828,6 +853,14 @@ fn validate_separate_signing_keys(
                 .entry(&taker.private_key_env)
                 .or_default()
                 .push(index);
+        }
+        // A Phoenix venue with a `keypair_path` reads no `private_key_env`.
+        if let Some(path) = venue
+            .as_phoenix()
+            .and_then(|phoenix| phoenix.keypair_path.as_deref())
+        {
+            by_keypair_file.entry(path.trim()).or_default().push(index);
+            continue;
         }
         by_key
             .entry(venue.private_key_env())
@@ -851,8 +884,28 @@ fn validate_separate_signing_keys(
             format!(
                 "{} all sign with {name}, and their nonces would collide; give each venue \
                  that sends its own transactions (Crystal, Kuru2 direct, Univ3, Univ4) or trades \
-                 HelloTrade, Hyperliquid, Kraken, Lighter, Atlas, Extended, Coinbase, Travix, or Polymarket its own key. A Kuru2 venue through Relay may share \
+                 HelloTrade, Hyperliquid, Kraken, Lighter, Atlas, Extended, Coinbase, Travix, or Polymarket its own key. A Kuru2 venue through Relay or multiple Solana (Phoenix) venues may share \
                  one",
+                paths.join(", ")
+            ),
+        ));
+    }
+    for (path, indices) in by_keypair_file {
+        let uses: Vec<_> = indices
+            .iter()
+            .map(|&index| venues[index].key_use())
+            .collect();
+        if crate::KeyUse::can_share(&uses) {
+            continue;
+        }
+        let paths: Vec<_> = indices
+            .iter()
+            .map(|&index| venue_path(listed_venues, index))
+            .collect();
+        errors.push(ValidationError::new(
+            format!("{}.keypair_path", paths[paths.len() - 1]),
+            format!(
+                "{} all sign with the keypair file {path}; give each venue its own wallet",
                 paths.join(", ")
             ),
         ));
@@ -1037,6 +1090,7 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
             crate::venues::lighter::validate_lighter_venue(config, errors)
         }
         VenueConfig::Okx(config) => crate::venues::okx::validate_okx_venue(config, errors),
+        VenueConfig::Phoenix(config) => crate::phoenix::validate_phoenix_venue(config, errors),
         VenueConfig::Coinbase(config) => {
             crate::venues::coinbase::validate_coinbase_venue(config, errors)
         }
@@ -1176,7 +1230,7 @@ pub(crate) fn validate_output_format(
     errors: &mut Vec<ValidationError>,
 ) {
     match output_format {
-        Some("hdf5" | "csv") | None => {}
+        Some("hdf5" | "csv" | "npy") | None => {}
         Some(output_format) => errors.push(ValidationError::new(
             "output_format",
             format!("unknown output format {output_format}"),
@@ -1259,22 +1313,58 @@ pub(crate) fn validate_strategy_venue_compatibility(
     }
 }
 
-pub(crate) fn validate_pnl_mark_signal(
-    pnl_mark_signal: Option<&PnlMarkSignalConfig>,
+impl StrategyConfig {
+    fn has_signal_source(&self, reference: &SignalId) -> bool {
+        self.signals.iter().filter_map(|s| s.id.as_ref()).any(|id| {
+            id == reference || reference.as_str().strip_prefix(id.as_str()).is_some_and(|suffix| suffix.starts_with('.'))
+        })
+    }
+}
+
+pub(crate) fn validate_price_signal(
+    price_signal: Option<&PriceSignalConfig>,
+    strategy: &StrategyConfig,
     path: impl Into<String>,
     errors: &mut Vec<ValidationError>,
 ) {
-    let Some(pnl_mark_signal) = pnl_mark_signal else {
+    let Some(price_signal) = price_signal else {
         return;
     };
     let path = path.into();
-    if let PnlMarkSignalConfig::ByInstrument(signals) = pnl_mark_signal
+    let order_reference = path == "order_reference_price";
+    let label = if order_reference {
+        "order reference"
+    } else {
+        "PnL mark"
+    };
+    if let PriceSignalConfig::ByInstrument(signals) = price_signal
         && signals.is_empty()
     {
         errors.push(ValidationError::new(
-            path,
+            path.clone(),
             "must contain at least one instrument valuation",
         ));
+    }
+    for (instrument, signal_id) in price_signal.signal_ids() {
+        if order_reference
+            && let Some(id) = instrument
+            && !strategy.actors.iter().any(|actor| actor.instrument() == id)
+        {
+            errors.push(ValidationError::new(
+                format!("{path}.{id}"),
+                "names an instrument no actor trades",
+            ));
+        }
+        if !strategy.has_signal_source(signal_id)
+        {
+            let signal_path = instrument
+                .map(|instrument| format!("{path}.{instrument}"))
+                .unwrap_or_else(|| path.clone());
+            errors.push(ValidationError::new(
+                signal_path,
+                format!("unknown {label} signal {signal_id}"),
+            ));
+        }
     }
 }
 

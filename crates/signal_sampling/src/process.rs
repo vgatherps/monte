@@ -3,6 +3,7 @@ use crate::profile::SignalSamplingProfile;
 use crate::{
     formatting::{CellCache, signal_column},
     lookaheads::{LookaheadInstance, LookaheadKind, LookaheadNode, signal_number},
+    sample_output::{ColumnSlot, OutputFormat, TypedCells},
     samplers::SamplerNode,
 };
 use monte_config::SignalSamplingConfig;
@@ -12,26 +13,26 @@ use monte_engine::{
     MarketDataPacket,
 };
 use monte_feed::Feed;
-use monte_signals::{SignalGraph, SignalNotification};
+use monte_signals::{SignalGraph, SignalNotification, SignalSnapshot, ValueType};
 use anyhow::{Result, bail};
 #[cfg(feature = "profiling")]
 use std::time::Instant;
 use std::{
     cmp::{Ordering, Reverse},
     collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque},
-    io::Write,
 };
 
 #[path = "output.rs"]
 mod output;
+pub(crate) use output::SampleSink;
 
-pub(crate) struct SampleTableCsvHandler<'a, 'w> {
+pub(crate) struct SampleTableHandler<'a, 'w> {
     pub(crate) market_data: &'a mut MarketDataEngine,
     pub(crate) signal_sampling: &'a mut SignalSamplingProcess,
-    pub(crate) writer: Option<&'w mut dyn Write>,
+    pub(crate) writer: Option<&'w mut dyn SampleSink>,
 }
 
-impl EventLoopHandler for SampleTableCsvHandler<'_, '_> {
+impl EventLoopHandler for SampleTableHandler<'_, '_> {
     type Error = anyhow::Error;
 
     fn on_clock_tick(&mut self, tick: ClockTick) -> Result<()> {
@@ -210,9 +211,8 @@ pub(crate) struct SignalSamplingProcess {
     end_ns: Timestamp,
     samplers: Vec<SamplerNode>,
     lookaheads: Vec<LookaheadNode>,
-    /// Pending time lookaheads, one queue per lookahead. A lookahead's delay
-    /// is fixed and rows are appended in time order, so each queue's targets
-    /// are already in order.
+    /// One queue per time lookahead, ordered by target even when replay
+    /// delivers packets with decreasing timestamps.
     time_lookahead_queues: Vec<VecDeque<PendingTimeLookahead>>,
     trade_count_lookaheads: EventClockLookaheadState,
     bbo_price_change_lookaheads: EventClockLookaheadState,
@@ -239,13 +239,21 @@ pub(crate) struct SignalSamplingProcess {
     lookahead_signal_indices: Vec<usize>,
     lookahead_cell_caches: Vec<CellCache>,
     columns: Vec<String>,
+    /// The type and `npy` slot of each of `columns`. Timestamps and sampler flags
+    /// count as numbers.
+    column_types: Vec<ValueType>,
+    column_slots: Vec<ColumnSlot>,
     rows: VecDeque<SampleRow>,
     // A short burst can release several rows together. Bound the pool so a
     // long lookahead cannot keep the entire drained queue alive.
     spare_rows: Vec<SampleRow>,
     // Lookahead instances use absolute row indices even after the queue drains.
     first_row_index: usize,
-    csv_header_written: bool,
+    header_written: bool,
+    output_format: OutputFormat,
+    /// The first Signal value `npy` output cannot hold, which fails the run at
+    /// its next write.
+    cell_error: Option<String>,
     cycles_buf: Vec<MarketDataEngineCycle>,
     cycle_bbos_buf: Vec<SampleBbo>,
     notifications_buf: Vec<SignalNotification>,
@@ -254,14 +262,37 @@ pub(crate) struct SignalSamplingProcess {
     pub(crate) profile: SignalSamplingProfile,
 }
 
-struct SampleRow {
+pub(crate) struct SampleRow {
+    cells: RowCells,
+    pending_lookaheads: usize,
+}
+
+/// A row's cells, in the form its [`OutputFormat`] writes.
+enum RowCells {
+    Csv(CsvCells),
+    Typed(TypedCells),
+}
+
+struct CsvCells {
     /// Timestamp, sampler flags and output Signals are known at sample time.
     csv_buffer: String,
     // Resolved cells follow the prefix in the same buffer, in fulfillment
     // order. Ranges put them back in column order at write time.
     prefix_len: usize,
     lookahead_values: Vec<std::ops::Range<usize>>,
-    pending_lookaheads: usize,
+}
+
+/// [`TypedCells::set`], keeping the first failure in `error`.
+fn set_cell(
+    cells: &mut TypedCells,
+    slot: ColumnSlot,
+    snapshot: Option<&SignalSnapshot>,
+    column: &str,
+    error: &mut Option<String>,
+) {
+    if let Err(reason) = cells.set(slot, snapshot) {
+        error.get_or_insert_with(|| format!("npy output cannot hold column {column}: {reason}"));
+    }
 }
 
 /// A book's best bid and ask, each as `(price, quantity)`.
@@ -575,6 +606,12 @@ impl SignalSamplingProcess {
         columns.extend(lookaheads.iter().map(|lookahead| lookahead.id.clone()));
 
         let sampler_count = samplers.len();
+        let output_format = OutputFormat::from_config(config)?;
+        let mut column_types = vec![ValueType::Number; 1 + samplers.len()];
+        for &slot in signal_indices.iter().chain(&lookahead_signal_indices) {
+            column_types.push(graph.signal_value_type_by_index(slot).expect("resolved output"));
+        }
+        let column_slots = ColumnSlot::assign(&column_types[1..]);
         Ok(Self {
             start_ns,
             end_ns,
@@ -603,11 +640,15 @@ impl SignalSamplingProcess {
             cached_numbers: false,
             lookahead_cell_caches: lookahead_signal_indices.iter().map(|_| CellCache::default()).collect(),
             lookahead_signal_indices,
+            column_types,
+            column_slots,
             columns,
             rows: VecDeque::new(),
             spare_rows: Vec::new(),
             first_row_index: 0,
-            csv_header_written: false,
+            header_written: false,
+            output_format,
+            cell_error: None,
             cycles_buf: Vec::with_capacity(2),
             cycle_bbos_buf: Vec::with_capacity(2),
             notifications_buf: Vec::new(),
@@ -622,11 +663,12 @@ impl SignalSamplingProcess {
         self.profile.set_enabled(enabled);
     }
 
+    /// The signals whose notifications sampling reads. Every other signal's
+    /// value is read from its snapshot when a row is written.
     pub(crate) fn notification_signals(&self) -> impl Iterator<Item = &SignalId> {
-        self.samplers
-            .iter()
-            .filter_map(SamplerNode::notification_signal)
-            .chain(self.lookaheads.iter().filter_map(LookaheadNode::notification_signal))
+        let clocks = self.lookaheads.iter().filter_map(LookaheadNode::clock_signal);
+        let impulses = self.samplers.iter().filter_map(SamplerNode::notification_signal);
+        clocks.chain(impulses)
     }
 
     /// `cycle_bbos` holds the BBO each of `cycles` left, in the same order.
@@ -788,7 +830,9 @@ impl SignalSamplingProcess {
         if tick.has_time_clock() {
             let notifications =
                 engine.on_time_clock(tick.timestamp_ns, &tick.time_clock_intervals_ns);
-            self.record_signal_notifications(&notifications);
+            if self.has_signal_lookaheads {
+                self.record_signal_notifications(&notifications);
+            }
             run_before_end_of_packet_sampling(engine, self);
             self.update_end_of_packet_samplers(&mut sampler_fired, engine);
         } else {
@@ -1030,14 +1074,27 @@ impl SignalSamplingProcess {
             .rows
             .get_mut(index)
             .expect("pending lookahead row exists");
-        let column = &mut row.lookahead_values[lookahead_index];
-        debug_assert_eq!(*column, 0..0);
-        let start = row.csv_buffer.len();
-        let index = self.lookahead_signal_indices[lookahead_index];
-        self.lookahead_cell_caches[lookahead_index]
-            .write(&mut row.csv_buffer, engine.signal_snapshot_by_index(index));
-        *column = start..row.csv_buffer.len();
-        self.csv_row_capacity = self.csv_row_capacity.max(row.csv_buffer.len());
+        let snapshot = engine.signal_snapshot_by_index(self.lookahead_signal_indices[lookahead_index]);
+        match &mut row.cells {
+            RowCells::Csv(cells) => {
+                let column = &mut cells.lookahead_values[lookahead_index];
+                debug_assert_eq!(*column, 0..0);
+                let start = cells.csv_buffer.len();
+                self.lookahead_cell_caches[lookahead_index].write(&mut cells.csv_buffer, snapshot);
+                *column = start..cells.csv_buffer.len();
+                self.csv_row_capacity = self.csv_row_capacity.max(cells.csv_buffer.len());
+            }
+            RowCells::Typed(cells) => {
+                let column = self.column_slots.len() - self.lookaheads.len() + lookahead_index;
+                set_cell(
+                    cells,
+                    self.column_slots[column],
+                    snapshot,
+                    &self.columns[column + 1],
+                    &mut self.cell_error,
+                );
+            }
+        }
         row.pending_lookaheads -= 1;
     }
 
@@ -1055,22 +1112,24 @@ impl SignalSamplingProcess {
         }
     }
 
-    fn append_row(&mut self, timestamp_ns: Timestamp, engine: &MarketDataEngine) {
-        self.append_sample(timestamp_ns, engine, false);
-    }
-
-    fn append_sample(&mut self, timestamp_ns: Timestamp, engine: &MarketDataEngine, clock: bool) {
+    /// A CSV row's cells known at sample time, formatted.
+    fn csv_cells(
+        &mut self,
+        timestamp_ns: Timestamp,
+        engine: &MarketDataEngine,
+        clock: bool,
+    ) -> CsvCells {
         use std::fmt::Write as _;
 
-        #[cfg(feature = "profiling")]
-        let start = self.profile.enabled().then(Instant::now);
-        let row_index = self.first_row_index + self.rows.len();
         let (mut csv_prefix, lookahead_values) = match self.spare_rows.pop() {
-            Some(mut row) => {
-                row.csv_buffer.clear();
-                (row.csv_buffer, row.lookahead_values)
+            Some(SampleRow {
+                cells: RowCells::Csv(mut cells),
+                ..
+            }) => {
+                cells.csv_buffer.clear();
+                (cells.csv_buffer, cells.lookahead_values)
             }
-            None => (
+            _ => (
                 String::with_capacity(self.csv_row_capacity),
                 vec![0..0; self.lookaheads.len()],
             ),
@@ -1119,10 +1178,62 @@ impl SignalSamplingProcess {
                 .row_signal_snapshots
                 .record(signal_start.elapsed());
         }
-        self.rows.push_back(SampleRow {
+        CsvCells {
             prefix_len: csv_prefix.len(),
             csv_buffer: csv_prefix,
             lookahead_values,
+        }
+    }
+
+    /// An `npy` row's cells, with lookaheads blank until they are fulfilled.
+    fn typed_cells(&mut self, timestamp_ns: Timestamp, engine: &MarketDataEngine) -> TypedCells {
+        let mut cells = match self.spare_rows.pop() {
+            Some(SampleRow {
+                cells: RowCells::Typed(cells),
+                ..
+            }) => cells,
+            _ => TypedCells::default(),
+        };
+        cells.reset(timestamp_ns, &self.column_slots);
+        for (value, fired) in cells.values.iter_mut().zip(&self.sampler_fired_buf) {
+            *value = f64::from(u8::from(*fired));
+        }
+        #[cfg(feature = "profiling")]
+        let signal_start = self.profile.enabled().then(Instant::now);
+        let signal_indices = &self.signal_indices;
+        let first_signal = self.samplers.len();
+        for (column, index) in (first_signal..).zip(signal_indices) {
+            set_cell(
+                &mut cells,
+                self.column_slots[column],
+                engine.signal_snapshot_by_index(*index),
+                &self.columns[column + 1],
+                &mut self.cell_error,
+            );
+        }
+        #[cfg(feature = "profiling")]
+        if let Some(signal_start) = signal_start {
+            self.profile
+                .row_signal_snapshots
+                .record(signal_start.elapsed());
+        }
+        cells
+    }
+
+    fn append_row(&mut self, timestamp_ns: Timestamp, engine: &MarketDataEngine) {
+        self.append_sample(timestamp_ns, engine, false);
+    }
+
+    fn append_sample(&mut self, timestamp_ns: Timestamp, engine: &MarketDataEngine, clock: bool) {
+        #[cfg(feature = "profiling")]
+        let start = self.profile.enabled().then(Instant::now);
+        let row_index = self.first_row_index + self.rows.len();
+        let cells = match self.output_format {
+            OutputFormat::Csv => RowCells::Csv(self.csv_cells(timestamp_ns, engine, clock)),
+            OutputFormat::Npy => RowCells::Typed(self.typed_cells(timestamp_ns, engine)),
+        };
+        self.rows.push_back(SampleRow {
+            cells,
             pending_lookaheads: 0,
         });
         #[cfg(feature = "profiling")]
@@ -1148,11 +1259,18 @@ impl SignalSamplingProcess {
                         let queue = &mut self.time_lookahead_queues[lookahead_index];
                         let target_ns =
                             instance.time_target().expect("time lookahead has a target");
-                        debug_assert!(queue.back().is_none_or(|last| last.target_ns <= target_ns));
-                        queue.push_back(PendingTimeLookahead {
+                        let pending = PendingTimeLookahead {
                             target_ns,
                             row_index,
-                        });
+                        };
+                        // Fixed delays normally let us append. Replay preserves file
+                        // order, so a late packet can have an earlier target.
+                        if queue.back().is_some_and(|last| last.target_ns > target_ns) {
+                            let index = queue.partition_point(|item| item.target_ns <= target_ns);
+                            queue.insert(index, pending);
+                        } else {
+                            queue.push_back(pending);
+                        }
                     }
                     LookaheadKind::TradeCount => {
                         let instrument = instance

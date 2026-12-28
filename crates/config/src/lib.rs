@@ -11,19 +11,26 @@ mod based;
 mod component_config;
 mod feed_overrides;
 mod iteration_validation;
+pub mod phoenix;
 mod price_collar;
 mod saved_signals;
+mod signal_rename;
 mod signal_runner;
 mod trading_hours;
 mod validation;
 mod venues;
+
+pub use phoenix::{
+    DEFAULT_PHOENIX_COMPUTE_UNIT_LIMIT, PhoenixCommitmentConfig, PhoenixVenueConfig,
+};
 
 pub use aftermath_perps::{
     AftermathBuilderCodeConfig, AftermathCapabilityRole, AftermathFeedMode, AftermathIocOrderType,
     AftermathPerpsVenueConfig, DEFAULT_AFPERPS_MAX_GAS_BUDGET_MIST,
 };
 pub use actor_config::{
-    ActorConfig, ActorFields, AggressorConfig, IterationConfig, PriceChangeMode, QuoterConfig,
+    ActorConfig, ActorFields, AggressorConfig, EdgeConfig, IterationConfig, PriceChangeMode,
+    QuoterConfig,
 };
 pub use atlas::AtlasVenueConfig;
 pub use based::{
@@ -39,7 +46,7 @@ pub use saved_signals::{SignalAliases, upgrade_signals};
 pub use signal_runner::{
     DEFAULT_SIGNAL_NATS_PREFIX, DEFAULT_STALE_FEED_AGE_SECONDS, MAX_STALE_FEED_AGE_SECONDS,
     SignalOutputConfig, SignalRunnerConfig, SignalRunnerFeedOverride, SignalSinkConfig,
-    is_valid_subject_token,
+    is_valid_channel_name, is_valid_concrete_subject, is_valid_subject_token,
 };
 pub use trading_hours::{TradingHours, TradingHoursError, TradingHoursStatus};
 pub use venues::*;
@@ -50,7 +57,7 @@ use validation::{
     finish_validation, validate_actors, validate_feed_settings, validate_feeds,
     validate_global_position_projectors, validate_lookaheads, validate_max_feed_silence,
     validate_optional_non_negative_number, validate_output_format, validate_output_signals,
-    validate_pnl_mark_signal, validate_pnl_monitor_params, validate_post_trade, validate_samplers,
+    validate_pnl_monitor_params, validate_post_trade, validate_price_signal, validate_samplers,
     validate_signals, validate_strategy_id, validate_strategy_venue_compatibility, validate_venues,
 };
 
@@ -68,9 +75,9 @@ pub struct RuntimeConfig {
     /// Which blocks the live stream of an on-chain venue's feeds follows.
     /// Off-chain feeds are unaffected.
     pub onchain_blocks: OnchainBlocks,
-    /// Live only: how many seconds a feed may go without an envelope before
-    /// the runtime marks it stale, for feeds that should not use the default.
-    /// See docs/architecture/feed-validity.md.
+    /// Live only: replaces the strategy's own
+    /// `feed_settings.<instrument>.max_feed_silence_seconds`, which simulation
+    /// also reads. Prefer that, or `feed_overrides` for a live-only change.
     pub max_feed_silence_seconds: BTreeMap<InstrumentId, f64>,
     /// Live only: per-instrument subject, seeding, book policy, and staleness overrides.
     pub feed_overrides: BTreeMap<InstrumentId, FeedRuntimeOverride>,
@@ -271,6 +278,8 @@ venue_configs! {
     Kraken(KrakenVenueConfig),
     Lighter(LighterVenueConfig),
     Okx(OkxVenueConfig),
+    /// A Phoenix Eternal perp on Solana, traded with a Solana wallet.
+    Phoenix(PhoenixVenueConfig),
     Coinbase(CoinbaseVenueConfig),
     Based(BasedVenueConfig),
     Binance(BinanceVenueConfig),
@@ -358,6 +367,7 @@ impl VenueConfig {
             Self::Kraken(config) => config.instrument.as_ref(),
             Self::Lighter(config) => config.instrument.as_ref(),
             Self::Okx(config) => config.instrument.as_ref(),
+            Self::Phoenix(config) => config.instrument.as_ref(),
             Self::Coinbase(config) => config.instrument.as_ref(),
             Self::Based(config) => config.instrument.as_ref(),
             Self::Binance(config) => config.instrument.as_ref(),
@@ -405,6 +415,7 @@ impl VenueConfig {
             | Self::Hyperliquid(_)
             | Self::Lighter(_)
             | Self::Ondo(_)
+            | Self::Phoenix(_)
             | Self::Qfex(_)
             | Self::Travix(_) => None,
         }
@@ -444,6 +455,7 @@ impl VenueConfig {
                 _ => KeyUse::RelayIntents,
             },
             Self::Crystal(_) | Self::Univ3(_) | Self::Univ4(_) => KeyUse::AccountNonce,
+            Self::Phoenix(_) => KeyUse::SolanaBlockhash,
             Self::AftermathPerps(_)
             | Self::Atlas(_)
             | Self::EdgeX(_)
@@ -482,6 +494,7 @@ impl VenueConfig {
                 .primary_key()
                 .map(|k| k.private_key_env.as_str())
                 .or(config.private_key_env.as_deref()),
+            Self::Phoenix(config) => config.private_key_env.as_deref(),
             Self::Okx(_)
             | Self::Based(_)
             | Self::Binance(_)
@@ -511,6 +524,7 @@ impl VenueConfig {
             Self::Kraken(config) => config.tick_size,
             Self::Lighter(config) => config.tick_size,
             Self::Okx(config) => config.tick_size,
+            Self::Phoenix(config) => config.tick_size,
             Self::Coinbase(config) => config.tick_size,
             Self::Based(config) => config.tick_size,
             Self::Binance(config) => config.tick_size,
@@ -686,11 +700,13 @@ pub struct StrategyConfig {
     pub max_short_position: Option<f64>,
     /// Optional per-instrument price collar in basis points. When set for an
     /// instrument, `SubmitLimit`, `SubmitIoc`, and `ModifyLimit` intents whose
-    /// price deviates further than this from the instrument's own book
-    /// (excluding own resting orders) are blocked (`ModifyLimit` becomes a
-    /// `Cancel`).
+    /// price deviates further than this from the order reference price
+    /// are blocked (`ModifyLimit` becomes a `Cancel`).
     #[serde(default)]
     pub max_order_price_deviation_bps: BTreeMap<InstrumentId, f64>,
+    /// A Signal for both order checks. Unspecified instruments use their book.
+    #[serde(default, deserialize_with = "price_collar::deserialize_order_reference_price")]
+    pub order_reference_price: Option<PriceSignalConfig>,
     #[serde(default)]
     pub feed_settings: BTreeMap<InstrumentId, FeedSettings>,
     /// Written `pnl_valuation` before the glossary rename; strategy files on
@@ -710,7 +726,10 @@ fn deserialize_strategy<'de, D>(deserializer: D) -> Result<StrategyConfig, D::Er
 where
     D: Deserializer<'de>,
 {
-    actor_config::from_value_at("strategy", Value::deserialize(deserializer)?)
+    // A Value would collapse duplicate instrument keys before the order
+    // reference validator could check that their Signal IDs agree.
+    StrategyConfig::deserialize(deserializer)
+        .map_err(|error| de::Error::custom(format!("strategy: {error}")))
 }
 
 fn deserialize_pnl_monitor_params<'de, D>(deserializer: D) -> Result<PnlMonitorParams, D::Error>
@@ -766,6 +785,12 @@ pub struct FeedSettings {
     /// either way. Defaults to `true`.
     #[serde(default = "requires_book_by_default")]
     pub requires_book: bool,
+    /// How many seconds the feed may go silent before the strategy cancels
+    /// every order and waits for it, live and in simulation. Unset, 30 s
+    /// off-chain and 90 s on-chain. See "Silent feeds" in
+    /// docs/architecture/feed-validity.md.
+    #[serde(default)]
+    pub max_feed_silence_seconds: Option<f64>,
 }
 
 impl Default for FeedSettings {
@@ -778,8 +803,21 @@ impl Default for FeedSettings {
             archive_source: None,
             archive_channel: None,
             requires_book: requires_book_by_default(),
+            max_feed_silence_seconds: None,
         }
     }
+}
+
+/// The silence limits `feed_settings` sets, in seconds.
+pub fn max_feed_silence_from_settings(
+    feed_settings: &BTreeMap<InstrumentId, FeedSettings>,
+) -> BTreeMap<InstrumentId, f64> {
+    feed_settings
+        .iter()
+        .filter_map(|(instrument, settings)| {
+            Some((instrument.clone(), settings.max_feed_silence_seconds?))
+        })
+        .collect()
 }
 
 fn requires_book_by_default() -> bool {
@@ -787,12 +825,14 @@ fn requires_book_by_default() -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum PnlMarkSignalConfig {
+pub enum PriceSignalConfig {
     Single(SignalId),
     ByInstrument(BTreeMap<InstrumentId, SignalId>),
 }
 
-impl PnlMarkSignalConfig {
+pub use PriceSignalConfig as PnlMarkSignalConfig;
+
+impl PriceSignalConfig {
     pub fn single(signal_id: impl Into<SignalId>) -> Self {
         Self::Single(signal_id.into())
     }
@@ -808,21 +848,21 @@ impl PnlMarkSignalConfig {
     }
 }
 
-impl<'de> Deserialize<'de> for PnlMarkSignalConfig {
+impl<'de> Deserialize<'de> for PriceSignalConfig {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         #[derive(Deserialize)]
         #[serde(untagged)]
-        enum RawPnlMarkSignalConfig {
+        enum RawPriceSignalConfig {
             Single(SignalId),
             ByInstrument(BTreeMap<InstrumentId, SignalId>),
         }
 
-        match RawPnlMarkSignalConfig::deserialize(deserializer)? {
-            RawPnlMarkSignalConfig::Single(signal_id) => Ok(Self::Single(signal_id)),
-            RawPnlMarkSignalConfig::ByInstrument(signals) => Ok(Self::ByInstrument(signals)),
+        match RawPriceSignalConfig::deserialize(deserializer)? {
+            RawPriceSignalConfig::Single(signal_id) => Ok(Self::Single(signal_id)),
+            RawPriceSignalConfig::ByInstrument(signals) => Ok(Self::ByInstrument(signals)),
         }
     }
 }
@@ -855,6 +895,7 @@ impl StrategyConfig {
             validate_global_position_projectors(&self.global_position_projectors, &mut errors);
         validate_actors(
             &self.actors,
+            self,
             &global_projectors,
             &mut errors,
         );
@@ -876,8 +917,15 @@ impl StrategyConfig {
             &self.feeds,
             &mut errors,
         );
-        validate_pnl_mark_signal(
+        validate_price_signal(
+            self.order_reference_price.as_ref(),
+            self,
+            "order_reference_price",
+            &mut errors,
+        );
+        validate_price_signal(
             self.pnl_mark_signal.as_ref(),
+            self,
             "pnl_mark_signal",
             &mut errors,
         );

@@ -590,15 +590,21 @@ impl SignalGraph {
                 ("valuation", Some(fields.valuation)),
                 ("bid_valuation", fields.bid_valuation),
                 ("ask_valuation", fields.ask_valuation),
+                ("baseline_edge_bps", fields.baseline_edge_bps.signal()),
             ] {
                 if let Some(id) = signal {
                     self.require_number(id, &format!("{}.{field}", actor.id()))?;
                 }
             }
         }
-        if let Some(marks) = &strategy.pnl_mark_signal {
-            for (_, id) in marks.signal_ids() {
-                self.require_number(id, "pnl_mark_signal")?;
+        for (field, prices) in [
+            ("pnl_mark_signal", &strategy.pnl_mark_signal),
+            ("order_reference_price", &strategy.order_reference_price),
+        ] {
+            if let Some(prices) = prices {
+                for (_, id) in prices.signal_ids() {
+                    self.require_number(id, field)?;
+                }
             }
         }
         Ok(())

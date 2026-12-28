@@ -44,6 +44,10 @@ impl Subscribers {
             Delivery::AfterMulti => &self.after_multi,
         }
     }
+/// Raw levels a reader of `depth` levels without our orders may need: it
+/// passes over each level that is entirely ours.
+pub(crate) const fn raw_depth(depth: usize) -> usize {
+    depth.saturating_add(KEPT_LEVELS - 1)
 }
 
 /// Our resting quantity on one instrument, summed by price, best price first
@@ -211,14 +215,14 @@ impl AdjustedBook {
             keep_levels(
                 &mut self.bid.raw,
                 feed.buy_book().levels(),
-                self.bid.depth.saturating_add(KEPT_LEVELS - 1),
+                raw_depth(self.bid.depth),
             );
         }
         if self.ask.depth > 0 {
             keep_levels(
                 &mut self.ask.raw,
                 feed.sell_book().levels(),
-                self.ask.depth.saturating_add(KEPT_LEVELS - 1),
+                raw_depth(self.ask.depth),
             );
         }
         self.refresh(own);

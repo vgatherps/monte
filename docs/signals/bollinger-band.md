@@ -10,17 +10,18 @@ rolling mean, `0` and `1` sit at `±num_std` standard deviations, and values
 below `0` or above `1` indicate moves outside the band.
 
 ```text
-alpha    = 2.0 / (max(length, 2.0) + 1.0)
-diff     = (input - previous_input) + previous_residual
-residual = (1.0 - alpha) * diff
-mean     = input - residual
-variance = (1.0 - alpha) * (variance + alpha * diff^2)
-upper    = mean + num_std * sqrt(variance)
-lower    = mean - num_std * sqrt(variance)
-percent_b = 0.5 + residual / (2 * num_std * sqrt(variance))
+alpha         = 2.0 / (max(length, 2.0) + 1.0)
+diff          = (input - previous_input) + previous_residual
+residual      = (1.0 - alpha) * diff
+mean          = input - residual
+variance      = (1.0 - alpha) * (variance + alpha * diff^2)
+effective_std = max(sqrt(variance), min_std)   # min_std defaults to 0
+upper         = mean + num_std * effective_std
+lower         = mean - num_std * effective_std
+percent_b     = 0.5 + residual / (2 * num_std * effective_std)
 ```
 
-- **Dependencies:** `input`, `clock`, `length`, `num_std`
+- **Dependencies:** `input`, `clock`, `length`, `num_std`, optional `min_std`
 - **Impulse:** no
 
 ## Parameters

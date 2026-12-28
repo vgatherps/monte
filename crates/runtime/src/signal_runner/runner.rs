@@ -95,6 +95,9 @@ impl SignalRunner {
             config.max_book_depth_bps,
             &config.feed_settings,
         ));
+        market_data
+            .check_book_reach()
+            .map_err(|error| SignalRunnerError::Usage(error.to_string()))?;
         market_data.record_stale_order_removals();
 
         let clock_config = EventLoopClockConfig::from_graph(&market_data.signal_graph);
@@ -145,9 +148,15 @@ impl SignalRunner {
         .map_err(SignalRunnerError::Usage)?
         .expected_by_instrument;
 
-        let graph = &mut market_data.signal_graph;
-        let filter = graph.notification_filter(outputs.iter().map(|output| &output.signal_id));
-        graph.swap_notification_filter(&mut Some(filter));
+        // `evaluate_outputs` looks up only the outputs' notifications.
+        let mut filter = Some(
+            market_data
+                .signal_graph
+                .notification_filter(outputs.iter().map(|output| &output.signal_id)),
+        );
+        market_data
+            .signal_graph
+            .swap_notification_filter(&mut filter);
 
         let dirty_scratch = vec![false; outputs.len()];
         Ok(Self {

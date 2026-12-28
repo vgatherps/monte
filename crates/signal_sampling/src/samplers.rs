@@ -81,6 +81,7 @@ impl SamplerNode {
         }
     }
 
+    /// The signal whose notifications fire this sampler.
     pub(crate) fn notification_signal(&self) -> Option<&SignalId> {
         match &self.state {
             SamplerState::Impulse(sampler) => Some(&sampler.input_signal),

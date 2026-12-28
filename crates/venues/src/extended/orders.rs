@@ -2,6 +2,9 @@
 //! maps Extended REST error codes and WS `statusReason`s to `RejectReason`,
 //! and reconciles state on reconnect.
 
+pub(super) mod recovery;
+
+use crate::recovery::{Action, Fill, Order, OrderState, driver::size};
 use crate::worker::{Stamp, VenueEvent};
 use monte_core::{InternalOrderId, Side, Timestamp, VenueOrderId};
 use monte_execution::{
@@ -9,7 +12,7 @@ use monte_execution::{
     SubmitOrderRequest,
 };
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 /// Map an Extended REST error `(http_status, error_code, message)` to a specific [`RejectReason`].
 pub(crate) fn map_rest_error(
@@ -69,21 +72,9 @@ pub(crate) fn map_status_reason(reason: Option<&str>, is_replace: bool) -> Rejec
 #[derive(Clone, Debug)]
 pub(crate) struct TrackedOrder {
     pub venue_id: Option<u64>,
-    pub qty: f64,
-    pub filled_qty: f64,
-    reported_filled_qty: f64,
-    pub accepted: bool,
-    pub cancel_requested: bool,
+    core: Order,
     pub is_replace: bool,
-    pub terminal: bool,
-}
-
-impl TrackedOrder {
-    fn filled_through(&self, target: f64, size_step: f64) -> bool {
-        // A sum of decimal fills can fall a few ulps short of the snapshot.
-        // Quantities are on the size grid, so a whole missing step still counts.
-        target - self.filled_qty < size_step * 0.5
-    }
+    terminal_at: Option<Stamp>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -104,6 +95,18 @@ pub(crate) struct WsOrder {
 }
 
 impl WsOrder {
+    /// `status`, corrected where Extended's word for how an order ended is
+    /// not ours: a crossing post-only order is a rejection even when Extended
+    /// cancels it, and an IOC that found no liquidity is not one even when
+    /// Extended rejects it.
+    fn outcome(&self, ioc: bool) -> &str {
+        match (self.status.as_str(), self.status_reason.as_deref()) {
+            ("CANCELLED", Some("POST_ONLY_FAILED")) => "REJECTED",
+            ("REJECTED", Some("NO_LIQUIDITY")) if ioc => "CANCELLED",
+            (status, _) => status,
+        }
+    }
+
     pub(super) fn check_account_status(&self) -> Result<(), ExecutionError> {
         // Account-level liquidation / negative equity is fatal regardless of market.
         if matches!(
@@ -137,6 +140,47 @@ pub(crate) struct WsTrade {
 }
 
 impl WsTrade {
+    fn details(&self) -> Result<(f64, f64, f64, Side), ExecutionError> {
+        let price: f64 = self.price.parse().map_err(|err| {
+            ExecutionError::new(format!("invalid Extended trade price {:?}: {err}", self.price))
+        })?;
+        if !price.is_finite() || price <= 0.0 {
+            return Err(ExecutionError::new(format!(
+                "non-positive Extended trade price {:?} on trade {}",
+                self.price, self.id
+            )));
+        }
+        let qty: f64 = self.qty.parse().map_err(|err| {
+            ExecutionError::new(format!("invalid Extended trade qty {:?}: {err}", self.qty))
+        })?;
+        if !qty.is_finite() || qty <= 0.0 {
+            return Err(ExecutionError::new(format!(
+                "non-positive Extended trade qty {:?} on trade {}",
+                self.qty, self.id
+            )));
+        }
+        let fee_quote: f64 = self.fee.parse().map_err(|err| {
+            ExecutionError::new(format!("invalid Extended trade fee {:?}: {err}", self.fee))
+        })?;
+        if !fee_quote.is_finite() {
+            return Err(ExecutionError::new(format!(
+                "non-finite Extended trade fee {:?} on trade {}",
+                self.fee, self.id
+            )));
+        }
+        let side = match self.side.as_str() {
+            "BUY" => Side::Buy,
+            "SELL" => Side::Sell,
+            other => {
+                return Err(ExecutionError::new(format!(
+                    "unknown Extended trade side {other:?}"
+                )));
+            }
+        };
+
+        Ok((price, qty, fee_quote, side))
+    }
+
     pub(super) fn check_account_status(&self) -> Result<(), ExecutionError> {
         // Account-level liquidation / ADL / force-close is fatal regardless of market.
         if matches!(
@@ -163,7 +207,7 @@ pub(crate) struct OrderTracker {
     external_to_internal: HashMap<String, InternalOrderId>,
     by_venue_id: HashMap<u64, InternalOrderId>,
     seen_trade_ids: HashSet<u64>,
-    pending_history: BTreeMap<u64, WsOrder>,
+    pending_reports: Vec<WsOrder>,
     /// Net signed base-quantity change from fills we have emitted since startup.
     pub filled_net_qty: f64,
 }
@@ -184,7 +228,7 @@ impl OrderTracker {
             external_to_internal: HashMap::new(),
             by_venue_id: HashMap::new(),
             seen_trade_ids: HashSet::new(),
-            pending_history: BTreeMap::new(),
+            pending_reports: Vec::new(),
             filled_net_qty: 0.0,
         }
     }
@@ -203,60 +247,50 @@ impl OrderTracker {
         self.internal_to_external.get(id).map(String::as_str)
     }
 
-    pub(crate) fn register_submit(&mut self, req: &SubmitOrderRequest) -> String {
+    pub(crate) fn register_submit(
+        &mut self,
+        req: &SubmitOrderRequest,
+    ) -> Result<String, RejectReason> {
+        let core = Order::submitted(req, self.size_step)?;
         let ext_id = self.alloc_external_id(&req.internal_order_id);
         self.orders.insert(
             req.internal_order_id.clone(),
             TrackedOrder {
+                core,
                 venue_id: None,
-                qty: req.quantity,
-                filled_qty: 0.0,
-                reported_filled_qty: 0.0,
-                accepted: false,
-                cancel_requested: false,
                 is_replace: false,
-                terminal: false,
+                terminal_at: None,
             },
         );
-        ext_id
+        Ok(ext_id)
     }
 
-    /// Register a replace request, marking parent `cancel_requested = true`, and return
-    /// `(child_external_id, parent_external_id)`.
-    pub(crate) fn register_replace(&mut self, req: &ReplaceOrderRequest) -> (String, Option<String>) {
+    pub(crate) fn register_replace(
+        &mut self,
+        req: &ReplaceOrderRequest,
+    ) -> Result<(String, Option<String>), RejectReason> {
         let parent_ext = self
             .internal_to_external
             .get(&req.cancel.internal_order_id)
             .cloned();
-        if let Some(parent) = self.orders.get_mut(&req.cancel.internal_order_id) {
-            parent.cancel_requested = true;
-        }
-        let child_ext = self.alloc_external_id(&req.submit.internal_order_id);
-        self.orders.insert(
-            req.submit.internal_order_id.clone(),
-            TrackedOrder {
-                venue_id: None,
-                qty: req.submit.quantity,
-                filled_qty: 0.0,
-                reported_filled_qty: 0.0,
-                accepted: false,
-                cancel_requested: false,
-                is_replace: true,
-                terminal: false,
-            },
-        );
-        (child_ext, parent_ext)
+        let child_ext = self.register_submit(&req.submit)?;
+        self.orders
+            .get_mut(&req.submit.internal_order_id)
+            .unwrap()
+            .is_replace = true;
+        self.mark_cancel_requested(&req.cancel.internal_order_id);
+        Ok((child_ext, parent_ext))
     }
 
     pub(crate) fn revert_cancel_requested(&mut self, id: &InternalOrderId) {
         if let Some(order) = self.orders.get_mut(id) {
-            order.cancel_requested = false;
+            order.core.cancel_pending = false;
         }
     }
 
     pub(crate) fn mark_cancel_requested(&mut self, id: &InternalOrderId) -> bool {
         if let Some(order) = self.orders.get_mut(id) {
-            order.cancel_requested = true;
+            order.core.cancel_pending = true;
             true
         } else {
             false
@@ -278,22 +312,14 @@ impl OrderTracker {
         }
     }
 
-    /// History can roll off the REST page while a trade read retries or
-    /// fills catch up. Keep one report per tracked order until replay.
-    pub(super) fn index_history(&mut self, history: Vec<WsOrder>) -> Result<(), ExecutionError> {
-        self.index_snapshot(&history)?;
-        for msg in history {
-            if self.external_to_internal.contains_key(&msg.external_id)
-                && !self.is_terminal_external_id(&msg.external_id)
-            {
-                self.pending_history.insert(msg.id, msg);
-            }
-        }
+    /// Preserve each observation until the next complete batch, even if a
+    /// later request fails or the socket drops. Only a fresh read proves open.
+    pub(super) fn remember_reports(&mut self, reports: Vec<WsOrder>) -> Result<(), ExecutionError> {
+        self.index_snapshot(&reports)?;
+        self.pending_reports.extend(reports.into_iter().filter(|msg| {
+            msg.market == self.market && self.external_to_internal.contains_key(&msg.external_id)
+        }));
         Ok(())
-    }
-
-    pub(super) fn take_history(&mut self) -> BTreeMap<u64, WsOrder> {
-        std::mem::take(&mut self.pending_history)
     }
 
     /// Index IDs before replaying trades that may omit externalOrderId.
@@ -302,108 +328,89 @@ impl OrderTracker {
     pub(crate) fn index_snapshot(&mut self, orders: &[WsOrder]) -> Result<(), ExecutionError> {
         for msg in orders {
             msg.check_account_status()?;
+            if msg.market != self.market {
+                continue;
+            }
             let Some(id) = self.external_to_internal.get(&msg.external_id) else {
                 continue;
             };
             let Some(order) = self.orders.get_mut(id) else {
                 continue;
             };
+            if order.venue_id.is_some_and(|old| old != msg.id)
+                || self.by_venue_id.get(&msg.id).is_some_and(|owner| owner != id)
+            {
+                return Err(ExecutionError::new("conflicting Extended venue order ID"));
+            }
             self.by_venue_id.insert(msg.id, id.clone());
             order.venue_id = Some(msg.id);
-            let reported = match (msg.status.as_str(), msg.filled_qty.as_deref()) {
-                ("FILLED", _) => order.qty,
+            let outcome = msg.outcome(order.core.ioc);
+            if outcome == "REJECTED" {
+                order.core.fills.reject().map_err(ExecutionError::new)?;
+            }
+            let reported = match (outcome, msg.filled_qty.as_deref()) {
+                ("FILLED", _) => order.core.quantity as f64 * self.size_step,
                 ("PARTIALLY_FILLED", None) => {
                     return Err(ExecutionError::new(format!(
-                        "Extended partial fill missing filledQty for order {}", msg.id
+                        "Extended partial fill missing filledQty for order {}",
+                        msg.id
                     )));
                 }
+                // A missed IOC filled nothing, whether or not the report says so.
+                ("CANCELLED", None) if msg.status == "REJECTED" => 0.0,
                 (_, None) => continue,
-                (_, Some(raw)) => raw.parse::<f64>().ok()
+                (_, Some(raw)) => raw
+                    .parse::<f64>()
+                    .ok()
                     .filter(|qty| {
-                        qty.is_finite() && *qty >= 0.0
+                        qty.is_finite()
+                            && *qty >= 0.0
                             && (msg.status != "PARTIALLY_FILLED" || *qty > 0.0)
                     })
-                    .ok_or_else(|| ExecutionError::new(format!(
-                        "invalid Extended filledQty {raw:?} for order {}", msg.id
-                    )))?,
+                    .ok_or_else(|| {
+                        ExecutionError::new(format!(
+                            "invalid Extended filledQty {raw:?} for order {}",
+                            msg.id
+                        ))
+                    })?,
             };
-            order.reported_filled_qty = order.reported_filled_qty.max(reported);
+            let terminal = matches!(outcome, "FILLED" | "CANCELLED" | "EXPIRED");
+            order
+                .core
+                .fills
+                .observe(
+                    order.core.quantity,
+                    size(reported, self.size_step)?,
+                    terminal,
+                )
+                .map_err(ExecutionError::new)?;
         }
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn is_terminal_external_id(&self, external_id: &str) -> bool {
         self.external_to_internal
             .get(external_id)
             .and_then(|id| self.orders.get(id))
-            .is_some_and(|order| order.terminal)
+            .is_some_and(|order| !order.core.active())
     }
 
+    #[cfg(test)]
     pub(crate) fn needs_fill_replay(&self) -> bool {
-        self.orders.values().any(|order| {
-            !order.filled_through(order.reported_filled_qty, self.size_step)
-        })
+        self.orders.values().any(|order| order.core.fills.missing())
     }
 
-    pub(crate) fn mark_terminal(&mut self, id: &InternalOrderId) {
+    pub(crate) fn mark_rejected(&mut self, id: &InternalOrderId) -> Result<(), ExecutionError> {
         if let Some(order) = self.orders.get_mut(id) {
-            order.terminal = true;
+            order.core.fills.reject().map_err(ExecutionError::new)?;
+            order.core.state = OrderState::Rejected;
         }
+        Ok(())
     }
 
     pub(crate) fn has_live_orders(&self) -> bool {
-        self.orders.values().any(|o| !o.terminal)
-    }
-
-    /// Only infer outcomes for orders left live after explicit reports.
-    pub(super) fn finish_recovery(&mut self, open: &[WsOrder], now: Timestamp) -> Vec<VenueEvent> {
-        let resting: HashSet<_> = open.iter().map(|o| o.external_id.as_str()).collect();
-        let mut events = Vec::new();
-        for (id, order) in self.orders.iter_mut().filter(|(_, order)| !order.terminal) {
-            let internal_order_id = id.clone();
-            let timestamp = now;
-            let transaction_hash = None;
-            let event = if self
-                .internal_to_external
-                .get(id)
-                .is_some_and(|ext| resting.contains(ext.as_str()))
-            {
-                if !order.cancel_requested {
-                    continue;
-                }
-                order.cancel_requested = false;
-                OrderEvent::CancelRejected {
-                    timestamp,
-                    internal_order_id,
-                    transaction_hash,
-                    reason: RejectReason::VenueError("order still open after reconnect".to_owned()),
-                }
-            } else {
-                order.terminal = true;
-                if order.cancel_requested {
-                    OrderEvent::CancelAccepted {
-                        timestamp,
-                        internal_order_id,
-                        transaction_hash,
-                    }
-                } else if order.accepted {
-                    OrderEvent::Expired {
-                        timestamp,
-                        internal_order_id,
-                        transaction_hash,
-                    }
-                } else {
-                    OrderEvent::Rejected {
-                        timestamp,
-                        internal_order_id,
-                        transaction_hash,
-                        reason: RejectReason::NotSent("order absent after reconnect".to_owned()),
-                    }
-                }
-            };
-            events.push(Stamp::Local(now).event(event));
-        }
-        events
+        self.orders.values().any(|o| o.core.active())
     }
 
     /// Process one `ORDER` update from Extended's account WebSocket or REST poll.
@@ -420,87 +427,68 @@ impl OrderTracker {
         let Some(internal_id) = self.external_to_internal.get(&msg.external_id).cloned() else {
             return Ok(Vec::new());
         };
-        self.by_venue_id.insert(msg.id, internal_id.clone());
+        self.index_snapshot(std::slice::from_ref(msg))?;
         let Some(order) = self.orders.get_mut(&internal_id) else {
             return Ok(Vec::new());
         };
-        order.venue_id = Some(msg.id);
-        if order.terminal {
-            return Ok(Vec::new());
+        if !order.core.active() {
+            return Ok(vec![]);
         }
-
         let stamp = Stamp::from_ms(msg.updated_time.or(msg.created_time), now);
-        let ts = stamp.timestamp();
-        let mut out = Vec::new();
-
-        match msg.status.as_str() {
-            "NEW" | "PARTIALLY_FILLED" | "UNTRIGGERED" => {
-                if !order.accepted {
-                    order.accepted = true;
-                    out.push(stamp.event(OrderEvent::Accepted {
-                        timestamp: ts,
-                        internal_order_id: internal_id,
-                        venue_order_id: VenueOrderId::from(msg.id.to_string()),
-                        transaction_hash: None,
-                    }));
-                }
-            }
-            "FILLED" => {
-                if !order.accepted {
-                    order.accepted = true;
-                    out.push(stamp.event(OrderEvent::Accepted {
-                        timestamp: ts,
-                        internal_order_id: internal_id,
-                        venue_order_id: VenueOrderId::from(msg.id.to_string()),
-                        transaction_hash: None,
-                    }));
-                }
-                order.terminal = true;
-            }
+        let venue = VenueOrderId::from(msg.id.to_string());
+        let mut actions = vec![];
+        match msg.outcome(order.core.ioc) {
             "REJECTED" => {
-                order.terminal = true;
-                let reason = map_status_reason(msg.status_reason.as_deref(), order.is_replace);
-                out.push(stamp.event(OrderEvent::Rejected {
-                    timestamp: ts,
-                    internal_order_id: internal_id,
-                    reason,
-                    transaction_hash: None,
-                }));
-            }
-            "CANCELLED" => {
-                order.terminal = true;
-                if !order.accepted && msg.status_reason.as_deref() == Some("POST_ONLY_FAILED") {
-                    out.push(stamp.event(OrderEvent::Rejected {
-                        timestamp: ts,
-                        internal_order_id: internal_id,
-                        reason: RejectReason::PostOnlyWouldCross("POST_ONLY_FAILED".to_owned()),
-                        transaction_hash: None,
-                    }));
-                } else if order.cancel_requested {
-                    out.push(stamp.event(OrderEvent::CancelAccepted {
-                        timestamp: ts,
-                        internal_order_id: internal_id,
-                        transaction_hash: None,
-                    }));
-                } else {
-                    out.push(stamp.event(OrderEvent::Expired {
-                        timestamp: ts,
-                        internal_order_id: internal_id,
-                        transaction_hash: None,
-                    }));
+                if order.core.venue().is_some() {
+                    return Err(ExecutionError::new("Extended rejection after acceptance"));
                 }
-            }
-            "EXPIRED" => {
-                order.terminal = true;
-                out.push(stamp.event(OrderEvent::Expired {
-                    timestamp: ts,
+                order.core.state = OrderState::Rejected;
+                return Ok(vec![stamp.event(OrderEvent::Rejected {
+                    timestamp: stamp.timestamp(),
                     internal_order_id: internal_id,
+                    reason: map_status_reason(msg.status_reason.as_deref(), order.is_replace),
                     transaction_hash: None,
-                }));
+                })]);
+            }
+            "NEW" | "PARTIALLY_FILLED" | "UNTRIGGERED" => order
+                .core
+                .accept(&venue, &mut actions)
+                .map_err(ExecutionError::new)?,
+            "FILLED" | "CANCELLED" | "EXPIRED" => {
+                if msg.status == "EXPIRED" {
+                    order.core.cancel_pending = false;
+                }
+                order.terminal_at = Some(stamp);
+                let total = order.core.fills.total();
+                order
+                    .core
+                    .close_live(&venue, total, &mut actions)
+                    .map_err(ExecutionError::new)?;
             }
             _ => {}
         }
-        Ok(out)
+        actions
+            .into_iter()
+            .map(|a| a.order_event(stamp, retry_reason))
+            .collect()
+    }
+
+    fn trade_owner(&self, trade: &WsTrade, side: Side) -> Result<&InternalOrderId, ExecutionError> {
+        let by_external = trade.external_order_id.as_ref()
+            .and_then(|ext| self.external_to_internal.get(ext));
+        let by_venue = self.by_venue_id.get(&trade.order_id);
+        let id = by_external.or(by_venue).ok_or_else(|| ExecutionError::new(format!(
+            "Extended fill {} for unknown order_id {} on {}",
+            trade.id, trade.order_id, trade.market
+        )))?;
+        let order = &self.orders[id];
+        if side != order.core.side
+            || by_venue.is_some_and(|owner| owner != id)
+            || order.venue_id.is_some_and(|venue| venue != trade.order_id)
+        {
+            return Err(ExecutionError::new("conflicting Extended fill identity or side"));
+        }
+        Ok(id)
     }
 
     /// Process one `TRADE` update from Extended's account WebSocket or REST history.
@@ -510,92 +498,54 @@ impl OrderTracker {
         trade: &WsTrade,
         now: Timestamp,
     ) -> Result<Vec<VenueEvent>, ExecutionError> {
-        if !self.seen_trade_ids.insert(trade.id) {
+        if self.seen_trade_ids.contains(&trade.id) {
             return Ok(Vec::new());
         }
         trade.check_account_status()?;
         if trade.market != self.market {
             return Ok(Vec::new());
         }
-
-        let internal_id = trade
-            .external_order_id
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .and_then(|ext| self.external_to_internal.get(ext).cloned())
-            .or_else(|| self.by_venue_id.get(&trade.order_id).cloned());
-
-        let Some(internal_id) = internal_id else {
-            return Err(ExecutionError::new(format!(
-                "Extended fill {} for unknown order_id {} (external {:?}) on {}",
-                trade.id, trade.order_id, trade.external_order_id, trade.market
-            )));
+        let (_, qty, _, side) = trade.details()?;
+        let id = self.trade_owner(trade, side)?.clone();
+        let order = self.orders.get_mut(&id).unwrap();
+        let mut actions = vec![];
+        let fill = Fill {
+            order: id.clone(),
+            venue: trade.order_id.to_string().into(),
+            trade: trade.id.to_string(),
+            quantity: size(qty, self.size_step)?,
         };
-
-        let Some(order) = self.orders.get_mut(&internal_id) else {
-            return Err(ExecutionError::new(format!(
-                "Extended fill {} for untracked external order {} on {}",
-                trade.id,
-                internal_id.as_str(),
-                trade.market
-            )));
-        };
-
-        let price: f64 = trade.price.parse().map_err(|err| {
-            ExecutionError::new(format!("invalid Extended trade price {:?}: {err}", trade.price))
-        })?;
-        if !price.is_finite() || price <= 0.0 {
-            return Err(ExecutionError::new(format!(
-                "non-positive Extended trade price {:?} on trade {}",
-                trade.price, trade.id
-            )));
+        order
+            .core
+            .execute_live(&fill, &mut actions)
+            .map_err(ExecutionError::new)?;
+        let left = order.core.fills.executed() == order.core.quantity;
+        let stamp = Stamp::from_ms(Some(trade.created_time), now);
+        let terminal = order.terminal_at.unwrap_or(stamp);
+        let mut out = vec![];
+        for action in actions {
+            out.push(match action {
+                Action::Filled(_) => self.publish_trade(trade, now, left)?,
+                Action::Accepted(..) => action.order_event(stamp, retry_reason)?,
+                _ => action.order_event(terminal, retry_reason)?,
+            });
         }
-        let qty: f64 = trade.qty.parse().map_err(|err| {
-            ExecutionError::new(format!("invalid Extended trade qty {:?}: {err}", trade.qty))
-        })?;
-        if !qty.is_finite() || qty <= 0.0 {
-            return Err(ExecutionError::new(format!(
-                "non-positive Extended trade qty {:?} on trade {}",
-                trade.qty, trade.id
-            )));
-        }
-        let fee_quote: f64 = trade.fee.parse().map_err(|err| {
-            ExecutionError::new(format!("invalid Extended trade fee {:?}: {err}", trade.fee))
-        })?;
-        if !fee_quote.is_finite() {
-            return Err(ExecutionError::new(format!(
-                "non-finite Extended trade fee {:?} on trade {}",
-                trade.fee, trade.id
-            )));
-        }
-        let side = match trade.side.as_str() {
-            "BUY" => Side::Buy,
-            "SELL" => Side::Sell,
-            other => {
-                return Err(ExecutionError::new(format!(
-                    "unknown Extended trade side {other:?}"
-                )));
-            }
-        };
+        Ok(out)
+    }
 
+    fn publish_trade(
+        &mut self,
+        trade: &WsTrade,
+        now: Timestamp,
+        left_book: bool,
+    ) -> Result<VenueEvent, ExecutionError> {
+        let (price, qty, fee_quote, side) = trade.details()?;
+        let internal_id = self.trade_owner(trade, side)?.clone();
+        self.seen_trade_ids.insert(trade.id);
+        self.orders.get_mut(&internal_id).unwrap().venue_id = Some(trade.order_id);
+        self.by_venue_id.insert(trade.order_id, internal_id.clone());
         let stamp = Stamp::from_ms(Some(trade.created_time), now);
         let ts = stamp.timestamp();
-        let mut out = Vec::new();
-        if !order.accepted {
-            order.accepted = true;
-            out.push(stamp.event(OrderEvent::Accepted {
-                timestamp: ts,
-                internal_order_id: internal_id.clone(),
-                venue_order_id: VenueOrderId::from(trade.order_id.to_string()),
-                transaction_hash: None,
-            }));
-        }
-
-        order.filled_qty += qty;
-        let left_book = order.filled_through(order.qty, self.size_step);
-        if left_book {
-            order.terminal = true;
-        }
         match side {
             Side::Buy => self.filled_net_qty += qty,
             Side::Sell => self.filled_net_qty -= qty,
@@ -606,7 +556,7 @@ impl OrderTracker {
         } else {
             FillLiquidity::Passive
         };
-        out.push(stamp.event(OrderEvent::Filled {
+        Ok(stamp.event(OrderEvent::Filled {
             timestamp: ts,
             internal_order_id: internal_id,
             fill_id: trade.id.to_string(),
@@ -617,7 +567,10 @@ impl OrderTracker {
             fee_quote,
             transaction_hash: None,
             left_book,
-        }));
-        Ok(out)
+        }))
     }
+}
+
+fn retry_reason() -> RejectReason {
+    RejectReason::VenueError("order still open after reconnect".into())
 }

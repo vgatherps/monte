@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import csv
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 import json
 from pathlib import Path
@@ -47,6 +47,7 @@ def build_signal_viewer(
     responses_csv: str | Path | None = None,
     fills_csv: str | Path | None = None,
     strategy_source: str | Path | None = None,
+    feed_settings: Mapping[str, Mapping[str, Any]] | None = None,
     source_from_cloud: bool = False,
     remote: str | None = None,
     catalog_root: str | Path | None = None,
@@ -95,6 +96,7 @@ def build_signal_viewer(
         init_ts=_viewer_timestamp(init_time) if init_time is not None else None,
         start_ts=_viewer_timestamp(starttime),
         end_ts=_viewer_timestamp(endtime),
+        feed_settings=feed_settings,
     )
     env: dict[str, str | Path] = {}
     if market_data_root is None and colo is not None:
@@ -103,6 +105,16 @@ def build_signal_viewer(
         env["MARKET_DATA_ROOT"] = market_data_root
     trace_env = _sampling_env(env)
     spec_payload = spec.to_dict()
+    if feed_settings:
+        # The signals need not read every instrument shown, and the replay
+        # refuses settings for an instrument without a feed.
+        feeds = dict.fromkeys([*instruments_from_spec(spec_payload), *viewer_instruments])
+        spec_payload["feeds"] = [{"instrument": instrument} for instrument in feeds]
+        spec_payload["feed_settings"] = {
+            instrument: settings
+            for instrument, settings in spec_payload["feed_settings"].items()
+            if instrument in feeds
+        }
 
     temp_dir = tempfile.TemporaryDirectory(prefix="monte-signal-viewer-")
     command_root = Path(temp_dir.name)
@@ -112,6 +124,7 @@ def build_signal_viewer(
         if source_from_cloud or remote is not None:
             _prefetch_viewer_market_data(
                 [*instruments_from_spec(spec_payload), *viewer_instruments],
+                feed_settings=spec_payload.get("feed_settings", {}),
                 start=_sampling_prefetch_start(spec_payload),
                 end=spec_payload["end_ts"],
                 env=trace_env,
