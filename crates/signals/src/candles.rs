@@ -22,6 +22,13 @@ impl SignalGraph {
         Ok(())
     }
 
+    /// Publish the bar's clock reset and packet cleanup in one cleanup pass.
+    pub fn on_after_candle(&mut self) -> Vec<SignalNotification> {
+        let mut notifications = Vec::new();
+        self.finish_packet(Phase::AfterCandle, &mut notifications);
+        notifications
+    }
+
     /// A single historical series cannot supply tick callbacks, other
     /// instruments or clocks between closes. Reject them before the first row.
     pub fn validate_candle_inputs(

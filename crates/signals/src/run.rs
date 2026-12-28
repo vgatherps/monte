@@ -17,6 +17,7 @@ impl SignalGraph {
             pending: &mut self.pending,
             outputs: &self.outputs,
             dirty: &mut self.dirty_after_packet,
+            clock_resets: &mut self.clock_resets,
             #[cfg(feature = "profiling")]
             order: &self.order,
             filter: self.notification_filter.as_ref(),
@@ -32,10 +33,21 @@ impl SignalGraph {
                 &[]
             }
             BeforeEndOfPacket => &self.before_end_of_packet_subscribers,
-            AfterPacket => {
+            AfterPacket | AfterCandle => {
+                // A timer tick has a falling edge after sampling. On a candle
+                // close the pulse belongs to the bar and resets with it instead.
+                if matches!(phase, AfterPacket) && !run.clock_resets.is_empty() {
+                    run.reset_clocks(nodes);
+                    if !run.pending.is_empty() { run.drain(nodes, usize::MAX); }
+                }
+                run.phase = AfterPacket;
                 while let Some(index) = run.dirty.first() {
                     run.dirty.remove(index);
                     run.run_node(nodes, index);
+                }
+                if matches!(phase, AfterCandle) {
+                    run.reset_clocks(nodes);
+                    run.phase = AfterPacket;
                 }
                 &[]
             }
@@ -78,7 +90,7 @@ impl SignalGraph {
                     &[]
                 }
             }
-            Change | Cleanup => unreachable!(),
+            Change | Cleanup | ClockReset => unreachable!(),
         };
         for &index in indices {
             run.event_node(nodes, index);
@@ -111,7 +123,9 @@ pub(super) enum Phase<'a> {
     Clock(&'a [u64]),
     /// Settle inputs through each subscriber before its end-of-packet callback.
     BeforeEndOfPacket,
+    ClockReset,
     AfterPacket,
+    AfterCandle,
     Change,
     /// An input changed during packet cleanup.
     Cleanup,
@@ -151,6 +165,7 @@ pub(super) struct Run<'a> {
     pending: &'a mut PendingSignals,
     outputs: &'a [SignalId],
     dirty: &'a mut PendingSignals,
+    clock_resets: &'a mut PendingSignals,
     #[cfg(feature = "profiling")]
     order: &'a [SignalId],
     filter: Option<&'a NotificationFilter>,
@@ -201,6 +216,14 @@ impl Run<'_> {
         #[cfg(feature = "profiling")]
         self.record_publication(start);
         local
+    }
+
+    fn reset_clocks(&mut self, nodes: &mut nodes::Nodes) {
+        self.phase = Phase::ClockReset;
+        while let Some(index) = self.clock_resets.first() {
+            self.clock_resets.remove(index);
+            self.run_node(nodes, index);
+        }
     }
 
     #[inline]
@@ -448,7 +471,12 @@ impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
                 if !signal.subscriptions().candle.contains(instrument) { return 0; }
                 signal.on_candle(&call, candle)
             }
-            Phase::Clock(_) => signal.on_clock(&call),
+            Phase::Clock(_) => {
+                if C::CLOCK_RESET { run.clock_resets.insert(self.index); }
+                signal.on_clock(&call)
+            }
+            Phase::ClockReset => signal.on_clock_reset(&call),
+            Phase::AfterCandle => unreachable!(),
             Phase::MarketData { event, .. } => signal.on_market_data(&call, event),
             Phase::Now => signal.on_now(&call),
             Phase::Startup => {
@@ -499,7 +527,7 @@ impl Run<'_> {
         match self.phase {
             Phase::Change | Phase::BeforeEndOfPacket => self.profile.record_signal_update(id, elapsed),
             Phase::Clock(_) => self.profile.record_time_clock_callback(id, elapsed),
-            Phase::AfterPacket => self.profile.record_after_packet_callback(id, elapsed),
+            Phase::ClockReset | Phase::AfterPacket => self.profile.record_after_packet_callback(id, elapsed),
             Phase::Cleanup => self.profile.record_after_packet_signal_change(id, elapsed),
             _ if self.event.is_some() => self.profile.record_feed_callback(id, elapsed),
             _ => return,

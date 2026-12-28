@@ -23,10 +23,9 @@ and covariance has units of `x` times `y`. Correlation and R² are dimensionless
   state. A clock that stays nonzero allows subsequent input changes to trigger
   samples. A nonzero clock becoming valid can also trigger a sample without
   changing its value.
-- **One sample per tick** — Use a pulse clock such as `TimeClock`. Its cleanup
-  resets it to zero, so input changes between ticks do no work beyond the
-  clock check. The output holds its level between samples and across
-  after-packet impulse resets.
+- **One sample per tick** — Use a pulse clock such as `TimeClock`. It returns
+  to zero after sampling. The gate skips the falling edge and input changes
+  between ticks, so the output holds its level until the next pulse.
 - **Shared state** — Siblings with the same `(x, y, clock, half_life_s, demean)`
   share moments even when output thresholds differ. `PropagationGate` runs
   the update once per propagation. After a valid sample, callbacks with

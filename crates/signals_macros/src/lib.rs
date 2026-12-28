@@ -156,7 +156,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                         return Err(meta.error("duplicate handler kind"));
                     }
                     let event = match kind.as_str() {
-                        "startup" | "change" | "cleanup" | "now" | "after_packet" => None,
+                        "startup" | "change" | "cleanup" | "now" | "clock_reset" | "after_packet" => None,
                         "before_end_of_packet" => {
                             let enabled: Expr = if meta.input.peek(syn::token::Paren) {
                                 let arg;
@@ -293,6 +293,10 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let single_book = declared.contains("book");
     let now = declared.contains("now");
     let after = declared.contains("after_packet");
+    let clock_reset = declared.contains("clock_reset");
+    if clock_reset && !declared.contains("clock") {
+        return Err(Error::new_spanned(ty, "clock_reset requires clock"));
+    }
     let make = match init {
         Some((id, 0)) => quote!(Self::#id()),
         Some((id, 1)) => quote!(Self::#id(params)),
@@ -317,6 +321,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 ::monte_signals::author::schema::<Self, #params>(#doc)
             }
             const AFTER: bool = #after;
+            const CLOCK_RESET: bool = #clock_reset;
             fn subscriptions(&self) -> ::monte_signals::author::Subscriptions<'_> {
                 ::monte_signals::author::Subscriptions {
                     #(#feed_fields)*

@@ -169,10 +169,12 @@ Each packet has three regions:
    impulse-style signals and recomputes their dependents. Actors do not run
    here, and signal sampling writes no sampler rows here.
 
-`TimeClock` events have no market-update region, but handlers that feed them
-into the Engine still run regions 2 and 3. So packet-scoped signals such as
-`Accumulator` react to fixed-time clock pulses in the same phase they use for
-real packets.
+`TimeClock` events have no market-update region. The clock rises to `1.0`,
+then region 2 runs as it does for a real packet. After consumers read the
+pulse, the clock falls to `0.0`. The graph propagates that change normally
+before region 3. For example, `PreviousPacket(TimeClock(...))` captures the
+zero before it publishes. A candle close is different: the clock resets in
+region 3 with the rest of the bar, so `PreviousPacket` captures the pulse.
 
 ## Market Update Processing
 
@@ -312,9 +314,10 @@ packet at that timestamp. When the clock event also fires one of the spec's
 3. EOP samplers run and append a row if any fired. A `ClockSampler` and an
    EOP sampler firing at the same timestamp share one row, with both sampler
    columns set.
-4. `on_after_packet` resets the fired clocks to `0.0` along with the other
-   impulses. Sampling uses reset notifications for lookaheads, then clears
-   the packet's dirty set.
+4. `on_after_packet` first resets the fired clocks to `0.0` and runs their
+   readers' ordinary `change` handlers. It then cleans up the other impulses.
+   Sampling uses both sets of notifications for lookaheads, then clears the
+   packet's dirty set. Neither step writes another row.
 
 A `ClockSampler` event that fires no `TimeClock` interval skips that shape:
 
@@ -368,8 +371,9 @@ Consumers:
 
 ## After-Packet
 
-After EOP consumers read the packet, `on_after_packet` resets impulses
-and advances `PreviousPacket`. The graph handles these changes together:
+After EOP consumers read the packet and any clock fall has propagated,
+`on_after_packet` resets the other impulses and advances `PreviousPacket`.
+The graph handles these cleanup changes together:
 
 1. Walk signals in topological order.
 2. Run `#[on(after_packet)]` if a handler ran during this packet.

@@ -116,7 +116,7 @@ Every callback follows the same topological-order rule; they differ only in
 | A packet-final value | `#[on(before_end_of_packet)]` | Packet-final handler | `Accumulator`, `RunningStats` |
 | Resetting a one-shot impulse after consumers read the packet | `#[on(after_packet)]` | Reset handler | `Trade`, `TradePacket`, `AggressorTrade` |
 | Reflecting post-read cleanup resets | Input dependencies | `#[on(change, cleanup)]` | `Expression`, `Cond`, `LinearCombination` |
-| Synthetic periodic timer ticks | `#[on(clock(interval_ns))]` | Clock handler, then `after_packet` for a pulse | `TimeClock` |
+| Synthetic periodic timer ticks | `#[on(clock(interval_ns))]` | Clock handler, then `clock_reset` after consumers read the pulse | `TimeClock` |
 | Event timestamp whenever it advances | `#[on(now)]` | Read `io.now.ns()` from `now: Now<'a>` | `ImpliedApy`, `Now` |
 | This strategy's resting orders (live strategies only) | `#[on(own_orders(instrument, [bids, asks]))]` | Read `io.orders.get(instrument)` or `io.orders.level(instrument, side, index)` on an `OwnOrders` field | `Microprice` and `Midpoint` with `exclude_own_orders` |
 
@@ -182,11 +182,14 @@ packet. Both walk their subscribed nodes in topological order:
 The event loop schedules every distinct clock interval in the graph.
 A tick sets each matching `TimeClock` to `1.0`. The graph runs
 `before_end_of_packet`, then Actors and samplers read the results.
-`after_packet` resets the clocks to `0.0` along with the other impulses.
-Use `cleanup` to react to those resets without counting another tick.
+The graph then calls `#[on(clock_reset)]` on the clocks that fired. A fall
+to `0.0` runs ordinary `change` handlers, including those marked
+`ignore_cleanup`. Only then does the graph run `after_packet` handlers.
+For example, an EMA that reads the pulse as data and always samples sees
+both `1.0` and `0.0`. An EMA gated by the pulse samples only at `1.0`.
 
-[Candle replay](../core-workflow/candle-replay.md) uses the same sequence
-at each candle close. See [Clock Ticks](../architecture/packet-lifecycle.md#clock-ticks)
+[Candle replay](../core-workflow/candle-replay.md) resets the clock with
+the other impulses in one cleanup pass at candle close. See [Clock Ticks](../architecture/packet-lifecycle.md#clock-ticks)
 for interleaved intervals and sampler-only ticks.
 
 ## Event Time

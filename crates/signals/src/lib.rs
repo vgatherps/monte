@@ -265,6 +265,7 @@ pub trait Calculation: Sized + 'static {
     fn build(config: &SignalConfig) -> Result<Self, BuildError>;
     fn schema() -> author::SignalSchema;
     const AFTER: bool;
+    const CLOCK_RESET: bool;
     fn subscriptions(&self) -> author::Subscriptions<'_>;
 
     fn on_startup(&mut self, _: &author::Call<'_>) -> bool { false }
@@ -281,6 +282,7 @@ pub trait Calculation: Sized + 'static {
     fn on_candle(&mut self, _: &author::Call<'_>, _: &Candle) -> bool { false }
     fn on_own_orders(&mut self, _: &author::Call<'_>, _: &InstrumentId) -> bool { false }
     fn on_clock(&mut self, _: &author::Call<'_>) -> bool { false }
+    fn on_clock_reset(&mut self, _: &author::Call<'_>) -> bool { false }
     fn on_market_data(&mut self, _: &author::Call<'_>, _: &MarketDataUpdate) -> bool { false }
     fn on_now(&mut self, _: &author::Call<'_>) -> bool { false }
 }
@@ -428,6 +430,7 @@ pub struct SignalGraph {
     dependencies: Vec<Vec<usize>>,
     /// Active handlers that need cleanup.
     dirty_after_packet: PendingSignals,
+    clock_resets: PendingSignals,
     before_end_of_packet_subscribers: Vec<usize>,
     time_clock_subscribers: Vec<(usize, u64)>,
     now_subscribers: Vec<usize>,
@@ -621,6 +624,7 @@ impl SignalGraph {
             order,
             dependencies,
             dirty_after_packet: PendingSignals::default(),
+            clock_resets: PendingSignals::default(),
             before_end_of_packet_subscribers,
             time_clock_subscribers,
             now_subscribers,
@@ -1031,14 +1035,18 @@ impl SignalGraph {
     }
 
     pub fn on_after_packet_into(&mut self, notifications: &mut Vec<SignalNotification>) {
-        if self.dirty_after_packet.is_empty() {
+        self.finish_packet(Phase::AfterPacket, notifications);
+    }
+
+    fn finish_packet(&mut self, phase: Phase<'_>, notifications: &mut Vec<SignalNotification>) {
+        if self.dirty_after_packet.is_empty() && self.clock_resets.is_empty() {
             #[cfg(feature = "profiling")]
             if self.profile.enabled() { self.profile.end_packet(); }
             return;
         }
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        self.dispatch(Phase::AfterPacket, notifications);
+        self.dispatch(phase, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_after_packet(start.elapsed());

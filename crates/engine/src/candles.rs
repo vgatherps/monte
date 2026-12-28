@@ -17,6 +17,6 @@ pub fn sample_candle<T>(
     graph.on_time_clock(end_ns, &[interval_ns]);
     graph.on_before_end_of_packet();
     let result = sample(graph);
-    graph.on_after_packet();
+    graph.on_after_candle();
     result
 }

@@ -469,10 +469,12 @@ fn time_clock_trace_drives_ema_before_cleanup() {
             .any(|notification| notification.id == SignalId::from("EMA:clocked"))
     );
 
-    market_data.on_after_packet();
+    let cleanup = market_data.on_after_packet();
+    assert_eq!(cleanup.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+               ["TimeClock:1s", "PreviousPacket:clock"]);
     let previous = market_data.signal_snapshot(&"PreviousPacket:clock".into()).unwrap();
     assert!(previous.is_valid);
-    assert_eq!(previous.value.as_f64(), Some(1.0));
+    assert_eq!(previous.value.as_f64(), Some(0.0));
 
     let clock = market_data
         .signal_snapshot(&SignalId::from("TimeClock:1s"))
@@ -1016,6 +1018,31 @@ fn time_clock_drives_signals_on_clock_rows() {
         signal_sampling.to_csv(),
         "timestamp,ClockSampler:1s,TimeClock:1s,EMA:clocked\n1000000000,1,1,10\n2000000000,1,1,10\n"
     );
+}
+
+#[test]
+fn a_trade_at_the_tick_time_finishes_before_the_clock_rises_and_falls() {
+    let config = SignalSamplingConfig::from_json(r#"{
+        "samplers":[{"id":"ClockSampler:s", "type":"ClockSampler", "interval_ms":500}],
+        "signals":[
+            {"id":"Trade:t", "type":"Trade", "instrument":"KURU1.MONUSDC"},
+            {"id":"TimeClock:c", "type":"TimeClock", "interval_seconds":1},
+            {"id":"PreviousPacket:trade", "type":"PreviousPacket", "input_signal":"Trade:t.quantity"},
+            {"id":"PreviousPacket:pulse", "type":"PreviousPacket", "input_signal":"TimeClock:c"}
+        ],
+        "output_signals":["TimeClock:c", "Trade:t.quantity", "PreviousPacket:trade", "PreviousPacket:pulse"],
+        "feeds":[{"instrument":"KURU1.MONUSDC"}], "start_ts":0, "end_ts":2000000000, "output_format":"csv"
+    }"#).unwrap();
+    let mut market = MarketDataEngine::from_signal_configs(
+        &config.signals, BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]), &SignalRegistry::with_builtins(),
+    ).unwrap();
+    let mut sampling = SignalSamplingProcess::new(&config, &market, 0, 2_000_000_000).unwrap();
+    run_sampling_packets_with_event_loop(&config, &mut market, &mut sampling, 0, 2_000_000_000,
+        vec![trade_packet(1_000_000_000, Side::Buy, 7.)]);
+    let csv = sampling.to_csv();
+    let mut rows = csv.lines().skip(2);
+    assert_eq!(rows.next(), Some("1000000000,1,1,0,7,0"));
+    assert_eq!(rows.next(), Some("1500000000,1,0,0,0,0"));
 }
 
 #[test]

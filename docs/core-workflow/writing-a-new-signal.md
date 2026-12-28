@@ -160,6 +160,7 @@ one method when they call for the same work, as in `Double`.
 | `scalar(instrument)` | A keyed value or invalidation; takes `&FeedScalarUpdate<'_>` | [ExternalScalar](../../crates/signals/src/signals/external_scalar.rs) |
 | `candle(instrument)` | At candle close in historical replay; takes `&Candle` | [Candle](../../crates/signals/src/signals/candle_field.rs) |
 | `clock(interval_ns)` | Each tick of this positive `u64` nanosecond interval; `Option<u64>` skips ticks when `None` | [TimeClock](../../crates/signals/src/signals/time_clock.rs) |
+| `clock_reset` | Once after consumers read a `clock` tick, before other pulses reset. Readers see a normal change except at candle close. | [TimeClock](../../crates/signals/src/signals/time_clock.rs) |
 | `trade(instrument)` | A normalized trade; takes `&FeedTradeUpdate<'_>` | [Trade](../../crates/signals/src/signals/trade_attr_impulse.rs) |
 | `market_data(instrument, MarketDataUpdateFilter::TRADES)` | Before the feed applies a matching raw update; takes `&MarketDataUpdate` | [AggressorTrade](../../crates/signals/src/signals/aggressor_trade_impulse.rs) |
 | `now` | The timestamp advances, before feed updates | [ImpliedApy](../../crates/signals/src/signals/implied_apy.rs) |

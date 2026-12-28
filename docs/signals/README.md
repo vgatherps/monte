@@ -117,7 +117,7 @@ Clocks, timestamps, latching, and accumulation over packets or runs.
 
 | Signal | Description |
 | --- | --- |
-| [`TimeClock`](time-clock.md) | Emits `1.0` on an absolute fixed-interval time grid and resets to `0.0` during after-packet cleanup. |
+| [`TimeClock`](time-clock.md) | Emits `1.0` on an absolute fixed-interval time grid and returns to `0.0` after sampling, before other impulses reset. |
 | [`TimeLag`](time-lag.md) | Event-time lagged value of another numeric Signal (`input` at `now_ns - lag_seconds`). |
 | [`Now`](now.md) | Timestamp in integer nanoseconds of the packet or clock event currently being applied. |
 | [`TimeToExpiry`](time-to-expiry.md) | Remaining time until a fixed UNIX expiry timestamp in 365-day years or seconds; invalid at or past expiry. |

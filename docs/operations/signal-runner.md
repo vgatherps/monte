@@ -431,6 +431,8 @@ reconnect resyncs cleanly while still blocking duplicate replays.
    `TimeClock` callbacks prefer draining buffered packets first (up to a bounded
    batch cap so bursts cannot starve clocks), then run `on_time_clock`,
    `on_before_end_of_packet`, output evaluation, then `on_after_packet`.
+   The clock falls to zero and its readers run before other impulses reset.
+   The runner does not publish another row on the falling edge.
 3. **Per-output transitive Feed validity:** Each output tracks the exact set of
    Feed instruments subscribed by its Signal and transitive Signal dependencies.
    While any of those Feeds is unseeded, stale (late data or silent), gapped

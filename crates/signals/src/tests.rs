@@ -883,7 +883,7 @@ fn profiling_counts_candles_but_not_clock_ticks_for_a_clock_dependent() {
         };
         let _ = graph.on_candle(&instrument, &candle);
         let _ = graph.on_time_clock((bar + 1) * INTERVAL_NS, &[INTERVAL_NS]);
-        let _ = graph.on_after_packet();
+        let _ = graph.on_after_candle();
     }
     assert_eq!(graph.profile().signals[&sum].signal_updates.count, 3);
     assert_eq!(graph.profile().signals[&sum].called_packets, 3);
