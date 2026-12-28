@@ -182,6 +182,18 @@ fn cli_args_parse_and_enforce_nats_auth() {
 }
 
 #[test]
+fn runner_rejects_unknown_output_during_graph_build() {
+    let config = parse_config(json!({
+        "group":"missing", "signals":[{"id":"Now:n","type":"Now"}],
+        "outputs":[{"name":"missing","signal_id":"Midpoint:missing"}],
+        "sink":{"type":"stdout"}
+    }));
+    let error = SignalRunner::new(&config, &SignalRegistry::with_builtins())
+        .err().expect("an unknown output cannot be published");
+    assert!(format!("{error:#}").contains("unknown signal Midpoint:missing"), "{error:#}");
+}
+
+#[test]
 fn runner_loads_saved_text_and_integer_copies() {
     let config = parse_config(json!({
         "group":"copies", "signals":crate::saved_copies("BINANCE.BTCUSDT"),

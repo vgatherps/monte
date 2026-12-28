@@ -2110,6 +2110,37 @@ mod tests {
     }
 
     #[test]
+    fn live_strategy_rejects_missing_marks_valuations_dependencies_and_cycles() {
+        for (case, expected) in [
+            ("pnl_mark_signal", "Midpoint:missing"),
+            ("valuation", "Midpoint:missing"),
+            ("ask_valuation", "Midpoint:missing"),
+            ("dependency", "Midpoint:missing"),
+            ("cycle", "signal dependency cycle"),
+        ] {
+            let mut raw: Value = serde_json::from_str(runtime_config_json()).unwrap();
+            let strategy = &mut raw["strategy"];
+            match case {
+                "pnl_mark_signal" => strategy[case] = expected.into(),
+                "valuation" | "ask_valuation" => strategy["actors"][0][case] = expected.into(),
+                "dependency" => strategy["signals"].as_array_mut().unwrap().push(serde_json::json!({
+                    "type":"LinearCombination", "id":"LinearCombination:bad",
+                    "signals":["Midpoint:fair", "Midpoint:missing"], "weights":[1, 1]
+                })),
+                "cycle" => strategy["signals"].as_array_mut().unwrap().extend([
+                    serde_json::json!({"type":"PreviousPacket", "id":"PreviousPacket:a", "input_signal":"PreviousPacket:b"}),
+                    serde_json::json!({"type":"PreviousPacket", "id":"PreviousPacket:b", "input_signal":"PreviousPacket:a"}),
+                ]),
+                _ => unreachable!(),
+            }
+            let config = RuntimeConfig::from_json(&raw.to_string()).unwrap();
+            let error = build_strategy_engine_with_prod_strategy_id(&config, &SignalRegistry::with_builtins(), 0)
+                .err().expect("strategy must not start with unresolved inputs");
+            assert!(format!("{error:#}").contains(expected), "{case}: {error:#}");
+        }
+    }
+
+    #[test]
     fn validate_only_rejects_subscriptions_unavailable_live() {
         let dir = test_dir("bot-validate-subscriptions");
         let config = dir.join("runtime.json");

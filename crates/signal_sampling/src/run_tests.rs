@@ -114,6 +114,33 @@ fn chunks_preserve_books_signals_clocks_and_lookaheads_across_feeds() {
 }
 
 #[test]
+fn sampling_rejects_unknown_sampler_inputs_and_outputs_before_replay() {
+    for (target, sampler) in [
+        ("input_signal", "ImpulseSampler"),
+        ("input_signal", "EOPSignalSampler"),
+        ("threshold", "EOPSignalSampler"),
+        ("output_signals", ""),
+    ] {
+        let mut raw = config_json(&["KURU1.MONUSDC"]);
+        if sampler.is_empty() {
+            raw[target] = json!(["Midpoint:missing"]);
+        } else {
+            let mut spec = json!({"type":sampler, "id":format!("{sampler}:s")});
+            if sampler == "EOPSignalSampler" {
+                spec["input_signal"] = "Trade:0.quantity".into();
+                spec["threshold"] = "Trade:0.price".into();
+                spec["mode"] = "absolute".into();
+            }
+            spec[target] = "Midpoint:missing".into();
+            raw["samplers"] = json!([spec]);
+        }
+        let config = SignalSamplingConfig::from_json(&raw.to_string()).unwrap();
+        let error = HistoricalSignalSamplingRun::new(config, Some(fixture_root()))
+            .err().expect("missing inputs should prevent replay");
+        assert!(format!("{error:#}").contains("unknown signal Midpoint:missing"), "{sampler} {target}: {error:#}");
+    }
+}
+#[test]
 fn unknown_lookahead_observations_fail_before_replay() {
     let mut spec = config(&["KURU1.MONUSDC"]);
     spec.lookaheads[0].params.insert("signal".into(), "trade.missing".into());
