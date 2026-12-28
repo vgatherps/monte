@@ -9,8 +9,8 @@ use crate::{context::is_active_clock, pending::PendingSignals};
 /// clock.
 #[derive(Debug, Default)]
 pub(crate) struct Dependents {
-    ungated: Vec<usize>,
-    gated: Vec<(usize, Vec<usize>)>,
+    ungated: Vec<(usize, u64)>,
+    gated: Vec<(usize, Vec<(usize, u64)>)>,
 }
 
 impl Dependents {
@@ -30,16 +30,19 @@ impl Dependents {
                 &mut self.gated[position].1
             }
         };
-        // A signal can name the same dependency twice.
-        if group.last() != Some(&dependent) {
-            group.push(dependent);
+        let (word, bit) = (dependent / 64, 1u64 << (dependent % 64));
+        match group.last_mut() {
+            Some((last, mask)) if *last == word => *mask |= bit,
+            _ => group.push((word, bit)),
         }
     }
 
     /// Every dependent, whether or not its clock is active.
     pub(crate) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
         let gated = self.gated.iter().flat_map(|(_, group)| group);
-        self.ungated.iter().chain(gated).copied()
+        self.ungated.iter().chain(gated).flat_map(|&(word, mask)| {
+            (0..64).filter(move |bit| mask & (1 << bit) != 0).map(move |bit| word * 64 + bit)
+        })
     }
 
     /// Schedule the dependents that have something to do. `numeric` holds every
@@ -50,13 +53,13 @@ impl Dependents {
     /// change of its own, which schedules the dependent. The dependent cannot
     /// have run by then, since it comes after its clock in topological order.
     pub(crate) fn schedule(&self, numeric: &[f64], pending: &mut PendingSignals) {
-        for &dependent in &self.ungated {
-            pending.insert(dependent);
+        for &(word, mask) in &self.ungated {
+            pending.insert_mask(word, mask);
         }
         for (clock, group) in &self.gated {
             if is_active_clock(numeric[*clock]) {
-                for &dependent in group {
-                    pending.insert(dependent);
+                for &(word, mask) in group {
+                    pending.insert_mask(word, mask);
                 }
             }
         }
