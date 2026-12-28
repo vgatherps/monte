@@ -2133,13 +2133,14 @@ mod tests {
                 ]),
                 _ => unreachable!(),
             }
-            let config = RuntimeConfig::from_json(&raw.to_string()).unwrap();
-            let error = build_strategy_engine_with_prod_strategy_id(&config, &SignalRegistry::with_builtins(), 0)
-                .err().expect("strategy must not start with unresolved inputs");
-            assert!(format!("{error:#}").contains(expected), "{case}: {error:#}");
+            let error = match RuntimeConfig::from_json(&raw.to_string()) {
+                Err(error) => error.to_string(),
+                Ok(config) => build_strategy_engine_with_prod_strategy_id(&config, &SignalRegistry::with_builtins(), 0)
+                    .err().expect("strategy must not start with unresolved inputs").to_string(),
+            };
+            assert!(error.contains(expected), "{case}: {error}");
         }
     }
-
     #[test]
     fn validate_only_rejects_subscriptions_unavailable_live() {
         let dir = test_dir("bot-validate-subscriptions");
