@@ -10,7 +10,7 @@ Latches and holds the most recent `input_signal` value observed whenever
 
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
-| `input_signal` | `Signal` | required | Signal whose value is latched |
+| `input_signal` | `Number` or `Text` | required | Signal whose value is latched. Integers stay exact |
 | `update_signal` | `Signal` | required | Must be numeric to trigger an update |
 
 ## Behavior And Validity

@@ -10,10 +10,9 @@ previous packet.
 
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
-| `input_signal` | `Number` or number | required | Value to delay by one packet |
+| `input_signal` | `Number` or `Text` | required | Value to delay by one packet. Integers stay exact |
 
 ## Behavior And Validity
-
 - Starts invalid.
 - Captures `input_signal`'s value (and validity) during every pre-reset
   end-of-packet phase, then exposes that captured value during after-packet
