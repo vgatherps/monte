@@ -167,14 +167,14 @@ fn run_with_registry(
     }
     match args.mode {
         CliMode::ValidateOnly => {
-            // Live adds a markout mark for each traded instrument, which needs its feed.
-            let live = crate::markout_mark::with_markout_mark_signals(&config.strategy)?;
+            let live = monte_strategy::pnl_mark::with_default_pnl_mark_signals(&config.strategy, [])
+                .map_err(|error| CliError::Live(error.to_string()))?;
             let graph = MarketDataEngine::from_signal_configs_and_feeds(
                 &live.signals,
                 &live.feeds,
                 registry,
             )?.signal_graph;
-            graph.check_strategy_references(&config.strategy)?;
+            graph.check_strategy_references(&live)?;
             crate::own_order_valuation::warn(&config.strategy, &graph);
             Ok(format!("valid runtime config: {}", args.config_path.to_string_lossy()))
         }

@@ -1385,7 +1385,7 @@ fn signal_lookahead_min_heap_handles_out_of_order_and_equal_targets_with_streami
 
     // Stream with finished=false: Rows 0, 1, 2 are fulfilled and must flush; Row 3 (target=24) blocks Row 3 & 4.
     let mut streamed = Vec::new();
-    signal_sampling.write_ready_csv(&mut streamed, false).unwrap();
+    signal_sampling.write_ready(&mut streamed, false).unwrap();
     let streamed_str = String::from_utf8(streamed).unwrap();
     assert_eq!(
         streamed_str,
