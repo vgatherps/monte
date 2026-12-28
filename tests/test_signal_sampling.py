@@ -32,11 +32,12 @@ from monte.signal_sampling import (
     VolumeLookahead,
     load_npy_samples,
 )
+from monte.signal_sampling.signal_viewer._builder import _viewer_output_signals
 from monte.fit_signals import CumulativeTradeVolumeFitSignal
 from monte.signals import (
     Accumulator,
     BlockchainAttr,
-    BollingerBand,
+    BollingerBands,
     BookField,
     Cond,
     Constant,
@@ -473,14 +474,13 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 {"KURU1.MONUSDC"},
             ),
             (
-                BollingerBand(midpoint, clock, twenty, two, "percent_b"),
-                "BollingerBand",
+                BollingerBands(midpoint, clock, twenty, two).percent_b,
+                "BollingerBands",
                 {
                     "input": midpoint.id,
                     "clock": clock.id,
                     "length": twenty.id,
                     "num_std": two.id,
-                    "output": "percent_b",
                 },
                 [midpoint, clock, twenty, two],
                 {"COINBASE.MONUSD"},
@@ -527,7 +527,6 @@ class SignalSamplingSpecTests(unittest.TestCase):
 
     def test_signals_reject_invalid_params(self) -> None:
         cb, kuru = "COINBASE.MONUSD", "KURU1.MONUSDC"
-        band_inputs = (Midpoint(cb), TimeClock(1), Constant(20.0), Constant(2.0))
         # (signal constructor, expected ValueError message pattern)
         cases = [
             (partial(PriceForSize, cb, 1000, metric="mid"), "metric"),
@@ -546,7 +545,6 @@ class SignalSamplingSpecTests(unittest.TestCase):
             (partial(PriceForRestingQuantity, cb, max_depth_bps=-1), "max_depth_bps"),
             (partial(PriceForRestingQuantity, cb, max_depth_bps=25, max_size=0), "max_size"),
             (partial(MarketDataCounter, kuru, "events"), "mode"),
-            (partial(BollingerBand, *band_inputs, "width"), "output must be"),
         ]
 
         for construct, message in cases:
@@ -554,11 +552,12 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     construct()
 
-    def test_accumulator_invalid_as_zero_defaults_to_existing_id(self) -> None:
+    def test_accumulator_invalid_as_zero_setting(self) -> None:
         clock = TimeClock(1)
         default = Accumulator(clock, clock)
+        self.assertEqual(default.params, {"input_signal": clock, "snap_signal": clock})
+        self.assertIsNone(default.reset_signal)
         self.assertTrue(default.invalid_as_zero)
-        self.assertNotIn("invalid_as_zero", default.params)
         self.assertEqual(default.id, Accumulator(clock, clock, invalid_as_zero=True).id)
         strict = Accumulator(clock, clock, invalid_as_zero=False)
         self.assertFalse(strict.invalid_as_zero)
@@ -566,31 +565,35 @@ class SignalSamplingSpecTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid_as_zero"):
             Accumulator(clock, clock, invalid_as_zero="false")
 
-    def test_bollinger_band_id_depends_on_output(self) -> None:
-        inputs = (Midpoint("COINBASE.MONUSD"), TimeClock(1), Constant(20.0), Constant(2.0))
-
-        self.assertNotEqual(
-            BollingerBand(*inputs, "percent_b").id, BollingerBand(*inputs, "upper").id
-        )
+    def test_two_outputs_share_one_bollinger_band(self) -> None:
+        bands = BollingerBands(Midpoint("COINBASE.MONUSD"), TimeClock(1), 20, 2.0)
+        spec = SignalSamplingSpec([], [], [bands.upper, bands.lower, bands.upper - bands.lower]).to_dict()
+        nodes = [s for s in spec["signals"] if s["type"] == "BollingerBands"]
+        self.assertEqual(nodes, [bands.to_json()])
+        refs = [f"{bands.id}.upper", f"{bands.id}.lower"]
+        self.assertEqual(spec["output_signals"][:2], refs)
+        self.assertEqual(spec["signals"][-1]["signals"], refs)
+        with self.assertRaisesRegex(TypeError, "middle.*upper.*lower.*percent_b"):
+            EMA(bands, 1, 2)
 
     def test_bollinger_band_min_std_is_optional(self) -> None:
         inputs = (Midpoint("COINBASE.MONUSD"), TimeClock(1), Constant(20.0), Constant(2.0))
-        default = BollingerBand(*inputs, "percent_b")
+        default = BollingerBands(*inputs)
         self.assertIsNone(default.min_std)
         self.assertNotIn("min_std", default.params)
-        self.assertNotIn("min_std", default._readable_str())
-        self.assertEqual(default.id, BollingerBand(*inputs, "percent_b", min_std=None).id)
+        self.assertNotIn("min_std", default.percent_b.readable_str())
+        self.assertEqual(default.id, BollingerBands(*inputs, min_std=None).id)
 
         floor = Midpoint("BINANCE.MONUSDTP")
-        floored = BollingerBand(*inputs, "percent_b", min_std=floor)
+        floored = BollingerBands(*inputs, min_std=floor)
         self.assertIs(floored.min_std, floor)
         self.assertNotEqual(default.id, floored.id)
-        self.assertIn("min_std=", floored._readable_str())
+        self.assertIn("min_std=", floored.percent_b.readable_str())
         self.assertEqual(
             floored.required_instruments, {"COINBASE.MONUSD", "BINANCE.MONUSDTP"}
         )
         with self.assertRaisesRegex(TypeError, "min_std"):
-            BollingerBand(*inputs, "percent_b", min_std=1.0)
+            BollingerBands(*inputs, min_std="bad")
 
     def test_signal_id_is_deterministic_for_same_params(self) -> None:
         first = Signal(
@@ -666,6 +669,10 @@ class SignalSamplingSpecTests(unittest.TestCase):
         )
 
         self.assertEqual(sampler.threshold, threshold)
+        lookahead = SignalLookahead(input_signal, input_signal, 0.01)
+        self.assertEqual(lookahead.threshold_signal, threshold)
+        with self.assertRaises(TypeError):
+            SignalLookahead(0.01, input_signal, 1)
 
         spec = SignalSamplingSpec(
             signals=[],

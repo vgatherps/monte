@@ -40,21 +40,21 @@ mod volume_clocked_ema;
 mod weighted_ema;
 
 pub(crate) use accumulator::AccumulatorSignal;
-pub(crate) use aggregate::build_aggregate_signal;
+pub(crate) use aggregate::RunningStatsSignal;
 pub(crate) use aggressor_trade_impulse::AggressorTradeSignal;
 pub(crate) use blockchain_attr::BlockchainSignal;
-pub(crate) use bollinger_band::BollingerBandFactory;
+pub(crate) use bollinger_band::BollingerBandsSignal;
 pub(crate) use book_activity_impulse::BookActivitySignal;
 pub(crate) use book_field::{BookLevelSignal, BookCurveSignal};
-pub(crate) use candle_field::build_candle_field_signal;
+pub(crate) use candle_field::CandleSignal;
 pub(crate) use cond::CondSignal;
 pub(crate) use constant::ConstantSignal;
 pub(crate) use ema::EmaSignal;
-pub(crate) use ew_covariance::EwCovarianceFactory;
+pub(crate) use ew_covariance::EwCovarianceSignal;
 pub(crate) use expression::ExpressionSignal;
 pub(crate) use external_scalar::ExternalScalarSignal;
 pub use hold::Hold;
-pub(crate) use implied_apy::build_implied_apy_signal;
+pub(crate) use implied_apy::ImpliedApySignal;
 pub(crate) use invalid::InvalidSignal;
 pub(crate) use linear_combination::LinearCombinationSignal;
 pub(crate) use market_data_counter::MarketDataCountsSignal;
@@ -66,8 +66,8 @@ pub use previous_packet::PreviousPacket;
 pub(crate) use price_for_notional::PricesForNotionalSignal;
 pub(crate) use price_for_resting_quantity::PricesForRestingQuantitySignal;
 pub(crate) use price_for_size::PricesForSizeSignal;
-pub(crate) use realized_apy::build_realized_apy_signal;
-pub(crate) use rolling_rank::RollingRankFactory;
+pub(crate) use realized_apy::RealizedApySignal;
+pub(crate) use rolling_rank::RollingRankSignal;
 pub(crate) use time_clock::TimeClockSignal;
 pub(crate) use time_lag::TimeLagSignal;
 pub(crate) use time_to_expiry::TimeToExpirySignal;
@@ -97,12 +97,6 @@ impl PropagationGate {
         true
     }
 }
-
-/// Returns `true` when `clock` is valid, finite, and nonzero.
-fn clock_active(ctx: &crate::SignalContext, clock: &crate::Dependency) -> bool {
-    crate::context::is_active_clock(ctx.numeric_or_nan(clock))
-}
-
 #[inline]
 fn side_sign(side: monte_core::Side) -> f64 {
     match side {

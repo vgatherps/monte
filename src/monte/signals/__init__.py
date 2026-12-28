@@ -1,37 +1,18 @@
 """Signal specification builders grouped by market-data domain."""
 
-from .generated import *
-from .generated import BookChange
 from .book import (
+    BookActivityImpulse,
     BookField,
-    PriceForSize,
+    PassiveOFIImpulse,
     PriceForNotional,
     PriceForRestingQuantity,
-    PassiveOFIImpulse,
-    BookActivityImpulse,
+    PriceForSize,
 )
-from .market_update import (
-    BlockchainAttr,
-    CandleField,
-    MarketDataCounter,
-)
+from .market_update import BlockchainAttr, CandleField, MarketDataCounter
+from .generated import *
+from .generated import BookChange
 from .component import (
-    LinearCombination,
-    TreeEnsemble,
-    Aggregate,
-    EWCovariance,
-    RollingRank,
-    BollingerBand,
-)
-from .rates import (
-    ImpliedApy,
-    RealizedApy,
-)
-from .trade import (
-    TradeAttrImpulse,
-    TradePacketAccumulatorImpulse,
-    AggressorTradeImpulse,
-    TradeImpactImpulse,
+    Aggregate, BollingerBand, EWCovariance, LinearCombination, RealizedApy, RollingRank, RollingRankStats, TreeEnsemble,
 )
 from .serde import (
     SIGNAL_MODULES_ENV,
@@ -42,27 +23,29 @@ from .serde import (
     unregister_signal_type,
 )
 from .signal import Integer, JsonObject, Number, Signal, Text
+from .trade import AggressorTradeImpulse, TradeAttrImpulse, TradeImpactImpulse, TradePacketAccumulatorImpulse
 
 __all__ = [
     "Accumulator",
     "Aggregate",
-    "AggressorTrade",
-    "AggressorTradeImpulse",
     "Blockchain",
     "BlockchainAttr",
+    "BollingerBands",
     "BollingerBand",
     "BookActivity",
     "BookActivityImpulse",
     "BookChange",
-    "BookCurve",
     "BookDiff",
+    "BookCurve",
     "BookField",
     "BookLevel",
+    "Candle",
     "CandleField",
     "Cond",
     "Constant",
     "EMA",
     "EWCovariance",
+    "EWCovarianceStats",
     "Expression",
     "ExternalScalar",
     "Hold",
@@ -81,15 +64,17 @@ __all__ = [
     "OFICancel",
     "OFINet",
     "PassiveOFIImpulse",
-    "PreviousPacket",
     "PriceForNotional",
     "PriceForRestingQuantity",
     "PriceForSize",
     "PricesForNotional",
     "PricesForRestingQuantity",
     "PricesForSize",
+    "PreviousPacket",
     "RealizedApy",
     "RollingRank",
+    "RollingRankStats",
+    "RunningStats",
     "SIGNAL_MODULES_ENV",
     "Signal",
     "SignedPowerNotionalImpulse",
@@ -97,6 +82,8 @@ __all__ = [
     "TimeClock",
     "TimeLag",
     "TimeToExpiry",
+    "AggressorTrade",
+    "AggressorTradeImpulse",
     "Trade",
     "TradeAttrImpulse",
     "TradeImpactBpsImpulse",

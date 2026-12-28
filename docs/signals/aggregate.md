@@ -1,67 +1,40 @@
-# Aggregate
+# RunningStats
 
-Computes a run-wide statistic (`sum`, `delta`, `min`, `max`, `mean`, `first`,
-`last`, or `count`) over samples of `input_signal`, optionally gated by a
-`sample_signal` and a `start_ns` timestamp. Pair with `EndSampler` to emit a
-window's summary statistics in a single row.
-
-- **Dependencies:** `input_signal`, and optionally `sample_signal`
-- **Impulse:** no
-
-## Parameters
-
-| Parameter | Type | Default | Constraints |
-| --- | --- | --- | --- |
-| `input_signal` | `Signal` | required | Numeric Signal to sample |
-| `mode` | `str` | required | `"sum"`, `"delta"`, `"min"`, `"max"`, `"mean"`, `"first"`, `"last"`, or `"count"` |
-| `sample_signal` | `Signal \| None` | `None` | Optional trigger Signal; when set, samples only when it turns valid and nonzero |
-| `start_ns` | `int \| None` | `None` | Optional non-negative integer nanoseconds; samples while `now_ns < start_ns` are excluded |
-
-## Behavior And Validity
-
-- **Sampling schedule:**
-  - Without `sample_signal`: samples `input_signal` during every pre-reset
-    end-of-packet phase (which a time-clock tick also runs).
-  - With `sample_signal`: samples `input_signal` each time `sample_signal`
-    turns valid and nonzero (as a [`TimeClock`](time-clock.md) does on each
-    tick).
-- **Filtering:**
-  - Excludes samples while `now_ns < start_ns`, so replay's book seeding and
-    warmup before a window do not count.
-  - Excludes samples whose `input_signal` is invalid or not finite.
-- **Modes:**
-  - `sum`: running sum of counted samples. Starts valid at `0.0`.
-  - `count`: number of counted samples. Starts valid at `0.0`.
-  - `delta`: sums the input's change since its previous sample, taking the
-    prior value as `0.0` before the first sample. Over a
-    [`MarketDataCounter`](market-data-counter.md), this gives the window's
-    increase; samples before `start_ns` advance the baseline only. Starts valid
-    at `0.0`.
-  - `min`, `max`, `mean`, `first`, `last`: start **invalid** and become valid
-    on the first counted sample.
-- **No reset:** `Aggregate` never resets during a run. To aggregate a new
-  window, run a new sampling job with `EndSampler`.
-
-## Python Usage
+`RunningStats` computes eight statistics over the same samples. Read them
+throughout a run or use `EndSampler` to get one final row.
 
 ```python
-from monte.signals import Aggregate, MarketDataCounter, Midpoint, TimeClock
+from monte.signals import MarketDataCounts, Midpoint, RunningStats, TimeClock
 
-mid = Midpoint("KURU2.MONUSDC")
-clock = TimeClock(interval_seconds=1.0)
-
-mean_mid = Aggregate(mid, mode="mean", sample_signal=clock, start_ns=start_ns)
-max_mid = Aggregate(mid, mode="max", sample_signal=clock, start_ns=start_ns)
-
-packets = MarketDataCounter("KURU2.MONUSDC", mode="packets")
-window_packets = Aggregate(packets, mode="delta", start_ns=start_ns)
+instrument = "KURU2.MONUSDC"
+start_ns = 1_782_205_260_000_000_000
+prices = RunningStats(Midpoint(instrument), TimeClock(1), start_ns=start_ns)
+mean_mid = prices.mean
+max_mid = prices.max
+window_packets = RunningStats(MarketDataCounts(instrument).packets, start_ns=start_ns).delta
 ```
 
-## Related Signals
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `input_signal` | `Number` or `float` | required | Value to sample |
+| `sample_signal` | `Number`, `float` or `None` | `None` | Optional trigger, often a [TimeClock](time-clock.md) |
+| `start_ns` | `int` or `None` | `None` | First timestamp to count, in non-negative nanoseconds |
 
-- [`Accumulator`](accumulator.md): rolling sum across packets with an optional
-  reset trigger.
-- [`TimeClock`](time-clock.md): commonly passed as `sample_signal` for
-  fixed-interval sampling.
-- [`MarketDataCounter`](market-data-counter.md): commonly paired with
-  `mode="delta"`.
+Without a trigger, the Signal samples at every packet end, including clock
+ticks, before impulses reset. With a trigger, it samples when the trigger
+turns valid and nonzero. Cleanup can rearm the trigger but never samples.
+Invalid or non-finite inputs are skipped.
+
+`sum`, `count` and `delta` start at a valid zero. `sum` adds the samples
+and `count` counts them. `delta` adds the change since each preceding
+sample, using zero before the first. Samples before `start_ns` only move
+that baseline. For example, if a [packet counter](market-data-counter.md)
+reads 12 before the window and then 13 and 14 inside it, `delta` is 2.
+
+`min`, `max`, `mean`, `first` and `last` become valid on the first counted
+sample. `mean` is `sum / count`. An overflow invalidates the affected
+outputs. The statistics never reset during a run. For a resettable sum,
+use [Accumulator](accumulator.md).
+
+`Aggregate(input_signal, mode, sample_signal, start_ns)` still returns the
+output named by `mode`, for example `"mean"`.

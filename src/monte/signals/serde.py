@@ -7,7 +7,7 @@ import os
 import subprocess
 from typing import Any, Callable, TypeVar, overload
 
-from . import component, generated, market_update, rates
+from . import component, generated
 from .signal import Integer, Number, Signal, Text, _Node, require
 from monte._hashing import canonical_json_digest
 
@@ -18,15 +18,6 @@ _BUILTINS: dict[str, _Constructor] = {
     name: getattr(component, name, getattr(generated, name)) for name in generated.__all__
 }
 _BUILTINS.update(generated._VARIANTS)
-_BUILTINS.update({
-    "Aggregate": component.Aggregate,
-    "EWCovariance": component.EWCovariance,
-    "RollingRank": component.RollingRank,
-    "BollingerBand": component.BollingerBand,
-    "ImpliedApy": rates.ImpliedApy,
-    "RealizedApy": rates.RealizedApy,
-    "CandleField": market_update.CandleField,
-})
 _CUSTOM_SIGNAL_TYPES: dict[str, _Constructor] = {}
 _IMPORTED_SIGNAL_MODULES: set[str] = set()
 
@@ -111,18 +102,10 @@ def deserialize_signal_closure(
 def _needs_upgrade(specs: Iterable[Mapping[str, Any]]) -> bool:
     return any(
         spec.get("type") in (
-            "TradeAttrImpulse",
-            "TradePacketAccumulatorImpulse",
-            "AggressorTradeImpulse",
-            "MarketDataCounter",
-            "TradeImpactImpulse",
-            "BlockchainAttr",
-            "PassiveOFIImpulse",
-            "BookField",
-            "PriceForSize",
-            "PriceForNotional",
-            "PriceForRestingQuantity",
-            "BookActivityImpulse",
+            "RollingRank", "EWCovariance", "BookActivityImpulse", "BollingerBand",
+            "TradeAttrImpulse", "TradePacketAccumulatorImpulse", "AggressorTradeImpulse",
+            "PassiveOFIImpulse", "CandleField", "BlockchainAttr", "MarketDataCounter", "TradeImpactImpulse", "Aggregate",
+            "BookField", "PriceForSize", "PriceForNotional", "PriceForRestingQuantity",
         )
         for spec in specs
     )

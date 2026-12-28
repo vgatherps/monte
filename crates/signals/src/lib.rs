@@ -148,19 +148,20 @@ pub use profile::{
 };
 pub use signals::{Hold, PreviousPacket};
 use signals::{
-    BollingerBandFactory, build_aggregate_signal, build_candle_field_signal,
-    build_implied_apy_signal, build_realized_apy_signal, BookActivitySignal,
-    MidpointSignal, MicropriceSignal, PricesForSizeSignal,
-    PricesForNotionalSignal, PricesForRestingQuantitySignal, LinearCombinationSignal,
-    ConstantSignal, InvalidSignal, CondSignal,
-    TimeClockSignal, EmaSignal, WeightedEmaSignal,
-    VolumeClockedEmaSignal, ExpressionSignal, AccumulatorSignal,
-    BookLevelSignal, BookCurveSignal, BookDiffSignal,
-    OfiAddSignal, OfiCancelSignal, OfiNetSignal,
-    BlockchainSignal, ExternalScalarSignal, TradeSignal,
-    TradePacketSignal, AggressorTradeSignal, MarketDataCountsSignal,
-    NowSignal, TimeToExpirySignal, TreeEnsembleSignal,
-    TimeLagSignal, SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal,
+    BookActivitySignal, RollingRankSignal, EwCovarianceSignal,
+    RealizedApySignal, MidpointSignal, MicropriceSignal,
+    PricesForSizeSignal, PricesForNotionalSignal, PricesForRestingQuantitySignal,
+    LinearCombinationSignal, ConstantSignal, InvalidSignal,
+    CondSignal, TimeClockSignal, EmaSignal,
+    WeightedEmaSignal, BollingerBandsSignal, VolumeClockedEmaSignal,
+    ExpressionSignal, AccumulatorSignal, RunningStatsSignal,
+    BookLevelSignal, BookCurveSignal, CandleSignal,
+    BookDiffSignal, OfiAddSignal, OfiCancelSignal,
+    OfiNetSignal, BlockchainSignal, ExternalScalarSignal,
+    TradeSignal, TradePacketSignal, AggressorTradeSignal,
+    MarketDataCountsSignal, NowSignal, TimeToExpirySignal,
+    ImpliedApySignal, TreeEnsembleSignal, TimeLagSignal,
+    SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal,
 };
 pub use signals::PropagationGate;
 
@@ -551,14 +552,10 @@ impl SignalRegistry {
 
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
-        registry.register_factory::<signals::EwCovarianceFactory>("EWCovariance");
-        registry.register_factory::<BollingerBandFactory>("BollingerBand");
-        registry.register_factory::<signals::RollingRankFactory>("RollingRank");
-        registry.register("Aggregate", build_aggregate_signal);
-        registry.register("CandleField", build_candle_field_signal);
-        registry.register("ImpliedApy", build_implied_apy_signal);
-        registry.register("RealizedApy", build_realized_apy_signal);
         registry.register_signal::<BookActivitySignal>();
+        registry.register_signal::<RollingRankSignal>();
+        registry.register_signal::<EwCovarianceSignal>();
+        registry.register_signal::<RealizedApySignal>();
         registry.register_signal::<MidpointSignal>();
         registry.register_signal::<MicropriceSignal>();
         registry.register_signal::<PricesForSizeSignal>();
@@ -571,9 +568,11 @@ impl SignalRegistry {
         registry.register_signal::<TimeClockSignal>();
         registry.register_signal::<EmaSignal>();
         registry.register_signal::<WeightedEmaSignal>();
+        registry.register_signal::<BollingerBandsSignal>();
         registry.register_signal::<VolumeClockedEmaSignal>();
         registry.register_signal::<ExpressionSignal>();
         registry.register_signal::<AccumulatorSignal>();
+        registry.register_signal::<RunningStatsSignal>();
         registry.register_signal::<Hold<f64>>();
         registry.register_signal::<Hold<i128>>();
         registry.register_signal::<Hold<String>>();
@@ -582,6 +581,7 @@ impl SignalRegistry {
         registry.register_signal::<PreviousPacket<String>>();
         registry.register_signal::<BookLevelSignal>();
         registry.register_signal::<BookCurveSignal>();
+        registry.register_signal::<CandleSignal>();
         registry.register_signal::<BookDiffSignal>();
         registry.register_signal::<OfiAddSignal>();
         registry.register_signal::<OfiCancelSignal>();
@@ -594,6 +594,7 @@ impl SignalRegistry {
         registry.register_signal::<MarketDataCountsSignal>();
         registry.register_signal::<NowSignal>();
         registry.register_signal::<TimeToExpirySignal>();
+        registry.register_signal::<ImpliedApySignal>();
         registry.register_signal::<TreeEnsembleSignal>();
         registry.register_signal::<TimeLagSignal>();
         registry.register_signal::<SignedPowerNotionalImpulseSignal>();

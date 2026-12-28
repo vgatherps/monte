@@ -79,6 +79,38 @@ class Blockchain(_Node):
         })
 
 
+class BollingerBands(_Node):
+    'Compute exponentially weighted Bollinger bands.'
+    _defaults = {'min_std': None}
+    _inputs = ('input', 'clock', 'length', 'num_std', 'min_std')
+
+    input = Param[Number]()
+    clock = Param[Number]()
+    length = Param[Number]()
+    num_std = Param[Number]()
+    min_std = Param[Number | None]()
+    middle = Output(Number)
+    upper = Output(Number)
+    lower = Output(Number)
+    percent_b = Output(Number)
+
+    def __init__(
+        self,
+        input: Number | float,
+        clock: Number | float,
+        length: Number | float,
+        num_std: Number | float,
+        min_std: Number | float | None = None,
+    ) -> None:
+        super().__init__('BollingerBands', {
+            'input': _input('input', input, Number),
+            'clock': _input('clock', clock, Number),
+            'length': _input('length', length, Number),
+            'num_std': _input('num_std', num_std, Number),
+            'min_std': None if min_std is None else _input('min_std', min_std, Number),
+        })
+
+
 class BookActivity(_Node):
     'Packet additions and cancellations across a uniform top-of-book window.'
     _defaults = {'levels': 3, 'passive_only': True}
@@ -198,6 +230,25 @@ class BookLevel(_Node):
         })
 
 
+class Candle(_Node):
+    'Prices and volume of the latest completed candle in historical replay.'
+
+    instrument = Param[str]()
+    open = Output(Number)
+    high = Output(Number)
+    low = Output(Number)
+    close = Output(Number)
+    volume = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('Candle', {
+            'instrument': _params.string('instrument', instrument),
+        })
+
+
 class Cond(Number):
     'Select between two signals based on a condition signal.'
     _inputs = ('condition', 'signal_if_true', 'signal_if_false')
@@ -251,6 +302,48 @@ class EMA(Number):
             'input': _input('input', input, Number),
             'clock': _input('clock', clock, Number),
             'length': _input('length', length, Number),
+        })
+
+
+class EWCovarianceStats(_Node):
+    'Clocked exponentially weighted covariance and linear regression of y on x.'
+    _defaults = {'half_life_s': 300, 'min_samples': 10, 'min_var': 1e-12, 'demean': True, 'min_w_sum': 0}
+    _inputs = ('x', 'y', 'clock')
+
+    x = Param[Number]()
+    y = Param[Number]()
+    clock = Param[Number]()
+    half_life_s = Param[int | float]()
+    min_samples = Param[int]()
+    min_var = Param[int | float]()
+    demean = Param[bool]()
+    min_w_sum = Param[int | float]()
+    beta = Output(Number)
+    corr = Output(Number)
+    cov = Output(Number)
+    residual = Output(Number)
+    r2 = Output(Number)
+
+    def __init__(
+        self,
+        x: Number | float,
+        y: Number | float,
+        clock: Number | float,
+        half_life_s: int | float = 300,
+        min_samples: int = 10,
+        min_var: int | float = 1e-12,
+        demean: bool = True,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWCovarianceStats', {
+            'x': _input('x', x, Number),
+            'y': _input('y', y, Number),
+            'clock': _input('clock', clock, Number),
+            'half_life_s': _params.number('half_life_s', half_life_s, gt=0.0),
+            'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
+            'min_var': _params.number('min_var', min_var, min=0.0),
+            'demean': _params.boolean('demean', demean),
+            'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
         })
 
 
@@ -353,6 +446,28 @@ class _HoldText(Hold, Text):
 
 Hold._variants[Integer] = _HoldInteger
 Hold._variants[Text] = _HoldText
+
+
+class ImpliedApy(Number):
+    'Annualized implied yield from a PT or YT price and an expiry.'
+    _defaults = {'is_yt_price': False}
+    _inputs = ('input',)
+
+    input = Param[Number]()
+    expiry_s = Param[int]()
+    is_yt_price = Param[bool]()
+
+    def __init__(
+        self,
+        input: Number | float,
+        expiry_s: int,
+        is_yt_price: bool = False,
+    ) -> None:
+        super().__init__('ImpliedApy', {
+            'input': _input('input', input, Number),
+            'expiry_s': _params.number('expiry_s', expiry_s, integer=True, min=0, gt=0, lt=18446744074),
+            'is_yt_price': _params.boolean('is_yt_price', is_yt_price),
+        })
 
 
 class Invalid(Number):
@@ -649,6 +764,89 @@ class PricesForSize(_Node):
         })
 
 
+class RealizedApy(Number):
+    'Compound the observed growth of a positive index over a trailing window.'
+    _defaults = {'min_window_s': None}
+    _inputs = ('input',)
+
+    input = Param[Number]()
+    window_s = Param[int | float]()
+    min_window_s = Param[int | float | None]()
+
+    def __init__(
+        self,
+        input: Number | float,
+        window_s: int | float,
+        min_window_s: int | float | None = None,
+    ) -> None:
+        super().__init__('RealizedApy', {
+            'input': _input('input', input, Number),
+            'window_s': _params.number('window_s', window_s),
+            'min_window_s': None if min_window_s is None else _params.number('min_window_s', min_window_s),
+        })
+
+
+class RollingRankStats(_Node):
+    'Exact rank, quartiles, interquartile range and scaled distance on a clock.'
+    _defaults = {'min_periods': None}
+    _inputs = ('input', 'clock')
+
+    input = Param[Number]()
+    clock = Param[Number]()
+    window = Param[int]()
+    min_periods = Param[int | None]()
+    rank = Output(Number)
+    q25 = Output(Number)
+    median = Output(Number)
+    q75 = Output(Number)
+    iqr = Output(Number)
+    scaled = Output(Number)
+
+    def __init__(
+        self,
+        input: Number | float,
+        clock: Number | float,
+        window: int,
+        min_periods: int | None = None,
+    ) -> None:
+        super().__init__('RollingRankStats', {
+            'input': _input('input', input, Number),
+            'clock': _input('clock', clock, Number),
+            'window': _params.number('window', window, integer=True, min=2),
+            'min_periods': None if min_periods is None else _params.number('min_periods', min_periods, integer=True, min=0),
+        })
+
+
+class RunningStats(_Node):
+    'Track statistics at packet end or when the sample signal turns valid and nonzero.'
+    _defaults = {'sample_signal': None, 'start_ns': None}
+    _inputs = ('input_signal', 'sample_signal')
+
+    input_signal = Param[Number]()
+    sample_signal = Param[Number | None]()
+    start_ns = Param[int | None]()
+    sum = Output(Number)
+    delta = Output(Number)
+    min = Output(Number)
+    max = Output(Number)
+    mean = Output(Number)
+    first = Output(Number)
+    last = Output(Number)
+    count = Output(Number)
+
+    def __init__(
+        self,
+        input_signal: Number | float,
+        sample_signal: Number | float | None = None,
+        start_ns: int | None = None,
+    ) -> None:
+        super().__init__('RunningStats', {
+            'input_signal': _input('input_signal', input_signal, Number),
+            'sample_signal': None if sample_signal is None else _input('sample_signal', sample_signal, Number),
+            'start_ns': None if start_ns is None else _params.number('start_ns', start_ns, integer=True, min=0),
+        })
+
+
 class SignedPowerNotionalImpulse(Number):
     'Sum signed trade notionals raised to a power within each packet.'
     _defaults = {'power': 0.5}
@@ -870,16 +1068,20 @@ __all__ = [
     'Accumulator',
     'AggressorTrade',
     'Blockchain',
+    'BollingerBands',
     'BookActivity',
     'BookCurve',
     'BookDiff',
     'BookLevel',
+    'Candle',
     'Cond',
     'Constant',
     'EMA',
+    'EWCovarianceStats',
     'Expression',
     'ExternalScalar',
     'Hold',
+    'ImpliedApy',
     'Invalid',
     'LinearCombination',
     'MarketDataCounts',
@@ -893,6 +1095,9 @@ __all__ = [
     'PricesForNotional',
     'PricesForRestingQuantity',
     'PricesForSize',
+    'RealizedApy',
+    'RollingRankStats',
+    'RunningStats',
     'SignedPowerNotionalImpulse',
     'TimeClock',
     'TimeLag',

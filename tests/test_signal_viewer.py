@@ -302,6 +302,29 @@ class SignalViewerTests(unittest.TestCase):
             )
             self.assertFalse(_enrich_viewer_trace_signal_tree_from_strategy(trace_path))
 
+    def test_saved_aggregate_tree_keeps_trace_ids_after_output_conversion(self) -> None:
+        with TemporaryDirectory() as root:
+            strategy = {
+                "actors": [{"valuation": "running"}],
+                "signals": [
+                    {"id": "count", "type": "MarketDataCounter", "instrument": "EX.A", "mode": "updates"},
+                    {"id": "tick", "type": "TimeClock", "interval_seconds": 1},
+                    {"id": "running", "type": "Aggregate", "mode": "sum",
+                     "input_signal": "count", "sample_signal": "tick"},
+                ],
+            }
+            (Path(root) / "strategy.json").write_text(json.dumps(strategy), encoding="utf-8")
+            trace = Path(root) / "trace.json"
+            trace.write_text(json.dumps({"signals": [{"id": "count", "label": "Updates"}]}), encoding="utf-8")
+            self.assertTrue(_enrich_viewer_trace_signal_tree_from_strategy(trace))
+            tree, = json.loads(trace.read_text(encoding="utf-8"))["signal_tree"]
+            self.assertEqual(tree["id"], "running")
+            self.assertEqual(
+                [(child["role"], child["id"]) for child in tree["children"]],
+                [("input_signal", "count"), ("sample_signal", "tick")],
+            )
+            self.assertEqual(tree["children"][0]["label"], "Updates")
+
     def test_serve_signal_viewer_trace_enriches_signal_tree_from_strategy_json(self) -> None:
         with TemporaryDirectory() as root:
             root_path = Path(root)

@@ -192,10 +192,13 @@ fn saved_copy_ids_and_their_readers_survive_revalidation_without_selectors() {
 fn saved_signals_reject_unknown_outputs_even_when_unreferenced() {
     for (name, selector, value) in [
         ("MarketDataCounter", "mode", "count"),
+        ("Aggregate", "mode", "updates"),
+        ("CandleField", "field", "price"),
         ("BlockchainAttr", "attr", "Hash"),
         ("TradeAttrImpulse", "attr", "average_price"),
         ("TradePacketAccumulatorImpulse", "attr", "aggressor_key"),
         ("AggressorTradeImpulse", "attr", "price"),
+        ("BollingerBand", "output", "mean"),
         ("TradeImpactImpulse", "metric", "sum"),
         ("PassiveOFIImpulse", "component", "price"),
         ("BookField", "field", "size"),

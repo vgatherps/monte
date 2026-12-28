@@ -179,7 +179,7 @@ from monte.signal_sampling import (
   (one-packet event pulses that reset at packet end) such as
   `Trade`, but not restricted to them.
 - `EndSampler`: fires once, at `end_ts`, after every packet and clock event
-  before it. Paired with `Aggregate` Signals whose `start_ns` is the window
+  before it. Paired with `RunningStats` whose `start_ns` is the window
   start, its row holds a window's statistics, such as one hour's trade count,
   volume, price range, and average spread. Give the run warmup, an `init_ts`
   well before `start_ts`: replay begins with no book, so without it a
@@ -282,7 +282,7 @@ Common output Signals, from `monte.signals` (grouped under
 [`src/monte/signals/`](../../src/monte/signals)):
 
 - `BookField`: `price` or `quantity` of a bid or ask book level.
-- `BlockchainAttr`: on-chain venue metadata such as block number, transaction
+- `Blockchain`: on-chain venue metadata such as block number, transaction
   index, log index, and transaction hash.
 - `Trade`: trade `side`, `price`, `quantity`, and
   `signed_quantity`.

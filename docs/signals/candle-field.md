@@ -1,6 +1,6 @@
-# CandleField
+# Candle
 
-Reads one field of the latest completed candle during
+Publishes the prices and volume of the latest completed candle during
 [historical candle replay](../core-workflow/candle-replay.md).
 
 - **Feed subscription:** none. Candle replay supplies closed candles for `instrument`.
@@ -11,7 +11,9 @@ Reads one field of the latest completed candle during
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID matching the candle file |
-| `field` | `str` | required | `"open"`, `"high"`, `"low"`, `"close"`, or `"volume"` |
+
+Read `.open`, `.high`, `.low`, `.close`, or `.volume` on the same `Candle`.
+`CandleField(instrument, "close")` returns `Candle(instrument).close`.
 
 ## Behavior And Validity
 
@@ -26,16 +28,16 @@ Reads one field of the latest completed candle during
   packet. Replay publishes the previous row and resets the clock together, so
   clock-gated inputs keep the value seen in that row.
 - Candle replay rejects tick inputs, other instruments and mismatched clocks.
-  Tick replay and live strategies reject `CandleField`.
+  Tick replay and live strategies reject `Candle`.
 
 ## Python Usage
 
 ```python
-from monte.signals import CandleField, Constant, EMA, PreviousPacket, TimeClock
+from monte.signals import Candle, EMA, PreviousPacket, TimeClock
 
-close = CandleField("BINANCE.BTCUSDT", "close")
+close = Candle("BINANCE.BTCUSDT").close
 change = close - PreviousPacket(close)
-hourly_average = EMA(close, TimeClock(3600), Constant(24))
+hourly_average = EMA(close, TimeClock(3600), 24)
 ```
 
 For one EMA observation per candle, use an input that has settled before

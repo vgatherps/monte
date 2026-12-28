@@ -88,9 +88,10 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     let mut aliases = SignalAliases::default();
     upgrade_copies(signals, &mut aliases);
     let saved = signals.extract_if(.., |s| matches!(s.signal_type.as_deref(),
-        Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse"
-            | "BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity" | "BookActivityImpulse"
-            | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse")
+        Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand"
+            | "BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
+            | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse"
+            | "Aggregate" | "RollingRank" | "EWCovariance" | "BookActivityImpulse")
     )).collect::<Vec<_>>();
     if saved.is_empty() && aliases.0.is_empty() { return Ok(aliases); }
     let mut ids: HashSet<_> = signals.iter().chain(&saved).filter_map(|s| s.id.clone()).collect();
@@ -99,10 +100,10 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
             && matches!(ty.as_str(),
                 "Trade" | "TradePacket" | "AggressorTrade" |
-                "Blockchain" | "BookLevel" | "BookCurve" | "BookActivity" |
+                "BollingerBands" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" |
                 "PricesForSize" | "PricesForNotional" | "PricesForRestingQuantity" |
-"BookDiff" | "OFIAdd" | "OFICancel" | "OFINet" |
-                "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse")
+                "BookDiff" | "OFIAdd" | "OFICancel" | "BookActivity" | "RollingRankStats" | "EWCovarianceStats" |
+                "OFINet" | "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse" | "RunningStats")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
         }
@@ -198,20 +199,29 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             share(ty, params)?.to_string()
         } else {
             let key = match name {
-                "MarketDataCounter" => "mode",
+                "BollingerBand" | "EWCovariance" | "RollingRank" => "output",
+                "CandleField" => "field",
+                "MarketDataCounter" | "Aggregate" => "mode",
                 _ => "attr",
             };
             let output = match (name, params.remove(key)) {
+                ("EWCovariance", None) => "beta".to_owned(),
                 (_, Some(Value::String(value))) => value,
                 _ => return Err(invalid(key)),
             };
             let output = output.as_str();
             let (ty, output) = match (name, output) {
+                ("RollingRank", "rank" | "q25" | "median" | "q75" | "iqr" | "scaled") => ("RollingRankStats", output),
+                ("EWCovariance", "beta" | "corr" | "cov" | "residual" | "r2") => ("EWCovarianceStats", output),
+                ("CandleField", "open" | "high" | "low" | "close" | "volume") => ("Candle", output),
                 ("MarketDataCounter", "packets" | "updates") => ("MarketDataCounts", output),
+                ("Aggregate", "sum" | "delta" | "min" | "max" | "mean" | "first" | "last" | "count") =>
+                    ("RunningStats", output),
                 ("BlockchainAttr", "BlockNumber") => ("Blockchain", "block_number"),
                 ("BlockchainAttr", "TransactionIndex") => ("Blockchain", "transaction_index"),
                 ("BlockchainAttr", "LogIndex") => ("Blockchain", "log_index"),
                 ("BlockchainAttr", "TransactionHash") => ("Blockchain", "transaction_hash"),
+                ("BollingerBand", "middle" | "upper" | "lower" | "percent_b") => ("BollingerBands", output),
                 ("TradeAttrImpulse", "side" | "price" | "quantity" | "signed_quantity") => ("Trade", output),
                 ("AggressorTradeImpulse", "side" | "aggressor_key") => ("AggressorTrade", output),
                 ("TradePacketAccumulatorImpulse" | "AggressorTradeImpulse",

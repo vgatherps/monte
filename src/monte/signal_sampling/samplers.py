@@ -215,7 +215,7 @@ class ImpulseSampler(Sampler):
 class EndSampler(Sampler):
     """Emit one row at ``end_ts``, after every packet and clock tick before it.
 
-    Pair it with ``Aggregate`` to get a run's totals in a single row.
+    Pair it with ``RunningStats`` outputs to get a run's totals in a single row.
     """
 
     def __init__(self) -> None:

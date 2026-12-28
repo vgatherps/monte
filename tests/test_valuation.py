@@ -17,6 +17,7 @@ from monte.signals import (
     Accumulator,
     AggressorTrade,
     BlockchainAttr,
+    BollingerBands,
     BookCurve,
     BookField,
     BookLevel,
@@ -32,6 +33,7 @@ from monte.signals import (
     Midpoint,
     PassiveOFIImpulse,
     PreviousPacket,
+    RunningStats,
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
@@ -174,7 +176,7 @@ class SignalSerializationTests(unittest.TestCase):
 
     def test_old_selector_calls_pick_named_outputs(self) -> None:
         from monte.signals import (
-            AggressorTradeImpulse, TradeAttrImpulse, TradePacketAccumulatorImpulse,
+            AggressorTradeImpulse, BollingerBand, TradeAttrImpulse, TradePacketAccumulatorImpulse,
         )
 
         inst = "COINBASE.MONUSD"
@@ -184,14 +186,21 @@ class SignalSerializationTests(unittest.TestCase):
                 self.assertEqual(select(inst, field), getattr(node, field))
             with self.assertRaises(ValueError):
                 select(inst, "unknown")
+        args = (Trade(inst).price, TimeClock(1), Constant(20), Constant(2))
+        self.assertEqual(BollingerBand(*args, output="upper"), BollingerBands(*args).upper)
+        floor = Constant(1)
+        self.assertEqual(BollingerBand(*args, "lower", floor), BollingerBands(*args, min_std=floor).lower)
 
     def test_saved_outputs_match_the_current_constructors(self) -> None:
         instrument = "COINBASE.MONUSD"
         trade = Trade(instrument)
-        from monte.signals import BookActivity
+        from monte.signals import BookActivity, EWCovarianceStats, RollingRankStats
 
+        mid = Midpoint(instrument)
         nodes = {
             "BookActivityImpulse": BookActivity(instrument),
+            "RollingRank": RollingRankStats(mid, TimeClock(1), 2),
+            "EWCovariance": EWCovarianceStats(mid, mid, TimeClock(1), min_samples=2),
             "PriceForSize": PricesForSize(instrument, 100),
             "PriceForNotional": PricesForNotional(instrument, 100),
             "PriceForRestingQuantity": PricesForRestingQuantity(instrument, 100),
@@ -199,9 +208,10 @@ class SignalSerializationTests(unittest.TestCase):
             "MarketDataCounter": MarketDataCounts(instrument),
             "TradePacketAccumulatorImpulse": TradePacket(instrument),
             "AggressorTradeImpulse": AggressorTrade(instrument),
+            "BollingerBand": BollingerBands(trade.price, TimeClock(1), 20, 2.0),
         }
         root = Path(__file__).parent / "fixtures/signal_configs"
-        for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr", "BookField", "TradeImpactImpulse"]:
+        for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr", "BookField", "TradeImpactImpulse", "Aggregate"]:
             with self.subTest(name=name):
                 saved = json.loads((root / f"{name}.json").read_text())
                 loaded = deserialize_signal_closure(saved["signals"])
@@ -219,6 +229,10 @@ class SignalSerializationTests(unittest.TestCase):
                         book = BookCurve if spec["field"] in ("near_price", "far_price") else BookLevel
                         expected = getattr(book(instrument), output)
                         self.assertEqual(BookField(instrument, spec["side"], spec["field"]), expected)
+                    elif name == "Aggregate":
+                        trigger = TimeClock(1) if spec["sample_signal"] else None
+                        stats = RunningStats(MarketDataCounts(instrument).updates, trigger, spec["start_ns"])
+                        expected = getattr(stats, spec["mode"])
                     elif name == "BlockchainAttr":
                         expected = BlockchainAttr(instrument, spec["attr"])
                     else:

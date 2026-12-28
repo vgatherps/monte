@@ -98,5 +98,5 @@ the implementation at construction from the fixed window size.
 Both implementations use linear storage and give the same exact ranks and
 interpolated quartiles. The tree uses more memory for distinct values.
 
-Use [BollingerBand](bollinger-band.md) for exponentially weighted mean and
+Use [BollingerBands](bollinger-band.md) for exponentially weighted mean and
 standard deviation bands when older observations should fade gradually.

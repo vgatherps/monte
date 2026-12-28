@@ -9,7 +9,8 @@ from monte.signals import (
     Accumulator,
     AggressorTrade,
     Aggregate,
-    BollingerBand,
+    RunningStats,
+    BollingerBands,
     RollingRank,
     BookField,
     Cond,
@@ -26,6 +27,7 @@ from monte.signals import (
     PreviousPacket,
     Signal,
     TimeClock,
+    TimeLag,
     TreeEnsemble,
     VolumeClockedEMA,
     WeightedEMA,
@@ -139,15 +141,16 @@ class SignalDependencyTests(unittest.TestCase):
         weight = Constant(2)
         signals = [
             Accumulator(price, clock, clock),
-            Aggregate(price, "sum", clock),
+            RunningStats(price, clock).sum,
             Hold(price, clock),
+            TimeLag(price, 1),
+            BollingerBands(price, clock, length, weight).upper,
             PreviousPacket(price),
             Cond(clock, price, weight),
             EMA(price, clock, length),
             EWCovariance(price, weight, clock),
             WeightedEMA(price, weight, clock, length),
-            BollingerBand(price, clock, length, weight, "upper"),
-            BollingerBand(price, clock, length, weight, "percent_b", min_std=weight),
+            BollingerBands(price, clock, length, weight, min_std=weight).percent_b,
             RollingRank(price, clock, 20),
             VolumeClockedEMA(price, weight, length),
             ImpliedApy(price, expiry_s=1_900_000_000),
@@ -164,8 +167,7 @@ class SignalDependencyTests(unittest.TestCase):
             for field, value in signal.params.items():
                 if isinstance(value, Signal):
                     invalid = value.to_json()
-                    expected = "Number" if isinstance(signal, (Accumulator, Hold, PreviousPacket, Cond, EMA, WeightedEMA, VolumeClockedEMA, TreeEnsemble)) else "Signal"
-                    message = rf"{field} must be a {expected}"
+                    message = rf"{field} must be a Number"
                 elif field == "signals":
                     invalid = [price, weight.to_json()]
                     message = r"signals\[1\] must be a Number"
@@ -183,10 +185,18 @@ class SignalDependencyTests(unittest.TestCase):
                 with self.assertRaisesRegex(TypeError, "signals must be a sequence"):
                     LinearCombination([1] * len(signals), signals)
 
+    def test_aggregate_selects_a_running_stat_and_keeps_the_window(self) -> None:
+        price, clock = Midpoint("KURU2.MONUSDC"), TimeClock(1)
+        self.assertEqual(Aggregate(price, "mean", clock, 42), RunningStats(price, clock, 42).mean)
+        with self.assertRaisesRegex(ValueError, "mode"):
+            Aggregate(price, "median")
+        with self.assertRaisesRegex(ValueError, "start_ns"):
+            RunningStats(price, start_ns=-1)
+
     def test_only_optional_dependencies_accept_none(self) -> None:
         price = Midpoint("KURU2.MONUSDC")
         clock = TimeClock(1)
         self.assertIsNone(Accumulator(price, clock, None).reset_signal)
-        self.assertIsNone(Aggregate(price, "sum", None).sample_signal)
+        self.assertIsNone(RunningStats(price, None).sample_signal)
         with self.assertRaisesRegex(TypeError, "clock must be a Number"):
             EMA(price, None, Constant(10))

@@ -366,7 +366,7 @@ const config = withMermaid({
                 link: "/signals/aggressor-trade-impulse",
               },
               { text: "Signed flow and trade impact", link: "/signals/trade-impact-impulse" },
-              { text: "CandleField", link: "/signals/candle-field" },
+              { text: "Candle", link: "/signals/candle-field" },
               { text: "Blockchain", link: "/signals/blockchain-attr" },
               { text: "ExternalScalar", link: "/signals/external-scalar" },
               { text: "MarketDataCounts", link: "/signals/market-data-counter" },
@@ -383,7 +383,7 @@ const config = withMermaid({
               { text: "PreviousPacket", link: "/signals/previous-packet" },
               { text: "TimeLag", link: "/signals/time-lag" },
               { text: "Accumulator", link: "/signals/accumulator" },
-              { text: "Aggregate", link: "/signals/aggregate" },
+              { text: "RunningStats", link: "/signals/aggregate" },
             ],
           },
           {

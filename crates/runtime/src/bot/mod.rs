@@ -2155,7 +2155,7 @@ mod tests {
         without_traded_feed["feeds"].as_array_mut().unwrap().remove(0);
         without_traded_feed.as_object_mut().unwrap().remove("pnl_mark_signal");
         for (json, expected) in [
-            (with_signal(r#"{"id":"CandleField:c","type":"CandleField","field":"close","instrument":"CRYSTAL.MONUSDC"}"#), "historical candle replay"),
+            (with_signal(r#"{"id":"Candle:c","type":"Candle","instrument":"CRYSTAL.MONUSDC"}"#), "historical candle replay"),
             (with_signal(r#"{"id":"Midpoint:m","type":"Midpoint","instrument":"EX.MISSING"}"#), "missing feed for EX.MISSING"),
             (without_traded_feed.to_string(), "CRYSTAL.MONUSDC is marked to its own Microprice, but its book is not in feeds"),
         ] {

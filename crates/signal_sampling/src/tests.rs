@@ -58,6 +58,12 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
     let aggressor = [packet.as_slice(), &["side", "aggressor_key"]].concat();
     let trade = json!({"id":"trade","type":"Trade","instrument":INSTRUMENT});
     for (name, signals, outputs) in [
+        ("Aggregate", json!([
+            {"id":"counts","type":"MarketDataCounts","instrument":INSTRUMENT},
+            {"id":"clock","type":"TimeClock","interval_seconds":1},
+            {"id":"stats","type":"RunningStats","input_signal":"counts.updates","start_ns":1},
+            {"id":"ticks","type":"RunningStats","input_signal":"counts.updates","sample_signal":"clock","start_ns":1}
+        ]), vec!["stats.sum","stats.delta","stats.min","stats.max","ticks.mean","stats.first","stats.last","stats.count"]),
         ("TradeImpactImpulse", json!([
             {"id":"flow","type":"SignedPowerNotionalImpulse","instrument":INSTRUMENT},
             {"id":"impact","type":"TradeImpactBpsImpulse","instrument":INSTRUMENT,"power":0}
@@ -72,9 +78,24 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
         ("AggressorTradeImpulse", json!([
             {"id":"trade","type":"AggressorTrade","instrument":INSTRUMENT}
         ]), aggressor),
+        ("BollingerBand", json!([
+            trade, {"id":"clock","type":"TimeClock","interval_seconds":1},
+            {"id":"length","type":"Constant","value":20}, {"id":"width","type":"Constant","value":2.0},
+            {"id":"band","type":"BollingerBands","input":"trade.price","clock":"clock","length":"length","num_std":"width"}
+        ]), vec!["middle","upper","lower","percent_b"]),
         ("BookActivityImpulse", json!([
             {"id":"node", "type":"BookActivity", "instrument":INSTRUMENT}
         ]), vec!["gross_cancel_normalized", "bid_add_base", "ask_cancel_notional"]),
+        ("RollingRank", json!([
+            {"id":"mid", "type":"Midpoint", "instrument":INSTRUMENT},
+            {"id":"clock", "type":"TimeClock", "interval_seconds":1},
+            {"id":"node", "type":"RollingRankStats", "input":"mid", "clock":"clock", "window":2}
+        ]), vec!["rank", "q25", "median", "q75", "iqr", "scaled"]),
+        ("EWCovariance", json!([
+            {"id":"mid", "type":"Midpoint", "instrument":INSTRUMENT},
+            {"id":"clock", "type":"TimeClock", "interval_seconds":1},
+            {"id":"node", "type":"EWCovarianceStats", "x":"mid", "y":"mid", "clock":"clock", "min_samples":2}
+        ]), vec!["beta", "corr", "cov", "residual", "r2"]),
         ("PassiveOFIImpulse", json!([
             {"id":"diff","type":"BookDiff","instrument":INSTRUMENT,"band_bps":20,"unit":"base",
              "passive_only":false,"decay_bps":4,"levels":3},
@@ -86,9 +107,10 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
         let path = format!("{}/../../tests/fixtures/signal_configs/{name}.json", env!("CARGO_MANIFEST_DIR"));
         let saved = SignalSamplingConfig::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
         let prefix = match name {
-            "BookActivityImpulse" => "node.",
+            "BollingerBand" => "band.",
+            "BookActivityImpulse" | "RollingRank" | "EWCovariance" => "node.",
             "MarketDataCounter" => "counts.",
-            "PassiveOFIImpulse" | "TradeImpactImpulse" => "",
+            "PassiveOFIImpulse" | "TradeImpactImpulse" | "Aggregate" => "",
             _ => "trade.",
         };
         let current: SignalSamplingConfig = serde_json::from_value(json!({
@@ -1163,7 +1185,7 @@ fn trade_packet(timestamp_ns: Timestamp, side: Side, size: f64) -> MarketDataPac
 }
 
 /// `EndSampler` writes exactly one row, at `end_ts`, after the last packet.
-/// With an `Aggregate` whose `start_ns` is the window start, that row holds
+/// With `RunningStats` whose `start_ns` is the window start, that row holds
 /// the window's total and leaves out a packet from before it.
 #[test]
 fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
@@ -1176,15 +1198,14 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
               "instrument": "KURU1.MONUSDC"
             },
             {
-              "id": "Aggregate:volume",
-              "type": "Aggregate",
+              "id": "RunningStats:volume",
+              "type": "RunningStats",
               "input_signal": "TradePacket:a.quantity",
-              "mode": "sum",
               "start_ns": 100
             },
             { "id": "Now:now", "type": "Now" }
           ],
-          "output_signals": ["Aggregate:volume", "Now:now"],
+          "output_signals": ["RunningStats:volume.sum", "Now:now"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 100,
           "end_ts": 1000,
@@ -1212,14 +1233,14 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
     }
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,EndSampler:end,Aggregate:volume,Now:now\n"
+        "timestamp,EndSampler:end,RunningStats:volume.sum,Now:now\n"
     );
 
     signal_sampling.sample_end(&mut market_data);
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,EndSampler:end,Aggregate:volume,Now:now\n1000,1,10,1000\n"
+        "timestamp,EndSampler:end,RunningStats:volume.sum,Now:now\n1000,1,10,1000\n"
     );
 }
 
@@ -1427,14 +1448,14 @@ fn time_lookahead_handles_a_backwards_step_in_replay_order() {
         "signals": [
             {"id": "TradePacket:quantity", "type": "TradePacket",
              "instrument": "KURU1.MONUSDC"},
-            {"id": "Aggregate:volume", "type": "Aggregate",
-             "input_signal": "TradePacket:quantity.quantity", "mode": "sum", "start_ns": 0}
+            {"id": "RunningStats:volume", "type": "RunningStats",
+             "input_signal": "TradePacket:quantity.quantity", "start_ns": 0}
         ],
         "lookaheads": [
             {"id": "TimeLookahead:volume", "type": "TimeLookahead",
-             "signal": "Aggregate:volume", "seconds": 0.0000001}
+             "signal": "RunningStats:volume.sum", "seconds": 0.0000001}
         ],
-        "output_signals": ["Aggregate:volume"],
+        "output_signals": ["RunningStats:volume.sum"],
         "feeds": [{"instrument": "KURU1.MONUSDC"}],
         "start_ts": 0,
         "end_ts": 300,
@@ -1465,7 +1486,7 @@ fn time_lookahead_handles_a_backwards_step_in_replay_order() {
     assert_eq!(
         sampling.to_csv(),
         concat!(
-            "timestamp,TradeSampler:any,Aggregate:volume,TimeLookahead:volume\n",
+            "timestamp,TradeSampler:any,RunningStats:volume.sum,TimeLookahead:volume\n",
             "120,1,1,7\n",
             "100,1,3,3\n",
             "210,1,7,\n",
