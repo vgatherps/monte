@@ -100,12 +100,9 @@ that exercises the relevant callbacks and runs past any warm-up.
    Count one update per callback invocation on that Signal, including early
    returns. A new Signal has zero updates in the baseline.
 
-   Sum the callback counts for that Signal in the `signals` profile. For
-   callbacks the profile omits, such as `on_now_changed`, `on_time_clock`,
-   `on_time_clock_cleanup`, and `on_before_end_of_packet`, add temporary
-   counters at callback entry in the profiling run only. Add those counts
-   to the profile counts and list how you counted each callback. For
-   example, count updates to `Now` each time it enters `on_now_changed`.
+   Sum the callback counts for that Signal in the `signals` profile. If a
+handler isn't covered, add a temporary counter at entry for the profiling
+run. For example, count each call to a `#[on(now)]` handler.
 
 4. **Report the change in instructions per Signal update and nanoseconds
    per Signal update.** Subtract the baseline replay totals from the new
@@ -155,7 +152,8 @@ one method when they call for the same work, as in `Double`.
 | `startup` | Once when the graph starts | `TradeAttrImpulse` starts at zero |
 | `change` | Once per propagation pass when an input changes value or validity | [Expression](../../crates/signals/src/signals/expression.rs) |
 | `cleanup` | An input changes during packet cleanup | [BollingerBand](../../crates/signals/src/signals/bollinger_band.rs) recomputes without sampling again |
-| `change, ignore_cleanup` | Ignore input resets during cleanup | [EMA](../../crates/signals/src/signals/ema.rs) |
+| `change, ignore_cleanup` | Ignore input resets during cleanup | [VolumeClockedEMA](../../crates/signals/src/signals/volume_clocked_ema.rs) |
+| `change, while_active(clock)` | Skip the handler while the clock is invalid or zero | [EMA](../../crates/signals/src/signals/ema.rs) |
 | `book(instrument)` | After the feed applies a book update; takes `&FeedBookUpdate<'_>` | Read the best bid and ask |
 | `multi_book(instrument)` | Takes `&FeedMultiLevelBookUpdate<'_>` on batches and snapshots. Alone it ignores single levels; without it `book` gets a summary. | Use the same field as `book` |
 | `own_orders(instrument, [bids, asks])` | This strategy's resting orders change; takes `&InstrumentId` | [Microprice](../../crates/signals/src/signals/microprice.rs) |
@@ -174,7 +172,12 @@ The event loop schedules the intervals declared by the graph. Use
 only clocks at the candle interval and candles for the file's instrument.
 Tick replay and live trading reject candle subscriptions.
 
-Pair `change` with `cleanup` or `ignore_cleanup`. When a Signal also handles
+Use `#[on(change, while_active(clock))]` when the handler only samples on a
+valid, nonzero `clock` input. The graph skips the call while the clock is
+idle. If another input can change an output between ticks, as it can for
+Bollinger bands, do not gate the handler.
+
+Without a gate, pair `change` with `cleanup` or `ignore_cleanup`. When a Signal also handles
 `before_end_of_packet`, its `change` handler runs first if any inputs still
 need to settle. [PreviousPacket](../../crates/signals/src/signals/previous_packet.rs)
 captures the final value and publishes it in `after_packet`.
@@ -182,9 +185,8 @@ captures the final value and publishes it in `after_packet`.
 Cleanup does not schedule
 another `after_packet`. A handler that needs no inputs
 or outputs can omit `io`. Feed handlers take the update last.
-Use an `InstrumentId` field for one instrument, `Option<InstrumentId>` to
-skip a subscription when the field is `None`, or `Vec<InstrumentId>` to
-listen to several instruments with the same handler. `market_data` takes
+Use an `InstrumentId` field for one instrument, or `Option<InstrumentId>` to
+skip a subscription when the field is `None`. `market_data` takes
 any `MarketDataUpdateFilter` expression, for example
 `MarketDataUpdateFilter::TRADES.union(MarketDataUpdateFilter::LEVEL)`.
 `set(x)` makes the output valid. `invalidate()` marks it invalid and keeps
