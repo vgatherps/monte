@@ -12,9 +12,9 @@ pub(crate) struct BlockchainSignal {
 
 #[derive(Io)]
 pub(crate) struct BlockchainIo<'a> {
-    block_number: Output<'a, Number>,
-    transaction_index: Output<'a, Number>,
-    log_index: Output<'a, Number>,
+    block_number: Output<'a, i128>,
+    transaction_index: Output<'a, i128>,
+    log_index: Output<'a, i128>,
     transaction_hash: Output<'a, String>,
 }
 
@@ -29,9 +29,9 @@ impl BlockchainSignal {
     #[on(book(instrument))]
     fn update(&mut self, io: BlockchainIo<'_>, event: &FeedBookUpdate<'_>) {
         let feed = event.feed;
-        io.block_number.set_or_invalidate(feed.block_number().map(|n| Number::Integer(n.into())));
-        io.transaction_index.set_or_invalidate(feed.transaction_index().map(|n| Number::Integer(n.into())));
-        io.log_index.set_or_invalidate(feed.log_index().map(|n| Number::Integer(n.into())));
+        io.block_number.set_or_invalidate(feed.block_number().map(Into::into));
+        io.transaction_index.set_or_invalidate(feed.transaction_index().map(Into::into));
+        io.log_index.set_or_invalidate(feed.log_index().map(Into::into));
         // Copying the text on every update is slow, and one transaction spans many.
         if self.transaction_hash.as_deref() == feed.transaction_hash() { return; }
         if let Some(hash) = feed.transaction_hash() {

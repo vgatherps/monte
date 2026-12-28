@@ -24,7 +24,7 @@ pub fn signal(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(args, parse_macro_input!(item as ItemImpl)).unwrap_or_else(Error::into_compile_error).into()
 }
 
-#[proc_macro_derive(Io)]
+#[proc_macro_derive(Io, attributes(output))]
 pub fn io(item: TokenStream) -> TokenStream {
     ports(parse_macro_input!(item as ItemStruct)).unwrap_or_else(Error::into_compile_error).into()
 }
@@ -42,12 +42,27 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
     let mut specs = Vec::new();
     let mut views = Vec::new();
     let mut visits = Vec::new();
-    for field in fields.named {
-        let id = field.ident.unwrap();
-        let ty = field.ty;
+    for field in &fields.named {
+        let id = field.ident.as_ref().unwrap();
+        let ty = &field.ty;
         let key = id.unraw().to_string();
         let port = quote!(<#ty as ::monte_signals::author::Port<#lifetime>>::SPEC);
-        specs.push(quote!(#port.named(#key)));
+        let mut like = None;
+        for attr in field.attrs.iter().filter(|a| a.path().is_ident("output")) {
+            attr.parse_nested_meta(|meta| {
+                if !meta.path.is_ident("like") || like.is_some() {
+                    return Err(meta.error("expected like = input"));
+                }
+                let source: Ident = meta.value()?.parse()?;
+                let input = fields.named.iter().find(|f| f.ident.as_ref() == Some(&source))
+                    .ok_or_else(|| Error::new(source.span(), "like must name an input of this Io"))?;
+                let input_ty = &input.ty;
+                let name = source.unraw().to_string();
+                like = Some(quote!(.like(#name, <#input_ty as ::monte_signals::author::Port<#lifetime>>::SPEC)));
+                Ok(())
+            })?;
+        }
+        specs.push(quote!(#port #like .named(#key)));
         views.push(quote!(#id: call.port::<#ty>(&mut next)));
         visits.push(quote!(if #port.is_output() { visit(ordinal.next().unwrap()); }));
     }

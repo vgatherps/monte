@@ -203,7 +203,7 @@ fn outputs_publish_when_feed_subscriptions_come_from_another_graph() {
     let notes = graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
     let mut ids = notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>();
     ids.sort_unstable();
-    assert_eq!(ids, ["double", "quotes.mid", "quotes.touch"]);
+    assert_eq!(ids, ["double", "quotes.mid", "quotes.touch", "quotes.width"]);
     assert_eq!(graph.signal_value(&"double".into()), Some(200.0.into()));
     assert!(graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 2)).is_empty());
 
@@ -369,7 +369,6 @@ fn cleanup_runs_even_when_the_handler_publishes_no_changes() {
 struct Touch(f64, f64);
 impl Value for Touch {
     const NAME: &'static str = "Touch";
-    const COLUMN: Option<fn(&Self) -> SignalValue> = Some(|t| SignalValue::Number(t.1 - t.0));
 }
 
 #[derive(PartialEq)]
@@ -383,6 +382,7 @@ struct QuotesIo<'a> {
     mid: Output<'a, f64>,
     touch: Output<'a, Touch>,
     price: Output<'a, Print>,
+    width: Output<'a, f64>,
 }
 
 #[signal(name = "Quotes")]
@@ -399,6 +399,7 @@ impl Quotes {
     fn book(&mut self, io: QuotesIo<'_>, e: &FeedBookUpdate<'_>) {
         let touch = e.feed.best_bid().zip(e.feed.best_ask()).map(|(b, a)| Touch(b.price, a.price));
         io.mid.set_or_invalidate(touch.as_ref().map(|t| (t.0 + t.1) / 2.0));
+        io.width.set_or_invalidate(touch.as_ref().map(|t| t.1 - t.0));
         io.touch.set_or_invalidate(touch);
     }
 
@@ -462,9 +463,10 @@ fn custom_values_flow_between_signals() {
     assert_eq!(notes.iter().filter(|n| n.id.as_str() == "spread").count(), 1);
     assert_eq!(graph.signal_value(&"q.mid".into()), Some(SignalValue::Number(100.0)));
     assert_eq!(graph.signal_value(&"spread".into()), Some(SignalValue::Number(2.0)));
-    let snapshot = graph.signal_snapshot(&touch).unwrap();
-    assert!(snapshot.is_valid);
-    assert_eq!(snapshot.value, SignalValue::Number(2.0));
+    assert!(graph.is_valid(&touch));
+    assert_eq!(graph.signal_value(&"q.width".into()), Some(2.0.into()));
+    let error = graph.require_column(&touch, "output_signals").unwrap_err();
+    assert_eq!(error.to_string(), "signal q.touch invalid field output_signals: Touch has no column representation");
     assert!(graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 2)).is_empty());
     let trade = TradeUpdate::new(3, Side::Buy, 101.0, 1.0);
     let notes = graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
@@ -589,7 +591,7 @@ fn value_types_are_checked_when_the_graph_is_built() {
         ("src.touch", total("src.touch"), "terms", "number", Touch::NAME),
         ("src.mid", spread("src.mid"), "touch", Touch::NAME, "number"),
         ("src.price", spread("src.price"), "touch", Touch::NAME, Print::NAME),
-        ("src.touch", previous, "input_signal", "number", Touch::NAME),
+        ("src.touch", previous, "input_signal", "column", Touch::NAME),
     ] {
         let err = build(quote.clone(), reader).unwrap_err();
         assert_eq!(err.to_string(), format!(

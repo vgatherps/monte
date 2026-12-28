@@ -21,9 +21,10 @@ pub(crate) struct HoldSignal;
 
 #[derive(Io)]
 pub(crate) struct HoldIo<'a> {
-    input_signal: Input<'a, Number>,
+    input_signal: Input<'a, SignalValue>,
     update_signal: Input<'a, f64>,
-    held: Output<'a, Number>,
+    #[output(like = input_signal)]
+    held: Output<'a, SignalValue>,
 }
 
 /// Keep the latest value seen while the update signal is active.
@@ -32,7 +33,7 @@ impl HoldSignal {
     #[on(change, cleanup)]
     fn hold(&mut self, io: HoldIo<'_>) {
         if io.update_signal.active() {
-            io.held.set_or_invalidate(io.input_signal.get());
+            io.held.set_or_invalidate(io.input_signal.get().cloned());
         }
     }
 }

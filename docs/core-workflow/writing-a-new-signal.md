@@ -221,8 +221,11 @@ fixed when the graph is built, such as `BookLevel.level`. Validate static
 choices at construction and define what happens when a dynamic input becomes
 invalid or falls outside its allowed range.
 
-`Input<'a, f64>` reads a number. `Input<'a, Number>` keeps integers exact.
-`Input<'a, String>` borrows text.
+`Input<'a, f64>` reads a number. `Input<'a, i128>` keeps integers exact.
+`Input<'a, String>` borrows text. For a calculation that copies any of these
+three types, read `input: Input<'a, SignalValue>` and declare
+`#[output(like = input)] copy: Output<'a, SignalValue>`. Downstream readers
+see the type of `input`. Clone the borrowed value only when you capture it.
 Use `is_valid()` to check validity or `get()` to read the value, which is
 `None` for an invalid input. `active()` means a number is valid and nonzero.
 
@@ -308,12 +311,10 @@ io.spread.set_or_invalidate(io.touch.get().map(|t| t.ask - t.bid));
 `'static`. Choose a stable `NAME` for diagnostics and the generated Python type.
 `set` needs `PartialEq`; `emit` does not. The graph checks the types at
 build time. Only `Input<'a, T>` and `Inputs<'a, T>` of the same type can
-read the value. To use it in sampling or the runner, define
-`const COLUMN: Option<fn(&Self) -> SignalValue>` on `Value`. A column
-representation does not make the port a number or text.
+read the value. To sample a field or show it in the runner, publish that
+field as a separate `f64`, `i128` or `String` output.
 
 ## Python Wrapper
-
 After registering your signal, generate its Python class from the registry.
 The class exposes a typed property for each named output. Numeric inputs
 also accept plain numbers.

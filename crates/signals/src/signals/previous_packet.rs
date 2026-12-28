@@ -2,13 +2,14 @@ use crate::prelude::*;
 
 #[derive(Default)]
 pub(crate) struct PreviousPacketSignal {
-    pending: Option<Number>,
+    pending: Option<SignalValue>,
 }
 
 #[derive(Io)]
 pub(crate) struct PreviousPacketIo<'a> {
-    input_signal: Input<'a, Number>,
-    previous: Output<'a, Number>,
+    input_signal: Input<'a, SignalValue>,
+    #[output(like = input_signal)]
+    previous: Output<'a, SignalValue>,
 }
 
 /// Read the input's packet-final value one packet later.
@@ -16,15 +17,14 @@ pub(crate) struct PreviousPacketIo<'a> {
 impl PreviousPacketSignal {
     #[on(change, ignore_cleanup, before_end_of_packet)]
     fn capture(&mut self, io: PreviousPacketIo<'_>) {
-        self.pending = io.input_signal.get();
+        self.pending = io.input_signal.get().cloned();
     }
 
     #[on(after_packet)]
     fn publish(&mut self, io: PreviousPacketIo<'_>) {
-        io.previous.set_or_invalidate(self.pending);
+        io.previous.set_or_invalidate(self.pending.take());
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

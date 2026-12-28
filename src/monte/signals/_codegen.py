@@ -43,7 +43,7 @@ def _keys(data, *allowed):
 
 
 def _base(kind):
-    return {"number": "Number", "text": "Text"}.get(kind, _name(kind))
+    return {"number": "Number", "integer": "Number", "column": "Signal", "text": "Text"}.get(kind, _name(kind))
 
 
 def _field(field):
@@ -53,6 +53,9 @@ def _field(field):
         base = _base(kind)
         hint = "Number | float" if kind == "number" else base
         check = f"_input({name!r}, {name}, {base})"
+        if kind == "column":
+            hint = "Number | float | Text"
+            check = f"_input({name!r}, {name}, Text if isinstance({name}, Text) else Number)"
         if field["kind"] == "list":
             return f"Sequence[{hint}]", f"_signal_list({name!r}, {name}, {base})"
         if field["kind"] == "optional":
@@ -105,7 +108,7 @@ def _wrapper(signal, extension):
     if not outputs:
         raise ValueError(f"{name}: no outputs")
     for output in outputs:
-        _keys(output, "name", "type")
+        _keys(output, "name", "type", "like")
     used = {"id", "type", "name", "params", "self", "super", *dir(Number)}
     # Input checks pass the expected class by name inside __init__.
     used.update(_base(field["type"]) for field in inputs)
@@ -161,6 +164,22 @@ def _wrapper(signal, extension):
     if properties:
         yield from properties
         yield ""
+    like = outputs[0].get("like") if len(outputs) == 1 else None
+    if like:
+        for kind, annotation in (("Number", "Number | float"), ("Text", "Text")):
+            yield "    @overload"
+            yield "    def __new__("
+            yield "        cls,"
+            for key, arg in zip(order, arguments, strict=True):
+                yield f"        {key}: {annotation}," if key == like else arg
+            yield f"    ) -> _{name}{kind}: ..."
+        yield "    def __new__(cls, *args, **kwargs):"
+        yield f"        if cls is {name}:"
+        index = order.index(like)
+        yield f"            source = args[{index}] if len(args) > {index} else kwargs.get({like!r})"
+        yield f"            cls = _{name}Text if isinstance(source, Text) else _{name}Number"
+        yield "        return object.__new__(cls)"
+        yield ""
     yield "    def __init__("
     yield "        self,"
     yield from arguments
@@ -168,6 +187,12 @@ def _wrapper(signal, extension):
     yield f"        super().__init__({name!r}, {{"
     yield from params
     yield "        })"
+    if like:
+        for kind in ("Number", "Text"):
+            yield ""
+            yield ""
+            yield f"class _{name}{kind}({name}, {kind}):"
+            yield "    pass"
 
 
 def generate(schema, module=None):
@@ -198,7 +223,7 @@ def generate(schema, module=None):
     lines = [header + ". Do not edit.", "from __future__ import annotations", ""]
     for package, names in (
         ("collections.abc", ["Iterable", "Mapping", "Sequence"]),
-        ("typing", ["Any", "Literal"]),
+        ("typing", ["Any", "Literal", "overload"]),
         ("monte.signals", ["_params", "register_signal_type"]),
         ("monte.signals.generated", shared),
         ("monte.signals.signal", ["Number", "Output", "Param", "Signal", "Text", "_Node", "_input", "_signal_list"]),

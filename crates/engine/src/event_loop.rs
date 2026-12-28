@@ -545,12 +545,12 @@ mod tests {
         #[derive(Params)]
         struct CustomClock { interval_ns: Option<u64> }
         #[derive(Io)]
-        struct Tick<'a> { time: Output<'a, Number>, now: Now<'a> }
+        struct Tick<'a> { time: Output<'a, i128>, now: Now<'a> }
         #[signal(name = "CustomClock", params = Self)]
         impl CustomClock {
             #[on(clock(interval_ns))]
             fn tick(&mut self, io: Tick<'_>) {
-                io.time.set(Number::Integer(io.now.ns().into()));
+                io.time.set(io.now.ns().into());
             }
         }
         let mut registry = SignalRegistry::with_builtins();

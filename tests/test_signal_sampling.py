@@ -1108,6 +1108,19 @@ class SignalSamplingSpecTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "does not hold one sampling run"):
                 load_npy_samples(npy_path)
 
+    def test_copying_a_column_preserves_its_type(self) -> None:
+        from monte.signals import Number, Text
+
+        text = BlockchainAttr("KURU1.MONUSDC", "TransactionHash")
+        for source, expected in ((text, Text), (Now(), Number), (1.25, Number)):
+            for result in (Hold(source, 1), PreviousPacket(source), PreviousPacket(Hold(source, 1))):
+                self.assertIsInstance(result, expected)
+                if expected is Text:
+                    with self.assertRaises(TypeError):
+                        Expression("s0", [result])
+                else:
+                    self.assertIsInstance(Expression("s0", [result]), Number)
+
     def test_npy_output_holds_integer_and_text_columns_exactly(self) -> None:
         instrument = "KURU1.MONUSDC"
         clock = Now()
@@ -1128,7 +1141,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 **kwargs,
             )
 
-        outputs = [clock, tx, price, block]
+        previous = PreviousPacket(clock)
+        outputs = [clock, previous, tx, price, block]
         with TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             env = {
@@ -1141,7 +1155,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
             samples = load_npy_samples(npy_path)
             kinds = [kind for _, kind in samples.schema]
             self.assertEqual(
-                kinds, ["number", "number", "integer", "text", "number", "integer", "integer"]
+                kinds, ["number", "number", "integer", "integer", "text", "number", "integer", "integer"]
             )
             with csv_path.open(encoding="utf-8", newline="") as file:
                 header, *rows = csv.reader(file)

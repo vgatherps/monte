@@ -115,7 +115,7 @@ pub mod params;
 /// }
 /// ```
 pub mod prelude {
-    pub use crate::author::{BookPricing, Input, Inputs, Now, Number, Output, OwnOrders, SignalConfig, Value};
+    pub use crate::author::{BookPricing, Input, Inputs, Now, Output, OwnOrders, SignalConfig, Value};
     pub use crate::{BuildError, MarketDataUpdateFilter, SignalRegistry, SignalValue};
     pub use monte_core::{Candle, InstrumentId};
     pub use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate, MarketDataUpdate};
@@ -134,7 +134,8 @@ mod signals;
 
 use run::{Bind, Edge, Phase};
 
-pub use author::ValueType;
+pub use context::ValueType;
+use author::PortType;
 use author::{Io, Ports};
 use context::{SignalContext, SignalIndices};
 pub use context::{SignalSnapshot, SignalUpdate, SignalValue};
@@ -298,8 +299,8 @@ impl SignalRegistry {
     pub fn register_signal<C: Calculation>(&mut self) {
         let schema = C::schema();
         for port in Ports::<C>::PORTS {
-            let ValueType::Named(ty) = port.value else { continue };
-            assert!(!matches!(ty.name, "number" | "text"), "reserved value type {:?}", ty.name);
+            let PortType::Named(ty) = port.value else { continue };
+            assert!(!matches!(ty.name, "number" | "integer" | "text" | "column"), "reserved value type {:?}", ty.name);
             assert_eq!(*self.custom_types.entry(ty.name).or_insert(ty.id), ty.id,
                 "different custom types share the name {:?}", ty.name);
         }
@@ -361,7 +362,7 @@ pub struct SignalGraph {
     producers: Vec<usize>,
     context: SignalContext,
     storage: author::Storage,
-    value_types: Vec<ValueType>,
+    value_types: Vec<PortType>,
     order: Vec<SignalId>,
     dependencies: Vec<Vec<usize>>,
     /// Active handlers that need cleanup.
@@ -451,14 +452,13 @@ impl SignalGraph {
         for (id, definition) in &definitions {
             let mut inputs = Vec::new();
             let mut error = None;
-            definition.visit_inputs(&mut |field, dep, expected| {
+            definition.visit_inputs(&mut |field, dep, _| {
                 if error.is_some() { return; }
                 let message = match references.get(dep) {
-                    Some((source, actual)) if actual.name() == expected.name() => {
+                    Some((source, _)) => {
                         inputs.push((*source).clone());
                         return;
                     }
-                    Some((_, actual)) => format!("needs {}, but {dep} outputs {}", expected.name(), actual.name()),
                     None => unknown_reference(dep, definitions.keys(), references.keys()),
                 };
                 error = Some(BuildError::InvalidField {
@@ -476,10 +476,31 @@ impl SignalGraph {
         let mut value_types = Vec::with_capacity(references.len());
         let mut snapshots = Vec::with_capacity(references.len());
         for (index, id) in order.iter().enumerate() {
-            for reference in ports.remove(id).unwrap() {
-                let ty = references[&reference].1;
+            // Resolve like-outputs after their producers. A downstream reader
+            // sees the concrete column type, even through a chain of copies.
+            let definition = &definitions[id];
+            let mut error = None;
+            let mut columns = Vec::new();
+            definition.visit_inputs(&mut |field, dep, expected| {
+                let actual = references[dep].1;
+                if !expected.accepts(actual) && error.is_none() {
+                    error = Some(BuildError::InvalidField {
+                        signal: Some(id.clone()), field: field.into(),
+                        message: format!("needs {}, but {dep} outputs {}", expected.name(), actual.name()),
+                    });
+                }
+                if matches!(expected, PortType::Column) { columns.push((field, actual)); }
+            });
+            if let Some(error) = error { return Err(error); }
+            for (reference, port) in ports.remove(id).unwrap().into_iter().zip(definition.outputs()) {
+                let ty = if let Some(input) = port.like {
+                    let ty = columns.iter().find(|(key, _)| *key == input).unwrap().1;
+                    references.get_mut(&reference).unwrap().1 = ty;
+                    ty
+                } else { port.value };
                 let value = match ty {
-                    ValueType::Named(ty) => SignalValue::Text(ty.name.into()),
+                    PortType::Integer => SignalValue::Integer(0),
+                    PortType::Text => SignalValue::Text(String::new()),
                     _ => SignalValue::default(),
                 };
                 snapshots.push(SignalSnapshot { value, is_valid: false });
@@ -625,7 +646,7 @@ impl SignalGraph {
 
     pub fn require_column(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
         let index = self.require_signal(id, field)?;
-        if let ValueType::Named(ty) = self.value_types[index] && ty.column.is_none() {
+        if let PortType::Named(ty) = self.value_types[index] {
             return Err(BuildError::InvalidField {
                 signal: Some(id.clone()), field: field.into(),
                 message: format!("{} has no column representation", ty.name),
@@ -637,13 +658,23 @@ impl SignalGraph {
     pub fn require_number(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
         let index = self.require_column(id, field)?;
         let ty = self.value_types[index];
-        if !matches!(ty, ValueType::Number) {
+        if !PortType::Number.accepts(ty) {
             return Err(BuildError::InvalidField {
                 signal: Some(id.clone()), field: field.into(),
                 message: format!("needs number, but {id} outputs {}", ty.name()),
             });
         }
         Ok(index)
+    }
+
+    pub fn signal_value_type_by_index(&self, index: usize) -> Option<ValueType> {
+        match self.value_types.get(index)? {
+            PortType::Number => Some(ValueType::Number),
+            PortType::Integer => Some(ValueType::Integer),
+            PortType::Text => Some(ValueType::Text),
+            PortType::Named(_) => None,
+            PortType::Column => unreachable!("unresolved output type"),
+        }
     }
 
     pub fn signal_snapshot(&self, id: &SignalId) -> Option<SignalSnapshot> {

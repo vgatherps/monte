@@ -6,7 +6,7 @@ pub(crate) struct NowSignal;
 #[derive(Io)]
 pub(crate) struct NowIo<'a> {
     now: Now<'a>,
-    timestamp: Output<'a, Number>,
+    timestamp: Output<'a, i128>,
 }
 
 /// Timestamp of the current packet or clock event in integer nanoseconds.
@@ -14,10 +14,9 @@ pub(crate) struct NowIo<'a> {
 impl NowSignal {
     #[on(now)]
     fn advance(&mut self, io: NowIo<'_>) {
-        io.timestamp.set(Number::Integer(io.now.ns().into()));
+        io.timestamp.set(io.now.ns().into());
     }
 }
-
 #[cfg(test)]
 mod tests {
     use crate::{

@@ -14,8 +14,8 @@ pub(crate) struct MarketDataCountsSignal {
 
 #[derive(Io)]
 pub(crate) struct CountsIo<'a> {
-    packets: Output<'a, Number>,
-    updates: Output<'a, Number>,
+    packets: Output<'a, i128>,
+    updates: Output<'a, i128>,
 }
 
 /// Count source book and trade updates and the packets that carried them.
@@ -33,8 +33,8 @@ impl MarketDataCountsSignal {
 
     #[on(startup)]
     fn start(&mut self, io: CountsIo<'_>) {
-        io.packets.set(Number::Integer(0));
-        io.updates.set(Number::Integer(0));
+        io.packets.set(0);
+        io.updates.set(0);
     }
 
     #[on(book(instrument))]
@@ -53,10 +53,10 @@ impl MarketDataCountsSignal {
         if !self.counted_packet {
             self.counted_packet = true;
             self.packets += 1;
-            io.packets.set(Number::Integer(self.packets));
+            io.packets.set(self.packets);
         }
         self.updates += 1;
-        io.updates.set(Number::Integer(self.updates));
+        io.updates.set(self.updates);
     }
 
     #[on(after_packet)]
