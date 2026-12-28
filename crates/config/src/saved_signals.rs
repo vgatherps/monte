@@ -154,6 +154,12 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             let Some(output @ ("bid" | "ask" | "mean")) = metric.as_str() else { return Err(invalid("metric")) };
             format!("{}.{output}", share(&format!("PricesFor{kind}"), params)?)
         } else if name == "PassiveOFIImpulse" {
+            if let Some(levels) = params.get_mut("levels")
+                && levels.is_f64() && let Some(n) = levels.as_f64()
+                && n > 0.0 && n.fract() == 0.0 && n < usize::MAX as f64
+            {
+                *levels = Value::from(n as usize);
+            }
             let component = params.remove("component").unwrap_or_else(|| "net".into());
             let (ty, output) = match component.as_str() {
                 Some("net") => ("OFINet", ""),
