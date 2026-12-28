@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 from monte.signals import _params
-from monte.signals.signal import Integer, Number, Param, _input, _signal_list
+from monte.signals.signal import Integer, Number, Output, Param, Text, _Node, _input, _signal_list
 
 
 class Accumulator(Number):
@@ -29,6 +29,24 @@ class Accumulator(Number):
             'snap_signal': _input('snap_signal', snap_signal, Number),
             'reset_signal': None if reset_signal is None else _input('reset_signal', reset_signal, Number),
             'invalid_as_zero': _params.boolean('invalid_as_zero', invalid_as_zero),
+        })
+
+
+class Blockchain(_Node):
+    'Blockchain metadata on the latest book update for an instrument.'
+
+    instrument = Param[str]()
+    block_number = Output(Integer)
+    transaction_index = Output(Integer)
+    log_index = Output(Integer)
+    transaction_hash = Output(Text)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('Blockchain', {
+            'instrument': _params.string('instrument', instrument),
         })
 
 
@@ -293,6 +311,7 @@ class WeightedEMA(Number):
 
 __all__ = [
     'Accumulator',
+    'Blockchain',
     'Cond',
     'Constant',
     'EMA',

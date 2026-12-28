@@ -828,7 +828,7 @@ fn load_strategy_config(config_path: &Path, strategy_path: &Path) -> Result<Stra
     };
     let input = fs::read_to_string(&resolved_path)
         .with_context(|| format!("failed to read {}", resolved_path.display()))?;
-    serde_json::from_str(&input)
+    StrategyConfig::from_json(&input)
         .with_context(|| format!("failed to parse {}", resolved_path.display()))
 }
 

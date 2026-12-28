@@ -37,7 +37,7 @@ from monte.signals import (
     deserialize_signal,
     deserialize_signal_closure,
 )
-from monte.signal_sampling import ClockSampler, SignalSamplingSpec
+from monte.signal_sampling import BookSampler, ClockSampler, SignalSampling, SignalSamplingSpec, TradeSampler
 from monte.strategy import Quoter, Strategy
 
 
@@ -161,6 +161,41 @@ class SignalSerializationTests(unittest.TestCase):
                     deserialize_signal(signal.id, payload["signals"]),
                     signal,
                 )
+
+    def test_saved_outputs_match_the_current_constructors(self) -> None:
+        instrument = "COINBASE.MONUSD"
+        root = Path(__file__).parent / "fixtures/signal_configs"
+        name = "BlockchainAttr"
+        saved = json.loads((root / f"{name}.json").read_text())
+        loaded = deserialize_signal_closure(saved["signals"])
+        specs = {s["id"]: s for s in saved["signals"]}
+        for ref in saved["output_signals"]:
+            spec = specs[ref]
+            expected = BlockchainAttr(instrument, spec["attr"])
+            self.assertEqual(loaded[ref].id, expected.id)
+            self.assertEqual(loaded[ref].to_json(), expected.to_json())
+        self.assertEqual(len({id(loaded[r]._node) for r in saved["output_signals"]}), 1)
+
+        # Replay the original file in Rust and the closure reserialized by Python.
+        outputs = [loaded[r] for r in saved["output_signals"]]
+        current = SignalSamplingSpec(
+            signals=outputs, output_signals=outputs,
+            samplers=[BookSampler(instrument), TradeSampler(instrument)],
+            feed_settings={instrument: {"caps_book_depth": False}},
+            init_ts="2026-06-28T14:45:00 GMT", start_ts="2026-06-28T15:01:00 GMT",
+            end_ts="2026-06-28T15:01:35 GMT", output_format="csv",
+        ).to_dict()
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "samples.csv"
+            rows = []
+            for payload in (current, current | saved):
+                SignalSampling.run_json(
+                    json.dumps(payload), output_path=path,
+                    env={"MARKET_DATA_ROOT": root.parent / "market_data"},
+                )
+                rows.append(path.read_text().splitlines()[1:])
+            self.assertTrue(rows[0])
+            self.assertEqual(*rows)
 
     def test_deserialize_rejects_id_mismatch(self) -> None:
         midpoint = Midpoint("COINBASE.MONUSD")

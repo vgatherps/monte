@@ -151,12 +151,12 @@ use signals::{
     build_price_for_notional_signal, build_price_for_resting_quantity_signal, BollingerBandFactory,
     build_aggregate_signal, build_hold_signal, build_previous_packet_signal,
     build_book_field_signal, build_candle_field_signal, PassiveOfiFactory,
-    build_blockchain_attr_signal, build_trade_attr_impulse_signal, TradePacketFactory,
-    AggressorTradeFactory, build_market_data_counter_signal, build_implied_apy_signal,
-    build_realized_apy_signal, build_trade_impact_impulse_signal, LinearCombinationSignal,
-    ConstantSignal, InvalidSignal, CondSignal,
-    TimeClockSignal, EmaSignal, WeightedEmaSignal,
-    VolumeClockedEmaSignal, ExpressionSignal, AccumulatorSignal,
+    build_trade_attr_impulse_signal, TradePacketFactory, AggressorTradeFactory,
+    build_market_data_counter_signal, build_implied_apy_signal, build_realized_apy_signal,
+    build_trade_impact_impulse_signal, LinearCombinationSignal, ConstantSignal,
+    InvalidSignal, CondSignal, TimeClockSignal,
+    EmaSignal, WeightedEmaSignal, VolumeClockedEmaSignal,
+    ExpressionSignal, AccumulatorSignal, BlockchainSignal,
     ExternalScalarSignal, NowSignal, TimeToExpirySignal,
     TreeEnsembleSignal, TimeLagSignal,
 };
@@ -562,7 +562,6 @@ impl SignalRegistry {
         registry.register("CandleField", build_candle_field_signal);
         registry.register_factory::<signals::BookActivityFactory>("BookActivityImpulse");
         registry.register_factory::<PassiveOfiFactory>("PassiveOFIImpulse");
-        registry.register("BlockchainAttr", build_blockchain_attr_signal);
         registry.register("TradeAttrImpulse", build_trade_attr_impulse_signal);
         registry.register_factory::<TradePacketFactory>("TradePacketAccumulatorImpulse");
         registry.register_factory::<AggressorTradeFactory>("AggressorTradeImpulse");
@@ -580,6 +579,7 @@ impl SignalRegistry {
         registry.register_signal::<VolumeClockedEmaSignal>();
         registry.register_signal::<ExpressionSignal>();
         registry.register_signal::<AccumulatorSignal>();
+        registry.register_signal::<BlockchainSignal>();
         registry.register_signal::<ExternalScalarSignal>();
         registry.register_signal::<NowSignal>();
         registry.register_signal::<TimeToExpirySignal>();

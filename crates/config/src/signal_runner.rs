@@ -198,8 +198,10 @@ impl<'de> Deserialize<'de> for SignalSinkConfig {
 
 impl SignalRunnerConfig {
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
-        let config: Self = serde_json::from_str(input)?;
+        let mut config: Self = serde_json::from_str(input)?;
         config.validate()?;
+        let aliases = crate::upgrade_signals(&mut config.signals)?;
+        for output in &mut config.outputs { aliases.replace(&mut output.signal_id); }
         Ok(config)
     }
 

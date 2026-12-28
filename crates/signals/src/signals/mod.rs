@@ -43,7 +43,7 @@ mod weighted_ema;
 pub(crate) use accumulator::AccumulatorSignal;
 pub(crate) use aggregate::build_aggregate_signal;
 pub(crate) use aggressor_trade_impulse::AggressorTradeFactory;
-pub(crate) use blockchain_attr::build_blockchain_attr_signal;
+pub(crate) use blockchain_attr::BlockchainSignal;
 pub(crate) use bollinger_band::BollingerBandFactory;
 pub(crate) use book_activity_impulse::BookActivityFactory;
 pub(crate) use book_field::build_book_field_signal;

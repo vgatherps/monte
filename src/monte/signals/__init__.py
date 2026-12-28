@@ -50,6 +50,7 @@ __all__ = [
     "Accumulator",
     "Aggregate",
     "AggressorTradeImpulse",
+    "Blockchain",
     "BlockchainAttr",
     "BollingerBand",
     "BookActivityImpulse",
