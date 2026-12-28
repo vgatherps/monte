@@ -218,13 +218,13 @@ choices at construction and define what happens when a dynamic input becomes
 invalid or falls outside its allowed range.
 
 `Input<'a, f64>` reads a number. `Input<'a, i128>` keeps integers exact.
-`Input<'a, String>` borrows text. For a calculation that copies any of these
-three types, read `input: Input<'a, SignalValue>` and declare
-`#[output(like = input)] copy: Output<'a, SignalValue>`. Downstream readers
-see the type of `input`. Clone the borrowed value only when you capture it.
+`Input<'a, String>` borrows text. A generic calculation can capture an
+`Input<'a, T>` with `cloned()` and publish it on an `Output<'a, T>`.
+Register each concrete type, for example `register_signal::<Hold<i128>>()`.
+Python picks the version from the input: `Hold(Now(), trigger)` uses
+`HoldInteger`. Integer outputs can also feed numeric inputs.
 Use `is_valid()` to check validity or `get()` to read the value, which is
 `None` for an invalid input. `active()` means a number is valid and nonzero.
-
 `fired()` reads a valid value only if that input notified in this round of
 callbacks. A pass is not a packet: a trade earlier in the packet no longer
 counts at packet end. Startup and reset values fire too. Check the value

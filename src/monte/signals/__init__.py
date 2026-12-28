@@ -22,7 +22,7 @@ from .serde import (
     registered_signal_types,
     unregister_signal_type,
 )
-from .signal import JsonObject, Number, Signal, Text
+from .signal import Integer, JsonObject, Number, Signal, Text
 from .trade import TradeImpactImpulse
 
 __all__ = [
@@ -49,6 +49,7 @@ __all__ = [
     "ExternalScalar",
     "Hold",
     "ImpliedApy",
+    "Integer",
     "Invalid",
     "JsonObject",
     "LinearCombination",

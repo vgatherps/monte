@@ -15,7 +15,6 @@ pub trait Value: 'static {
 pub enum PortType {
     Number,
     Integer,
-    Column,
     Text,
     Named(&'static NamedType),
 }
@@ -31,7 +30,6 @@ impl PortType {
         match self {
             Self::Number => "number",
             Self::Integer => "integer",
-            Self::Column => "column",
             Self::Text => "text",
             Self::Named(ty) => ty.name,
         }
@@ -39,7 +37,7 @@ impl PortType {
 
     pub(crate) fn accepts(self, actual: Self) -> bool {
         match (self, actual) {
-            (Self::Column, Self::Number | Self::Integer | Self::Text) | (Self::Number, Self::Integer) => true,
+            (Self::Number, Self::Integer) => true,
             _ => self.name() == actual.name(),
         }
     }
@@ -86,23 +84,6 @@ impl ValueKind for i128 {
     const TYPE: PortType = PortType::Integer;
     fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
         store_column(out, SignalValue::Integer(self), equal.is_none());
-    }
-}
-
-impl ValueKind for SignalValue {
-    type Cell = Cell<Stored>;
-    type Read<'a> = &'a Self;
-    type Source<'a> = &'a SignalContext;
-    fn source<'a>(call: &'a Call<'a>) -> Self::Source<'a> { call.ctx }
-    fn read(input: Resolved<'_, Self>) -> Option<&Self> {
-        let snapshot = input.source.snapshot_by_index(input.index)?;
-        snapshot.is_valid.then_some(&snapshot.value)
-    }
-    fn cell<'a>(call: &'a Call<'a>, ordinal: usize) -> &'a Self::Cell { call.extra(ordinal) }
-    const TYPE: PortType = PortType::Column;
-    fn store(self, out: Output<'_, Self>, equal: Option<fn(&Self, &Self) -> bool>) {
-        if matches!(self, Self::Number(n) if !n.is_finite()) { return out.invalidate(); }
-        store_column(out, self, equal.is_none());
     }
 }
 
@@ -164,7 +145,6 @@ impl<T: Value> ValueKind for T {
 pub struct Spec {
     pub(crate) key: &'static str,
     pub(crate) value: PortType,
-    pub(crate) like: Option<&'static str>,
     kind: Kind,
 }
 
@@ -174,21 +154,13 @@ enum Kind { One, Optional, List, Context, Output }
 
 impl Spec {
     const fn new(kind: Kind, value: PortType) -> Self {
-        Self { key: "", value, kind, like: None }
-    }
-    pub const fn like(self, key: &'static str, input: Self) -> Self {
-        assert!(self.is_output() && matches!(self.value, PortType::Column), "like requires a SignalValue output");
-        assert!(matches!(input.kind, Kind::One) && matches!(input.value, PortType::Column),
-            "like must name a SignalValue input");
-        Self { like: Some(key), ..self }
+        Self { key: "", value, kind }
     }
     pub const fn named(self, key: &'static str) -> Self {
-        assert!(!self.is_output() || !matches!(self.value, PortType::Column) || self.like.is_some(),
-            "SignalValue output needs #[output(like = input)]");
         Self { key, ..self }
     }
     fn describe(&self) -> PortSchema {
-        PortSchema { name: self.key, ty: self.value.name(), like: self.like }
+        PortSchema { name: self.key, ty: self.value.name() }
     }
     pub const fn is_output(&self) -> bool { matches!(self.kind, Kind::Output) }
     const fn width(&self) -> usize {
@@ -271,6 +243,27 @@ mod layout {
 pub(crate) use layout::Array;
 use layout::ValueKind;
 
+/// A signal value that can be captured by a generic calculation.
+pub trait PortValue: ValueKind + Clone {
+    #[doc(hidden)]
+    const PORT_TYPE: PortType = Self::TYPE;
+    #[doc(hidden)]
+    fn capture(read: Self::Read<'_>) -> Self;
+}
+
+impl PortValue for f64 {
+    fn capture(value: f64) -> Self { value }
+}
+impl PortValue for i128 {
+    fn capture(value: i128) -> Self { value }
+}
+impl PortValue for String {
+    fn capture(value: &str) -> Self { value.to_owned() }
+}
+impl<T: Value + Clone> PortValue for T {
+    fn capture(value: &T) -> Self { value.clone() }
+}
+
 pub(crate) type InputVisitor<'a> = dyn FnMut(&'static str, &SignalId, PortType) + 'a;
 
 pub(crate) struct Binding<C: Calculation> {
@@ -288,7 +281,7 @@ impl<C: Calculation> Binding<C> {
     pub fn resolve(&self, first: usize, ctx: &SignalContext, storage: &mut Storage) -> Slots<C> {
         // Reserve the reusable publication slot before the first event.
         for (i, port) in Ports::<C>::OUTPUTS.iter().enumerate() {
-            if matches!(port.value, PortType::Integer | PortType::Column | PortType::Text) {
+            if matches!(port.value, PortType::Integer | PortType::Text) {
                 storage.values[first + i] = Some(Box::<SignalValue>::default());
             }
         }
@@ -310,8 +303,6 @@ impl<C: Calculation> Binding<C> {
 
 #[derive(Clone, Serialize)]
 struct PortSchema {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    like: Option<&'static str>,
     name: &'static str,
     #[serde(rename = "type")]
     ty: &'static str,
@@ -326,7 +317,9 @@ struct InputSchema {
 
 #[derive(Clone, Serialize)]
 pub struct SignalSchema {
-    name: &'static str,
+    pub(crate) name: std::borrow::Cow<'static, str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generic: Option<&'static str>,
     doc: &'static str,
     inputs: Vec<InputSchema>,
     params: Vec<crate::params::ParamSchema>,
@@ -364,7 +357,15 @@ pub fn schema<C: Calculation, P: crate::params::Params>(doc: &'static str) -> Si
     let mut params = Vec::new();
     P::describe(&mut params);
     let outputs = Ports::<C>::OUTPUTS.iter().map(Spec::describe).collect();
-    let schema = SignalSchema { name: C::NAME, doc, inputs, params, outputs };
+    let suffix = match C::VARIANT {
+        None | Some(PortType::Number) => "",
+        Some(PortType::Integer) => "Integer",
+        Some(PortType::Text) => "Text",
+        Some(PortType::Named(ty)) => ty.name,
+    };
+    let name = if suffix.is_empty() { C::NAME.into() } else { format!("{}{suffix}", C::NAME).into() };
+    let generic = C::VARIANT.map(|_| C::NAME);
+    let schema = SignalSchema { name, generic, doc, inputs, params, outputs };
     let mut seen = std::collections::BTreeSet::new();
     for key in schema.fields() {
         assert!(!matches!(key, "type" | "id"), "{}: reserved field {key:?}", C::NAME);
@@ -503,6 +504,7 @@ pub struct Input<'a, T: ValueKind> {
 impl<'a, T: ValueKind> Input<'a, T> {
     #[inline(always)]
     pub fn get(self) -> Option<T::Read<'a>> { T::read(self.slot) }
+    pub fn cloned(self) -> Option<T> where T: PortValue { self.get().map(T::capture) }
     pub fn is_valid(self) -> bool { self.get().is_some() }
     pub fn fired(self) -> Option<T::Read<'a>> {
         let word = self.fired.get(self.slot.index / 64)?;

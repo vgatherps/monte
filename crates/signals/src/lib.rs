@@ -115,7 +115,7 @@ pub mod params;
 /// }
 /// ```
 pub mod prelude {
-    pub use crate::author::{BookPricing, Input, Inputs, Now, Output, OwnOrders, SignalConfig, Value};
+    pub use crate::author::{BookPricing, Input, Inputs, Now, Output, OwnOrders, PortValue, SignalConfig, Value};
     pub use crate::{BookReach, BuildError, MarketDataUpdateFilter, SignalRegistry, SignalValue};
     pub use monte_core::{Candle, InstrumentId};
     pub use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate, MarketDataUpdate};
@@ -151,16 +151,17 @@ pub use profile::{
     format_profile_duration, format_profile_ns, profile_start, record_profile_counter,
     write_indented_profile_counter_line, write_profile_counter_line,
 };
+pub use signals::{Hold, PreviousPacket};
 use signals::{
     BookActivitySignal, RollingRankSignal, EwCovarianceSignal, RealizedApySignal,
     AggressorTradeImpulseSignal, BollingerBandSignal, BookDiffSignal, OfiAddSignal,
     OfiCancelSignal, OfiNetSignal, TradePacketAccumulatorImpulseSignal,
     AccumulatorSignal, TradeAttrImpulseSignal, RunningStatsSignal, BlockchainSignal,
     BookLevelSignal, BookCurveSignal, CandleSignal, CondSignal, ConstantSignal,
-    EmaSignal, ExpressionSignal, HoldSignal, ImpliedApySignal, ExternalScalarSignal,
+    EmaSignal, ExpressionSignal, ImpliedApySignal, ExternalScalarSignal,
     InvalidSignal, LinearCombinationSignal,
     MarketDataCountsSignal, MicropriceSignal, MidpointSignal,
-    NowSignal, PreviousPacketSignal, PricesForNotionalSignal,
+    NowSignal, PricesForNotionalSignal,
     PricesForRestingQuantitySignal, PricesForSizeSignal, TimeClockSignal,
     TimeLagSignal, TimeToExpirySignal,
     SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal, TreeEnsembleSignal,
@@ -260,6 +261,7 @@ impl MarketDataUpdateFilter {
 pub trait Calculation: Sized + 'static {
     type Io<'a>: Io<'a>;
     const NAME: &'static str;
+    const VARIANT: Option<PortType> = None;
     fn build(config: &SignalConfig) -> Result<Self, BuildError>;
     fn schema() -> author::SignalSchema;
     const AFTER: bool;
@@ -323,8 +325,12 @@ impl SignalRegistry {
         registry.register_signal::<ExpressionSignal>();
         registry.register_signal::<AccumulatorSignal>();
         registry.register_signal::<RunningStatsSignal>();
-        registry.register_signal::<HoldSignal>();
-        registry.register_signal::<PreviousPacketSignal>();
+        registry.register_signal::<Hold<f64>>();
+        registry.register_signal::<Hold<i128>>();
+        registry.register_signal::<Hold<String>>();
+        registry.register_signal::<PreviousPacket<f64>>();
+        registry.register_signal::<PreviousPacket<i128>>();
+        registry.register_signal::<PreviousPacket<String>>();
         registry.register_signal::<BookLevelSignal>();
         registry.register_signal::<BookCurveSignal>();
         registry.register_signal::<CandleSignal>();
@@ -352,11 +358,11 @@ impl SignalRegistry {
         let schema = C::schema();
         for port in Ports::<C>::PORTS {
             let PortType::Named(ty) = port.value else { continue };
-            assert!(!matches!(ty.name, "number" | "integer" | "text" | "column"), "reserved value type {:?}", ty.name);
+            assert!(!matches!(ty.name, "number" | "integer" | "text"), "reserved value type {:?}", ty.name);
             assert_eq!(*self.custom_types.entry(ty.name).or_insert(ty.id), ty.id,
                 "different custom types share the name {:?}", ty.name);
         }
-        self.constructors.insert(C::NAME.into(), Constructor {
+        self.constructors.insert(schema.name.to_string(), Constructor {
             build: |config| Ok(Box::new(author::build::<C>(config)?)),
             schema,
         });
@@ -511,9 +517,11 @@ impl SignalGraph {
         for (id, definition) in &definitions {
             let mut inputs = Vec::new();
             let mut error = None;
-            definition.visit_inputs(&mut |field, dep, _| {
+            definition.visit_inputs(&mut |field, dep, expected| {
                 if error.is_some() { return; }
                 let message = match references.get(dep) {
+                    Some((_, actual)) if !expected.accepts(*actual) =>
+                        format!("needs {}, but {dep} outputs {}", expected.name(), actual.name()),
                     Some((source, _)) => {
                         inputs.push((*source).clone());
                         return;
@@ -535,28 +543,8 @@ impl SignalGraph {
         let mut value_types = Vec::with_capacity(references.len());
         let mut snapshots = Vec::with_capacity(references.len());
         for (index, id) in order.iter().enumerate() {
-            // Resolve like-outputs after their producers. A downstream reader
-            // sees the concrete column type, even through a chain of copies.
-            let definition = &definitions[id];
-            let mut error = None;
-            let mut columns = Vec::new();
-            definition.visit_inputs(&mut |field, dep, expected| {
-                let actual = references[dep].1;
-                if !expected.accepts(actual) && error.is_none() {
-                    error = Some(BuildError::InvalidField {
-                        signal: Some(id.clone()), field: field.into(),
-                        message: format!("needs {}, but {dep} outputs {}", expected.name(), actual.name()),
-                    });
-                }
-                if matches!(expected, PortType::Column) { columns.push((field, actual)); }
-            });
-            if let Some(error) = error { return Err(error); }
-            for (reference, port) in ports.remove(id).unwrap().into_iter().zip(definition.outputs()) {
-                let ty = if let Some(input) = port.like {
-                    let ty = columns.iter().find(|(key, _)| *key == input).unwrap().1;
-                    references.get_mut(&reference).unwrap().1 = ty;
-                    ty
-                } else { port.value };
+            for (reference, port) in ports.remove(id).unwrap().into_iter().zip(definitions[id].outputs()) {
+                let ty = port.value;
                 let value = match ty {
                     PortType::Integer => SignalValue::Integer(0),
                     PortType::Text => SignalValue::Text(String::new()),
@@ -740,10 +728,8 @@ impl SignalGraph {
             PortType::Integer => Some(ValueType::Integer),
             PortType::Text => Some(ValueType::Text),
             PortType::Named(_) => None,
-            PortType::Column => unreachable!("unresolved output type"),
         }
     }
-
     pub fn signal_snapshot(&self, id: &SignalId) -> Option<SignalSnapshot> {
         self.context.snapshot(id).cloned()
     }

@@ -1,27 +1,29 @@
 use crate::prelude::*;
 
-#[derive(Default)]
-pub(crate) struct PreviousPacketSignal {
-    pending: Option<SignalValue>,
+pub struct PreviousPacket<T> {
+    pending: Option<T>,
+}
+
+impl<T> Default for PreviousPacket<T> {
+    fn default() -> Self { Self { pending: None } }
 }
 
 #[derive(Io)]
-pub(crate) struct PreviousPacketIo<'a> {
-    input_signal: Input<'a, SignalValue>,
-    #[output(like = input_signal)]
-    previous: Output<'a, SignalValue>,
+pub struct PreviousPacketIo<'a, T: PortValue> {
+    input_signal: Input<'a, T>,
+    previous: Output<'a, T>,
 }
 
 /// Read the input's packet-final value one packet later.
 #[signal(name = "PreviousPacket")]
-impl PreviousPacketSignal {
+impl<T: PortValue + PartialEq> PreviousPacket<T> {
     #[on(change, ignore_cleanup, before_end_of_packet)]
-    fn capture(&mut self, io: PreviousPacketIo<'_>) {
-        self.pending = io.input_signal.get().cloned();
+    fn capture(&mut self, io: PreviousPacketIo<'_, T>) {
+        self.pending = io.input_signal.cloned();
     }
 
     #[on(after_packet)]
-    fn publish(&mut self, io: PreviousPacketIo<'_>) {
+    fn publish(&mut self, io: PreviousPacketIo<'_, T>) {
         io.previous.set_or_invalidate(self.pending.take());
     }
 }

@@ -24,18 +24,22 @@ pub fn signal(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(args, parse_macro_input!(item as ItemImpl)).unwrap_or_else(Error::into_compile_error).into()
 }
 
-#[proc_macro_derive(Io, attributes(output))]
+#[proc_macro_derive(Io)]
 pub fn io(item: TokenStream) -> TokenStream {
     ports(parse_macro_input!(item as ItemStruct)).unwrap_or_else(Error::into_compile_error).into()
 }
 
 fn ports(item: ItemStruct) -> Result<Tokens> {
     let name = item.ident;
-    let mut params = item.generics.params.iter();
-    let (Some(GenericParam::Lifetime(lifetime)), None) = (params.next(), params.next()) else {
-        return Err(Error::new_spanned(name, "Io needs one lifetime and no other generics"));
+    let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
+    let mut lifetimes = item.generics.lifetimes();
+    let (Some(lifetime), None) = (lifetimes.next(), lifetimes.next()) else {
+        return Err(Error::new_spanned(name, "Io needs one lifetime"));
     };
     let lifetime = &lifetime.lifetime;
+    // Port widths and directions do not depend on the concrete value type.
+    // Stable Rust needs a concrete Io for array lengths in an impl.
+    let layout_types = item.generics.type_params().map(|_| quote!(f64));
     let syn::Fields::Named(fields) = item.fields else {
         return Err(Error::new_spanned(name, "expected named ports"));
     };
@@ -47,31 +51,16 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
         let ty = &field.ty;
         let key = id.unraw().to_string();
         let port = quote!(<#ty as ::monte_signals::author::Port<#lifetime>>::SPEC);
-        let mut like = None;
-        for attr in field.attrs.iter().filter(|a| a.path().is_ident("output")) {
-            attr.parse_nested_meta(|meta| {
-                if !meta.path.is_ident("like") || like.is_some() {
-                    return Err(meta.error("expected like = input"));
-                }
-                let source: Ident = meta.value()?.parse()?;
-                let input = fields.named.iter().find(|f| f.ident.as_ref() == Some(&source))
-                    .ok_or_else(|| Error::new(source.span(), "like must name an input of this Io"))?;
-                let input_ty = &input.ty;
-                let name = source.unraw().to_string();
-                like = Some(quote!(.like(#name, <#input_ty as ::monte_signals::author::Port<#lifetime>>::SPEC)));
-                Ok(())
-            })?;
-        }
-        specs.push(quote!(#port #like .named(#key)));
+        specs.push(quote!(#port.named(#key)));
         views.push(quote!(#id: call.port::<#ty>(&mut next)));
         visits.push(quote!(if #port.is_output() { visit(ordinal.next().unwrap()); }));
     }
-    let ports = quote!(<#name<'static> as ::monte_signals::author::Io<'static>>::PORTS);
+    let ports = quote!(<#name<'static #(, #layout_types)*> as ::monte_signals::author::Io<'static>>::PORTS);
     Ok(quote! {
-        impl<#lifetime> ::monte_signals::author::Io<#lifetime> for #name<#lifetime> {
+        impl #impl_generics ::monte_signals::author::Io<#lifetime> for #name #ty_generics #where_clause {
             const PORTS: &'static [::monte_signals::author::Spec] = &[#(#specs),*];
             const OUTPUTS: &'static [::monte_signals::author::Spec] =
-                &::monte_signals::author::Spec::outputs::<{::monte_signals::author::Spec::counts(#ports).0}>(#ports);
+                &::monte_signals::author::Spec::outputs::<{::monte_signals::author::Spec::counts(#ports).0}>(Self::PORTS);
             type Slots = [u32; ::monte_signals::author::Spec::counts(#ports).1];
             #[inline(always)]
             fn view(call: &#lifetime ::monte_signals::author::Call<#lifetime>) -> Self {
@@ -120,9 +109,18 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             Some(text.value().trim().to_owned())
         } else { None }
     }).take_while(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
-    if !block.generics.params.is_empty() {
-        return Err(Error::new_spanned(&block.generics, "signals cannot be generic"));
-    }
+    let (impl_generics, _, where_clause) = block.generics.split_for_impl();
+    let (variant, io_type) = match block.generics.params.len() {
+        0 => (quote!(), quote!()),
+        1 if let GenericParam::Type(param) = &block.generics.params[0] => {
+            let t = &param.ident;
+            (quote! {
+                const VARIANT: Option<::monte_signals::author::PortType> =
+                    Some(<#t as ::monte_signals::author::PortValue>::PORT_TYPE);
+            }, quote!(, #t))
+        }
+        _ => return Err(Error::new_spanned(&block.generics, "expected a single value type")),
+    };
     let mut io = None;
     let mut params = options.params;
     let name = options.name.ok_or_else(|| Error::new_spanned(ty, "expected name = \"...\""))?;
@@ -307,8 +305,9 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let params = params.unwrap_or_else(|| syn::parse_quote!(()));
     Ok(quote! {
         #block
-        impl ::monte_signals::Calculation for #ty {
-            type Io<'a> = #io<'a>;
+        impl #impl_generics ::monte_signals::Calculation for #ty #where_clause {
+            type Io<'a> = #io<'a #io_type>;
+            #variant
             const NAME: &'static str = #name;
             fn build(__config: &::monte_signals::author::SignalConfig) -> ::core::result::Result<Self, ::monte_signals::BuildError> {
                 #read

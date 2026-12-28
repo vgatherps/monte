@@ -233,9 +233,12 @@ def _binary(expression: str, left: Number | float, right: Number | float) -> Num
     return Expression(expression, [left, right])
 
 
+class Integer(Number):
+    """An exact integer output that numeric calculations can also read."""
+
+
 class Text(Signal):
     """A text output, such as a transaction hash."""
-
 
 _T = TypeVar("_T", bound=_Node)
 _V = TypeVar("_V")

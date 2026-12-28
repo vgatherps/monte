@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal, overload
 from monte.signals import _params
-from monte.signals.signal import Number, Output, Param, Signal, Text, _Node, _input, _signal_list
+from monte.signals.signal import Integer, Number, Output, Param, Signal, Text, _Node, _input, _signal_list
 
 
 class BookChange(Signal):
@@ -65,9 +65,9 @@ class Blockchain(_Node):
     'Blockchain metadata on the latest book update for an instrument.'
 
     instrument = Param[str]()
-    block_number = Output(Number)
-    transaction_index = Output(Number)
-    log_index = Output(Number)
+    block_number = Output(Integer)
+    transaction_index = Output(Integer)
+    log_index = Output(Integer)
     transaction_hash = Output(Text)
 
     def __init__(
@@ -386,44 +386,63 @@ class Hold(Signal):
     'Keep the latest value seen while the update signal is active.'
     _inputs = ('input_signal', 'update_signal')
 
-    input_signal = Param[Number | Text]()
+    input_signal = Param[Number | Integer | Text]()
     update_signal = Param[Number]()
 
-    @overload
-    def __new__(
-        cls,
-        input_signal: Number | float,
-        update_signal: Number | float,
-    ) -> _HoldNumber: ...
+    _value_type: type[Signal]
+    _type: str
     @overload
     def __new__(
         cls,
         input_signal: Text,
         update_signal: Number | float,
     ) -> _HoldText: ...
+    @overload
+    def __new__(
+        cls,
+        input_signal: Integer,
+        update_signal: Number | float,
+    ) -> _HoldInteger: ...
+    @overload
+    def __new__(
+        cls,
+        input_signal: Number | float,
+        update_signal: Number | float,
+    ) -> _HoldNumber: ...
     def __new__(cls, *args, **kwargs):
         if cls is Hold:
             source = args[0] if len(args) > 0 else kwargs.get('input_signal')
-            cls = _HoldText if isinstance(source, Text) else _HoldNumber
+            if isinstance(source, Integer):
+                return object.__new__(_HoldInteger)
+            if isinstance(source, Text):
+                return object.__new__(_HoldText)
+            cls = _HoldNumber
         return object.__new__(cls)
 
     def __init__(
         self,
-        input_signal: Number | float | Text,
+        input_signal: Number | float | Integer | Text,
         update_signal: Number | float,
     ) -> None:
-        super().__init__('Hold', {
-            'input_signal': _input('input_signal', input_signal, Text if isinstance(input_signal, Text) else Number),
+        super().__init__(self._type, {
+            'input_signal': _input('input_signal', input_signal, self._value_type),
             'update_signal': _input('update_signal', update_signal, Number),
         })
 
 
 class _HoldNumber(Hold, Number):
-    pass
+    _type = 'Hold'
+    _value_type = Number
+
+
+class _HoldInteger(_HoldNumber, Integer):
+    _type = 'HoldInteger'
+    _value_type = Integer
 
 
 class _HoldText(Hold, Text):
-    pass
+    _type = 'HoldText'
+    _value_type = Text
 
 
 class ImpliedApy(Number):
@@ -480,8 +499,8 @@ class MarketDataCounts(_Node):
     'Count source book and trade updates and the packets that carried them.'
 
     instrument = Param[str]()
-    packets = Output(Number)
-    updates = Output(Number)
+    packets = Output(Integer)
+    updates = Output(Integer)
 
     def __init__(
         self,
@@ -528,7 +547,7 @@ class Midpoint(Number):
         })
 
 
-class Now(Number):
+class Now(Integer):
     'Timestamp of the current packet or clock event in integer nanoseconds.'
 
     def __init__(
@@ -605,39 +624,57 @@ class PreviousPacket(Signal):
     "Read the input's packet-final value one packet later."
     _inputs = ('input_signal',)
 
-    input_signal = Param[Number | Text]()
+    input_signal = Param[Number | Integer | Text]()
 
-    @overload
-    def __new__(
-        cls,
-        input_signal: Number | float,
-    ) -> _PreviousPacketNumber: ...
+    _value_type: type[Signal]
+    _type: str
     @overload
     def __new__(
         cls,
         input_signal: Text,
     ) -> _PreviousPacketText: ...
+    @overload
+    def __new__(
+        cls,
+        input_signal: Integer,
+    ) -> _PreviousPacketInteger: ...
+    @overload
+    def __new__(
+        cls,
+        input_signal: Number | float,
+    ) -> _PreviousPacketNumber: ...
     def __new__(cls, *args, **kwargs):
         if cls is PreviousPacket:
             source = args[0] if len(args) > 0 else kwargs.get('input_signal')
-            cls = _PreviousPacketText if isinstance(source, Text) else _PreviousPacketNumber
+            if isinstance(source, Integer):
+                return object.__new__(_PreviousPacketInteger)
+            if isinstance(source, Text):
+                return object.__new__(_PreviousPacketText)
+            cls = _PreviousPacketNumber
         return object.__new__(cls)
 
     def __init__(
         self,
-        input_signal: Number | float | Text,
+        input_signal: Number | float | Integer | Text,
     ) -> None:
-        super().__init__('PreviousPacket', {
-            'input_signal': _input('input_signal', input_signal, Text if isinstance(input_signal, Text) else Number),
+        super().__init__(self._type, {
+            'input_signal': _input('input_signal', input_signal, self._value_type),
         })
 
 
 class _PreviousPacketNumber(PreviousPacket, Number):
-    pass
+    _type = 'PreviousPacket'
+    _value_type = Number
+
+
+class _PreviousPacketInteger(_PreviousPacketNumber, Integer):
+    _type = 'PreviousPacketInteger'
+    _value_type = Integer
 
 
 class _PreviousPacketText(PreviousPacket, Text):
-    pass
+    _type = 'PreviousPacketText'
+    _value_type = Text
 
 
 class PricesForNotional(_Node):
@@ -1009,6 +1046,14 @@ class WeightedEMA(Number):
             'clock': _input('clock', clock, Number),
             'length': _input('length', length, Number),
         })
+
+
+_VARIANTS = {
+    'HoldInteger': _HoldInteger,
+    'HoldText': _HoldText,
+    'PreviousPacketInteger': _PreviousPacketInteger,
+    'PreviousPacketText': _PreviousPacketText,
+}
 
 
 __all__ = [

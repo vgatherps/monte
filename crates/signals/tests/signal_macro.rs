@@ -362,7 +362,7 @@ fn cleanup_runs_even_when_the_handler_publishes_no_changes() {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Touch(f64, f64);
 impl Value for Touch {
     const NAME: &'static str = "Touch";
@@ -436,6 +436,34 @@ impl Spread {
             None => io.spread.invalidate(),
         }
     }
+}
+
+#[test]
+fn generic_signals_capture_a_custom_value_only_when_registered() {
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Quotes>();
+    registry.register_signal::<Spread>();
+    registry.register_signal::<monte_signals::Hold<Touch>>();
+    registry.register_signal::<monte_signals::PreviousPacket<Touch>>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"q", "type":"Quotes"},
+        {"id":"h", "type":"HoldTouch", "input_signal":"q.touch", "update_signal":"q.mid"},
+        {"id":"prev", "type":"PreviousPacketTouch", "input_signal":"h"},
+        {"id":"spread", "type":"Spread", "touch":"prev", "others":["prev"], "mid":"q.mid"}
+    ])).unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let mut feed = Feed::from_levels(
+        "EX.A",
+        vec![FeedBookLevel::aggregate(99.0, 1.0)],
+        vec![FeedBookLevel::aggregate(101.0, 1.0)],
+    );
+    graph.apply_feed_subscriptions(&mut feed);
+    graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
+    graph.on_before_end_of_packet();
+    assert!(graph.is_valid(&"h".into()));
+    assert!(!graph.is_valid(&"spread".into()));
+    graph.on_after_packet();
+    assert_eq!(graph.signal_value(&"spread".into()), Some(2.0.into()));
 }
 
 #[test]
@@ -588,7 +616,7 @@ fn value_types_are_checked_when_the_graph_is_built() {
         ("src.touch", total("src.touch"), "terms", "number", Touch::NAME),
         ("src.mid", spread("src.mid"), "touch", Touch::NAME, "number"),
         ("src.price", spread("src.price"), "touch", Touch::NAME, Print::NAME),
-        ("src.touch", previous, "input_signal", "column", Touch::NAME),
+        ("src.touch", previous, "input_signal", "number", Touch::NAME),
     ] {
         let err = build(quote.clone(), reader).unwrap_err();
         assert_eq!(err.to_string(), format!(

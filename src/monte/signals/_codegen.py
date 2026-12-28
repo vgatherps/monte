@@ -42,7 +42,7 @@ def _keys(data, *allowed):
 
 
 def _base(kind):
-    return {"number": "Number", "integer": "Number", "column": "Signal", "text": "Text"}.get(kind, _name(kind))
+    return {"number": "Number", "integer": "Integer", "text": "Text"}.get(kind, _name(kind))
 
 
 def _field(field):
@@ -52,9 +52,6 @@ def _field(field):
         base = _base(kind)
         hint = "Number | float" if kind == "number" else base
         check = f"_input({name!r}, {name}, {base})"
-        if kind == "column":
-            hint = "Number | float | Text"
-            check = f"_input({name!r}, {name}, Text if isinstance({name}, Text) else Number)"
         if field["kind"] == "list":
             return f"Sequence[{hint}]", f"_signal_list({name!r}, {name}, {base})"
         if field["kind"] == "optional":
@@ -96,8 +93,8 @@ def _references(source):
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
 
 
-def _wrapper(signal, extension):
-    _keys(signal, "name", "doc", "inputs", "params", "outputs")
+def _wrapper(signal, extension, variants):
+    _keys(signal, "name", "doc", "inputs", "params", "outputs", "generic")
     name = _name(signal["name"])
     inputs = signal.get("inputs", ())
     fields = [*inputs, *signal.get("params", ())]
@@ -105,7 +102,7 @@ def _wrapper(signal, extension):
     if not outputs:
         raise ValueError(f"{name}: no outputs")
     for output in outputs:
-        _keys(output, "name", "type", "like")
+        _keys(output, "name", "type")
     used = {"id", "type", "name", "params", "self", "super", *dir(Number)}
     # Input checks pass the expected class by name inside __init__.
     used.update(_base(field["type"]) for field in inputs)
@@ -122,9 +119,17 @@ def _wrapper(signal, extension):
     order = _ORDER.get(name) or sorted(by_name, key=defaults.__contains__)
     if set(order) != by_name.keys():
         raise ValueError(f"{name}: constructor arguments do not match fields")
+    source = None
+    if variants:
+        # The generic input is the one that varies across registrations.
+        source, = (f["name"] for i, f in enumerate(inputs)
+                   if any(v["inputs"][i]["type"] != f["type"] for v in variants))
     arguments, params, properties = [], [], []
     for key in order:
         hint, value = _field(by_name[key])
+        if key == source:
+            hint = " | ".join(_field(v["inputs"][inputs.index(by_name[key])])[0] for v in variants)
+            value = f"_input({key!r}, {key}, self._value_type)"
         default = f" = {defaults[key]!r}" if key in defaults else ""
         arguments.append(f"        {key}: {hint}{default},")
         params.append(f"            {key!r}: {value},")
@@ -135,7 +140,7 @@ def _wrapper(signal, extension):
     yield ""
     if extension:
         yield "@register_signal_type"
-    base = _base(outputs[0]["type"]) if len(outputs) == 1 else "_Node"
+    base = "Signal" if variants else _base(outputs[0]["type"]) if len(outputs) == 1 else "_Node"
     yield f"class {name}({base}):"
     if signal.get("doc"):
         yield f"    {signal['doc']!r}"
@@ -161,35 +166,45 @@ def _wrapper(signal, extension):
     if properties:
         yield from properties
         yield ""
-    like = outputs[0].get("like") if len(outputs) == 1 else None
-    if like:
-        for kind, annotation in (("Number", "Number | float"), ("Text", "Text")):
+    if variants:
+        kinds = {_base(v["outputs"][0]["type"]): v["name"] for v in variants}
+        yield "    _value_type: type[Signal]"
+        yield "    _type: str"
+        for kind in reversed(kinds):
+            annotation = "Number | float" if kind == "Number" else kind
             yield "    @overload"
             yield "    def __new__("
             yield "        cls,"
             for key, arg in zip(order, arguments, strict=True):
-                yield f"        {key}: {annotation}," if key == like else arg
+                yield f"        {key}: {annotation}," if key == source else arg
             yield f"    ) -> _{name}{kind}: ..."
         yield "    def __new__(cls, *args, **kwargs):"
         yield f"        if cls is {name}:"
-        index = order.index(like)
-        yield f"            source = args[{index}] if len(args) > {index} else kwargs.get({like!r})"
-        yield f"            cls = _{name}Text if isinstance(source, Text) else _{name}Number"
+        index = order.index(source)
+        yield f"            source = args[{index}] if len(args) > {index} else kwargs.get({source!r})"
+        for kind in kinds:
+            if kind != "Number":
+                yield f"            if isinstance(source, {kind}):"
+                yield f"                return object.__new__(_{name}{kind})"
+        yield f"            cls = _{name}Number"
         yield "        return object.__new__(cls)"
         yield ""
     yield "    def __init__("
     yield "        self,"
     yield from arguments
     yield "    ) -> None:"
-    yield f"        super().__init__({name!r}, {{"
+    constructor = "self._type" if variants else repr(name)
+    yield f"        super().__init__({constructor}, {{"
     yield from params
     yield "        })"
-    if like:
-        for kind in ("Number", "Text"):
+    if variants:
+        for kind, concrete in kinds.items():
             yield ""
             yield ""
-            yield f"class _{name}{kind}({name}, {kind}):"
-            yield "    pass"
+            parent = f"_{name}Number" if kind == "Integer" else name
+            yield f"class _{name}{kind}({parent}, {kind}):"
+            yield f"    _type = {concrete!r}"
+            yield f"    _value_type = {kind}"
 
 
 def generate(schema, module=None):
@@ -203,7 +218,13 @@ def generate(schema, module=None):
         signals = [s for s in signals if s["name"] not in _BUILTINS]
         header += f" --module {module}"
 
-    wrappers = [line for signal in signals for line in _wrapper(signal, module)]
+    variants = {}
+    for signal in signals:
+        if family := signal.get("generic"):
+            variants.setdefault(family, []).append(signal)
+    signals = [s for s in signals if s.get("generic", s["name"]) == s["name"]]
+    wrappers = [line for signal in signals
+                for line in _wrapper(signal, module, variants.get(signal["name"]))]
     used = _references("\n".join(wrappers))
     custom = []
     shared = []
@@ -223,13 +244,21 @@ def generate(schema, module=None):
         ("typing", ["Any", "Literal", "overload"]),
         ("monte.signals", ["_params", "register_signal_type"]),
         ("monte.signals.generated", shared),
-        ("monte.signals.signal", ["Number", "Output", "Param", "Signal", "Text", "_Node", "_input", "_signal_list"]),
+        ("monte.signals.signal", ["Integer", "Number", "Output", "Param", "Signal", "Text", "_Node", "_input", "_signal_list"]),
     ):
         imports = ", ".join(name for name in names if name in used)
         if imports:
             lines.append(f"from {package} import {imports}")
     lines.extend(custom)
     lines.extend(wrappers)
+    if variants:
+        lines.extend(["", "", "_VARIANTS = {"])
+        for name, versions in variants.items():
+            for version in versions:
+                kind = _base(version["outputs"][0]["type"])
+                if name != version["name"]:
+                    lines.append(f"    {version['name']!r}: _{name}{kind},")
+        lines.append("}")
     exports = [s["name"] for s in signals]
     lines.extend(["", "", "__all__ = [", *(f"    {name!r}," for name in exports), "]", ""])
     return "\n".join(lines)

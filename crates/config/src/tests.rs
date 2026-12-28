@@ -144,6 +144,32 @@ fn shared_saved_signals_keep_the_same_id_across_strategy_cases() {
 }
 
 #[test]
+fn saved_copies_follow_the_original_column_in_either_order() {
+    for reverse in [false, true] {
+        let mut signals: Vec<SignalConfig> = serde_json::from_value(serde_json::json!([
+            {"id":"hash","type":"BlockchainAttr","instrument":"EX.A","attr":"TransactionHash"},
+            {"id":"held","type":"Hold","input_signal":"hash","update_signal":"one"},
+            {"id":"last","type":"PreviousPacket","input_signal":"held"},
+            {"id":"one","type":"Constant","value":1},
+            {"id":"num","type":"Hold","input_signal":"one","update_signal":"one"},
+            {"id":"now","type":"Now"},
+            {"id":"time","type":"PreviousPacket","input_signal":"now"},
+            {"id":"at","type":"Hold","input_signal":"time","update_signal":"one"}
+        ])).unwrap();
+        if reverse { signals.reverse(); }
+        upgrade_signals(&mut signals).unwrap();
+        let node = |id: &str| signals.iter().find(|s| s.id.as_ref().unwrap().as_str() == id).unwrap();
+        assert_eq!(node("held").signal_type.as_deref(), Some("HoldText"));
+        assert!(node("held").params["input_signal"].as_str().unwrap().ends_with(".transaction_hash"));
+        assert_eq!(node("last").signal_type.as_deref(), Some("PreviousPacketText"));
+        assert_eq!(node("last").params["input_signal"], "held");
+        assert_eq!(node("num").signal_type.as_deref(), Some("Hold"));
+        assert_eq!(node("time").signal_type.as_deref(), Some("PreviousPacketInteger"));
+        assert_eq!(node("at").signal_type.as_deref(), Some("HoldInteger"));
+    }
+}
+
+#[test]
 fn saved_signals_reject_unknown_outputs_even_when_unreferenced() {
     for (name, selector, value) in [
         ("MarketDataCounter", "mode", "count"),

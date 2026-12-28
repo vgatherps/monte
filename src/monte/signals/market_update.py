@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Literal, overload
 
 from .generated import Blockchain, Candle, MarketDataCounts
-from .signal import Number, Text
+from .signal import Integer, Number, Text
 
 
 @overload
@@ -13,10 +13,10 @@ def BlockchainAttr(instrument: str, attr: Literal["TransactionHash"]) -> Text: .
 @overload
 def BlockchainAttr(
     instrument: str, attr: Literal["BlockNumber", "TransactionIndex", "LogIndex"]
-) -> Number: ...
+) -> Integer: ...
 
 
-def BlockchainAttr(instrument: str, attr: str) -> Number | Text:
+def BlockchainAttr(instrument: str, attr: str) -> Integer | Text:
     """Market-update signal exposing blockchain metadata for one instrument."""
     chain = Blockchain(instrument)
     match attr:
@@ -34,7 +34,7 @@ def CandleField(instrument: str, field: str) -> Number:
     return getattr(Candle(instrument), field)
 
 
-def MarketDataCounter(instrument: str, mode: str) -> Number:
+def MarketDataCounter(instrument: str, mode: str) -> Integer:
     """Read the cumulative packet or update count for one instrument."""
     if mode not in MarketDataCounts._outputs:
         raise ValueError("mode must be 'packets' or 'updates'")

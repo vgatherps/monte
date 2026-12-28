@@ -1109,12 +1109,17 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 load_npy_samples(npy_path)
 
     def test_copying_a_column_preserves_its_type(self) -> None:
-        from monte.signals import Number, Text
+        from monte.signals import Integer, Number, Text, deserialize_signal
 
         text = BlockchainAttr("KURU1.MONUSDC", "TransactionHash")
-        for source, expected in ((text, Text), (Now(), Number), (1.25, Number)):
-            for result in (Hold(source, 1), PreviousPacket(source), PreviousPacket(Hold(source, 1))):
+        for source, expected, suffix in ((text, Text, "Text"), (Now(), Integer, "Integer"), (1.25, Number, "")):
+            held = Hold(source, 1)
+            for result, base in ((held, Hold), (PreviousPacket(source), PreviousPacket),
+                                 (PreviousPacket(held), PreviousPacket)):
+                self.assertIsInstance(result, base)
                 self.assertIsInstance(result, expected)
+                self.assertEqual(result.name, base.__name__ + suffix)
+                self.assertIsInstance(deserialize_signal(result.id, [node.to_json() for node in result.closure()]), expected)
                 if expected is Text:
                     with self.assertRaises(TypeError):
                         Expression("s0", [result])
@@ -1141,7 +1146,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 **kwargs,
             )
 
-        previous = PreviousPacket(clock)
+        previous = PreviousPacket(Hold(clock, 1))
         outputs = [clock, previous, tx, price, block]
         with TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

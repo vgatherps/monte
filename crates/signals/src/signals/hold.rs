@@ -16,24 +16,26 @@
 
 use crate::prelude::*;
 
-#[derive(Default)]
-pub(crate) struct HoldSignal;
+pub struct Hold<T>(std::marker::PhantomData<T>);
+
+impl<T> Default for Hold<T> {
+    fn default() -> Self { Self(std::marker::PhantomData) }
+}
 
 #[derive(Io)]
-pub(crate) struct HoldIo<'a> {
-    input_signal: Input<'a, SignalValue>,
+pub struct HoldIo<'a, T: PortValue> {
+    input_signal: Input<'a, T>,
     update_signal: Input<'a, f64>,
-    #[output(like = input_signal)]
-    held: Output<'a, SignalValue>,
+    held: Output<'a, T>,
 }
 
 /// Keep the latest value seen while the update signal is active.
 #[signal(name = "Hold")]
-impl HoldSignal {
+impl<T: PortValue + PartialEq> Hold<T> {
     #[on(change, cleanup)]
-    fn hold(&mut self, io: HoldIo<'_>) {
+    fn hold(&mut self, io: HoldIo<'_, T>) {
         if io.update_signal.active() {
-            io.held.set_or_invalidate(io.input_signal.get().cloned());
+            io.held.set_or_invalidate(io.input_signal.cloned());
         }
     }
 }

@@ -8,7 +8,7 @@ import subprocess
 from typing import Any, Callable, TypeVar, overload
 
 from . import component, generated
-from .signal import Number, Signal, Text, _Node, require
+from .signal import Integer, Number, Signal, Text, _Node, require
 from monte._hashing import canonical_json_digest
 
 SIGNAL_MODULES_ENV = "MONTE_SIGNAL_MODULES"
@@ -17,6 +17,7 @@ _ConstructorT = TypeVar("_ConstructorT", bound=_Constructor)
 _BUILTINS: dict[str, _Constructor] = {
     name: getattr(component, name, getattr(generated, name)) for name in generated.__all__
 }
+_BUILTINS.update(generated._VARIANTS)
 _CUSTOM_SIGNAL_TYPES: dict[str, _Constructor] = {}
 _IMPORTED_SIGNAL_MODULES: set[str] = set()
 
@@ -183,7 +184,7 @@ def register_signal_type(
 
     def decorator(cls: _ConstructorT) -> _ConstructorT:
         if not callable(cls) or (
-            isinstance(cls, type) and (not issubclass(cls, _Node) or cls in (_Node, Signal, Number, Text))
+            isinstance(cls, type) and (not issubclass(cls, _Node) or cls in (_Node, Signal, Number, Integer, Text))
         ):
             raise TypeError(f"{cls!r} must be a signal constructor")
         resolved_name = str(

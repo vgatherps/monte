@@ -36,8 +36,48 @@ impl SignalAliases {
     }
 }
 
+// Follow only legacy outputs. Named outputs in a new config must match the
+// explicitly chosen node; graph construction never infers a different type.
+fn upgrade_copies(signals: &mut [SignalConfig]) {
+    if !signals.iter().any(|s| matches!(s.signal_type.as_deref(), Some("Hold" | "PreviousPacket"))) {
+        return;
+    }
+    let mut readers = HashMap::<&str, Vec<usize>>::new();
+    let mut pending = Vec::new();
+    for (index, signal) in signals.iter().enumerate() {
+        let Some(id) = &signal.id else { continue };
+        let attr = || signal.params.get("attr").and_then(Value::as_str);
+        let suffix = match signal.signal_type.as_deref() {
+            Some("Hold" | "PreviousPacket") => {
+                if let Some(input) = signal.params.get("input_signal").and_then(Value::as_str) {
+                    readers.entry(input).or_default().push(index);
+                }
+                continue;
+            }
+            Some("BlockchainAttr") if attr() == Some("TransactionHash") => "Text",
+            Some("AggressorTradeImpulse") if attr() == Some("aggressor_key") => "Text",
+            Some("BlockchainAttr" | "MarketDataCounter" | "Now") => "Integer",
+            _ => continue,
+        };
+        pending.push((id.as_str(), suffix));
+    }
+    let mut versions = Vec::new();
+    while let Some((id, suffix)) = pending.pop() {
+        if let Some(copies) = readers.remove(id) {
+            for index in copies {
+                versions.push((index, suffix));
+                pending.push((signals[index].id.as_ref().unwrap().as_str(), suffix));
+            }
+        }
+    }
+    for (index, suffix) in versions {
+        signals[index].signal_type.as_mut().unwrap().push_str(suffix);
+    }
+}
+
 /// Replace saved entries in place and return the references for their readers.
 pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases, ConfigError> {
+    upgrade_copies(signals);
     let mut aliases = SignalAliases::default();
     let saved = signals.extract_if(.., |s| match s.signal_type.as_deref() {
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse") => s.params.contains_key("attr"),
