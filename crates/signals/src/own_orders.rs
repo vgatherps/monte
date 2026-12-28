@@ -118,12 +118,12 @@ pub(crate) fn same_price(a: f64, b: f64) -> bool {
 
 /// One aggregate book level, kept by a signal that takes our orders off it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct KeptLevel {
+pub struct AdjustedLevel {
     pub price: f64,
     pub quantity: f64,
 }
 
-impl From<&FeedBookLevel> for KeptLevel {
+impl From<&FeedBookLevel> for AdjustedLevel {
     fn from(level: &FeedBookLevel) -> Self {
         Self {
             price: level.price,
@@ -134,12 +134,12 @@ impl From<&FeedBookLevel> for KeptLevel {
 
 /// Replaces `kept` with the best `count` of a side's `levels`.
 fn keep_levels<'a>(
-    kept: &mut Vec<KeptLevel>,
+    kept: &mut Vec<AdjustedLevel>,
     levels: impl IntoIterator<Item = &'a FeedBookLevel>,
     count: usize,
 ) {
     kept.clear();
-    kept.extend(levels.into_iter().take(count).map(KeptLevel::from));
+    kept.extend(levels.into_iter().take(count).map(AdjustedLevel::from));
 }
 
 /// Retain enough raw levels to handle an order-only update, but compute
@@ -147,8 +147,8 @@ fn keep_levels<'a>(
 #[derive(Clone, Debug, Default)]
 struct CachedSide {
     depth: usize,
-    raw: Vec<KeptLevel>,
-    adjusted: Vec<KeptLevel>,
+    raw: Vec<AdjustedLevel>,
+    adjusted: Vec<AdjustedLevel>,
     has_own: bool,
 }
 
@@ -165,7 +165,7 @@ impl CachedSide {
             let quantity = level.quantity - own.quantity_at(side, level.price);
             // Ignore rounding residue after removing our whole quantity.
             if quantity > level.quantity * 1e-9 {
-                self.adjusted.push(KeptLevel {
+                self.adjusted.push(AdjustedLevel {
                     price: level.price,
                     quantity,
                 });
@@ -181,7 +181,7 @@ impl CachedSide {
         }
     }
 
-    fn get(&self, index: usize) -> Option<KeptLevel> {
+    fn get(&self, index: usize) -> Option<AdjustedLevel> {
         if self.has_own {
             self.adjusted.get(index).copied()
         } else {
@@ -204,6 +204,12 @@ impl AdjustedBook {
         self.bid.depth = self.bid.depth.max(bids);
         self.ask.depth = self.ask.depth.max(asks);
         self.readers.insert(slot, [bids, asks]).is_none()
+    }
+
+    pub(crate) fn reader_level(&self, slot: u32, side: Side, index: usize) -> Option<AdjustedLevel> {
+        let depth = self.readers.get(&slot)?[usize::from(side == Side::Sell)];
+        if index >= depth { return None; }
+        self.level(side, index)
     }
 
     pub(crate) fn capture(&mut self, feed: &monte_feed::Feed, own: Option<&OwnRestingOrders>) {
@@ -229,14 +235,14 @@ impl AdjustedBook {
         self.ask.refresh(Side::Sell, own);
     }
 
-    pub(crate) fn level(&self, side: Side, index: usize) -> Option<KeptLevel> {
+    pub(crate) fn level(&self, side: Side, index: usize) -> Option<AdjustedLevel> {
         match side {
             Side::Buy => self.bid.get(index),
             Side::Sell => self.ask.get(index),
         }
     }
 
-    pub(crate) fn best(&self) -> (Option<KeptLevel>, Option<KeptLevel>) {
+    pub(crate) fn best(&self) -> (Option<AdjustedLevel>, Option<AdjustedLevel>) {
         (self.bid.get(0), self.ask.get(0))
     }
 }

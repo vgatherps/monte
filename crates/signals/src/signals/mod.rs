@@ -70,7 +70,6 @@ pub(crate) use price_for_size::build_price_for_size_signal;
 pub(crate) use realized_apy::build_realized_apy_signal;
 pub(crate) use rolling_rank::RollingRankFactory;
 pub(crate) use time_clock::build_time_clock_signal;
-pub use time_clock::time_clock_interval_ns;
 pub(crate) use time_lag::build_time_lag_signal;
 pub(crate) use time_to_expiry::build_time_to_expiry_signal;
 pub(crate) use trade_attr_impulse::build_trade_attr_impulse_signal;

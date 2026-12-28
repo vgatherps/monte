@@ -1,6 +1,7 @@
 use crate::{BuildError, Calculation, SignalContext, SignalUpdate, SignalValue};
 pub use monte_config::SignalConfig;
-use monte_core::{InstrumentId, SignalId};
+use monte_core::{InstrumentId, Side, SignalId};
+use monte_feed::Feed;
 use serde::Serialize;
 use std::cell::Cell;
 
@@ -49,7 +50,7 @@ pub struct Spec {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Kind { One, Optional, List, Output }
+enum Kind { One, Optional, List, Context, Output }
 
 impl Spec {
     const fn new(kind: Kind, value: PortType) -> Self {
@@ -63,7 +64,7 @@ impl Spec {
     }
     pub const fn is_output(&self) -> bool { matches!(self.kind, Kind::Output) }
     const fn width(&self) -> usize {
-        match self.kind { Kind::List => 2, _ => 1 }
+        match self.kind { Kind::Context => 0, Kind::List => 2, _ => 1 }
     }
     pub const fn counts(mut ports: &[Self]) -> (usize, usize) {
         let (mut outputs, mut slots) = (0, 0);
@@ -98,7 +99,7 @@ pub trait Io<'a>: Sized {
     const PORTS: &'static [Spec];
     const OUTPUTS: &'static [Spec];
     fn inputs() -> impl Iterator<Item = &'static Spec> + Clone {
-        Self::PORTS.iter().filter(|p| !matches!(p.kind, Kind::Output))
+        Self::PORTS.iter().filter(|p| !matches!(p.kind, Kind::Context | Kind::Output))
     }
     fn view(call: &'a Call<'a>) -> Self;
     fn for_each_output(visit: impl FnMut(usize));
@@ -418,6 +419,99 @@ impl<'a, T: ValueKind> Inputs<'a, T> {
     }
 }
 
+/// Shared depth calculations for the current book update.
+#[derive(Clone, Copy)]
+pub struct BookPricing<'a>(&'a SignalContext);
+impl<'a> Port<'a> for BookPricing<'a> {
+    const SPEC: Spec = Spec::new(Kind::Context, PortType::Number);
+    fn view(call: &'a Call<'a>, _: usize) -> Self { Self(call.ctx) }
+}
+impl BookPricing<'_> {
+    pub fn price_for_size(
+        &self,
+        feed: &Feed,
+        side: Side,
+        target_qty: f64,
+        invalid_if_out_of_size: bool,
+        max_depth_bps: Option<f64>,
+    ) -> Option<f64> {
+        self.0.book_pricing_cache.borrow_mut().price_for_size(
+            feed,
+            side,
+            target_qty,
+            invalid_if_out_of_size,
+            max_depth_bps,
+        )
+    }
+
+    pub fn price_for_notional(
+        &self,
+        feed: &Feed,
+        side: Side,
+        target_notional: f64,
+        invalid_if_out_of_size: bool,
+        max_depth_bps: Option<f64>,
+    ) -> Option<f64> {
+        self.0.book_pricing_cache.borrow_mut().price_for_notional(
+            feed,
+            side,
+            target_notional,
+            invalid_if_out_of_size,
+            max_depth_bps,
+        )
+    }
+
+    pub fn price_for_resting_quantity(
+        &self,
+        feed: &Feed,
+        resting_side: Side,
+        levels: usize,
+        max_size: Option<f64>,
+        max_depth_bps: f64,
+    ) -> Option<f64> {
+        self.0.book_pricing_cache
+            .borrow_mut()
+            .price_for_resting_quantity(feed, resting_side, levels, max_size, max_depth_bps)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct OwnOrders<'a>(&'a SignalContext, u32);
+impl<'a> Port<'a> for OwnOrders<'a> {
+    const SPEC: Spec = Spec::new(Kind::Context, PortType::Number);
+    fn view(call: &'a Call<'a>, _: usize) -> Self { Self(call.ctx, call.slots[0]) }
+}
+impl<'a> OwnOrders<'a> {
+    pub fn get(self, instrument: &InstrumentId) -> Option<&'a crate::OwnRestingOrders> {
+        self.0.own_resting_orders(instrument)
+    }
+
+    /// The level after removing our resting orders, best first on each side.
+    pub fn level(self, instrument: &InstrumentId, side: monte_core::Side, index: usize) -> Option<crate::AdjustedLevel> {
+        self.0.adjusted_books.get(instrument)?.reader_level(self.1, side, index)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Now<'a>(&'a SignalContext);
+impl<'a> Port<'a> for Now<'a> {
+    const SPEC: Spec = Spec::new(Kind::Context, PortType::Number);
+    fn view(call: &'a Call<'a>, _: usize) -> Self { Self(call.ctx) }
+}
+impl Now<'_> {
+    pub fn ns(self) -> u64 { self.0.now_ns() }
+}
+
+#[doc(hidden)]
+pub trait Instruments {
+    fn instruments(&self) -> &[InstrumentId];
+}
+impl Instruments for InstrumentId {
+    fn instruments(&self) -> &[InstrumentId] { std::slice::from_ref(self) }
+}
+impl Instruments for Option<InstrumentId> {
+    fn instruments(&self) -> &[InstrumentId] { self.as_slice() }
+}
 #[doc(hidden)]
 #[derive(Default)]
 pub struct Subscriptions<'a> {

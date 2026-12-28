@@ -43,6 +43,7 @@ struct CaseEvents {
     /// The signals that events outside `events` would change, with the inputs
     /// of each.
     unshareable: BTreeMap<SignalId, Vec<SignalId>>,
+    outputs: Vec<(SignalId, &'static str)>,
 }
 
 impl CaseEvents {
@@ -60,17 +61,22 @@ impl CaseEvents {
         let unshareable = graph.event_sensitive_nodes().map(|(node, inputs)| {
             (node.clone(), inputs.cloned().collect())
         }).collect::<BTreeMap<_, _>>();
+        let outputs = graph.topological_order().iter().enumerate().filter_map(|(slot, _)| {
+            let (id, field) = graph.output_source(slot);
+            field.filter(|_| unshareable.contains_key(id)).map(|field| (id.clone(), field))
+        }).collect();
         Ok(Self {
             events: GroupEvents {
                 feeds: (instruments.iter())
                     .filter(|instrument| engine.feeds.contains_key(instrument))
                     .cloned()
                     .collect(),
-                clock_intervals_ns: EventLoopClockConfig::from_signal_configs(&strategy.signals)?
+                clock_intervals_ns: EventLoopClockConfig::from_graph(graph)
                     .time_clock_intervals()
                     .to_vec(),
             },
             unshareable,
+            outputs,
         })
     }
 }
@@ -122,7 +128,7 @@ impl EventGroups {
             strategies.iter_mut().zip(&groups.of_case).zip(&case_events)
         {
             let unshareable = &cases[case].unshareable;
-            let copies: BTreeMap<_, _> = unshareable
+            let mut copies: BTreeMap<_, _> = unshareable
                 .keys()
                 .map(|id| {
                     (
@@ -131,6 +137,10 @@ impl EventGroups {
                     )
                 })
                 .collect();
+            for (id, field) in &cases[case].outputs {
+                let copy = &copies[id];
+                copies.insert(SignalId::from(format!("{id}.{field}")), SignalId::from(format!("{copy}.{field}")));
+            }
             // A signal with a copied input is itself copied, so its inputs are here.
             strategy.rename_signals(&copies, |signal, input| {
                 (unshareable.get(signal)).is_some_and(|inputs| inputs.contains(input))

@@ -85,7 +85,7 @@ pub mod params;
 ///     }
 ///     #[signal(name = "Counter")]
 ///     impl Counter {
-///         #[on(startup)]
+///         #[on(now)]
 ///         fn publish(&mut self, io: CounterIo<'_>) { self.count += 1; super::publish(self, io); }
 ///     }
 /// }
@@ -118,7 +118,7 @@ pub mod params;
 /// }
 /// ```
 pub mod prelude {
-    pub use crate::author::{Input, Inputs, Output, PortValue, SignalConfig};
+    pub use crate::author::{BookPricing, Input, Inputs, Now, Output, OwnOrders, PortValue, SignalConfig};
     pub use crate::{BookReach, BuildError, MarketDataUpdateFilter, SignalRegistry, SignalValue};
     pub use monte_core::{Candle, InstrumentId};
     pub use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate, MarketDataUpdate};
@@ -138,7 +138,7 @@ mod signals;
 
 use context::SignalIndices;
 pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, SignalValue, ValueType};
-pub use own_orders::{OwnLevel, OwnRestingOrders};
+pub use own_orders::{AdjustedLevel, OwnLevel, OwnRestingOrders};
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
 pub use profile::{SignalEventPhaseProfile, SignalGraphProfile, SignalProfile, TimedCounter};
@@ -160,7 +160,7 @@ use signals::{
     build_trade_attr_impulse_signal, build_trade_impact_impulse_signal,
     build_tree_ensemble_signal, build_volume_clocked_ema_signal, build_weighted_ema_signal,
 };
-pub use signals::{PropagationGate, time_clock_interval_ns};
+pub use signals::PropagationGate;
 
 /// Bitmask of [`monte_feed::MarketDataUpdatePayload`] kinds a signal wants
 /// delivered via [`Signal::on_market_data_update`].
@@ -493,6 +493,7 @@ pub trait Calculation: Sized + 'static {
     fn build(config: &SignalConfig) -> Result<Self, BuildError>;
     fn schema() -> author::SignalSchema;
     const AFTER: bool;
+    const CLOCK_RESET: bool;
     fn subscriptions(&self) -> author::Subscriptions<'_>;
 
     fn on_startup(&mut self, _: &author::Call<'_>) -> bool { false }
@@ -500,6 +501,18 @@ pub trait Calculation: Sized + 'static {
     fn on_cleanup(&mut self, _: &author::Call<'_>) -> bool { false }
     fn on_before_end_of_packet(&mut self, _: &author::Call<'_>) -> bool { false }
     fn on_after_packet(&mut self, _: &author::Call<'_>) -> bool { false }
+    fn on_book(&mut self, _: &author::Call<'_>, _: &FeedBookUpdate<'_>) -> bool { false }
+    fn on_multi_book(&mut self, call: &author::Call<'_>, event: &FeedMultiLevelBookUpdate<'_>) -> bool {
+        self.on_book(call, &event.as_book_update())
+    }
+    fn on_trade(&mut self, _: &author::Call<'_>, _: &FeedTradeUpdate<'_>) -> bool { false }
+    fn on_scalar(&mut self, _: &author::Call<'_>, _: &FeedScalarUpdate<'_>) -> bool { false }
+    fn on_candle(&mut self, _: &author::Call<'_>, _: &Candle) -> bool { false }
+    fn on_own_orders(&mut self, _: &author::Call<'_>, _: &InstrumentId) -> bool { false }
+    fn on_clock(&mut self, _: &author::Call<'_>) -> bool { false }
+    fn on_clock_reset(&mut self, _: &author::Call<'_>) -> bool { false }
+    fn on_market_data(&mut self, _: &author::Call<'_>, _: &MarketDataUpdate) -> bool { false }
+    fn on_now(&mut self, _: &author::Call<'_>) -> bool { false }
 }
 
 #[derive(Clone)]
@@ -1354,6 +1367,10 @@ impl SignalGraph {
             let subs = self.nodes[i].subscriptions();
             (!subs.book.is_empty()).then_some((id, subs.book, subs.book_reach))
         })
+    }
+
+    pub fn clock_intervals_ns(&self) -> impl Iterator<Item = u64> + '_ {
+        self.time_clock_subscribers.iter().map(|&(_, ns)| ns)
     }
 
     /// A time-clock tick at `now_ns` on which the clocks with

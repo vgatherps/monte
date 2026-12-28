@@ -928,7 +928,7 @@ impl ShadowRuntime {
             prod_strategy_id,
         )?;
         let event_loop = VenueEventLoop::live(
-            EventLoopClockConfig::from_signal_configs(&config.strategy.signals)?.with_timer_clock(
+            EventLoopClockConfig::from_graph(&engine.market_data.signal_graph).with_timer_clock(
                 strategy_control::MARKOUT_TIMER_TOKEN,
                 strategy_control::MARKOUT_TIMER_INTERVAL_NS,
                 None,

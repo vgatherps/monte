@@ -934,7 +934,7 @@ fn run_sampling_packets_with_event_loop(
     let mut event_loop = VenueEventLoop::new(
         start_ns,
         end_ns,
-        sampling_event_loop_clock_config(config, start_ns).unwrap(),
+        sampling_event_loop_clock_config(&market_data.signal_graph, config, start_ns).unwrap(),
     )
     .unwrap();
     {

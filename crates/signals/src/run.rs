@@ -507,11 +507,27 @@ impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
             Phase::Cleanup => signal.on_cleanup(&call),
             Phase::BeforeEndOfPacket => signal.on_before_end_of_packet(&call),
             Phase::AfterPacket => signal.on_after_packet(&call),
+            Phase::Book(event) => signal.on_book(&call, event),
+            Phase::MultiBook(event) => signal.on_multi_book(&call, event),
+            Phase::Trade(event) => signal.on_trade(&call, event),
+            Phase::Scalar(event) => signal.on_scalar(&call, event),
+            Phase::Candle(instrument, candle) => {
+                if !signal.subscriptions().candle.contains(instrument) { return 0; }
+                signal.on_candle(&call, candle)
+            }
+            Phase::Clock(_) => {
+                if C::CLOCK_RESET { run.clock_resets.insert(self.index); }
+                signal.on_clock(&call)
+            }
+            Phase::ClockReset => signal.on_clock_reset(&call),
+            Phase::AfterCandle => unreachable!(),
+            Phase::MarketData { event, .. } => signal.on_market_data(&call, event),
+            Phase::Now => signal.on_now(&call),
             Phase::Startup => {
                 signal.on_startup(&call);
                 false
             }
-            _ => unreachable!(),
+            Phase::OwnOrders(instrument, _) => signal.on_own_orders(&call, instrument),
         };
         #[cfg(feature = "profiling")]
         run.record_callback(self.index, start);

@@ -5,7 +5,7 @@ use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
 use syn::ext::IdentExt;
 use syn::{
-    Error, Expr, FnArg, GenericParam, ImplItem, ItemImpl, ItemStruct, LitStr, Result, Type,
+    Error, Expr, FnArg, GenericParam, Ident, ImplItem, ItemImpl, ItemStruct, LitStr, Result, Type,
     parenthesized, parse::Parser, parse_macro_input,
 };
 
@@ -128,6 +128,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let mut declared = std::collections::BTreeSet::new();
     let mut handlers = Vec::new();
     let mut feed_fields = Vec::new();
+    let mut book = None;
     for item in &mut block.items {
         let ImplItem::Fn(method) = item else { continue };
         let id = &method.sig.ident;
@@ -154,8 +155,8 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                     if !declared.insert(kind.clone()) {
                         return Err(meta.error("duplicate handler kind"));
                     }
-                    let event: Option<Tokens> = match kind.as_str() {
-                        "startup" | "change" | "cleanup" | "after_packet" => None,
+                    let event = match kind.as_str() {
+                        "startup" | "change" | "cleanup" | "now" | "clock_reset" | "after_packet" => None,
                         "before_end_of_packet" => {
                             let enabled: Expr = if meta.input.peek(syn::token::Paren) {
                                 let arg;
@@ -167,9 +168,65 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                             feed_fields.push(quote!(before: #enabled,));
                             None
                         }
+                        "while_active" => {
+                            let arg;
+                            parenthesized!(arg in meta.input);
+                            let clock: Ident = arg.parse()?;
+                            if !arg.is_empty() { return Err(arg.error("expected one clock input")); }
+                            let key = clock.unraw().to_string();
+                            feed_fields.push(quote!(gate: Some(#key),));
+                            return Ok(());
+                        }
                         "ignore_cleanup" => return Ok(()),
+                        "clock" => {
+                            let arg;
+                            parenthesized!(arg in meta.input);
+                            let key: Ident = arg.parse()?;
+                            if !arg.is_empty() { return Err(arg.error("expected one clock interval field")); }
+                            feed_fields.push(quote!(clock: ::core::option::Option::<u64>::from(self.#key),));
+                            None
+                        }
+                        "book" => Some(quote!(FeedBookUpdate<'_>)),
+                        "multi_book" => Some(quote!(FeedMultiLevelBookUpdate<'_>)),
+                        "trade" => Some(quote!(FeedTradeUpdate<'_>)),
+                        "scalar" => Some(quote!(FeedScalarUpdate<'_>)),
+                        "own_orders" => Some(quote!(InstrumentId)),
+                        "candle" => Some(quote!(Candle)),
+                        "market_data" => Some(quote!(MarketDataUpdate)),
                         _ => return Err(meta.error("unknown handler kind")),
                     };
+                    if event.is_some() {
+                        let arg;
+                        parenthesized!(arg in meta.input);
+                        let key: Ident = arg.parse()?;
+                        let ids = quote!(::monte_signals::author::Instruments::instruments(&self.#key));
+                        if kind == "market_data" {
+                            arg.parse::<syn::Token![,]>()?;
+                            let filter: Expr = arg.parse()?;
+                            feed_fields.push(quote!(market_data: Some((#ids, #filter)),));
+                        } else if kind == "own_orders" {
+                            arg.parse::<syn::Token![,]>()?;
+                            let depth: Expr = arg.parse()?;
+                            feed_fields.push(quote!(own_orders: Option::<[usize; 2]>::from(#depth).map(|depth| (#ids, depth)),));
+                        } else if matches!(kind.as_str(), "book" | "multi_book") {
+                            if kind == "book" && !arg.is_empty() {
+                                arg.parse::<syn::Token![,]>()?;
+                                let reach: Expr = arg.parse()?;
+                                feed_fields.push(quote!(book_reach: #reach,));
+                            }
+                            match &book {
+                                Some(previous) if previous != &key => return Err(arg.error("book and multi_book must use the same instrument field")),
+                                Some(_) => {}
+                                None => {
+                                    feed_fields.push(quote!(book: #ids,));
+                                    book = Some(key);
+                                }
+                            }
+                        } else {
+                            feed_fields.push(quote!(#token: #ids,));
+                        }
+                        if !arg.is_empty() { return Err(arg.error("unexpected subscription argument")); }
+                    }
                     routes.push((token.clone(), event));
                     Ok(())
                 })?;
@@ -216,13 +273,16 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         }
         method.attrs.retain(|a| !a.path().is_ident("on") && !a.path().is_ident("init"));
     }
+    if declared.contains("while_active") && !declared.contains("change") {
+        return Err(Error::new_spanned(ty, "while_active requires change"));
+    }
     if declared.contains("cleanup") && !declared.contains("change") {
         return Err(Error::new_spanned(ty, "cleanup requires change"));
     }
     if declared.contains("ignore_cleanup") && (!declared.contains("change") || declared.contains("cleanup")) {
         return Err(Error::new_spanned(ty, "use ignore_cleanup with change instead of cleanup"));
     }
-    if declared.contains("change") && !declared.contains("cleanup") && !declared.contains("ignore_cleanup") {
+    if declared.contains("change") && !declared.contains("cleanup") && !declared.contains("ignore_cleanup") && !declared.contains("while_active") {
         return Err(Error::new_spanned(ty, "change requires cleanup or ignore_cleanup"));
     }
     if declared.len() == 1 && declared.contains("after_packet") {
@@ -230,7 +290,13 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     }
     let io = io.ok_or_else(|| Error::new_spanned(ty, "at least one handler must take io"))?;
     let change = declared.contains("change");
+    let single_book = declared.contains("book");
+    let now = declared.contains("now");
     let after = declared.contains("after_packet");
+    let clock_reset = declared.contains("clock_reset");
+    if clock_reset && !declared.contains("clock") {
+        return Err(Error::new_spanned(ty, "clock_reset requires clock"));
+    }
     let make = match init {
         Some((id, 0)) => quote!(Self::#id()),
         Some((id, 1)) => quote!(Self::#id(params)),
@@ -255,10 +321,13 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 ::monte_signals::author::schema::<Self, #params>(#doc)
             }
             const AFTER: bool = #after;
+            const CLOCK_RESET: bool = #clock_reset;
             fn subscriptions(&self) -> ::monte_signals::author::Subscriptions<'_> {
                 ::monte_signals::author::Subscriptions {
                     #(#feed_fields)*
                     change: #change,
+                    single_book: #single_book,
+                    now: #now,
                     ..::core::default::Default::default()
                 }
             }
