@@ -1,177 +1,67 @@
-//! `TimeLag` signal.
-//!
-//! Parameters:
-//! - `input`: signal id whose numeric value is lagged.
-//! - `lag_seconds`: positive lag duration in seconds.
-//!
-//! Behavior:
-//! - Depends on `input` and subscribes to `now_ns` changes.
-//! - Tracks the step-function history of `input` by event timestamp (`now_ns`),
-//!   coalescing multiple updates at the same timestamp to the latest value.
-//! - Emits the value of `input` at `now_ns - lag_ns` (the latest recorded
-//!   sample with `ts <= now_ns - lag_ns`), independent of callback frequency.
-//! - Invalid until at least `lag_seconds` have elapsed since the first sample,
-//!   or when the lagged sample itself was invalid/non-finite.
-
+use crate::prelude::*;
 use std::collections::VecDeque;
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
+#[derive(Params)]
+struct LagParams {
+    #[param(min = 0.5e-9, lt = u64::MAX as f64 / 1e9)]
+    lag_seconds: f64,
+}
 
-use super::PropagationGate;
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    required_f64_param, required_id, required_signal_id_param,
-};
-
-#[derive(Clone, Debug)]
-struct TimeLagSignal {
-    id: SignalId,
-    input: Dependency,
+pub(crate) struct TimeLagSignal {
     lag_ns: u64,
-    dependencies: Vec<SignalId>,
-    propagation: PropagationGate,
     history: VecDeque<(u64, Option<f64>)>,
-    value: SignalValue,
-    is_valid: bool,
 }
 
-impl Signal for TimeLagSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.input.resolve(ctx);
-    }
-
-    fn now_subscribed(&self) -> bool {
-        true
-    }
-
-    fn on_now_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        // Graph initialization propagates initially valid inputs before
-        // the first event. Anchor those values to the first event time.
-        if self.history.is_empty() {
-            self.history
-                .push_back((ctx.now_ns(), ctx.valid_finite_number(&self.input)));
-        }
-        self.emit_lagged(ctx.now_ns())
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !self.propagation.enter(ctx) {
-            return SignalUpdate::none();
-        }
-        self.record(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.on_signal_update(ctx)
-    }
-
-    fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        // Cleanup can publish a new value under the same propagation id.
-        self.record(ctx)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
+#[derive(Io)]
+pub(crate) struct LagIo<'a> {
+    now: Now<'a>,
+    input: Input<'a, f64>,
+    lagged: Output<'a, f64>,
 }
 
+/// Read the most recent observation at or before the lagged timestamp.
+#[signal(name = "TimeLag")]
 impl TimeLagSignal {
-    fn record(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if self.history.is_empty() {
-            return SignalUpdate::none();
-        }
-        let now = ctx.now_ns();
-        let sample = ctx.valid_finite_number(&self.input);
-        match self.history.back_mut() {
-            Some((last_ts, last_val)) if *last_ts == now => {
-                *last_val = sample;
-            }
-            Some((last_ts, _)) if now < *last_ts => {
-                // Defensive: ignore out-of-order timestamps if ever fed manually.
-                return SignalUpdate::none();
-            }
-            _ => {
-                self.history.push_back((now, sample));
-            }
-        }
-        // A strictly positive lag means only a clock advance can change the output.
-        SignalUpdate::none()
+    #[init]
+    fn init(params: LagParams) -> Result<Self, BuildError> {
+        Ok(Self {
+            lag_ns: (params.lag_seconds * 1e9).round() as u64,
+            history: VecDeque::new(),
+        })
     }
 
-    fn emit_lagged(&mut self, now: u64) -> SignalUpdate {
-        let Some(target_ts) = now.checked_sub(self.lag_ns) else {
-            return self.set_number_and_validity(None);
+    #[on(now)]
+    fn advance(&mut self, io: LagIo<'_>) {
+        let now = io.now.ns();
+        // Initially valid inputs have no timestamp until the first event.
+        if self.history.is_empty() {
+            self.history.push_back((now, io.input.get()));
+        }
+        let Some(target) = now.checked_sub(self.lag_ns) else {
+            return io.lagged.invalidate();
         };
-        while self.history.len() >= 2 && self.history[1].0 <= target_ts {
+        while self.history.get(1).is_some_and(|&(ts, _)| ts <= target) {
             self.history.pop_front();
         }
-        let lagged = match self.history.front() {
-            Some(&(ts, val)) if ts <= target_ts => val,
-            _ => None,
-        };
-        self.set_number_and_validity(lagged)
-    }
-}
-
-impl MutableSignalState for TimeLagSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
+        let (ts, value) = self.history[0];
+        io.lagged.set_or_invalidate(if ts <= target { value } else { None });
     }
 
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
+    #[on(change, cleanup)]
+    fn record(&mut self, io: LagIo<'_>) {
+        let Some((ts, value)) = self.history.back_mut() else { return };
+        let now = io.now.ns();
+        if *ts == now {
+            *value = io.input.get();
+        } else if *ts < now {
+            self.history.push_back((now, io.input.get()));
+        }
     }
-}
-
-pub(crate) fn build_time_lag_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    let input = required_signal_id_param(config, "input")?;
-    let lag_seconds = required_f64_param(config, "lag_seconds")?;
-    if !lag_seconds.is_finite() || lag_seconds <= 0.0 {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "lag_seconds".to_owned(),
-            message: "must be positive and finite".to_owned(),
-        });
-    }
-    let lag_ns = (lag_seconds * 1_000_000_000.0).round();
-    // Converting u64::MAX to f64 rounds up to 2^64, the exclusive upper bound.
-    if !(1.0..u64::MAX as f64).contains(&lag_ns) {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "lag_seconds".to_owned(),
-            message: "must map to a positive u64 nanosecond duration".to_owned(),
-        });
-    }
-    let dependencies = vec![input.clone()];
-
-    Ok(Box::new(TimeLagSignal {
-        id: required_id(config)?,
-        input: Dependency::new(input),
-        lag_ns: lag_ns as u64,
-        dependencies,
-        propagation: PropagationGate::default(),
-        history: VecDeque::new(),
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use monte_core::SignalId;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{apply_book, assert_signal_number_close, signal_config},
@@ -285,8 +175,12 @@ mod tests {
                 vec![("input", "mid".into()), ("lag_seconds", lag_seconds.into())],
             )
         };
-        assert!(build_time_lag_signal(&config(seconds.next_down())).is_ok());
-        assert!(build_time_lag_signal(&config(seconds)).is_err());
+        let registry = SignalRegistry::with_builtins();
+        let build = |seconds| SignalGraph::from_configs(&[
+            signal_config("mid", "Constant", vec![("value", 1.into())]), config(seconds),
+        ], &registry);
+        assert!(build(seconds.next_down()).is_ok());
+        assert!(build(seconds).is_err());
     }
 
     #[test]

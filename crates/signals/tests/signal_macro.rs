@@ -530,6 +530,15 @@ fn fired_ignores_stale_inputs_even_when_notifications_are_filtered() {
 }
 
 #[test]
+fn unknown_settings_are_refused() {
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"type":"Constant", "id":"flow", "value":1, "powr":3}
+    ])).unwrap();
+    let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
+    assert_eq!(error.to_string(), "signal flow invalid field powr: unknown setting");
+}
+
+#[test]
 #[should_panic(expected = "scale: default must be greater than 0")]
 fn a_default_must_satisfy_its_own_limits() {
     #[derive(Params)]
@@ -586,3 +595,18 @@ fn value_types_are_checked_when_the_graph_is_built() {
     }
 }
 
+#[test]
+fn an_unknown_or_missing_output_names_the_choices() {
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Quotes>();
+    for reference in ["q.a", "q.a.ask"] {
+        let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+            {"type":"Quotes", "id":"q.a"},
+            {"type":"LinearCombination", "id":"fair", "weights":[1], "signals":[reference]}
+        ])).unwrap();
+        let error = SignalGraph::from_configs(&configs, &registry).unwrap_err().to_string();
+        for part in ["fair", "signals", reference, "q.a.mid", "q.a.touch", "q.a.price"] {
+            assert!(error.contains(part), "{error}");
+        }
+    }
+}

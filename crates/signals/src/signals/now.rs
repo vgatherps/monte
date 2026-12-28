@@ -1,77 +1,22 @@
-//! `Now` signal.
-//!
-//! Parameters: none.
-//!
-//! Behavior:
-//! - Emits the graph's `now_ns` as an integer number of nanoseconds: the
-//!   timestamp of the market data packet, time-clock event, or signal sampling
-//!   clock tick being applied, not the wall clock.
-//! - Updates when `now_ns` advances, before the event that advanced it is
-//!   applied, so every callback for one packet reads the same value.
-//! - Starts invalid, until the first event sets `now_ns`.
+use crate::prelude::*;
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
+#[derive(Default)]
+pub(crate) struct NowSignal;
 
-use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, ValueType, required_id,
-};
-
-#[derive(Clone, Debug)]
-struct NowSignal {
-    id: SignalId,
-    value: SignalValue,
-    is_valid: bool,
+#[derive(Io)]
+pub(crate) struct NowIo<'a> {
+    now: Now<'a>,
+    timestamp: Output<'a, i128>,
 }
 
-impl Signal for NowSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &[]
-    }
-
-    fn now_subscribed(&self) -> bool {
-        true
-    }
-
-    fn on_now_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.set_value_and_validity(Some(SignalValue::Integer(i128::from(ctx.now_ns()))))
-    }
-
-    fn value_type(&self, _ctx: &SignalContext) -> ValueType {
-        ValueType::Integer
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
+/// Timestamp of the current packet or clock event in integer nanoseconds.
+#[signal(name = "Now")]
+impl NowSignal {
+    #[on(now)]
+    fn advance(&mut self, io: NowIo<'_>) {
+        io.timestamp.set(io.now.ns().into());
     }
 }
-
-impl MutableSignalState for NowSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_now_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    Ok(Box::new(NowSignal {
-        id: required_id(config)?,
-        value: SignalValue::Integer(0),
-        is_valid: false,
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{

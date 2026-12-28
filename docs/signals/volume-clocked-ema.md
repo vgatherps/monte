@@ -20,7 +20,7 @@ same effect as many same-price smaller updates with the same total volume.
 | --- | --- | --- | --- |
 | `input` | `Signal` | required | Numeric Signal to average |
 | `weight` | `Signal` | required | Numeric Signal; must be non-negative when sampled. Updates occur only when `weight` is valid, finite, and positive |
-| `half_life` | `Signal` | required | Numeric Signal (typically [`Constant`](constant.md)); must be positive when sampled, in the same units as `weight` |
+| `half_life` | `Signal` | required | Number or numeric Signal; must be positive when sampled, in the same units as `weight` |
 | `bias_corrected` | `bool` | `false` | If `true`, starts from zero and divides by the accumulated decay weight |
 
 ## Behavior And Validity

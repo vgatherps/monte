@@ -500,7 +500,30 @@ fn calculation_node<C: Calculation, W: Wake + 'static>(
     Box::new(CalculationNode::<C, _> { signal, slots, index, wake })
 }
 
+impl<C: Calculation, W: Wake> packet::PacketFormula for CalculationNode<C, W> {
+    fn starts_batch(&self) -> bool {
+        std::any::TypeId::of::<C>() == std::any::TypeId::of::<LinearCombinationSignal>()
+    }
+
+    fn evaluate(&mut self, context: &SignalContext, storage: &mut Storage) -> Option<f64> {
+        let slots = self.slots.offsets();
+        let flags = [std::cell::Cell::new(0)];
+        let slot = &context.numeric[slots[0] as usize];
+        // Only the numeric cache is speculative. No publication or wake here.
+        let old = slot.replace(f64::NAN);
+        self.signal.on_change(&storage.call(context, slots, &flags));
+        let value = slot.replace(old);
+        value.is_finite().then_some(value)
+    }
+}
+
 impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
+    fn packet_formula(&mut self) -> Option<&mut dyn packet::PacketFormula> {
+        use std::any::TypeId;
+        let ty = TypeId::of::<C>();
+        (ty == TypeId::of::<LinearCombinationSignal>() || ty == TypeId::of::<ExpressionSignal>()).then_some(self)
+    }
+
     fn subscriptions(&self) -> author::Subscriptions<'_> { self.signal.subscriptions() }
 
     fn output_name(&self, slot: usize) -> Option<&'static str> {
@@ -648,7 +671,6 @@ impl SignalNode {
 impl Node for SignalNode {
     fn subscriptions(&self) -> author::Subscriptions<'_> { self.legacy.subscriptions() }
     fn sees_every_event(&self) -> bool { self.legacy.0.sees_every_event() }
-    fn packet_formula(&mut self) -> Option<&mut dyn PacketFormula> { self.legacy.0.packet_formula() }
 
     fn call(&mut self, run: &mut Run<'_>) -> u64 {
         use Phase::*;

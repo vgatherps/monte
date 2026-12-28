@@ -2,19 +2,17 @@
 //! Keep a reversible log of numeric inputs: on invalidation the last valid
 //! number may come from *inside* this packet, affecting both Actor callbacks.
 
-use super::{MutableSignalState, SignalContext, SignalGraph, SignalId, SignalNotification};
+use super::{SignalContext, SignalGraph, SignalId, SignalNotification};
 
 /// A dependency-only formula whose entire state is its number and validity.
 /// Both dependency callbacks must recompute from the context's numeric cache
 /// alone. No clocks, direct subscriptions, history, cleanup or side effects.
-pub trait PacketFormula: MutableSignalState {
+pub(super) trait PacketFormula {
     /// Reductions benefit from batching. Cheap transforms only join a
     /// batch when needed to carry a reduction to an Actor.
-    fn starts_batch(&self) -> bool {
-        false
-    }
+    fn starts_batch(&self) -> bool;
 
-    fn evaluate(&self, context: &SignalContext) -> Option<f64>;
+    fn evaluate(&mut self, context: &SignalContext, storage: &mut crate::author::Storage) -> Option<f64>;
 }
 
 #[derive(Default)]
@@ -146,7 +144,7 @@ impl PacketPlan {
         let i = self.nodes[slot];
         #[cfg(feature = "profiling")]
         let start = crate::profile_start(graph.profile.enabled());
-        let value = graph.nodes[i].packet_formula().unwrap().evaluate(&graph.context);
+        let value = graph.nodes[i].packet_formula().unwrap().evaluate(&graph.context, &mut graph.storage);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             graph.profile.record_signal_update(&graph.order[i], start.elapsed());
@@ -177,11 +175,8 @@ impl PacketPlan {
     }
 
     fn publish(graph: &mut SignalGraph, index: usize, value: Option<f64>, out: &mut Vec<SignalNotification>) -> bool {
-        let formula = graph.nodes[graph.producers[index]].packet_formula().unwrap();
-        let update = formula.set_number_and_validity(value);
+        let update = graph.storage.finish_formula(&mut graph.context, index, value);
         if !update.has_changes() { return false; }
-        let snapshot = crate::SignalSnapshot { value: formula.value_mut().clone(), is_valid: *formula.valid_mut() };
-        graph.context.update_snapshot(index, snapshot);
         if graph.notification_filter.as_ref().is_none_or(|f| f.selected[index]) {
             out.push(SignalNotification { id: graph.outputs[index].clone(), update });
         }

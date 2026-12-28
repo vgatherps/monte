@@ -20,7 +20,7 @@ from monte.signal_sampling import (
 )
 from monte.signals import (
     Accumulator, Constant, Expression, Midpoint, PreviousPacket,
-    TimeLag, TradeImpactImpulse,
+    TimeClock, TimeLag, TradeImpactImpulse,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
 from tests.venue_sampling import book_level_fields, trade_fields
@@ -58,13 +58,15 @@ def sampling_spec(output_path):
 
 
 class TimeLagSignalSamplingTests(unittest.TestCase):
-    def test_time_lag_rejects_invalid_durations(self):
+    def test_lag_and_clock_reject_unrepresentable_durations(self):
         for seconds in (float("nan"), float("inf"), -float("inf"), 1e-12, 2**64 / 1e9):
             with self.subTest(seconds=seconds), self.assertRaisesRegex(ValueError, "lag_seconds"):
                 TimeLag(Midpoint(INSTRUMENT), seconds)
+            with self.subTest(seconds=seconds), self.assertRaisesRegex(ValueError, "interval_seconds"):
+                TimeClock(seconds)
 
     def test_time_lag_requires_signal_input(self):
-        with self.assertRaisesRegex(TypeError, "input must be a Signal"):
+        with self.assertRaisesRegex(TypeError, "input must be a Number"):
             TimeLag(Midpoint(INSTRUMENT).to_json(), 1.0)
 
     def test_packet_history(self):

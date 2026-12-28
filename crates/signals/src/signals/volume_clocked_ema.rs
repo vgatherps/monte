@@ -29,150 +29,56 @@
 //! - A large update has the same effect as many smaller same-price updates
 //!   whose weights sum to the same volume.
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
+use crate::prelude::*;
 
-use super::PropagationGate;
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    optional_bool_param, required_id, required_signal_id_param,
-};
-
-#[derive(Clone, Debug)]
-struct VolumeClockedEmaSignal {
-    id: SignalId,
-    input: Dependency,
-    weight: Dependency,
-    half_life: Dependency,
+#[derive(Params)]
+struct VolumeParams {
+    #[param(default = false)]
     bias_corrected: bool,
-    /// Zero-started EMAs of `input` and of a constant 1, used only when
-    /// `bias_corrected`.
-    input_sum: f64,
-    weight_sum: f64,
-    dependencies: Vec<SignalId>,
-    propagation: PropagationGate,
-    value: SignalValue,
-    is_valid: bool,
 }
 
-impl Signal for VolumeClockedEmaSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.input.resolve(ctx);
-        self.weight.resolve(ctx);
-        self.half_life.resolve(ctx);
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_once_per_propagation(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_once_per_propagation(ctx)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
+pub(crate) struct VolumeClockedEmaSignal {
+    bias_corrected: bool,
+    sums: Option<(f64, f64)>,
 }
 
+#[derive(Io)]
+pub(crate) struct VolumeIo<'a> {
+    input: Input<'a, f64>,
+    weight: Input<'a, f64>,
+    half_life: Input<'a, f64>,
+    mean: Output<'a, f64>,
+}
+
+/// Exponential moving average whose decay advances by observed volume.
+#[signal(name = "VolumeClockedEMA")]
 impl VolumeClockedEmaSignal {
-    fn update_once_per_propagation(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !self.propagation.enter(ctx) {
-            return SignalUpdate::none();
-        }
-        self.update_if_volume_clocked(ctx)
+    #[init]
+    fn init(params: VolumeParams) -> Result<Self, BuildError> {
+        Ok(Self { bias_corrected: params.bias_corrected, sums: None })
     }
 
-    fn update_if_volume_clocked(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let Some(weight) = ctx.valid_finite_number(&self.weight) else {
-            return SignalUpdate::none();
-        };
-        if weight < 0.0 {
-            return self.set_number_and_validity(None);
-        }
-        if weight == 0.0 {
-            return SignalUpdate::none();
-        }
-
-        let Some(input) = ctx.valid_finite_number(&self.input) else {
-            return self.set_number_and_validity(None);
-        };
-        let Some(half_life) = ctx
-            .valid_finite_number(&self.half_life)
-            .filter(|value| *value > 0.0)
-        else {
-            return self.set_number_and_validity(None);
-        };
-
+    #[on(change, ignore_cleanup)]
+    fn sample(&mut self, io: VolumeIo<'_>) {
+        let Some(weight) = io.weight.get() else { return };
+        if weight == 0.0 { return; }
+        let previous = self.sums.take();
+        let (Some(input), Some(half_life)) = (io.input.get(), io.half_life.get())
+            else { return io.mean.invalidate() };
+        if weight < 0.0 || half_life <= 0.0 { return io.mean.invalidate(); }
         let alpha = volume_alpha(weight, half_life);
-        let next = if self.bias_corrected {
-            if !self.is_valid {
-                self.input_sum = 0.0;
-                self.weight_sum = 0.0;
-            }
-            self.input_sum = alpha * input + (1.0 - alpha) * self.input_sum;
-            self.weight_sum = alpha + (1.0 - alpha) * self.weight_sum;
-            self.input_sum / self.weight_sum
-        } else if self.is_valid {
-            let Some(previous) = self.value.as_f64() else {
-                return self.set_number_and_validity(None);
-            };
-            alpha * input + (1.0 - alpha) * previous
+        let (sum, mass) = if self.bias_corrected {
+            let (sum, mass) = previous.unwrap_or_default();
+            (alpha * input + (1.0 - alpha) * sum, alpha + (1.0 - alpha) * mass)
+        } else if let Some((mean, _)) = previous {
+            (alpha * input + (1.0 - alpha) * mean, 1.0)
         } else {
-            input
+            (input, 1.0)
         };
-
-        if !next.is_finite() {
-            return self.set_number_and_validity(None);
-        }
-        self.set_number_and_validity(Some(next))
+        let mean = sum / mass;
+        if mean.is_finite() { self.sums = Some((sum, mass)); }
+        io.mean.set(mean);
     }
-}
-
-impl MutableSignalState for VolumeClockedEmaSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_volume_clocked_ema_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let input = required_signal_id_param(config, "input")?;
-    let weight = required_signal_id_param(config, "weight")?;
-    let half_life = required_signal_id_param(config, "half_life")?;
-    let bias_corrected = optional_bool_param(config, "bias_corrected", false)?;
-    let dependencies = vec![input.clone(), weight.clone(), half_life.clone()];
-
-    Ok(Box::new(VolumeClockedEmaSignal {
-        id: required_id(config)?,
-        input: Dependency::new(input),
-        weight: Dependency::new(weight),
-        half_life: Dependency::new(half_life),
-        bias_corrected,
-        input_sum: 0.0,
-        weight_sum: 0.0,
-        dependencies,
-        propagation: PropagationGate::default(),
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
 }
 
 fn volume_alpha(weight: f64, half_life: f64) -> f64 {
@@ -321,13 +227,11 @@ mod tests {
 
     #[test]
     fn value_and_validity_change_together_applies_trade_weight_once() {
-        // `Cond` becomes valid on the same trade packet where `weight` fires,
-        // so both `on_signal_update` and `on_signal_valid_update` run; the
-        // trade's volume must be applied only once.
+        // The condition becomes valid as the weight fires. Count the trade once.
         let mut runtime = SignalGraph::from_configs(
             &[
-                crate::test_support::trade_attr_input("price"),
-                crate::test_support::trade_attr_input("quantity"),
+                signal_config("trade.quantity", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "quantity".into())]),
+                signal_config("trade.price", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "price".into())]),
                 signal_config("Invalid:off", "Invalid", vec![]),
                 signal_config(
                     "Cond:trade_price",
@@ -335,11 +239,11 @@ mod tests {
                     vec![
                         (
                             "condition",
-                            Value::String("TradeAttrImpulse:quantity".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                         (
                             "signal_if_true",
-                            Value::String("TradeAttrImpulse:price".to_owned()),
+                            Value::String("trade.price".to_owned()),
                         ),
                         ("signal_if_false", Value::String("Invalid:off".to_owned())),
                     ],
@@ -356,7 +260,7 @@ mod tests {
                         ("input", Value::String("Cond:trade_price".to_owned())),
                         (
                             "weight",
-                            Value::String("TradeAttrImpulse:quantity".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                         ("half_life", Value::String("Constant:half_life".to_owned())),
                         ("bias_corrected", Value::Bool(true)),
@@ -389,10 +293,10 @@ mod tests {
 
     fn volume_clocked_runtime_with(half_life: f64, bias_corrected: bool) -> SignalGraph {
         let mut ema_params = vec![
-            ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+            ("input", Value::String("trade.price".to_owned())),
             (
                 "weight",
-                Value::String("TradeAttrImpulse:quantity".to_owned()),
+                Value::String("trade.quantity".to_owned()),
             ),
             ("half_life", Value::String("Constant:half_life".to_owned())),
         ];
@@ -401,8 +305,8 @@ mod tests {
         }
         SignalGraph::from_configs(
             &[
-                crate::test_support::trade_attr_input("price"),
-                crate::test_support::trade_attr_input("quantity"),
+                signal_config("trade.price", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "price".into())]),
+                signal_config("trade.quantity", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "quantity".into())]),
                 signal_config(
                     "Constant:half_life",
                     "Constant",
@@ -430,43 +334,26 @@ mod tests {
 
     #[test]
     fn repeated_same_size_cond_weight_is_still_applied() {
-        // Repro from PR #549 review: a `Cond` weight goes invalid after each
-        // packet and becomes valid again with the same size, reporting only
-        // `validity_changed` (`on_signal_valid_update`). Every trade must
-        // still be applied.
+        // The same size becomes valid again after cleanup. Both trades count.
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:in_price",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.B".to_owned())),
-                        ("attr", Value::String("price".to_owned())),
-                    ],
-                ),
+                signal_config("other.price", "TradeAttrImpulse", vec![("instrument", "EX.B".into()), ("attr", "price".into())]),
                 signal_config(
                     "Hold:in_price",
                     "Hold",
                     vec![
                         (
                             "input_signal",
-                            Value::String("TradeAttrImpulse:in_price".to_owned()),
+                            Value::String("other.price".to_owned()),
                         ),
                         (
                             "update_signal",
-                            Value::String("TradeAttrImpulse:in_price".to_owned()),
+                            Value::String("other.price".to_owned()),
                         ),
                     ],
                 ),
-                signal_config(
-                    "TradeAttrImpulse:signed_qty",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("signed_quantity".to_owned())),
-                    ],
-                ),
-                crate::test_support::trade_attr_input("quantity"),
+                signal_config("trade.signed_quantity", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "signed_quantity".into())]),
+                signal_config("trade.quantity", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "quantity".into())]),
                 signal_config(
                     "Expression:is_buy",
                     "Expression",
@@ -475,7 +362,7 @@ mod tests {
                         (
                             "signals",
                             Value::Array(vec![Value::String(
-                                "TradeAttrImpulse:signed_qty".to_owned(),
+                                "trade.signed_quantity".to_owned(),
                             )]),
                         ),
                     ],
@@ -491,7 +378,7 @@ mod tests {
                         ),
                         (
                             "signal_if_true",
-                            Value::String("TradeAttrImpulse:quantity".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                         ("signal_if_false", Value::String("Invalid:off".to_owned())),
                     ],
@@ -544,15 +431,8 @@ mod tests {
     fn negative_weight_becoming_valid_invalidates_ema() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                crate::test_support::trade_attr_input("price"),
-                signal_config(
-                    "TradeAttrImpulse:signed_qty",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("signed_quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade.price", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "price".into())]),
+                signal_config("trade.signed_quantity", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "signed_quantity".into())]),
                 signal_config(
                     "Constant:half_life",
                     "Constant",
@@ -562,10 +442,10 @@ mod tests {
                     "VolumeClockedEMA:ema",
                     "VolumeClockedEMA",
                     vec![
-                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        ("input", Value::String("trade.price".to_owned())),
                         (
                             "weight",
-                            Value::String("TradeAttrImpulse:signed_qty".to_owned()),
+                            Value::String("trade.signed_quantity".to_owned()),
                         ),
                         ("half_life", Value::String("Constant:half_life".to_owned())),
                     ],
@@ -597,7 +477,7 @@ mod tests {
     fn after_packet_impulse_reset_does_not_double_sample_with_persistent_weight() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                crate::test_support::trade_attr_input("price"),
+                signal_config("trade.price", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "price".into())]),
                 signal_config(
                     "Constant:weight",
                     "Constant",
@@ -612,7 +492,7 @@ mod tests {
                     "VolumeClockedEMA:ema",
                     "VolumeClockedEMA",
                     vec![
-                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        ("input", Value::String("trade.price".to_owned())),
                         ("weight", Value::String("Constant:weight".to_owned())),
                         ("half_life", Value::String("Constant:half_life".to_owned())),
                     ],

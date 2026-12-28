@@ -131,7 +131,6 @@ mod nodes;
 mod event_scope;
 mod own_orders;
 mod packet;
-pub use packet::PacketFormula;
 mod pending;
 mod profile;
 mod signals;
@@ -148,17 +147,18 @@ pub use profile::{
     write_indented_profile_counter_line, write_profile_counter_line,
 };
 use signals::{
-    AggressorTradeFactory, BollingerBandFactory, PassiveOfiFactory, TradePacketFactory,
-    build_accumulator_signal, build_aggregate_signal, build_blockchain_attr_signal,
-    build_book_field_signal, build_candle_field_signal, build_cond_signal, build_constant_signal,
-    build_ema_signal, build_expression_signal, build_external_scalar_signal, build_hold_signal,
-    build_implied_apy_signal, build_invalid_signal, build_linear_combination_signal,
-    build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
-    build_now_signal, build_previous_packet_signal, build_price_for_notional_signal,
-    build_price_for_resting_quantity_signal, build_price_for_size_signal, build_realized_apy_signal,
-    build_time_clock_signal, build_time_lag_signal, build_time_to_expiry_signal,
-    build_trade_attr_impulse_signal, build_trade_impact_impulse_signal,
-    build_tree_ensemble_signal, build_volume_clocked_ema_signal, build_weighted_ema_signal,
+    build_midpoint_signal, build_microprice_signal, build_price_for_size_signal,
+    build_price_for_notional_signal, build_price_for_resting_quantity_signal, BollingerBandFactory,
+    build_aggregate_signal, build_hold_signal, build_previous_packet_signal,
+    build_book_field_signal, build_candle_field_signal, PassiveOfiFactory,
+    build_blockchain_attr_signal, build_trade_attr_impulse_signal, TradePacketFactory,
+    AggressorTradeFactory, build_market_data_counter_signal, build_implied_apy_signal,
+    build_realized_apy_signal, build_trade_impact_impulse_signal, LinearCombinationSignal,
+    ConstantSignal, InvalidSignal, CondSignal,
+    TimeClockSignal, EmaSignal, WeightedEmaSignal,
+    VolumeClockedEmaSignal, ExpressionSignal, AccumulatorSignal,
+    ExternalScalarSignal, NowSignal, TimeToExpirySignal,
+    TreeEnsembleSignal, TimeLagSignal,
 };
 pub use signals::PropagationGate;
 
@@ -247,11 +247,6 @@ impl Default for BookReach {
 }
 
 pub trait Signal {
-    /// Opt in only when the full PacketFormula contract holds.
-    fn packet_formula(&mut self) -> Option<&mut dyn PacketFormula> {
-        None
-    }
-
     fn id(&self) -> &SignalId;
     fn dependencies(&self) -> &[SignalId];
 
@@ -557,19 +552,9 @@ impl SignalRegistry {
             "PriceForRestingQuantity",
             build_price_for_resting_quantity_signal,
         );
-        registry.register("LinearCombination", build_linear_combination_signal);
-        registry.register("Constant", build_constant_signal);
-        registry.register("Invalid", build_invalid_signal);
-        registry.register("Cond", build_cond_signal);
-        registry.register("TimeClock", build_time_clock_signal);
-        registry.register("EMA", build_ema_signal);
-        registry.register("WeightedEMA", build_weighted_ema_signal);
         registry.register_factory::<signals::EwCovarianceFactory>("EWCovariance");
         registry.register_factory::<BollingerBandFactory>("BollingerBand");
         registry.register_factory::<signals::RollingRankFactory>("RollingRank");
-        registry.register("VolumeClockedEMA", build_volume_clocked_ema_signal);
-        registry.register("Expression", build_expression_signal);
-        registry.register("Accumulator", build_accumulator_signal);
         registry.register("Aggregate", build_aggregate_signal);
         registry.register("Hold", build_hold_signal);
         registry.register("PreviousPacket", build_previous_packet_signal);
@@ -578,18 +563,28 @@ impl SignalRegistry {
         registry.register_factory::<signals::BookActivityFactory>("BookActivityImpulse");
         registry.register_factory::<PassiveOfiFactory>("PassiveOFIImpulse");
         registry.register("BlockchainAttr", build_blockchain_attr_signal);
-        registry.register("ExternalScalar", build_external_scalar_signal);
         registry.register("TradeAttrImpulse", build_trade_attr_impulse_signal);
         registry.register_factory::<TradePacketFactory>("TradePacketAccumulatorImpulse");
         registry.register_factory::<AggressorTradeFactory>("AggressorTradeImpulse");
         registry.register("MarketDataCounter", build_market_data_counter_signal);
-        registry.register("Now", build_now_signal);
-        registry.register("TimeToExpiry", build_time_to_expiry_signal);
         registry.register("ImpliedApy", build_implied_apy_signal);
         registry.register("RealizedApy", build_realized_apy_signal);
-        registry.register("TreeEnsemble", build_tree_ensemble_signal);
-        registry.register("TimeLag", build_time_lag_signal);
         registry.register("TradeImpactImpulse", build_trade_impact_impulse_signal);
+        registry.register_signal::<LinearCombinationSignal>();
+        registry.register_signal::<ConstantSignal>();
+        registry.register_signal::<InvalidSignal>();
+        registry.register_signal::<CondSignal>();
+        registry.register_signal::<TimeClockSignal>();
+        registry.register_signal::<EmaSignal>();
+        registry.register_signal::<WeightedEmaSignal>();
+        registry.register_signal::<VolumeClockedEmaSignal>();
+        registry.register_signal::<ExpressionSignal>();
+        registry.register_signal::<AccumulatorSignal>();
+        registry.register_signal::<ExternalScalarSignal>();
+        registry.register_signal::<NowSignal>();
+        registry.register_signal::<TimeToExpirySignal>();
+        registry.register_signal::<TreeEnsembleSignal>();
+        registry.register_signal::<TimeLagSignal>();
         registry
     }
 

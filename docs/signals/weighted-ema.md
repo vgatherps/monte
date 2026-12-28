@@ -28,7 +28,7 @@ weighted_ema = num / den
 | `input` | `Signal` | required | Numeric Signal to average |
 | `weight` | `Signal` | required | Numeric Signal; must be non-negative when sampled |
 | `clock` | `Signal` | required | Numeric Signal; updates occur only when `clock` is valid and nonzero |
-| `length` | `Signal` | required | Numeric Signal (typically [`Constant`](constant.md)); clamped to `max(length, 2.0)` |
+| `length` | `Signal` | required | Number or numeric Signal; clamped to `max(length, 2.0)` |
 
 ## Behavior And Validity
 

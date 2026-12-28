@@ -7,9 +7,12 @@ import unittest
 from monte.signals import (
     Constant,
     Midpoint,
+    LinearCombination,
+    TreeEnsemble,
     Number,
     Signal,
     Text,
+    TimeClock,
     generated,
     deserialize_signal,
     registered_signal_types,
@@ -133,4 +136,48 @@ class SignalCodegenTests(unittest.TestCase):
         for output, expected in (("count", Number), ("key", Text)):
             value = getattr(mixed, output)
             self.assertIsInstance(deserialize_signal(value.id, [value.to_json()]), expected)
+
+    def test_whole_floats_and_integers_share_signal_ids(self):
+        self.assertEqual(Constant(20).id, Constant(20.0).id)
+        integers = LinearCombination([1, -2], [20, 0.5])
+        floats = LinearCombination([1.0, -2.0], [20.0, 0.5])
+        self.assertEqual(integers.id, floats.id)
+
+    def test_large_floats_keep_their_json_representation(self):
+        for value in (1e300, -1e300, float(2**53), -float(2**53)):
+            with self.subTest(value=value):
+                self.assertEqual(json.dumps(Constant(value).to_json()["value"]), json.dumps(value))
+        self.assertIsInstance(Constant(float(2**53 - 1)).value, int)
+
+    def test_model_constructors_validate_during_build_and_deserialization(self):
+        with self.assertRaisesRegex(ValueError, "same length"):
+            LinearCombination([0.5], [1, 2])
+        for model in (LinearCombination([1], [2]), TreeEnsemble([1], [])):
+            with self.subTest(model=model.name):
+                self.assertIs(registered_signal_types()[model.name], type(model))
+                specs = [node.to_json() for node in model.closure()]
+                self.assertIsInstance(deserialize_signal(model.id, specs), type(model))
+                specs[-1]["signals"] = []
+                if isinstance(model, TreeEnsemble):
+                    specs[-1]["trees"] = [{
+                        "split_indices": [0], "split_conditions": [0], "default_left": [True],
+                        "left_children": [0], "right_children": [0],
+                    }]
+                with self.assertRaisesRegex(ValueError, "same length|split_index"):
+                    deserialize_signal(model.id, specs)
+
+    def test_model_iterables_preserve_ids_without_accepting_mappings(self):
+        inputs = [Constant(1)]
+        tree = {"split_indices": [0], "split_conditions": [2.0], "left_children": [-1],
+                "right_children": [-1], "default_left": [False]}
+        self.assertEqual(LinearCombination(iter([2]), inputs).id, LinearCombination([2], inputs).id)
+        model = TreeEnsemble(inputs, iter([tree, tree]))
+        self.assertEqual(model.id, TreeEnsemble(inputs, [tree, tree]).id)
+        self.assertIn("trees=2", model.readable_str())
+        self.assertIn("weights=5", LinearCombination([2] * 5, inputs * 5).readable_str())
+        for invalid in ("", {}):
+            with self.assertRaises(ValueError):
+                LinearCombination(invalid, [])
+            with self.assertRaises(ValueError):
+                TreeEnsemble([], invalid)
 

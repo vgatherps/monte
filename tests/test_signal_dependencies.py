@@ -141,10 +141,11 @@ class SignalDependencyTests(unittest.TestCase):
             for field, value in signal.params.items():
                 if isinstance(value, Signal):
                     invalid = value.to_json()
-                    message = rf"{field} must be a Signal"
+                    expected = "Number" if isinstance(signal, (Accumulator, Cond, EMA, WeightedEMA, VolumeClockedEMA, TreeEnsemble)) else "Signal"
+                    message = rf"{field} must be a {expected}"
                 elif field == "signals":
                     invalid = [price, weight.to_json()]
-                    message = r"signals\[1\] must be a Signal"
+                    message = r"signals\[1\] must be a Number"
                 else:
                     continue
                 with self.subTest(signal=signal.name, field=field):
@@ -164,5 +165,5 @@ class SignalDependencyTests(unittest.TestCase):
         clock = TimeClock(1)
         self.assertIsNone(Accumulator(price, clock, None).reset_signal)
         self.assertIsNone(Aggregate(price, "sum", None).sample_signal)
-        with self.assertRaisesRegex(TypeError, "clock must be a Signal"):
+        with self.assertRaisesRegex(TypeError, "clock must be a Number"):
             EMA(price, None, Constant(10))

@@ -15,14 +15,8 @@
 //! - Becomes invalid if a clocked update occurs while `input` or `length` is
 //!   invalid or non-finite.
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
-
-use super::{PropagationGate, clock_active, ema_alpha};
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    required_id, required_signal_id_param,
-};
+use super::ema_alpha;
+use crate::prelude::*;
 
 /// The EMA is anchor - residual. Anchoring at the last input lets a tiny
 /// residual keep decaying even when the published mean rounds to the input.
@@ -63,72 +57,29 @@ impl EmaState {
     }
 }
 
-#[derive(Clone, Debug)]
-struct EmaSignal {
-    id: SignalId,
-    input: Dependency,
-    clock: Dependency,
-    length: Dependency,
-    dependencies: Vec<SignalId>,
-    propagation: PropagationGate,
+#[derive(Default)]
+pub(crate) struct EmaSignal {
     state: Option<EmaState>,
-    value: SignalValue,
-    is_valid: bool,
 }
 
-impl Signal for EmaSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn gating_clock(&self) -> Option<&SignalId> {
-        Some(self.clock.id())
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.input.resolve(ctx);
-        self.clock.resolve(ctx);
-        self.length.resolve(ctx);
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_once_per_propagation(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_once_per_propagation(ctx)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
+#[derive(Io)]
+pub(crate) struct EmaIo<'a> {
+    input: Input<'a, f64>,
+    clock: Input<'a, f64>,
+    length: Input<'a, f64>,
+    mean: Output<'a, f64>,
 }
 
+/// Exponential moving average on an explicit clock.
+#[signal(name = "EMA")]
 impl EmaSignal {
-    fn update_once_per_propagation(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !self.propagation.enter(ctx) {
-            return SignalUpdate::none();
-        }
-        self.update_if_clocked(ctx)
-    }
-
-    fn update_if_clocked(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !clock_active(ctx, &self.clock) {
-            return SignalUpdate::none();
+    #[on(change, while_active(clock))]
+    fn sample(&mut self, io: EmaIo<'_>) {
+        if !io.clock.active() {
+            return;
         }
 
-        self.state = match (
-            ctx.valid_finite_number(&self.input),
-            ctx.valid_finite_number(&self.length),
-        ) {
+        self.state = match (io.input.get(), io.length.get()) {
             (Some(input), Some(length)) => Some(match self.state {
                 Some(previous) => previous.step(input, ema_alpha(length)).0,
                 None => EmaState::new(input),
@@ -136,42 +87,14 @@ impl EmaSignal {
             _ => None,
         }
         .filter(|state| state.mean().is_finite());
-        self.set_number_and_validity(self.state.map(EmaState::mean))
+        io.mean.set_or_invalidate(self.state.map(EmaState::mean));
     }
-}
-
-impl MutableSignalState for EmaSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_ema_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    let input = required_signal_id_param(config, "input")?;
-    let clock = required_signal_id_param(config, "clock")?;
-    let length = required_signal_id_param(config, "length")?;
-    let dependencies = vec![input.clone(), clock.clone(), length.clone()];
-
-    Ok(Box::new(EmaSignal {
-        id: required_id(config)?,
-        input: Dependency::new(input),
-        clock: Dependency::new(clock),
-        length: Dependency::new(length),
-        dependencies,
-        propagation: PropagationGate::default(),
-        state: None,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use monte_core::SignalId;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{apply_book, signal_config},
@@ -235,18 +158,50 @@ mod tests {
         use monte_core::Side;
         use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
 
-        let mut configs = crate::test_support::validity_clock_inputs();
-        configs.push(signal_config(
-            "EMA:a",
-            "EMA",
-            vec![
-                ("input", Value::String("Midpoint:a".to_owned())),
-                ("clock", Value::String("Cond:clock".to_owned())),
-                ("length", Value::String("Constant:length".to_owned())),
+        let mut runtime = SignalGraph::from_configs(
+            &[
+                signal_config(
+                    "Midpoint:a",
+                    "Midpoint",
+                    vec![("instrument", Value::String("EX.B".to_owned()))],
+                ),
+                signal_config("trade.quantity", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "quantity".into())]),
+                signal_config(
+                    "Constant:one",
+                    "Constant",
+                    vec![("value", Value::from(1.0))],
+                ),
+                signal_config("Invalid:off", "Invalid", vec![]),
+                signal_config(
+                    "Cond:clock",
+                    "Cond",
+                    vec![
+                        (
+                            "condition",
+                            Value::String("trade.quantity".to_owned()),
+                        ),
+                        ("signal_if_true", Value::String("Constant:one".to_owned())),
+                        ("signal_if_false", Value::String("Invalid:off".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Constant:length",
+                    "Constant",
+                    vec![("value", Value::from(3.0))],
+                ),
+                signal_config(
+                    "EMA:a",
+                    "EMA",
+                    vec![
+                        ("input", Value::String("Midpoint:a".to_owned())),
+                        ("clock", Value::String("Cond:clock".to_owned())),
+                        ("length", Value::String("Constant:length".to_owned())),
+                    ],
+                ),
             ],
-        ));
-        let mut runtime =
-            SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
 
         let apply_trade = |rt: &mut SignalGraph, ts: u64| {
             let mut feed = Feed::new("EX.A");
@@ -263,8 +218,6 @@ mod tests {
         runtime.on_after_packet();
         assert_signal_number_close(&runtime, "EMA:a", 10.0);
 
-        // Move input to 20.0; next trade flips Cond:clock invalid -> valid with
-        // the same value (1.0), so only on_signal_valid_update fires.
         apply_book(&mut runtime, "EX.B", 19.0, 21.0);
         runtime.on_after_packet();
         apply_trade(&mut runtime, 2);
@@ -276,7 +229,7 @@ mod tests {
     fn overflow_invalidates_ema_instead_of_emitting_infinity() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                crate::test_support::trade_attr_input("price"),
+                signal_config("trade.price", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "price".into())]),
                 signal_config(
                     "Expression:scaled",
                     "Expression",
@@ -284,7 +237,7 @@ mod tests {
                         ("expression", Value::String("s0 * 1e307".to_owned())),
                         (
                             "signals",
-                            Value::Array(vec![Value::String("TradeAttrImpulse:price".to_owned())]),
+                            Value::Array(vec![Value::String("trade.price".to_owned())]),
                         ),
                     ],
                 ),
@@ -339,7 +292,7 @@ mod tests {
 
         let mut runtime = SignalGraph::from_configs(
             &[
-                crate::test_support::trade_attr_input("price"),
+                signal_config("trade.price", "TradeAttrImpulse", vec![("instrument", "EX.A".into()), ("attr", "price".into())]),
                 signal_config(
                     "Constant:clock",
                     "Constant",
@@ -354,7 +307,7 @@ mod tests {
                     "EMA:a",
                     "EMA",
                     vec![
-                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        ("input", Value::String("trade.price".to_owned())),
                         ("clock", Value::String("Constant:clock".to_owned())),
                         ("length", Value::String("Constant:length".to_owned())),
                     ],
