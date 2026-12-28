@@ -497,7 +497,7 @@ impl Run<'_> {
         let elapsed = start.elapsed();
         let id = &self.order[index];
         match self.phase {
-            Phase::Change => self.profile.record_signal_update(id, elapsed),
+            Phase::Change | Phase::BeforeEndOfPacket => self.profile.record_signal_update(id, elapsed),
             Phase::Clock(_) => self.profile.record_time_clock_callback(id, elapsed),
             Phase::AfterPacket => self.profile.record_after_packet_callback(id, elapsed),
             Phase::Cleanup => self.profile.record_after_packet_signal_change(id, elapsed),

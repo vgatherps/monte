@@ -710,6 +710,24 @@ fn notification_filter_keeps_dependency_updates_and_restores_full_output() {
 
 #[cfg(feature = "profiling")]
 #[test]
+fn profiling_counts_end_of_packet_only_calculations() {
+    let configs = [
+        signal_config("one", "Constant", vec![("value", 1.into())]),
+        signal_config("sum", "Accumulator", vec![("input_signal", "one".into()), ("snap_signal", "one".into())]),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    graph.set_profiling_enabled(true);
+    for _ in 0..2 {
+        graph.on_before_end_of_packet();
+        graph.on_after_packet();
+    }
+    let stats = &graph.profile().signals[&SignalId::from("sum")];
+    assert_eq!(stats.called_packets, 2);
+    assert_eq!(stats.signal_updates.count, 2);
+}
+
+#[cfg(feature = "profiling")]
+#[test]
 fn profiling_counts_distinct_called_packets_across_multiple_callbacks_in_one_packet() {
     #[derive(Default)]
     struct DepResetProbe;
