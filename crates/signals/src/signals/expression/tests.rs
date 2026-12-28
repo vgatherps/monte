@@ -459,8 +459,16 @@ fn nan_and_inf_invalidate_comparisons_not_sign_and_clamp() {
 
 #[test]
 fn math_functions_handle_extremes_and_invalid_intermediates() {
-    let ctx = SignalContext::new(Default::default(), vec![]);
-    let eval = |formula| parse_expression(formula).unwrap().eval(&ctx, &[]);
+    let eval = |formula: &str| {
+        let graph = SignalGraph::from_configs(&[
+            signal_config("one", "Constant", vec![("value", 1.into())]),
+            signal_config("result", "Expression", vec![
+                ("expression", formula.into()), ("signals", serde_json::json!(["one"])),
+            ]),
+        ], &SignalRegistry::with_builtins()).unwrap();
+        let id = "result".into();
+        graph.signal_value(&id).filter(|_| graph.is_valid(&id)).and_then(|v| v.as_f64())
+    };
 
     assert_eq!(eval("expm1(1e-20)"), Some(1e-20));
     assert_eq!(eval("asinh(-1e-20)"), Some(-1e-20));

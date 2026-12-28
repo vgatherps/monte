@@ -39,6 +39,10 @@ mod tree_ensemble;
 mod volume_clocked_ema;
 mod weighted_ema;
 
+pub(crate) use book_activity_impulse::BookActivitySignal;
+pub(crate) use rolling_rank::RollingRankSignal;
+pub(crate) use ew_covariance::EwCovarianceSignal;
+pub(crate) use realized_apy::RealizedApySignal;
 pub(crate) use accumulator::AccumulatorSignal;
 pub(crate) use aggregate::RunningStatsSignal;
 pub(crate) use aggressor_trade_impulse::AggressorTradeImpulseSignal;

@@ -17,14 +17,8 @@
 
 use std::collections::VecDeque;
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
-
 use super::time_to_expiry::NS_PER_YEAR;
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    optional_f64_param, required_f64_param, required_id, required_signal_id_param,
-};
+use crate::prelude::*;
 
 /// What the output is computed from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,77 +35,48 @@ impl Growth {
     }
 }
 
-#[derive(Clone, Debug)]
-struct RealizedApySignal {
-    id: SignalId,
-    input: Dependency,
-    dependencies: Vec<SignalId>,
+#[derive(Params)]
+struct ApyParams { window_s: f64, min_window_s: Option<f64> }
+
+pub(crate) struct RealizedApySignal {
     window_ns: u64,
     min_window_ns: u64,
     /// When the index took each value, oldest first. The front is the value in
     /// force at the start of the window, or the first one seen.
     history: VecDeque<(u64, f64)>,
     published: Option<Growth>,
-    value: SignalValue,
-    is_valid: bool,
 }
 
-impl Signal for RealizedApySignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.input.resolve(ctx);
-    }
-
-    fn now_subscribed(&self) -> bool {
-        true
-    }
-
-    fn on_now_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
+#[derive(Io)]
+pub(crate) struct RealizedIo<'a> {
+    input: Input<'a, f64>,
+    now: Now<'a>,
+    apy: Output<'a, f64>,
 }
 
+/// Compound the observed growth of a positive index over a trailing window.
+#[signal(name = "RealizedApy")]
 impl RealizedApySignal {
-    fn recompute(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let growth = self.growth(ctx);
-        // Once the window is full, most events change nothing.
-        if growth == self.published {
-            return SignalUpdate::none();
+    #[init]
+    fn init(params: ApyParams, config: &SignalConfig) -> Result<Self, BuildError> {
+        let window_ns = duration_ns(config, "window_s", params.window_s)?;
+        let min_window_ns = duration_ns(config, "min_window_s", params.min_window_s.unwrap_or(params.window_s))?;
+        if min_window_ns > window_ns {
+            return Err(BuildError::invalid(config, "min_window_s", "must be at most window_s"));
         }
-        self.published = growth;
-        self.set_number_and_validity(growth.map(Growth::annualized).filter(|v| v.is_finite()))
+        Ok(Self { window_ns, min_window_ns, history: VecDeque::new(), published: None })
     }
 
-    fn growth(&mut self, ctx: &SignalContext) -> Option<Growth> {
-        let now = ctx.now_ns();
-        let latest = ctx.valid_finite_number(&self.input).filter(|v| *v > 0.0)?;
+    #[on(now, change, cleanup)]
+    fn recompute(&mut self, io: RealizedIo<'_>) {
+        let growth = self.growth(io.now.ns(), io.input.get());
+        if growth == self.published { return; }
+        self.published = growth;
+        io.apy.set_or_invalidate(growth.map(Growth::annualized));
+    }
+
+    fn growth(&mut self, now: u64, input: Option<f64>) -> Option<Growth> {
+        let latest = input.filter(|v| *v > 0.0)?;
         // Before the first event there is no time to record a value at.
         if now == 0 {
             return None;
@@ -140,49 +105,11 @@ impl RealizedApySignal {
     }
 }
 
-impl MutableSignalState for RealizedApySignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_realized_apy_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let input = required_signal_id_param(config, "input")?;
-    let window_s = required_f64_param(config, "window_s")?;
-    let min_window_s = optional_f64_param(config, "min_window_s")?.unwrap_or(window_s);
-    let window_ns = duration_ns(config, "window_s", window_s)?;
-    let min_window_ns = duration_ns(config, "min_window_s", min_window_s)?;
-    if min_window_ns > window_ns {
-        return Err(invalid_field(
-            config,
-            "min_window_s",
-            "must be at most window_s",
-        ));
-    }
-    Ok(Box::new(RealizedApySignal {
-        id: required_id(config)?,
-        dependencies: vec![input.clone()],
-        input: Dependency::new(input),
-        window_ns,
-        min_window_ns,
-        history: VecDeque::new(),
-        published: None,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
-}
-
 fn duration_ns(config: &SignalConfig, field: &str, seconds: f64) -> Result<u64, BuildError> {
     let ns = (seconds * 1_000_000_000.0).round();
     // Converting u64::MAX to f64 rounds up to 2^64, the exclusive upper bound.
     if !(1.0..u64::MAX as f64).contains(&ns) {
-        return Err(invalid_field(
+        return Err(BuildError::invalid(
             config,
             field,
             "must be a positive number of seconds that fits u64 nanoseconds",
@@ -191,17 +118,9 @@ fn duration_ns(config: &SignalConfig, field: &str, seconds: f64) -> Result<u64, 
     Ok(ns as u64)
 }
 
-fn invalid_field(config: &SignalConfig, field: &str, message: &str) -> BuildError {
-    BuildError::InvalidField {
-        signal: config.id.clone(),
-        field: field.to_owned(),
-        message: message.to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use monte_core::SignalId;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{assert_signal_number_close, signal_config},
@@ -368,7 +287,7 @@ mod tests {
             ],
         ] {
             let config = signal_config(APY, "RealizedApy", params);
-            assert!(build_realized_apy_signal(&config).is_err());
+            assert!(SignalRegistry::with_builtins().build(&config).is_err());
         }
     }
 }

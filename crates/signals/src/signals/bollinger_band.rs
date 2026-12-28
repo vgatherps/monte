@@ -17,12 +17,13 @@
 //!   cancellation of `EMA(input^2) - EMA(input)^2`. The mean uses `EMA`'s own
 //!   arithmetic, so `middle` matches it bit for bit. The first sample sets the
 //!   mean to the input and the variance to zero.
-//! - `upper` and `lower` are `middle ± num_std * sqrt(variance)`.
+//! - `upper` and `lower` are `middle ± num_std * max(sqrt(variance), min_std)`.
 //!   `percent_b` is `(input - lower) / (upper - lower)` for the last sampled
 //!   input, invalid while the band has zero or non-finite width.
 //! - A clocked update while `input` or `length` is invalid or non-finite
 //!   invalidates the output and drops the state, so the next valid sample
 //!   starts over, as `EMA` does.
+//! - `min_std` is an optional non-negative floor on the standard deviation.
 //! - `num_std` is read whenever the output is recomputed; `middle` ignores it.
 //!   An invalid, non-finite, or negative `num_std` invalidates the other
 //!   outputs without touching the state.
@@ -78,6 +79,7 @@ pub(crate) struct BandIo<'a> {
     clock: Input<'a, f64>,
     length: Input<'a, f64>,
     num_std: Input<'a, f64>,
+    min_std: Option<Input<'a, f64>>,
     middle: Output<'a, f64>,
     upper: Output<'a, f64>,
     lower: Output<'a, f64>,
@@ -117,7 +119,9 @@ impl BollingerBandSignal {
         };
         let mean = state.ema.mean();
         io.middle.set(mean);
-        let half = io.num_std.get().filter(|n| *n >= 0.0).map(|n| n * self.std_dev);
+        let floor = io.min_std.map_or(Some(0.0), |s| s.get().filter(|n| *n >= 0.0));
+        let half = io.num_std.get().filter(|n| *n >= 0.0).zip(floor)
+            .map(|(n, floor)| n * self.std_dev.max(floor));
         io.upper.set_or_invalidate(half.map(|w| mean + w));
         io.lower.set_or_invalidate(half.map(|w| mean - w));
         io.percent_b.set_or_invalidate(half.and_then(|w| state.percent_b(w)));
@@ -673,6 +677,192 @@ mod tests {
             !overflow_runtime.is_valid(&SignalId::from(band_id("percent_b"))),
             "percent_b must be invalid when 2.0 * half_width overflows to infinity"
         );
+    }
+
+    fn floored_id(output: &str) -> String {
+        format!("floored.{output}")
+    }
+
+    fn floored_config(input: &str, clock: &str) -> monte_config::SignalConfig {
+        let mut config = band_config(input, clock);
+        config.id = Some(SignalId::from("floored"));
+        config
+            .params
+            .insert("min_std".into(), Value::String("min_std".to_owned()));
+        config
+    }
+
+    /// Unfloored and floored bands with length 60 and `num_std` 2 over the
+    /// midpoint of `EX.A`. `min_std` is the signal used as the floor.
+    fn floored_runtime(
+        clock: monte_config::SignalConfig,
+        min_std: Vec<monte_config::SignalConfig>,
+    ) -> SignalGraph {
+        let clock_id = clock.id.as_ref().unwrap().to_string();
+        let mut configs = vec![
+            clock,
+            signal_config(
+                "Midpoint:a",
+                "Midpoint",
+                vec![("instrument", Value::String("EX.A".to_owned()))],
+            ),
+            signal_config(
+                "Constant:length",
+                "Constant",
+                vec![("value", Value::from(60.0))],
+            ),
+            signal_config(
+                "Constant:num_std",
+                "Constant",
+                vec![("value", Value::from(2.0))],
+            ),
+        ];
+        configs.extend(min_std);
+        configs.push(band_config("Midpoint:a", &clock_id));
+        configs.push(floored_config("Midpoint:a", &clock_id));
+        SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
+    }
+
+    fn assert_floored_matches_unfloored(runtime: &SignalGraph, outputs: &[&str]) {
+        for output in outputs {
+            let floored = SignalId::from(floored_id(output));
+            assert!(runtime.is_valid(&floored), "{output} should be valid");
+            // Exact equality: an inactive floor must not change any bits.
+            assert_eq!(
+                runtime.signal_value(&floored),
+                runtime.signal_value(&SignalId::from(band_id(output))),
+                "{output}"
+            );
+        }
+    }
+
+    #[test]
+    fn min_std_floors_quiet_bands_and_leaves_volatile_bands_unchanged() {
+        let alpha = ema_alpha(60.0);
+        let ceiling = 0.5 + ((1.0 - alpha) / alpha).sqrt() / 4.0;
+        assert!((ceiling - 1.858).abs() < 1e-3);
+
+        for tick in [1.0, 2.0] {
+            let mut runtime = floored_runtime(
+                signal_config(
+                    "Constant:clock",
+                    "Constant",
+                    vec![("value", Value::from(1.0))],
+                ),
+                vec![signal_config(
+                    "min_std",
+                    "Constant",
+                    vec![("value", Value::from(5.0))],
+                )],
+            );
+
+            // Flat: zero variance, so only the floored percent_b is defined.
+            for _ in 0..2 {
+                apply_book(&mut runtime, "EX.A", 99.5, 100.5);
+            }
+            assert_bands(&runtime, 100.0, 0.0, None);
+            assert_signal_number_close(&runtime, &floored_id("upper"), 110.0);
+            assert_signal_number_close(&runtime, &floored_id("lower"), 90.0);
+            assert_signal_number_close(&runtime, &floored_id("percent_b"), 0.5);
+            assert_floored_matches_unfloored(&runtime, &["middle"]);
+
+            // Any small move pins the unfloored percent_b to its ceiling; the
+            // floored one is proportional to the move.
+            apply_book(&mut runtime, "EX.A", 99.5 + tick, 100.5 + tick);
+            assert_signal_number_close(&runtime, &band_id("percent_b"), ceiling);
+            assert_signal_number_close(
+                &runtime,
+                &floored_id("percent_b"),
+                0.5 + (1.0 - alpha) * tick / 20.0,
+            );
+            assert_floored_matches_unfloored(&runtime, &["middle"]);
+
+            // sqrt(variance) is now about 8.7, above the floor of 5.
+            apply_book(&mut runtime, "EX.A", 149.5, 150.5);
+            assert_floored_matches_unfloored(&runtime, &OUTPUTS);
+        }
+    }
+
+    #[test]
+    fn invalid_min_std_invalidates_width_and_keeps_state() {
+        // min_std = 1 / Midpoint:b, so EX.B's book can make it missing,
+        // negative, or non-finite. The clock is quiet while EX.B changes.
+        let mut runtime = floored_runtime(
+            signal_config(
+                "TimeClock:clk",
+                "TimeClock",
+                vec![("interval_seconds", Value::from(1.0))],
+            ),
+            vec![
+                signal_config(
+                    "Midpoint:b",
+                    "Midpoint",
+                    vec![("instrument", Value::String("EX.B".to_owned()))],
+                ),
+                signal_config(
+                    "min_std",
+                    "Expression",
+                    vec![
+                        ("expression", Value::String("1 / s0".to_owned())),
+                        (
+                            "signals",
+                            Value::Array(vec![Value::String("Midpoint:b".to_owned())]),
+                        ),
+                    ],
+                ),
+            ],
+        );
+        let assert_only_middle_valid = |runtime: &SignalGraph| {
+            assert_floored_matches_unfloored(runtime, &["middle"]);
+            for output in ["upper", "lower", "percent_b"] {
+                assert!(
+                    !runtime.is_valid(&SignalId::from(floored_id(output))),
+                    "{output} should be invalid"
+                );
+            }
+        };
+
+        let interval = 1_000_000_000_u64;
+        for (k, mid) in [(1, 100.0), (2, 104.0)] {
+            apply_book(&mut runtime, "EX.A", mid - 0.5, mid + 0.5);
+            runtime.on_time_clock(k * interval, &[interval]);
+            runtime.on_before_end_of_packet();
+            runtime.on_after_packet();
+            runtime.on_after_packet();
+        }
+        // No EX.B book yet, then min_std = -1, then 1 / 0.
+        assert_only_middle_valid(&runtime);
+        for (bid, ask) in [(-2.0, 0.0), (-1.0, 1.0)] {
+            // Recover in between, so each bad value is what invalidates.
+            apply_book(&mut runtime, "EX.B", 999.0, 1001.0);
+            // The mean and variance survived: a tiny floor matches no floor.
+            assert_floored_matches_unfloored(&runtime, &OUTPUTS);
+            apply_book(&mut runtime, "EX.B", bid, ask);
+            assert_only_middle_valid(&runtime);
+        }
+    }
+
+    #[test]
+    fn min_std_is_an_optional_signal_dependency() {
+        let registry = SignalRegistry::with_builtins();
+        let dependencies = |config: &monte_config::SignalConfig| {
+            let mut ids = Vec::new();
+            registry.build(config).unwrap().visit_inputs(&mut |_, id, _| ids.push(id.clone()));
+            ids
+        };
+        let mut config = band_config("input", "clock");
+        let omitted = dependencies(&config);
+        assert_eq!(omitted.len(), 4);
+        config.params.insert("min_std".into(), Value::Null);
+        assert_eq!(dependencies(&config), omitted);
+        for name in ["floor", "other"] {
+            config.params.insert("min_std".into(), name.into());
+            assert_eq!(dependencies(&config).last(), Some(&SignalId::from(name)));
+        }
+        for bad in [Value::from(1.0), Value::from(true)] {
+            config.params.insert("min_std".into(), bad);
+            assert!(matches!(registry.build(&config), Err(crate::BuildError::InvalidField { field, .. }) if field == "min_std"));
+        }
     }
 
     fn apply_trade(runtime: &mut SignalGraph, timestamp_ns: u64, price: f64) {
