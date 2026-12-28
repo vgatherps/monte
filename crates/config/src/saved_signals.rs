@@ -87,13 +87,12 @@ fn upgrade_copies(signals: &mut [SignalConfig], aliases: &mut SignalAliases) {
 pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases, ConfigError> {
     let mut aliases = SignalAliases::default();
     upgrade_copies(signals, &mut aliases);
-    let saved = signals.extract_if(.., |s| match s.signal_type.as_deref() {
-        Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand") => true,
-        Some("BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
-            | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse" | "Aggregate"
-            | "RollingRank" | "EWCovariance" | "BookActivityImpulse") => true,
-        _ => false,
-    }).collect::<Vec<_>>();
+    let saved = signals.extract_if(.., |s| matches!(s.signal_type.as_deref(),
+        Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand"
+            | "BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
+            | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse"
+            | "Aggregate" | "RollingRank" | "EWCovariance" | "BookActivityImpulse")
+    )).collect::<Vec<_>>();
     if saved.is_empty() && aliases.0.is_empty() { return Ok(aliases); }
     let mut ids: HashSet<_> = signals.iter().chain(&saved).filter_map(|s| s.id.clone()).collect();
     let mut nodes = HashMap::new();
