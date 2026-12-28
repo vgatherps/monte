@@ -7,7 +7,7 @@ import math
 from typing import Any
 
 from .component import _compact_readable_ref, _readable_ref
-from .signal import Signal, _require_signal
+from .signal import Number, Signal, _require_signal
 
 _VALID_EXPIRY_UNITS = frozenset({"years", "seconds"})
 
@@ -30,7 +30,7 @@ def _validated_duration_s(name: str, value: float) -> float:
 
 
 @dataclass(frozen=True)
-class TimeToExpiry(Signal):
+class TimeToExpiry(Number):
     """Remaining time until a fixed UNIX expiry timestamp (`years` or `seconds`)."""
 
     def __init__(self, expiry_s: int, unit: str = "years") -> None:
@@ -56,7 +56,7 @@ class TimeToExpiry(Signal):
 
 
 @dataclass(frozen=True)
-class ImpliedApy(Signal):
+class ImpliedApy(Number):
     """Annualized implied APY from a zero-coupon PT (or YT) price Signal and expiry."""
 
     def __init__(
@@ -102,7 +102,7 @@ class ImpliedApy(Signal):
 
 
 @dataclass(frozen=True)
-class RealizedApy(Signal):
+class RealizedApy(Number):
     """Annualized growth of an index Signal, such as Pendle's `pyIndex`, over `window_s`."""
 
     def __init__(
