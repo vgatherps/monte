@@ -36,7 +36,7 @@ fn filtered_diamond_propagates_once_across_multiple_pending_words() {
 }
 
 #[test]
-fn equal_zero_keeps_the_published_sign_even_after_invalidation() {
+fn equal_zero_changes_sign_only_when_it_becomes_valid_again() {
     use serde_json::json;
 
     let configs = [
@@ -58,6 +58,10 @@ fn equal_zero_keeps_the_published_sign_even_after_invalidation() {
     let invalid = graph.signal_snapshot(&zero).unwrap();
     assert!(!invalid.is_valid);
     assert_eq!(invalid.value.as_f64().unwrap().to_bits(), 0.0f64.to_bits());
+    apply_book(&mut graph, "EX.A", 2.5, 3.5);
+    let restored = graph.signal_snapshot(&zero).unwrap();
+    assert!(restored.is_valid);
+    assert_eq!(restored.value.as_f64().unwrap().to_bits(), (-0.0f64).to_bits());
 }
 
 #[test]

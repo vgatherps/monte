@@ -460,7 +460,7 @@ impl Storage {
             n.set(SignalContext::numeric_value(snapshot));
         } else if let SignalValue::Number(old) = &mut snapshot.value {
             update.value_dirty |= *old != n.get();
-            if update.value_dirty { *old = n.get(); } else { n.set(*old); }
+            if update.value_dirty || update.validity_changed { *old = n.get(); } else { n.set(*old); }
         }
         update
     }
