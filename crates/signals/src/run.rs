@@ -1,6 +1,7 @@
 //! Wake masks address nodes. Snapshots and notifications address outputs.
 
 use super::*;
+use author::{Array, Binding, Slots, Storage};
 
 impl SignalGraph {
     pub(super) fn dispatch(&mut self, phase: Phase<'_>, notes: &mut Vec<SignalNotification>) {
@@ -14,6 +15,7 @@ impl SignalGraph {
             scopes: self.event_scopes.as_ref(),
             batch: if self.batching { self.packet_plan.as_deref_mut() } else { None },
             context: &mut self.context,
+            storage: &mut self.storage,
             reasons: &mut self.reasons,
             update: SignalUpdate::none(),
             propagating: false,
@@ -152,6 +154,7 @@ pub(super) trait Node: nodes::Place {
     fn call(&mut self, run: &mut Run<'_>) -> u64;
     fn packet_formula(&mut self) -> Option<&mut dyn packet::PacketFormula> { None }
     fn subscriptions(&self) -> author::Subscriptions<'_> { Default::default() }
+    fn output_name(&self, _slot: usize) -> Option<&'static str> { None }
     fn sees_every_event(&self) -> bool {
         let subs = self.subscriptions();
         subs.before || subs.now
@@ -163,6 +166,7 @@ pub(super) struct Run<'a> {
     scopes: Option<&'a event_scope::EventScopes>,
     batch: Option<&'a mut packet::PacketPlan>,
     context: &'a mut SignalContext,
+    storage: &'a mut Storage,
     reasons: &'a mut [Reasons],
     update: SignalUpdate,
     propagating: bool,
@@ -181,6 +185,24 @@ pub(super) struct Run<'a> {
 }
 
 impl Run<'_> {
+    #[inline(always)]
+    fn refresh(&mut self, index: usize, spec: &author::Spec, bits: u8) -> SignalUpdate {
+        #[cfg(feature = "profiling")]
+        let start = profile_start(self.profile.enabled());
+        let remember = self.batch.as_ref().is_some_and(|p| p.inputs[index]);
+        let old = remember.then(|| SignalContext::numeric_value(&self.context.snapshots[index]));
+        let update = self.storage.finish_output(self.context, index, spec, bits);
+        if update.has_changes() && let Some(old) = old {
+            self.batch.as_mut().unwrap().remember(index, old);
+        }
+        #[cfg(feature = "profiling")]
+        if update.has_changes() {
+            self.record_refresh(start);
+        }
+        update
+    }
+
+    #[inline(always)]
     fn publish(
         &mut self,
         index: usize,
@@ -281,6 +303,19 @@ trait Wake: 'static {
     fn wake(&self, run: &mut Run<'_>, ordinal: usize) -> u64;
 }
 
+impl Wake for Box<[Many]> {
+    fn wake(&self, run: &mut Run<'_>, ordinal: usize) -> u64 {
+        self[ordinal].wake(run, 0)
+    }
+}
+
+struct Local(u64, usize);
+struct One {
+    local: u64,
+    source: usize,
+    word: usize,
+    mask: u64,
+}
 struct Many {
     always: Masks,
     gated: Box<[(usize, Masks)]>,
@@ -297,6 +332,22 @@ impl Masks {
         let mut edges = edges.into_iter().peekable();
         let local = edges.next_if(|edge| edge.word == index / 64).map_or(0, |edge| edge.mask);
         Self { local, word: index / 64, remote: edges.collect() }
+    }
+}
+
+impl Wake for Local {
+    fn wake(&self, run: &mut Run<'_>, _: usize) -> u64 {
+        run.mark(self.1, self.0);
+        self.0
+    }
+}
+
+impl Wake for One {
+    fn wake(&self, run: &mut Run<'_>, _: usize) -> u64 {
+        run.mark(self.source, self.local);
+        run.mark(self.word, self.mask);
+        run.pending.insert_mask(self.word, self.mask);
+        self.local
     }
 }
 
@@ -362,37 +413,159 @@ impl Legacy {
     }
 }
 
-pub(super) trait Bind {
-    fn visit_inputs(&self, visit: &mut dyn FnMut(&'static str, &SignalId));
-    fn subscriptions(&self) -> author::Subscriptions<'_>;
-    fn always_after(&self) -> bool;
-    fn prepare(&mut self, ctx: &mut SignalContext, slot: usize);
-    fn bind(self: Box<Self>, index: usize, slot: usize, edges: &mut [Wakes]) -> Box<dyn Node>;
+struct CalculationNode<C: Calculation, W> {
+    signal: C,
+    slots: Slots<C>,
+    index: usize,
+    wake: W,
 }
 
+pub(super) trait Bind {
+    fn outputs(&self) -> Option<&'static [author::Spec]>;
+    fn always_after(&self) -> bool { false }
+    fn prepare(&mut self, ctx: &mut SignalContext, slot: usize, types: &mut Vec<PortType>);
+    fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>);
+    fn subscriptions(&self) -> author::Subscriptions<'_>;
+    fn bind(self: Box<Self>, index: usize, slot: usize, ctx: &SignalContext, storage: &mut Storage, edges: &mut [Wakes]) -> Box<dyn Node>;
+}
+
+impl<C: Calculation> Bind for Binding<C> {
+    fn prepare(&mut self, ctx: &mut SignalContext, _slot: usize, types: &mut Vec<PortType>) {
+        for output in Ports::<C>::OUTPUTS {
+            types.push(output.value);
+            ctx.push_value_type(ValueType::Number);
+        }
+    }
+    fn outputs(&self) -> Option<&'static [author::Spec]> {
+        Some(Ports::<C>::OUTPUTS)
+    }
+    fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>) {
+        self.visit(visit);
+    }
+    fn subscriptions(&self) -> author::Subscriptions<'_> {
+        self.signal.subscriptions()
+    }
+    fn bind(
+        self: Box<Self>,
+        index: usize,
+        slot: usize,
+        ctx: &SignalContext,
+        storage: &mut Storage,
+        edges: &mut [Wakes],
+    ) -> Box<dyn Node> {
+        let slots = self.resolve(slot, ctx, storage);
+        let signal = self.signal;
+        let mut wakes = edges.iter_mut().map(|e| Many {
+            always: Masks::new(index, std::mem::take(&mut e.always)),
+            gated: std::mem::take(&mut e.gated).into_iter()
+                .map(|(clock, masks)| (clock, Masks::new(index, masks))).collect(),
+        });
+        if Ports::<C>::OUTPUTS.len() > 1 {
+            return calculation_node::<C, _>(signal, slots, index, wakes.collect::<Box<[_]>>());
+        }
+        let wake = wakes.next().unwrap();
+        if !wake.gated.is_empty() { return calculation_node::<C, _>(signal, slots, index, wake); }
+        let wake = wake.always;
+        let local = wake.local;
+        match &*wake.remote {
+            [] => calculation_node::<C, _>(signal, slots, index, Local(local, index / 64)),
+            [edge] => calculation_node::<C, _>(signal, slots, index, One {
+                local, source: index / 64, word: edge.word, mask: edge.mask,
+            }),
+            _ => calculation_node::<C, _>(signal, slots, index, wake),
+        }
+    }
+}
+
+fn calculation_node<C: Calculation, W: Wake + 'static>(
+    signal: C,
+    slots: Slots<C>,
+    index: usize,
+    wake: W,
+) -> Box<dyn Node> {
+    Box::new(CalculationNode::<C, _> { signal, slots, index, wake })
+}
+
+impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
+    fn subscriptions(&self) -> author::Subscriptions<'_> { self.signal.subscriptions() }
+
+    fn output_name(&self, slot: usize) -> Option<&'static str> {
+        let outputs = Ports::<C>::OUTPUTS;
+        (outputs.len() > 1).then(|| outputs[slot - self.slots.offsets()[0] as usize].key)
+    }
+
+    fn call(&mut self, run: &mut Run<'_>) -> u64 {
+        #[cfg(feature = "profiling")]
+        let start = profile_start(run.profile.enabled());
+        let slots = self.slots.offsets();
+        let flags = Slots::<C>::flags();
+        let flags = flags.as_ref();
+        let call = run.storage.call(run.context, slots, flags);
+        let signal = &mut self.signal;
+        let ran = match run.phase {
+            Phase::Change => signal.on_change(&call),
+            Phase::Cleanup => signal.on_cleanup(&call),
+            Phase::BeforeEndOfPacket => signal.on_before_end_of_packet(&call),
+            Phase::AfterPacket => signal.on_after_packet(&call),
+            Phase::Startup => {
+                signal.on_startup(&call);
+                false
+            }
+            _ => unreachable!(),
+        };
+        #[cfg(feature = "profiling")]
+        run.record_callback(self.index, start);
+        let mut local = 0;
+        #[cfg(feature = "profiling")]
+        let mut changed = false;
+        Ports::<C>::for_each_output(|i| {
+            let bits = flags[i].get();
+            if bits == 0 { return; }
+            let slot = slots[i] as usize;
+            let update = run.refresh(slot, &Ports::<C>::OUTPUTS[i], bits);
+            if !update.has_changes() { return; }
+            local |= run.publish(slot, update, &self.wake, i);
+            #[cfg(feature = "profiling")]
+            { changed = true; }
+        });
+        if C::AFTER && ran && !run.phase.is_cleanup() {
+            run.dirty.insert(self.index);
+        }
+        #[cfg(feature = "profiling")]
+        if !changed && run.profile.enabled() && matches!(run.phase, Phase::Change | Phase::Cleanup) {
+            run.profile.context_refresh_skipped += 1;
+        }
+        local
+    }
+}
+
+
 impl Bind for Legacy {
-    fn visit_inputs(&self, visit: &mut dyn FnMut(&'static str, &SignalId)) {
+    fn outputs(&self) -> Option<&'static [author::Spec]> { None }
+    fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>) {
         let gate = self.0.gating_clock();
         if let Some(clock) = gate {
             assert!(self.0.dependencies().contains(clock),
                 "{}: gating clock {clock} is not one of its dependencies", self.0.id());
         }
         for id in self.0.dependencies() {
-            visit(if Some(id) == gate { "clock" } else { "" }, id);
+            visit(if Some(id) == gate { "clock" } else { "" }, id, PortType::Number);
         }
     }
     fn subscriptions(&self) -> author::Subscriptions<'_> { self.subscriptions() }
     fn always_after(&self) -> bool {
         self.0.after_packet_subscribed() && !self.0.after_packet_only_when_updated()
     }
-    fn prepare(&mut self, ctx: &mut SignalContext, slot: usize) {
+    fn prepare(&mut self, ctx: &mut SignalContext, slot: usize, types: &mut Vec<PortType>) {
         self.0.resolve_dependencies(ctx);
-        ctx.push_value_type(self.0.value_type(ctx));
+        let ty = self.0.value_type(ctx);
+        types.push(PortType::Number);
+        ctx.push_value_type(ty);
         let snapshot = self.0.snapshot();
         ctx.numeric[slot].set(SignalContext::numeric_value(&snapshot));
         ctx.snapshots[slot] = snapshot;
     }
-    fn bind(self: Box<Self>, index: usize, slot: usize, edges: &mut [Wakes]) -> Box<dyn Node> {
+    fn bind(self: Box<Self>, index: usize, slot: usize, _: &SignalContext, _: &mut Storage, edges: &mut [Wakes]) -> Box<dyn Node> {
         let e = std::mem::take(&mut edges[0]);
         Box::new(SignalNode {
             after_update: self.0.after_packet_subscribed() && self.0.after_packet_only_when_updated(),

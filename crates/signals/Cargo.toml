@@ -16,9 +16,12 @@ profiling = []
 monte-config.workspace = true
 monte-core.workspace = true
 monte-feed.workspace = true
+monte-signals-macros.workspace = true
 libm.workspace = true
 rustc-hash = "2.1"
+serde.workspace = true
 serde_json.workspace = true
+smallvec = "1"
 
 [dev-dependencies]
 proptest.workspace = true

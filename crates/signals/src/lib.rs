@@ -12,6 +12,8 @@
 //! to `on_before_end_of_packet`, which runs after packet feed callbacks and
 //! before `on_after_packet`.
 
+extern crate self as monte_signals;
+
 use run::{Bind, Edge, Phase, Wakes};
 use monte_config::{SignalConfig, ValidationRegistry};
 use monte_core::{Candle, InstrumentId, SignalId};
@@ -32,7 +34,98 @@ use std::time::Instant;
 mod book_pricing;
 mod candles;
 mod context;
-mod author;
+#[doc(hidden)]
+pub mod author;
+#[doc(hidden)]
+pub mod params;
+
+/// Types and attributes for defining a Signal.
+///
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { input: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(chagne, cleanup)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.set_or_invalidate(io.input.get()); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { input: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(change)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.set_or_invalidate(io.input.get()); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Io)] struct BadIo<'a> { input: f64, out: Output<'a, f64> }
+/// ```
+/// ```
+/// use monte_signals::prelude::*;
+/// mod counter {
+///     use super::*;
+///     /// Counts updates.
+///     #[derive(Default)]
+///     pub struct Counter {
+///         #[cfg(any())]
+///         disabled: DisabledType,
+///         /// Current count.
+///         pub count: usize,
+///     }
+///     #[derive(Io)]
+///     pub struct CounterIo<'a> {
+///         #[cfg(any())]
+///         unused: Output<'a, DisabledType>,
+///         pub out: Output<'a, f64>,
+///     }
+///     #[signal(name = "Counter")]
+///     impl Counter {
+///         #[on(startup)]
+///         fn publish(&mut self, io: CounterIo<'_>) { self.count += 1; super::publish(self, io); }
+///     }
+/// }
+/// fn publish(c: &counter::Counter, io: counter::CounterIo<'_>) { io.out.set(c.count as f64); }
+/// # fn main() {}
+/// ```
+/// ```compile_fail
+/// use monte_signals::author::ValueKind;
+/// ```
+/// ```compile_fail,E0382
+/// use monte_signals::prelude::*;
+/// fn reset(out: Output<'_, f64>) {
+///     out.set(0.0);
+///     out.invalidate();
+/// }
+/// ```
+/// ```compile_fail,E0521
+/// use monte_signals::prelude::*;
+/// use std::cell::Cell;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { input: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(change, ignore_cleanup)]
+///     fn swap(&mut self, io: BadIo<'_>) {
+///         thread_local! { static PORT: Cell<Option<Input<'static, f64>>> = Cell::new(None); }
+///         let mut local = Some(io.input);
+///         PORT.with(|port| port.swap(Cell::from_mut(&mut local)));
+///     }
+/// }
+/// ```
+pub mod prelude {
+    pub use crate::author::{Input, Inputs, Output, PortValue, SignalConfig};
+    pub use crate::{BookReach, BuildError, MarketDataUpdateFilter, SignalRegistry, SignalValue};
+    pub use monte_core::{Candle, InstrumentId};
+    pub use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate, MarketDataUpdate};
+    pub use monte_signals_macros::{Choice, Io, Params, signal};
+}
+
+use author::{Io, PortType, Ports};
 mod run;
 mod nodes;
 mod event_scope;
@@ -392,6 +485,29 @@ pub trait Signal {
     }
 }
 
+#[doc(hidden)]
+pub trait Calculation: Sized + 'static {
+    type Io<'a>: Io<'a>;
+    const NAME: &'static str;
+    const VARIANT: Option<PortType> = None;
+    fn build(config: &SignalConfig) -> Result<Self, BuildError>;
+    fn schema() -> author::SignalSchema;
+    const AFTER: bool;
+    fn subscriptions(&self) -> author::Subscriptions<'_>;
+
+    fn on_startup(&mut self, _: &author::Call<'_>) -> bool { false }
+    fn on_change(&mut self, _: &author::Call<'_>) -> bool { false }
+    fn on_cleanup(&mut self, _: &author::Call<'_>) -> bool { false }
+    fn on_before_end_of_packet(&mut self, _: &author::Call<'_>) -> bool { false }
+    fn on_after_packet(&mut self, _: &author::Call<'_>) -> bool { false }
+}
+
+#[derive(Clone)]
+struct Constructor {
+    build: fn(&SignalConfig) -> Result<Box<dyn Bind>, BuildError>,
+    schema: author::SignalSchema,
+}
+
 pub type SignalConstructor = fn(&SignalConfig) -> Result<Box<dyn Signal>, BuildError>;
 
 /// One factory per registered type per graph. Implementations group outputs by
@@ -401,14 +517,15 @@ pub trait SignalFactory {
 }
 
 #[derive(Clone)]
-enum Constructor {
+enum Registered {
+    Handler(Constructor),
     Single(SignalConstructor),
     Factory(fn() -> Box<dyn SignalFactory>),
 }
 
 #[derive(Clone, Default)]
 pub struct SignalRegistry {
-    constructors: BTreeMap<String, Constructor>,
+    constructors: BTreeMap<String, Registered>,
 }
 
 impl SignalRegistry {
@@ -462,9 +579,31 @@ impl SignalRegistry {
         registry
     }
 
+    pub fn register_signal<C: Calculation>(&mut self) {
+        let schema = C::schema();
+        self.constructors.insert(schema.name.to_string(), Registered::Handler(Constructor {
+            build: |config| Ok(Box::new(author::build::<C>(config)?)),
+            schema,
+        }));
+    }
+
+    /// Constructor arguments and port types for generated Python Signals.
+    pub fn describe_signals(&self) -> impl serde::Serialize + '_ {
+        #[derive(serde::Serialize)]
+        struct Dump<'a> {
+            signals: Vec<&'a author::SignalSchema>,
+            custom_types: Vec<&'static str>,
+        }
+        let signals = self.constructors.values().filter_map(|c| match c {
+            Registered::Handler(handler) => Some(&handler.schema),
+            _ => None,
+        }).collect();
+        Dump { signals, custom_types: Vec::new() }
+    }
+
     pub fn register(&mut self, signal_type: impl Into<String>, constructor: SignalConstructor) {
         self.constructors
-            .insert(signal_type.into(), Constructor::Single(constructor));
+            .insert(signal_type.into(), Registered::Single(constructor));
     }
 
     /// Register a factory that is created lazily for each graph and signal type.
@@ -473,7 +612,7 @@ impl SignalRegistry {
     pub fn register_factory<F: SignalFactory + Default + 'static>(&mut self, signal_type: &str) {
         self.constructors.insert(
             signal_type.into(),
-            Constructor::Factory(|| Box::<F>::default()),
+            Registered::Factory(|| Box::<F>::default()),
         );
     }
 
@@ -491,18 +630,23 @@ impl SignalRegistry {
         &self,
         config: &'a SignalConfig,
         factories: &mut BTreeMap<&'a str, Box<dyn SignalFactory>>,
-    ) -> Result<Box<dyn Signal>, BuildError> {
+    ) -> Result<Box<dyn Bind>, BuildError> {
         let signal_type = required_signal_type(config)?;
         let Some(constructor) = self.constructors.get(signal_type) else {
             return Err(BuildError::UnknownSignalType(signal_type.to_owned()));
         };
-        match constructor {
-            Constructor::Single(build) => build(config),
-            Constructor::Factory(create) => factories
+        let signal = match constructor {
+            Registered::Handler(handler) => {
+                handler.schema.check_keys(config)?;
+                return (handler.build)(config);
+            }
+            Registered::Single(build) => build(config),
+            Registered::Factory(create) => factories
                 .entry(signal_type)
                 .or_insert_with(create)
                 .build(config),
-        }
+        }?;
+        Ok(Box::new(run::Legacy(signal)))
     }
 }
 
@@ -541,6 +685,7 @@ pub struct SignalGraph {
     outputs: Vec<SignalId>,
     producers: Vec<usize>,
     context: SignalContext,
+    storage: author::Storage,
     reasons: Vec<run::Reasons>,
     always_after: Vec<usize>,
     order: Vec<SignalId>,
@@ -571,6 +716,23 @@ pub struct SignalGraph {
     profile: SignalGraphProfile,
 }
 
+fn unknown_reference<'a>(
+    reference: &SignalId,
+    nodes: impl Iterator<Item = &'a SignalId>,
+    outputs: impl Iterator<Item = &'a SignalId>,
+) -> String {
+    // Lookup has already failed. Only use a known node's prefix for diagnostics.
+    let Some(node) = nodes.filter(|id| {
+        *id == reference || reference.as_str().strip_prefix(id.as_str()).is_some_and(|s| s.starts_with('.'))
+    }).max_by_key(|id| id.as_str().len()) else {
+        return format!("unknown signal {reference}");
+    };
+    let prefix = format!("{node}.");
+    let choices = outputs.filter(|id| *id == node || id.as_str().starts_with(&prefix))
+        .map(SignalId::as_str).collect::<Vec<_>>();
+    format!("unknown signal {reference}; valid outputs: {}", choices.join(", "))
+}
+
 impl fmt::Debug for SignalGraph {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SignalGraph")
@@ -593,35 +755,70 @@ impl SignalGraph {
         let mut factories = BTreeMap::new();
         let mut definitions: BTreeMap<SignalId, Box<dyn Bind>> = BTreeMap::new();
         for config in configs {
-            let definition = Box::new(run::Legacy(registry.build(config, &mut factories)?));
+            let definition = registry.build(config, &mut factories)?;
             let id = config.id.clone().ok_or_else(|| BuildError::missing(config, "id"))?;
             if definitions.insert(id.clone(), definition).is_some() {
                 return Err(BuildError::DuplicateSignal(id));
             }
         }
 
+        let mut references = BTreeMap::new();
+        let mut ports = BTreeMap::new();
+        for (id, definition) in &definitions {
+            let specs = definition.outputs();
+            let count = specs.map_or(1, <[_]>::len);
+            let mut outputs = Vec::with_capacity(count);
+            for i in 0..count {
+                let reference = if count == 1 { id.clone() } else { SignalId::from(format!("{id}.{}", specs.unwrap()[i].key)) };
+                if references.insert(reference.clone(), id).is_some() {
+                    return Err(BuildError::DuplicateSignal(reference));
+                }
+                outputs.push(reference);
+            }
+            ports.insert(id, outputs);
+        }
         let mut parents = BTreeMap::new();
         for (id, definition) in &definitions {
             let mut inputs = Vec::new();
-            definition.visit_inputs(&mut |_, dep| inputs.push(dep.clone()));
-            for dependency in &inputs {
-                if !definitions.contains_key(dependency) {
-                    return Err(BuildError::UnknownDependency { signal: id.clone(), dependency: dependency.clone() });
+            let mut error = None;
+            definition.visit_inputs(&mut |field, dep, _| {
+                if error.is_some() { return; }
+                if let Some(source) = references.get(dep) {
+                    inputs.push((*source).clone());
+                } else if definition.outputs().is_none() {
+                    error = Some(BuildError::UnknownDependency { signal: id.clone(), dependency: dep.clone() });
+                } else {
+                    error = Some(BuildError::InvalidField { signal: Some(id.clone()), field: field.into(),
+                        message: unknown_reference(dep, definitions.keys(), references.keys()) });
                 }
-            }
+            });
+            if let Some(error) = error { return Err(error); }
             parents.insert(id.clone(), inputs);
         }
         let order = topological_order(&parents)?;
         let node_indices = Self::build_signal_indices(&order);
-        let outputs = order.clone();
-        let producers = (0..order.len()).collect();
+        let mut outputs = Vec::with_capacity(references.len());
+        let mut producers = Vec::with_capacity(references.len());
+        for (index, id) in order.iter().enumerate() {
+            for reference in ports.remove(id).unwrap() {
+                outputs.push(reference);
+                producers.push(index);
+            }
+        }
         let snapshots = vec![SignalSnapshot { value: SignalValue::default(), is_valid: false }; outputs.len()];
         let mut context = SignalContext::new(Self::build_signal_indices(&outputs), snapshots);
+        let mut value_types: Vec<PortType> = Vec::with_capacity(outputs.len());
+        for id in &order {
+            let definition = definitions.get_mut(id).unwrap();
+            let first = value_types.len();
+            definition.prepare(&mut context, first, &mut value_types);
+        }
         let dependencies = order.iter().map(|id| {
             let mut slots = Vec::with_capacity(parents[id].len());
-            definitions[id].visit_inputs(&mut |_, dep| slots.push(context.signal_indices[dep]));
+            definitions[id].visit_inputs(&mut |_, dep, _| slots.push(context.signal_indices[dep]));
             slots
         }).collect();
+        let mut storage = author::Storage::new(outputs.len());
         let mut dependents = Self::build_dependents_by_index::<GATE>(&context.signal_indices, &order, &definitions);
         let subscribers = |subscribed: fn(&dyn Bind) -> bool| {
             order.iter().enumerate().filter_map(|(i, id)| subscribed(&*definitions[id]).then_some(i)).collect()
@@ -651,8 +848,7 @@ impl SignalGraph {
             .iter()
             .enumerate()
             .map(|(index, id)| {
-                let mut definition = definitions.remove(id).unwrap();
-                definition.prepare(&mut context, next_slot);
+                let definition = definitions.remove(id).unwrap();
                 let subs = definition.subscriptions();
                 if let Some((instruments, depth)) = subs.own_orders {
                     for instrument in instruments {
@@ -664,10 +860,11 @@ impl SignalGraph {
                     }
                 }
                 let slot = next_slot;
-                next_slot += 1;
-                definition.bind(index, slot, &mut dependents[slot..next_slot])
+                next_slot += definition.outputs().map_or(1, <[_]>::len);
+                definition.bind(index, slot, &context, &mut storage, &mut dependents[slot..next_slot])
             })
             .collect();
+        storage.finish(&mut context);
         let mut runtime = Self {
             id: graph_id,
             notification_filter: None,
@@ -676,6 +873,7 @@ impl SignalGraph {
             batching: false,
             nodes,
             context,
+            storage,
             reasons: vec![run::Reasons::default(); order.len().div_ceil(64)],
             always_after,
             order,
@@ -718,6 +916,12 @@ impl SignalGraph {
         let enabled = self.profile.enabled();
         self.profile = SignalGraphProfile::default();
         self.profile.set_enabled(enabled);
+    }
+
+    /// The node and, for a multiple-output node, the name of the selected output.
+    pub fn output_source(&self, slot: usize) -> (&SignalId, Option<&'static str>) {
+        let node = self.producers[slot];
+        (&self.order[node], self.nodes[node].output_name(slot))
     }
 
     pub fn signal_value_type_by_index(&self, index: usize) -> Option<ValueType> {
@@ -1197,11 +1401,11 @@ impl SignalGraph {
             if !subs.change { continue; }
             let mut clock = None;
             if GATE && let Some(gate) = subs.gate {
-                definition.visit_inputs(&mut |key, id| {
+                definition.visit_inputs(&mut |key, id, _| {
                     if key == gate { clock = Some(signal_indices[id]); }
                 });
             }
-            definition.visit_inputs(&mut |_, dependency| {
+            definition.visit_inputs(&mut |_, dependency, _| {
                 let wakes = &mut by_source[signal_indices[dependency]];
                 let masks = match clock {
                     Some(index) => wakes.gated.entry(index).or_default(),
