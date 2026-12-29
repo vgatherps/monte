@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .signal import Signal
+from .signal import Number
 
 
-@dataclass(frozen=True)
-class BlockchainAttr(Signal):
+@dataclass(frozen=True, eq=False)
+class BlockchainAttr(Number):
     """Market-update signal exposing blockchain metadata for one instrument."""
 
     def __init__(self, instrument: str, attr: str) -> None:
@@ -40,8 +40,8 @@ class BlockchainAttr(Signal):
         return {self.instrument}
 
 
-@dataclass(frozen=True)
-class CandleField(Signal):
+@dataclass(frozen=True, eq=False)
+class CandleField(Number):
     """A field of the latest completed candle in historical candle replay."""
 
     def __init__(self, instrument: str, field: str) -> None:
@@ -61,8 +61,8 @@ class CandleField(Signal):
         return f"CandleField({self.instrument}, {self.field})"
 
 
-@dataclass(frozen=True)
-class MarketDataCounter(Signal):
+@dataclass(frozen=True, eq=False)
+class MarketDataCounter(Number):
     """Signal counting packets or updates observed for one instrument."""
 
     def __init__(self, instrument: str, mode: str) -> None:
@@ -89,8 +89,8 @@ class MarketDataCounter(Signal):
         return {self.instrument}
 
 
-@dataclass(frozen=True)
-class ExternalScalar(Signal):
+@dataclass(frozen=True, eq=False)
+class ExternalScalar(Number):
     """Signal reading a keyed numeric scalar from an instrument's market-data feed."""
 
     def __init__(self, instrument: str, key: str) -> None:

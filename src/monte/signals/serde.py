@@ -3,16 +3,58 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import importlib
 import os
-import pkgutil
 import re
 from typing import Any, Callable, TypeVar, overload
 
+from . import book, component, generated, market_update, rates, trade
 from .signal import JsonObject, Signal
 from monte._hashing import canonical_json_digest
 
 SIGNAL_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:[0-9a-f]{16}$")
 SIGNAL_MODULES_ENV = "MONTE_SIGNAL_MODULES"
-_SIGNAL_TYPES: dict[str, type[Signal]] | None = None
+_BUILTINS: dict[str, type[Signal]] = {
+    name: getattr(component, name, getattr(generated, name)) for name in generated._SIGNALS
+}
+_BUILTINS.update({
+    "Accumulator": component.Accumulator,
+    "Aggregate": component.Aggregate,
+    "Hold": component.Hold,
+    "PreviousPacket": component.PreviousPacket,
+    "Constant": component.Constant,
+    "Invalid": component.Invalid,
+    "TimeClock": component.TimeClock,
+    "Now": component.Now,
+    "Cond": component.Cond,
+    "Expression": component.Expression,
+    "EMA": component.EMA,
+    "WeightedEMA": component.WeightedEMA,
+    "EWCovariance": component.EWCovariance,
+    "RollingRank": component.RollingRank,
+    "BollingerBand": component.BollingerBand,
+    "VolumeClockedEMA": component.VolumeClockedEMA,
+    "LinearCombination": component.LinearCombination,
+    "TreeEnsemble": component.TreeEnsemble,
+    "TimeLag": component.TimeLag,
+    "TimeToExpiry": rates.TimeToExpiry,
+    "ImpliedApy": rates.ImpliedApy,
+    "RealizedApy": rates.RealizedApy,
+    "BlockchainAttr": market_update.BlockchainAttr,
+    "CandleField": market_update.CandleField,
+    "MarketDataCounter": market_update.MarketDataCounter,
+    "ExternalScalar": market_update.ExternalScalar,
+    "TradeAttrImpulse": trade.TradeAttrImpulse,
+    "TradePacketAccumulatorImpulse": trade.TradePacketAccumulatorImpulse,
+    "AggressorTradeImpulse": trade.AggressorTradeImpulse,
+    "TradeImpactImpulse": trade.TradeImpactImpulse,
+    "Midpoint": book.Midpoint,
+    "Microprice": book.Microprice,
+    "BookField": book.BookField,
+    "PriceForSize": book.PriceForSize,
+    "PriceForNotional": book.PriceForNotional,
+    "PriceForRestingQuantity": book.PriceForRestingQuantity,
+    "BookActivityImpulse": book.BookActivityImpulse,
+    "PassiveOFIImpulse": book.PassiveOFIImpulse,
+})
 _CUSTOM_SIGNAL_TYPES: dict[str, type[Signal]] = {}
 _IMPORTED_SIGNAL_MODULES: set[str] = set()
 _SignalT = TypeVar("_SignalT", bound=Signal)
@@ -149,8 +191,7 @@ def register_signal_type(
         resolved_name = str(
             type_name if type_name is not None else getattr(cls, "signal_type", cls.__name__)
         )
-        builtins = _builtin_signal_types()
-        existing = builtins.get(resolved_name) or _CUSTOM_SIGNAL_TYPES.get(resolved_name)
+        existing = _BUILTINS.get(resolved_name) or _CUSTOM_SIGNAL_TYPES.get(resolved_name)
         if existing is not None and existing is not cls:
             raise ValueError(
                 f"duplicate signal type {resolved_name!r}: "
@@ -187,36 +228,11 @@ def _construct_signal(type_name: str, params: Mapping[str, Any]) -> Signal:
 
 def _signal_types() -> dict[str, type[Signal]]:
     _import_env_signal_modules()
-    builtins = _builtin_signal_types()
     if not _CUSTOM_SIGNAL_TYPES:
-        return builtins
-    merged = dict(builtins)
+        return _BUILTINS
+    merged = dict(_BUILTINS)
     merged.update(_CUSTOM_SIGNAL_TYPES)
     return merged
-
-
-def _builtin_signal_types() -> dict[str, type[Signal]]:
-    global _SIGNAL_TYPES
-    if _SIGNAL_TYPES is None:
-        _import_signal_modules()
-        package_prefix = f"{__package__}."
-        signal_types: dict[str, type[Signal]] = {}
-        for signal_type in _signal_subclasses(Signal):
-            if not signal_type.__module__.startswith(package_prefix):
-                continue
-            type_name = str(
-                getattr(signal_type, "signal_type", signal_type.__name__)
-            )
-            previous = signal_types.get(type_name)
-            if previous is not None and previous is not signal_type:
-                raise ValueError(
-                    f"duplicate signal type {type_name!r}: "
-                    f"{previous.__module__}.{previous.__name__} and "
-                    f"{signal_type.__module__}.{signal_type.__name__}"
-                )
-            signal_types[type_name] = signal_type
-        _SIGNAL_TYPES = signal_types
-    return _SIGNAL_TYPES
 
 
 def _import_env_signal_modules() -> None:
@@ -229,26 +245,6 @@ def _import_env_signal_modules() -> None:
             continue
         importlib.import_module(module_name)
         _IMPORTED_SIGNAL_MODULES.add(module_name)
-
-
-def _import_signal_modules() -> None:
-    package_name = __package__
-    if not package_name:
-        return
-    package = importlib.import_module(package_name)
-    for module in pkgutil.walk_packages(package.__path__, f"{package_name}."):
-        module_name = module.name.rsplit(".", 1)[-1]
-        if module_name in {"serde", "signal"} or module_name.startswith("_"):
-            continue
-        importlib.import_module(module.name)
-
-
-def _signal_subclasses(signal_type: type[Signal]) -> list[type[Signal]]:
-    subclasses = []
-    for subclass in signal_type.__subclasses__():
-        subclasses.append(subclass)
-        subclasses.extend(_signal_subclasses(subclass))
-    return subclasses
 
 
 __all__ = [

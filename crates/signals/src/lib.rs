@@ -731,6 +731,20 @@ impl SignalRegistry {
         );
     }
 
+    /// Constructor arguments and port types for generated Python Signals.
+    pub fn describe_signals(&self) -> impl serde::Serialize + '_ {
+        #[derive(serde::Serialize)]
+        struct Dump<'a> {
+            signals: Vec<&'a author::SignalSchema>,
+            custom_types: Vec<&'static str>,
+        }
+        let signals = self.constructors.values().filter_map(|c| match c {
+            Constructor::Typed { schema, .. } => Some(schema),
+            _ => None,
+        }).collect();
+        Dump { signals, custom_types: self.custom_types.keys().copied().collect() }
+    }
+
     pub fn signal_types(&self) -> impl Iterator<Item = &str> {
         self.constructors.keys().map(String::as_str)
     }

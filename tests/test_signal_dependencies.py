@@ -1,3 +1,5 @@
+import copy
+import pickle
 import unittest
 from unittest.mock import patch
 
@@ -22,6 +24,7 @@ from monte.signals import (
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
+    Number,
     Signal,
     TimeClock,
     TreeEnsemble,
@@ -59,14 +62,48 @@ class SignalDependencyTests(unittest.TestCase):
         )
         self.assertEqual(digest.call_count, 6)
 
+    def test_signal_keys_distinguish_types_and_values(self) -> None:
+        raw = [Signal("Raw", {"value": value}) for value in (1, 1.0, True)]
+        self.assertNotEqual(raw[0], raw[1])
+        self.assertNotEqual(raw[0], raw[2])
+        self.assertNotEqual(raw[0], Number("Raw", {"value": 1}))
+        self.assertEqual(len(set(raw)), 3)
+
+    def test_equal_graphs_can_be_used_as_dictionary_keys(self) -> None:
+        price = Midpoint("EX.A")
+        labels = {price + price: "twice"}
+        self.assertEqual(labels[Midpoint("EX.A") + Midpoint("EX.A")], "twice")
+
+    def test_defaults_only_omit_values_of_the_same_type(self) -> None:
+        class Custom(Signal):
+            _defaults = {"level": 0, "enabled": True, "scale": 1}
+
+        values = {"level": False, "enabled": 1, "scale": 1.0}
+        self.assertEqual(Custom("Custom", values).params, values)
+        self.assertEqual(Custom("Custom", Custom._defaults).params, {})
+
     def test_expression_without_inputs_needs_no_instruments(self) -> None:
         self.assertEqual(Expression("1 + 2", []).required_instruments, set())
 
-    def test_cycle_raises(self) -> None:
-        expression = Expression("s0", [Constant(1)])
-        expression.signals[0] = PreviousPacket(expression)
-        with self.assertRaisesRegex(ValueError, "Expression -> PreviousPacket -> Expression"):
-            expression.id
+    def test_params_are_immutable_and_detached_from_the_caller(self) -> None:
+        values = [{"weights": [1, 2]}]
+        signal = Signal("Custom", {"values": values})
+        original = signal.to_json()
+        values[0]["weights"][0] = 3
+        with self.assertRaises(TypeError):
+            signal.params["values"] = ()
+        with self.assertRaises(TypeError):
+            signal.params["values"][0]["weights"] = ()
+        with self.assertRaises(TypeError):
+            signal.params["values"][0]["weights"][0] = 3
+        for clone in (signal, copy.deepcopy(signal), pickle.loads(pickle.dumps(signal))):
+            self.assertEqual(clone.to_json(), original)
+
+    def test_signal_has_no_truth_value(self) -> None:
+        with self.assertRaisesRegex(TypeError, "use Cond"):
+            if Constant(1):
+                self.fail("signal chose a branch while building the graph")
+
 
     def test_exclude_own_orders_is_a_different_signal_only_when_set(self) -> None:
         name = "BINANCE.BTCUSDTP"
