@@ -59,15 +59,6 @@ impl std::ops::Deref for SignalContext<'_> {
 }
 
 impl<'a> SignalContext<'a> {
-    #[cfg(test)]
-    pub(crate) fn empty(services: &'a context::SignalContext) -> Self {
-        Self {
-            services,
-            inputs: &[],
-            propagation: 0,
-        }
-    }
-
     pub fn propagation_id(&self) -> u64 {
         self.propagation
     }
@@ -444,7 +435,7 @@ fn define(
         inputs: ports,
         outputs,
         subs,
-        ty: signal.packet_formula().map(|f| f.starts_batch()),
+        pure: false,
         install: Box::new(move |wiring, subs| {
             for input in &mut inputs {
                 input.offset = wiring.offsets[input.slot as usize];

@@ -101,6 +101,7 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
 struct Options {
     name: Option<LitStr>,
     params: Option<Type>,
+    pure: bool,
 }
 
 impl Options {
@@ -111,6 +112,8 @@ impl Options {
                 options.name = Some(meta.value()?.parse()?);
             } else if meta.path.is_ident("params") && options.params.is_none() {
                 options.params = Some(meta.value()?.parse()?);
+            } else if meta.path.is_ident("pure") && !options.pure {
+                options.pure = true;
             } else {
                 return Err(meta.error("unknown or duplicate signal option"));
             }
@@ -402,6 +405,16 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     if declared.contains("clock_reset") && !declared.contains("clock") {
         return Err(Error::new_spanned(ty, "clock_reset requires clock"));
     }
+    let pure = options.pure;
+    if pure
+        && let Some(route) = declared
+            .iter()
+            .find(|r| !matches!(r.as_str(), "startup" | "change" | "cleanup"))
+    {
+        let message =
+            format!("a pure signal depends only on its inputs, so it cannot handle {route}");
+        return Err(Error::new_spanned(ty, message));
+    }
     let after = declared.contains("after_packet") && !manual;
     let reset = declared.contains("clock_reset");
     let mut callbacks = Vec::new();
@@ -495,6 +508,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             type Io<'a> = #io<'a #io_type>;
             #variant
             const NAME: &'static str = #name;
+            const PURE: bool = #pure;
             fn build(__config: &::monte_signals::author::SignalConfig) -> ::core::result::Result<Self, ::monte_signals::BuildError> {
                 #read
                 #make

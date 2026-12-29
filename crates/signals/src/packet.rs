@@ -1,19 +1,6 @@
-//! Defer pure formula suffixes only when every reader accepts packet-final values.
+//! Run pure formulas once per packet when every reader accepts packet-final values.
 use super::{SignalGraph, SignalId, SignalNotification};
-use crate::{MutableSignalState, SignalContext};
 use crate::{data::bit, nodes::Route};
-/// A dependency-only formula whose entire state is its number and validity.
-/// Both dependency callbacks must recompute from the context's numeric cache
-/// alone. No clocks, direct subscriptions, history, cleanup or side effects.
-pub trait PacketFormula: MutableSignalState {
-    /// Reductions benefit from batching. Cheap transforms only join a
-    /// batch when needed to carry a reduction to an Actor.
-    fn starts_batch(&self) -> bool {
-        false
-    }
-
-    fn evaluate(&self, context: &SignalContext) -> Option<f64>;
-}
 
 pub(super) struct PacketPlan {
     pub batching: bool,
@@ -49,20 +36,16 @@ impl SignalGraph {
         // Every reader must accept the packet-final result. A mark, a stateful
         // reader or an unlisted leaf keeps all of its ancestors eager.
         for (node, inputs) in self.dependencies.iter().enumerate().rev() {
-            selected[node] &= !eager[node] && self.formulas[node].is_some();
+            selected[node] &= !eager[node] && self.pure[node];
             for &input in inputs {
                 let parent = self.producers[input];
                 selected[parent] = true;
                 eager[parent] |= !selected[node];
             }
         }
-        // Only batch reductions and the formulas downstream of them.
         let mut masks = vec![0; self.engine.pending.len()];
-        for (node, inputs) in self.dependencies.iter().enumerate() {
-            selected[node] = selected[node]
-                && (self.formulas[node] == Some(true)
-                    || inputs.iter().any(|&slot| selected[self.producers[slot]]));
-            if selected[node] {
+        for (node, selected) in selected.into_iter().enumerate() {
+            if selected {
                 let callback = self.subscriptions[node].bit(Route::Change).unwrap();
                 masks[callback / 64] |= bit(callback);
             }
@@ -148,7 +131,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_block_feeds_a_deferred_packet_valuation() {
+    fn a_long_formula_chain_runs_once_at_the_packet_end() {
         let mut configs = vec![
             signal_config(
                 "count",
@@ -179,12 +162,13 @@ mod tests {
         graph.begin_packet_valuations();
         let mut out = apply_book(&mut graph, "EX.A", 10., 12.);
         out.extend(apply_book(&mut graph, "EX.A", 12., 14.));
+        assert_eq!(graph.signal_value(&input.as_str().into()), None);
+        assert!(!graph.is_valid(&fair));
+        graph.finish_packet_valuations(&mut out);
         assert_eq!(
             graph.signal_value(&input.as_str().into()),
             Some(83.0.into())
         );
-        assert!(!graph.is_valid(&fair));
-        graph.finish_packet_valuations(&mut out);
         assert_eq!(graph.signal_value(&fair), Some(166.0.into()));
         assert_eq!(out.iter().filter(|n| n.id == fair).count(), 1);
     }
@@ -304,7 +288,13 @@ mod tests {
     }
 
     #[test]
-    fn stateful_consumers_unobserved_leaves_and_marks_block_batching() {
+    fn stateful_consumers_unobserved_leaves_and_marks_stay_eager() {
+        let deferred = |g: &SignalGraph, id: &SignalId| {
+            let node = g.producers[g.signal_index(id).unwrap()];
+            let i = g.subscriptions[node].bit(Route::Change).unwrap();
+            let plan = g.engine.packet_plan.as_ref();
+            plan.is_some_and(|p| p.masks[i / 64] & bit(i) != 0)
+        };
         let sum = SignalId::from("LinearCombination:sum");
         let fair = SignalId::from("Expression:fair");
         for extra in [
@@ -327,12 +317,13 @@ mod tests {
         ] {
             let mut g = graph(Some(extra));
             enable(&mut g);
-            assert!(g.engine.packet_plan.is_none());
+            assert!(!deferred(&g, &sum));
+            assert!(deferred(&g, &fair));
         }
         let mut g = graph(None);
         for mark in [&sum, &fair] {
             g.configure_packet_valuations([&fair].into_iter(), [mark].into_iter());
-            assert!(g.engine.packet_plan.is_none());
+            assert!(!deferred(&g, mark));
         }
     }
 

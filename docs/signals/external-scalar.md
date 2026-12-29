@@ -12,7 +12,7 @@ For end-to-end publishing, archiving, and replay instructions, see the
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID (for example, `EXT_MODEL.MONUSDC` or an existing venue instrument) |
-| `key` | `str` | required | Non-empty scalar key name |
+| `key` | `str` | required | Nonblank scalar key, matched exactly |
 
 ## Behavior And Validity
 
@@ -109,9 +109,9 @@ replay and cannot be combined with `archive_channel`.
 
 ## Related Signals
 
-- [`BlockchainAttr`](blockchain-attr.md): exposes on-chain metadata carried by a
+- [`Blockchain`](blockchain-attr.md): exposes on-chain metadata carried by a
   feed.
-- [`MarketDataCounter`](market-data-counter.md): counts packets or updates for
+- [`MarketDataCounts`](market-data-counter.md): counts packets and updates for
   an instrument.
 - [`Cond`](cond.md): gates a Signal on validity or regime conditions.
 - [`Expression`](expression.md): combines `ExternalScalar` with book or trade

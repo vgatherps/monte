@@ -27,14 +27,12 @@ weights are stored in `f32` and summed into `base_margin` in `f64`.
 
 ## Behavior And Validity
 
-Without a clock, the ensemble recomputes whenever a feature changes value or
-validity, including during after-packet cleanup. It evaluates immediately at
-initialization if `signals` is empty or `allow_missing=True` (using the
-all-missing path).
+Without a clock, the ensemble evaluates at initialization and whenever a
+feature changes value or validity, including during after-packet cleanup.
 
-With a clock, the ensemble starts invalid, even when `signals` is empty or
-`allow_missing=True`. A feature or clock update triggers evaluation only while
-the clock is active. While inactive, the ensemble holds both its last value
+With a clock, the ensemble evaluates only while the clock is active, including
+at initialization. If the clock starts inactive, the ensemble starts invalid.
+While inactive, the ensemble holds both its last value
 and its validity, even if a feature becomes invalid. For example, with
 `clock=TimeClock(0.1)`, the ensemble evaluates the latest features every 100 ms.
 

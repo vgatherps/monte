@@ -9,8 +9,6 @@ from typing import Any
 from .component import _compact_readable_ref, _readable_ref
 from .signal import Number, Signal, _require_signal
 
-_VALID_EXPIRY_UNITS = frozenset({"years", "seconds"})
-
 
 def _validated_expiry_s(expiry_s: int) -> int:
     if isinstance(expiry_s, bool) or not isinstance(expiry_s, int) or expiry_s <= 0:
@@ -27,32 +25,6 @@ def _validated_duration_s(name: str, value: float) -> float:
     if not (math.isfinite(value) and value * 1e9 >= 1.0 and value * 1e9 < 2.0**64):
         raise ValueError(f"{name} must be positive and fit u64 nanoseconds")
     return value
-
-
-@dataclass(frozen=True, eq=False)
-class TimeToExpiry(Number):
-    """Remaining time until a fixed UNIX expiry timestamp (`years` or `seconds`)."""
-
-    def __init__(self, expiry_s: int, unit: str = "years") -> None:
-        expiry_s = _validated_expiry_s(expiry_s)
-        if unit not in _VALID_EXPIRY_UNITS:
-            raise ValueError("unit must be 'years' or 'seconds'")
-        params: dict[str, Any] = {"expiry_s": expiry_s}
-        if unit != "years":
-            params["unit"] = unit
-        super().__init__(name="TimeToExpiry", params=params)
-
-    @property
-    def expiry_s(self) -> int:
-        return int(self.params["expiry_s"])
-
-    @property
-    def unit(self) -> str:
-        return str(self.params.get("unit", "years"))
-
-    def _readable_str(self) -> str:
-        suffix = f", unit={self.unit}" if self.unit != "years" else ""
-        return f"TimeToExpiry(expiry_s={self.expiry_s}{suffix})"
 
 
 @dataclass(frozen=True, eq=False)
@@ -147,10 +119,3 @@ class RealizedApy(Number):
     def _windows_str(self) -> str:
         suffix = f", min_window_s={self.min_window_s:g}" if "min_window_s" in self.params else ""
         return f"window_s={self.window_s:g}{suffix}"
-
-
-__all__ = [
-    "ImpliedApy",
-    "RealizedApy",
-    "TimeToExpiry",
-]
