@@ -42,7 +42,7 @@ mod profile;
 mod signals;
 
 use context::SignalIndices;
-pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, SignalValue, ValueType};
+pub use context::{Dependency, SignalContext, SignalRef, SignalSnapshot, SignalUpdate, SignalValue, ValueRef, ValueType};
 pub use own_orders::{OwnLevel, OwnRestingOrders};
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
@@ -723,15 +723,15 @@ impl SignalGraph {
     }
 
     pub fn signal_snapshot(&self, id: &SignalId) -> Option<SignalSnapshot> {
-        self.context.snapshot(id).cloned()
+        self.signal_by_index(self.signal_index(id)?).map(SignalRef::to_snapshot)
     }
 
     pub fn signal_index(&self, id: &SignalId) -> Option<usize> {
         self.context.signal_index(id)
     }
 
-    pub fn signal_snapshot_by_index(&self, index: usize) -> Option<&SignalSnapshot> {
-        self.context.snapshot_by_index(index)
+    pub fn signal_by_index(&self, index: usize) -> Option<SignalRef<'_>> {
+        self.context.snapshot_by_index(index).map(SignalSnapshot::as_ref)
     }
 
     pub fn signal_value_type_by_index(&self, index: usize) -> Option<ValueType> {
@@ -743,9 +743,7 @@ impl SignalGraph {
     }
 
     pub fn is_valid(&self, id: &SignalId) -> bool {
-        self.signal_snapshot(id)
-            .map(|snapshot| snapshot.is_valid)
-            .unwrap_or(false)
+        self.context.snapshot(id).is_some_and(|snapshot| snapshot.is_valid)
     }
 
     pub fn notification_filter<'a>(

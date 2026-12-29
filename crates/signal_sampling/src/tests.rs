@@ -1015,7 +1015,7 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
 #[test]
 fn numbers_keep_fifteen_significant_digits_without_arithmetic_noise() {
     use crate::formatting::format_signal_value;
-    use monte_signals::SignalValue;
+    use monte_signals::ValueRef;
     let cases = [
         (1582.2599999999998, "1582.26"),
         (0.1 + 0.2, "0.3"),
@@ -1031,7 +1031,7 @@ fn numbers_keep_fifteen_significant_digits_without_arithmetic_noise() {
     ];
     for (value, expected) in cases {
         assert_eq!(
-            format_signal_value(&SignalValue::Number(value)),
+            format_signal_value(ValueRef::Number(value)),
             expected,
             "{value:?}"
         );

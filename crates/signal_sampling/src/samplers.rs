@@ -374,7 +374,7 @@ impl ImpulseSamplerState {
 
 fn signal_number(engine: &MarketDataEngine, signal_id: &SignalId) -> Option<f64> {
     engine
-        .signal_snapshot(signal_id)
+        .signal_by_index(engine.signal_index(signal_id)?)
         .filter(|snapshot| snapshot.is_valid)
         .and_then(|snapshot| snapshot.value.as_f64())
 }

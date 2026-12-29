@@ -1423,7 +1423,7 @@ impl CaseGroup {
         };
         let mark = self
             .shared_mark_index
-            .and_then(|index| shared.market_data.signal_snapshot_by_index(index))
+            .and_then(|index| shared.market_data.signal_by_index(index))
             .filter(|snapshot| snapshot.is_valid)
             .and_then(|snapshot| snapshot.value.as_f64());
         mark.map(f64::to_bits) == Some(bits)

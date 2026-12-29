@@ -8,7 +8,7 @@ pub use order_rules::OrderSizeRules;
 pub use quoter::{Quoter, QuoterPriceChangeMode};
 
 use monte_core::{ActorId, BookEvent, InstrumentId, InternalOrderId, Side, Timestamp};
-use monte_signals::SignalSnapshot;
+use monte_signals::{SignalRef, SignalSnapshot};
 use std::borrow::Cow;
 use std::ops::RangeInclusive;
 
@@ -27,7 +27,7 @@ pub enum ActorOrderStatus {
 
 /// The edge an Actor can price from, in basis points: `None` while the Signal
 /// is invalid, not finite or negative.
-pub fn usable_edge_bps(snapshot: &SignalSnapshot) -> Option<f64> {
+pub fn usable_edge_bps(snapshot: SignalRef<'_>) -> Option<f64> {
     snapshot
         .value
         .as_f64()
@@ -181,9 +181,8 @@ impl ActorContext<'_> {
     /// negative, or if the Actor has none. A negative edge would bid above
     /// fair value and offer below it.
     pub fn edge_signal_number(&self) -> Option<f64> {
-        self.edge_signal.as_ref().and_then(usable_edge_bps)
+        self.edge_signal.as_ref().and_then(|s| usable_edge_bps(s.as_ref()))
     }
-
     /// The value one side is priced against: its own valuation where the
     /// Actor has one, else `fair_value`. `None` while `fair_value` or that
     /// side's valuation is invalid.
@@ -301,12 +300,12 @@ impl SideFairValues {
     /// `fair_value` must be valid even if each side has its own valuation,
     /// because an Actor cancels both sides without it.
     pub fn new(
-        fair_value: &SignalSnapshot,
-        bid: Option<&SignalSnapshot>,
-        ask: Option<&SignalSnapshot>,
+        fair_value: SignalRef<'_>,
+        bid: Option<SignalRef<'_>>,
+        ask: Option<SignalRef<'_>>,
     ) -> Option<Self> {
         let number =
-            |snapshot: &SignalSnapshot| snapshot.value.as_f64().filter(|_| snapshot.is_valid);
+            |snapshot: SignalRef<'_>| snapshot.value.as_f64().filter(|_| snapshot.is_valid);
         let fair_value = number(fair_value)?;
         Some(Self {
             bid: bid.map_or(Some(fair_value), number)?,
@@ -697,9 +696,9 @@ mod tests {
                                 .collect();
                             assert!(!orders.is_empty());
                             let fair = SideFairValues::new(
-                                &context.fair_value,
-                                context.bid_fair_value.as_ref(),
-                                context.ask_fair_value.as_ref(),
+                                context.fair_value.as_ref(),
+                                context.bid_fair_value.as_ref().map(SignalSnapshot::as_ref),
+                                context.ask_fair_value.as_ref().map(SignalSnapshot::as_ref),
                             )
                             .unwrap();
                             let range = quoter
@@ -801,11 +800,11 @@ mod tests {
         let bad = number_snapshot(100.0, false);
         let (bid, ask) = (number_snapshot(99.0, true), number_snapshot(101.0, true));
         assert_eq!(
-            SideFairValues::new(&good, None, None),
+            SideFairValues::new(good.as_ref(), None, None),
             Some(both_sides(100.0))
         );
         assert_eq!(
-            SideFairValues::new(&good, Some(&bid), Some(&ask)),
+            SideFairValues::new(good.as_ref(), Some(bid.as_ref()), Some(ask.as_ref())),
             Some(SideFairValues {
                 bid: 99.0,
                 ask: 101.0
@@ -817,7 +816,9 @@ mod tests {
             (&good, Some(&bad), None),
             (&good, None, Some(&bad)),
         ] {
-            assert_eq!(SideFairValues::new(fair, bid, ask), None);
+            assert_eq!(SideFairValues::new(
+                fair.as_ref(), bid.map(SignalSnapshot::as_ref), ask.map(SignalSnapshot::as_ref),
+            ), None);
             let orders = vec![
                 resting_order(Side::Buy, 99.98, 1000.0),
                 resting_order(Side::Sell, 100.02, 1000.0),

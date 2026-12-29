@@ -105,7 +105,7 @@ impl StrategyRuntime {
     }
 }
 
-pub(crate) fn valid_reference(snapshot: Option<&SignalSnapshot>) -> Option<f64> {
+pub(crate) fn valid_reference(snapshot: Option<monte_signals::SignalRef<'_>>) -> Option<f64> {
     let price = snapshot.filter(|s| s.is_valid)?.value.as_f64()?;
     (price.is_finite() && price > 0.0).then_some(price)
 }
@@ -190,7 +190,7 @@ pub(crate) fn annotate_reference_prices(
             .actor_slot(&submit.actor_id, &submit.instrument)
             .and_then(|slot| slot.order_reference_price.as_ref())
         {
-            Some(id) => valid_reference(fair_values.get(id)),
+            Some(id) => valid_reference(fair_values.get(id).map(SignalSnapshot::as_ref)),
             None => books
                 .get(&submit.instrument)
                 .and_then(|book| strategy.reference_price_for_book(&submit.instrument, book)),

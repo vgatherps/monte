@@ -19,13 +19,60 @@ pub enum SignalValue {
     Text(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ValueRef<'a> {
+    Number(f64),
+    Integer(i128),
+    Text(&'a str),
+}
+
 impl SignalValue {
-    pub fn as_f64(&self) -> Option<f64> {
+    pub fn as_ref(&self) -> ValueRef<'_> {
         match self {
-            Self::Number(value) => Some(*value),
-            Self::Integer(value) => Some(*value as f64),
+            Self::Number(n) => ValueRef::Number(*n),
+            Self::Integer(n) => ValueRef::Integer(*n),
+            Self::Text(text) => ValueRef::Text(text),
+        }
+    }
+
+    pub fn as_f64(&self) -> Option<f64> {
+        self.as_ref().as_f64()
+    }
+}
+
+impl ValueRef<'_> {
+    pub fn as_f64(self) -> Option<f64> {
+        match self {
+            Self::Number(n) => Some(n),
+            Self::Integer(n) => Some(n as f64),
             Self::Text(_) => None,
         }
+    }
+}
+
+/// A graph column borrowed until the next update. Invalid columns retain their last value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SignalRef<'a> {
+    pub value: ValueRef<'a>,
+    pub is_valid: bool,
+}
+
+impl SignalRef<'_> {
+    pub fn to_snapshot(self) -> SignalSnapshot {
+        SignalSnapshot {
+            is_valid: self.is_valid,
+            value: match self.value {
+                ValueRef::Number(n) => SignalValue::Number(n),
+                ValueRef::Integer(n) => SignalValue::Integer(n),
+                ValueRef::Text(text) => SignalValue::Text(text.to_owned()),
+            },
+        }
+    }
+}
+
+impl SignalSnapshot {
+    pub fn as_ref(&self) -> SignalRef<'_> {
+        SignalRef { value: self.value.as_ref(), is_valid: self.is_valid }
     }
 }
 
@@ -58,11 +105,19 @@ impl TryFrom<&SignalValue> for monte_core::signal_envelope::SignalOutputValue {
     type Error = &'static str;
 
     fn try_from(value: &SignalValue) -> Result<Self, Self::Error> {
+        value.as_ref().try_into()
+    }
+}
+
+impl TryFrom<ValueRef<'_>> for monte_core::signal_envelope::SignalOutputValue {
+    type Error = &'static str;
+
+    fn try_from(value: ValueRef<'_>) -> Result<Self, Self::Error> {
         match value {
-            SignalValue::Number(v) if v.is_finite() => Ok(Self::Number(*v)),
-            SignalValue::Number(_) => Err("non-finite floating-point signal value"),
-            SignalValue::Integer(v) => Ok(Self::Integer(*v)),
-            SignalValue::Text(v) => Ok(Self::Text(v.clone())),
+            ValueRef::Number(v) if v.is_finite() => Ok(Self::Number(v)),
+            ValueRef::Number(_) => Err("non-finite floating-point signal value"),
+            ValueRef::Integer(v) => Ok(Self::Integer(v)),
+            ValueRef::Text(v) => Ok(Self::Text(v.to_owned())),
         }
     }
 }

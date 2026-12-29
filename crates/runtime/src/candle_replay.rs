@@ -6,7 +6,7 @@ use monte_config::SignalConfig;
 use monte_core::{Candle, SignalId};
 use monte_engine::candles::sample_candle;
 use monte_market_data::replay::candles::CandleReader;
-use monte_signals::{SignalGraph, SignalRegistry, SignalValue};
+use monte_signals::{SignalGraph, SignalRegistry, ValueRef};
 use monte_simulator::candles::CandleSimulator;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -108,17 +108,17 @@ fn write_row(
     write!(out, "{end_ns}")?;
     for &index in outputs {
         write!(out, ",")?;
-        let snapshot = graph.signal_snapshot_by_index(index).unwrap();
+        let snapshot = graph.signal_by_index(index).unwrap();
         if snapshot.is_valid {
             match snapshot.value {
-                SignalValue::Integer(value) => write!(out, "{value}")?,
-                SignalValue::Number(value) if value.is_finite() => write!(out, "{value}")?,
+                ValueRef::Integer(value) => write!(out, "{value}")?,
+                ValueRef::Number(value) if value.is_finite() => write!(out, "{value}")?,
                 _ => anyhow::bail!("expected a finite numeric signal at {end_ns}"),
             }
         }
     }
     if let Some((index, simulator)) = simulation {
-        let snapshot = graph.signal_snapshot_by_index(*index).unwrap();
+        let snapshot = graph.signal_by_index(*index).unwrap();
         let target = if snapshot.is_valid {
             Some(
                 snapshot

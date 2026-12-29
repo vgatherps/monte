@@ -50,7 +50,7 @@ impl FairIndices {
     }
 
     fn values(&self, data: &MarketDataEngine) -> Option<SideFairValues> {
-        let snapshot = |index| data.signal_snapshot_by_index(index);
+        let snapshot = |index| data.signal_by_index(index);
         SideFairValues::new(
             snapshot(self.valuation)?,
             self.bid.and_then(snapshot),

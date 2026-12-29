@@ -128,9 +128,9 @@ impl ActorSlot {
             None => Some(None),
         };
         SideFairValues::new(
-            snapshot_for(&self.valuation)?,
-            side(&self.bid_valuation)?,
-            side(&self.ask_valuation)?,
+            snapshot_for(&self.valuation)?.as_ref(),
+            side(&self.bid_valuation)?.map(SignalSnapshot::as_ref),
+            side(&self.ask_valuation)?.map(SignalSnapshot::as_ref),
         )
     }
 
@@ -1048,7 +1048,7 @@ impl StrategyRuntime {
             // the execution limit also depends on it. Never substitute the book.
             let reference = match &slot.order_reference_price {
                 Some(id) if !held => {
-                    crate::price_collar::valid_reference(snapshot_for(id).as_ref())
+                    crate::price_collar::valid_reference(snapshot_for(id).as_ref().map(|s| s.as_ref()))
                 }
                 _ => None,
             };

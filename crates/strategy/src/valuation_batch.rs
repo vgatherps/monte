@@ -37,9 +37,9 @@ impl ValuationBatch {
                 values.push(Valuation {
                     index,
                     before: data
-                        .signal_snapshot_by_index(index)
+                        .signal_by_index(index)
                         .expect("valuation index")
-                        .clone(),
+                        .to_snapshot(),
                 });
             }
         }
@@ -81,8 +81,8 @@ impl ValuationBatch {
     ) -> impl Iterator<Item = (&'a SignalId, bool)> {
         self.order_references.iter().filter_map(move |&slot| {
             let value = &self.values[slot];
-            let before = valid_reference(Some(&value.before));
-            let after = valid_reference(data.signal_snapshot_by_index(value.index));
+            let before = valid_reference(Some(value.before.as_ref()));
+            let after = valid_reference(data.signal_by_index(value.index));
             (before != after).then(|| {
                 (
                     &data.signal_graph.topological_order()[value.index],
@@ -111,8 +111,8 @@ impl ValuationBatch {
         self.edges
             .iter()
             .filter(|edge| {
-                let after = data.signal_snapshot_by_index(edge.index);
-                usable_edge_bps(&edge.before) != after.and_then(usable_edge_bps)
+                let after = data.signal_by_index(edge.index);
+                usable_edge_bps(edge.before.as_ref()) != after.and_then(usable_edge_bps)
             })
             .map(|edge| &data.signal_graph.topological_order()[edge.index])
     }
@@ -120,9 +120,9 @@ impl ValuationBatch {
     fn capture_values(values: &mut [Valuation], data: &MarketDataEngine) {
         for value in values {
             let snapshot = data
-                .signal_snapshot_by_index(value.index)
+                .signal_by_index(value.index)
                 .expect("valuation index");
-            value.before.clone_from(snapshot);
+            value.before = snapshot.to_snapshot();
         }
     }
 
@@ -146,13 +146,13 @@ impl ValuationBatch {
                 continue;
             };
             let after = data
-                .signal_snapshot_by_index(index)
+                .signal_by_index(index)
                 .expect("valuation index");
             let update = SignalUpdate {
                 // Invalid snapshots retain a number from the last valid update.
                 value_dirty: n.update.value_dirty
                     && (value.before.is_valid || after.is_valid)
-                    && value.before.value != after.value,
+                    && value.before.value.as_ref() != after.value,
                 validity_changed: n.update.validity_changed
                     && value.before.is_valid != after.is_valid,
             };
