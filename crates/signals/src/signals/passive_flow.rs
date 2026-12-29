@@ -162,7 +162,9 @@ struct Queue {
 const END: usize = usize::MAX;
 
 impl<T> Default for PendingLevels<T> {
-    fn default() -> Self { Self::with_capacity(0) }
+    fn default() -> Self {
+        Self::with_capacity(0)
+    }
 }
 
 impl<T> PendingLevels<T> {

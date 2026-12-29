@@ -198,7 +198,6 @@ mod tests {
     use monte_core::Side;
     use rustc_hash::FxHashMap;
     use std::collections::VecDeque;
-
     proptest! {
         // Compare lazy indexing and direct paired fills against eager per-price
         // queues, including partial matches, new entries after a drain and resets.
