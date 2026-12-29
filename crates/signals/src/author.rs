@@ -1,5 +1,5 @@
 use crate::context::SignalContext;
-use crate::data::Span;
+use crate::data::{Builder, Span};
 pub use crate::nodes::{Callback, Event, Frame, Local, Node, Route, Wiring};
 use crate::nodes::{Definition, Out};
 use crate::{BuildError, Calculation};
@@ -10,6 +10,14 @@ use serde::Serialize;
 use std::any::TypeId;
 use std::borrow::Cow;
 use std::marker::PhantomData;
+
+/// A named value travels between signals, never to a sampled column.
+pub trait Value: 'static {
+    const NAME: &'static str;
+    fn validate(&self) -> bool {
+        true
+    }
+}
 
 /// Equality for ordinary writes. Impulses do not compare values.
 pub trait ValueEq: PartialEq {
@@ -26,6 +34,14 @@ pub enum PortType {
     Number,
     Integer,
     Text,
+    Named(&'static NamedType),
+}
+
+#[doc(hidden)]
+pub struct NamedType {
+    pub(crate) id: TypeId,
+    pub(crate) allocate: fn(&mut Builder) -> u32,
+    pub(crate) name: &'static str,
 }
 
 impl PortType {
@@ -34,6 +50,7 @@ impl PortType {
             Self::Number => TypeId::of::<f64>(),
             Self::Integer => TypeId::of::<i128>(),
             Self::Text => TypeId::of::<String>(),
+            Self::Named(ty) => ty.id,
         }
     }
 
@@ -42,6 +59,7 @@ impl PortType {
             Self::Number => "number",
             Self::Integer => "integer",
             Self::Text => "text",
+            Self::Named(ty) => ty.name,
         }
     }
 }
@@ -181,6 +199,13 @@ mod sealed {
 }
 use sealed::ValueKind;
 
+/// A signal value that can be captured by a generic calculation.
+pub trait PortValue: ValueKind + Clone {
+    #[doc(hidden)]
+    const PORT_TYPE: PortType = Self::TYPE;
+}
+impl<T: ValueKind + Clone> PortValue for T {}
+
 /// A value you can read even when invalid. For `f64`, that value is NaN.
 pub trait AlwaysReadable: for<'a> ValueKind<Read<'a> = Self> {}
 impl AlwaysReadable for f64 {}
@@ -202,6 +227,8 @@ struct InputSchema {
 #[derive(Clone, Serialize)]
 pub struct SignalSchema {
     pub(crate) name: std::borrow::Cow<'static, str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generic: Option<&'static str>,
     doc: &'static str,
     inputs: Vec<InputSchema>,
     params: Vec<crate::params::ParamSchema>,
@@ -251,8 +278,21 @@ pub fn schema<C: Calculation, P: crate::params::Params>(doc: &'static str) -> Si
     let mut params = Vec::new();
     P::describe(&mut params);
     let outputs = Ports::<C>::OUTPUTS.iter().map(Spec::describe).collect();
+    let suffix = match C::VARIANT {
+        None | Some(PortType::Number) => "",
+        Some(PortType::Integer) => "Integer",
+        Some(PortType::Text) => "Text",
+        Some(PortType::Named(ty)) => ty.name,
+    };
+    let name = if suffix.is_empty() {
+        C::NAME.into()
+    } else {
+        format!("{}{suffix}", C::NAME).into()
+    };
+    let generic = C::VARIANT.map(|_| C::NAME);
     let schema = SignalSchema {
-        name: C::NAME.into(),
+        name,
+        generic,
         doc,
         inputs,
         params,
@@ -578,6 +618,12 @@ impl<'a, T: ValueKind> Input<'a, T> {
     pub fn get(self) -> Option<T::Read<'a>> {
         self.stored().map(T::read)
     }
+    pub fn cloned(self) -> Option<T>
+    where
+        T: PortValue,
+    {
+        self.stored().cloned()
+    }
     #[inline(always)]
     pub fn is_valid(self) -> bool {
         self.frame.valid(self.address.slot)
@@ -895,5 +941,66 @@ impl Output<'_, String> {
             return;
         }
         self.publish();
+    }
+}
+
+impl<T: Value> ValueKind for T {
+    type Read<'a> = &'a T;
+    const TYPE: PortType = PortType::Named(&NamedType {
+        id: TypeId::of::<T>(),
+        name: T::NAME,
+        allocate: |builder| builder.push(None::<T>),
+    });
+    fn read(&self) -> &T {
+        self
+    }
+    unsafe fn stored<'a>(frame: &'a Frame<'_>, offset: u32) -> &'a T {
+        // SAFETY: the graph matched TypeIds. Only initialized values can become
+        // valid and inputs precede the current writer.
+        unsafe {
+            (&*frame.data.add(offset as usize).cast::<Option<T>>())
+                .as_ref()
+                .unwrap_unchecked()
+        }
+    }
+    fn store(self, mut out: Output<'_, Self>, equal: impl FnOnce(&Self, &Self) -> bool) {
+        if !self.validate() {
+            return out.invalidate();
+        }
+        if out.cell().as_ref().is_some_and(|old| equal(old, &self)) && out.valid() {
+            return;
+        }
+        *out.cell() = Some(self);
+        out.publish();
+    }
+}
+
+impl<T: Value> Output<'_, T> {
+    fn cell(&mut self) -> &mut Option<T> {
+        // SAFETY: the borrow cannot outlive the unique port. The slot was
+        // initialized by this exact type's allocator, even before its first write.
+        unsafe {
+            &mut *self
+                .frame
+                .data
+                .add(self.out.offset as usize)
+                .cast::<Option<T>>()
+        }
+    }
+    /// Edits the value in place. Return `true` to wake the readers, or `false`
+    /// after leaving the value as it was.
+    pub fn update(mut self, change: impl FnOnce(&mut T) -> bool)
+    where
+        T: Default,
+    {
+        let value = self.cell().get_or_insert_with(T::default);
+        if !change(value) {
+            return;
+        }
+        if value.validate() {
+            self.publish();
+        } else {
+            self.invalidate();
+        }
     }
 }

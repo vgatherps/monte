@@ -242,6 +242,10 @@ proptest! {
                 "event {}", i
             );
             for (index, id) in reference.engine.outputs.iter().enumerate() {
+                if graph.signal_value_type_by_index(index).is_none() {
+                    prop_assert_eq!(graph.is_valid(id), reference.is_valid(id), "{} after event {}", id, i);
+                    continue;
+                }
                 prop_assert_eq!(
                     graph.signal_by_index(index),
                     reference.signal_by_index(index),

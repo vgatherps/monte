@@ -1378,3 +1378,63 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
         );
     }
 }
+
+#[test]
+fn blank_ids_are_rejected_before_initialization() {
+    for id in ["", "  ", "\t"] {
+        let config = signal_config(id, "Constant", vec![]);
+        let err =
+            SignalGraph::from_configs(&[config], &SignalRegistry::with_builtins()).unwrap_err();
+        assert!(matches!(err, BuildError::InvalidField { field, .. } if field == "id"));
+    }
+}
+
+#[test]
+fn matching_names_do_not_make_distinct_rust_values_compatible() {
+    struct A;
+    struct B;
+    impl author::Value for A {
+        const NAME: &'static str = "Token";
+    }
+    impl author::Value for B {
+        const NAME: &'static str = "Token";
+    }
+    #[derive(Default)]
+    struct Source;
+    #[derive(Io)]
+    struct SourceIo<'a> {
+        out: Output<'a, A>,
+    }
+    #[signal(name = "Source")]
+    impl Source {
+        #[on(now)]
+        fn publish(&mut self, io: SourceIo<'_>) {
+            io.out.write_noeq(A);
+        }
+    }
+    #[derive(Default)]
+    struct Reader;
+    #[derive(Io)]
+    struct ReaderIo<'a> {
+        input: Input<'a, B>,
+        out: Output<'a, f64>,
+    }
+    #[signal(name = "Reader")]
+    impl Reader {
+        #[on(change, cleanup)]
+        fn read(&mut self, io: ReaderIo<'_>) {
+            io.out.write(if io.input.is_valid() { 1. } else { 0. });
+        }
+    }
+    let mut registry = SignalRegistry::new();
+    registry.register_signal::<Source>();
+    // Exercise the wiring check independently of the Python name collision check.
+    registry.custom_types.clear();
+    registry.register_signal::<Reader>();
+    let configs = [
+        signal_config("a", "Source", vec![]),
+        signal_config("b", "Reader", vec![("input", "a".into())]),
+    ];
+    let err = SignalGraph::from_configs(&configs, &registry).unwrap_err();
+    assert!(matches!(err, BuildError::InvalidField { field, .. } if field == "input"));
+}
