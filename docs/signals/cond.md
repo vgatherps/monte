@@ -20,6 +20,11 @@ the unselected branch does not affect output validity.
   `signal_if_false`.
 - Valid if and only if `condition` is valid **and** the selected branch is
   valid. An invalid unselected branch does not invalidate `Cond`.
+- Two integer Signals keep their exact integer values. Two text Signals
+  return text. You cannot mix text with another type.
+- A number Signal or a Python `int` or `float` makes the result a number.
+  For example, `Cond(condition, Now(), 0)` converts the timestamp to a
+  floating-point number, which can lose nanosecond precision.
 - Pairing `Cond` with [`Invalid`](invalid.md)`()` is the standard pattern for
   making a Signal disappear outside a regime (for example, when a spread is too
   wide).

@@ -797,6 +797,21 @@ impl<T: ValueKind> Output<'_, T> {
     fn valid(&self) -> bool {
         self.frame.valid(self.out.slot)
     }
+    pub(crate) fn matches(&self, input: Input<'_, T>) -> bool
+    where
+        T: ValueEq,
+    {
+        match (self.valid(), input.stored()) {
+            (false, None) => true,
+            (true, Some(new)) => {
+                // SAFETY: the output is valid and only borrowed for the comparison.
+                let old = unsafe { T::stored(self.frame, self.out.offset) };
+                old.check_eq(new)
+            }
+            _ => false,
+        }
+    }
+
     #[inline(always)]
     fn publish(&self) {
         let word = self.frame.output_bits(self.out.slot);

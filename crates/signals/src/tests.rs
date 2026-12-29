@@ -1276,8 +1276,8 @@ fn profiling_counts_candles_but_not_clock_ticks_for_a_clock_dependent() {
 #[test]
 fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
     let string = |value: &str| Value::String(value.to_owned());
-    let copy = |id: &str, input: &str| {
-        signal_config(id, "PreviousPacket", vec![("input_signal", string(input))])
+    let copy = |id: &str, kind: &str, input: &str| {
+        signal_config(id, kind, vec![("input_signal", string(input))])
     };
     let mut graph = SignalGraph::from_configs(
         &[
@@ -1293,17 +1293,17 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
                 "AggressorTrade",
                 vec![("instrument", string("EX.A"))],
             ),
-            copy("PreviousPacket:number", "Constant:one"),
-            copy("PreviousPacket:a", "Hold:hash"),
+            copy("PreviousPacket:number", "PreviousPacket", "Constant:one"),
+            copy("PreviousPacket:a", "PreviousPacketText", "Hold:hash"),
             signal_config(
                 "Hold:hash",
-                "Hold",
+                "HoldText",
                 vec![
                     ("input_signal", string("chain.transaction_hash")),
                     ("update_signal", string("Constant:one")),
                 ],
             ),
-            copy("PreviousPacket:now", "Now:n"),
+            copy("PreviousPacket:now", "PreviousPacketInteger", "Now:n"),
         ],
         &SignalRegistry::with_builtins(),
     )
