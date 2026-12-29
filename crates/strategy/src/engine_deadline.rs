@@ -95,7 +95,7 @@ impl StrategyEngine {
         timestamp: Timestamp,
         trigger_type: ActionTriggerType,
         signal_notifications: &[SignalNotification],
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         shared_market_data: &MarketDataEngine,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {

@@ -916,8 +916,8 @@ pub(crate) fn assert_live_replay_equivalence(
         for signal in signals {
             let id = signal.id.as_ref().unwrap();
             assert_eq!(
-                live_engine.signal_snapshot(id).unwrap(),
-                replay_engine.signal_snapshot(id).unwrap(),
+                live_engine.signal(id),
+                replay_engine.signal(id),
                 "packet {i} {id}"
             );
         }

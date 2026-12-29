@@ -762,28 +762,24 @@ mod tests {
                 runtime.on_after_packet();
             }
             let upper = runtime
-                .signal_snapshot(&SignalId::from(band_id("upper")))
+                .signal(&SignalId::from(band_id("upper")))
                 .unwrap()
-                .value
                 .as_f64()
                 .unwrap();
             let lower = runtime
-                .signal_snapshot(&SignalId::from(band_id("lower")))
+                .signal(&SignalId::from(band_id("lower")))
                 .unwrap()
-                .value
                 .as_f64()
                 .unwrap();
-            let percent_b = runtime
-                .signal_snapshot(&SignalId::from(band_id("percent_b")))
-                .unwrap();
+            let percent_b = runtime.signal(&SignalId::from(band_id("percent_b")));
             assert_eq!(
                 upper, lower,
                 "num_std={num_std}: flat series has zero width"
             );
             assert!(
-                !percent_b.is_valid,
+                percent_b.is_none(),
                 "num_std={num_std}: percent_b must stay invalid on constant price, got {:?}",
-                percent_b.value
+                percent_b
             );
         }
 

@@ -10,7 +10,7 @@ use monte_execution::{
 };
 use monte_feed::{BookUpdate, TradeUpdate};
 use monte_post_trade::{ActionRecord, ActionTriggerType, BboRecord, PostTradeSink};
-use monte_signals::{SignalNotification, SignalSnapshot};
+use monte_signals::{SignalNotification, SignalValue};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -269,7 +269,7 @@ where
         timestamp: Timestamp,
         start_ns: Timestamp,
         signal_notifications: &[SignalNotification],
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         shared_market_data: impl Into<crate::SharedFeeds<'a>>,
         trigger: &ReplayTrigger,
@@ -310,7 +310,7 @@ where
         timestamp: Timestamp,
         trigger_type: ActionTriggerType,
         signal_notifications: &[SignalNotification],
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         shared_market_data: &MarketDataEngine,
     ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
@@ -351,7 +351,7 @@ where
         timestamp: Timestamp,
         start_ns: Timestamp,
         signal_notifications: &[SignalNotification],
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         shared_market_data: impl Into<crate::SharedFeeds<'a>>,
     ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
@@ -374,7 +374,7 @@ where
         cycle: &mut StrategyEngineCycle,
         signal_notifications: &[SignalNotification],
         trigger_type: ActionTriggerType,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         shared_market_data: &MarketDataEngine,
         trigger: Option<&ReplayTrigger>,
@@ -440,7 +440,7 @@ where
         &mut self,
         timestamp: Timestamp,
         trigger: ActionTriggerType,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
         let cycle = self.engine.cancel_all_for_invalid_feed_with_context(
@@ -465,7 +465,7 @@ where
     pub fn on_order_event_with_context(
         &mut self,
         event: OrderEvent,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<StrategyEngineOrderEventCycle, StrategyRunnerError<S::Error>> {
         let mut cycle = self.capture_actions(|engine| {
@@ -491,7 +491,7 @@ where
     pub fn on_order_events_with_context(
         &mut self,
         events: Vec<OrderEvent>,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, StrategyRunnerError<S::Error>> {
         let timed_events = events.into_iter().map(TimedOrderEvent::untimed).collect();
@@ -506,7 +506,7 @@ where
         &mut self,
         timed_events: Vec<TimedOrderEvent>,
         context: Option<(
-            &BTreeMap<SignalId, SignalSnapshot>,
+            &BTreeMap<SignalId, Option<SignalValue>>,
             &BTreeMap<InstrumentId, BookEvent>,
         )>,
         poll: &mut VenuePoll<S::Error>,
@@ -609,7 +609,7 @@ where
 
     pub fn poll_venue_with_context(
         &mut self,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, StrategyRunnerError<S::Error>> {
         self.poll_venue_inner(Some((fair_values, books)))
@@ -619,7 +619,7 @@ where
     fn poll_venue_inner(
         &mut self,
         context: Option<(
-            &BTreeMap<SignalId, SignalSnapshot>,
+            &BTreeMap<SignalId, Option<SignalValue>>,
             &BTreeMap<InstrumentId, BookEvent>,
         )>,
     ) -> VenuePoll<S::Error> {

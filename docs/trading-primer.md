@@ -150,7 +150,7 @@ Venue feeds  -->  MarketDataEngine  -->  SignalGraph (DAG)  -->  StrategyEngine
 | Trading concept | In this repo | Where to read next |
 | --- | --- | --- |
 | Live or historical order book + trades | **`Feed`** (updated by `MarketDataEngine`) | [Market Data](concepts/market-data.md) |
-| Streaming feature (midpoint, depth, spread, fair value) | **`Signal`** (a reactive DAG node with `value` + `is_valid`) | [Signals](concepts/signals.md) |
+| Streaming feature (midpoint, depth, spread, fair value) | **`Signal`**. An invalid Signal has no value. | [Signals](concepts/signals.md) |
 | Market maker posting passive bids/asks | **`Quoter`** Actor | [Actors](concepts/actors/README.md) |
 | Opportunistic taker sending IOC orders when mispriced | **`Aggressor`** Actor | [Actors](concepts/actors/README.md) |
 | Risk limits, drawdown stop, mode state machine | **`Strategy`** + `PnLMonitor` + `OrderManager` | [Strategies](concepts/strategies/README.md) |

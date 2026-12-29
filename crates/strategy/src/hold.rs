@@ -6,7 +6,7 @@ use crate::{
 use monte_core::{BookEvent, InstrumentId, SignalId, Timestamp};
 use monte_execution::{ExecutionVenue, OrderManagerError};
 use monte_post_trade::{ActionTriggerType, PostTradeSink};
-use monte_signals::SignalSnapshot;
+use monte_signals::SignalValue;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -122,7 +122,7 @@ impl<V: ExecutionVenue, S: PostTradeSink> StrategyRunner<V, S> {
         &mut self,
         key: TradingHold,
         timestamp: Timestamp,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         shared_market_data: impl Into<SharedFeeds<'a>>,
     ) -> Result<Option<StrategyEngineCycle>, TradingHoldError<S::Error>> {
@@ -135,7 +135,7 @@ impl<V: ExecutionVenue, S: PostTradeSink> StrategyRunner<V, S> {
         &mut self,
         key: TradingHold,
         timestamp: Timestamp,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         shared_market_data: impl Into<SharedFeeds<'a>>,
     ) -> Result<Option<StrategyEngineCycle>, TradingHoldError<S::Error>> {
@@ -154,7 +154,7 @@ impl<V: ExecutionVenue, S: PostTradeSink> StrategyRunner<V, S> {
         key: TradingHold,
         active: bool,
         timestamp: Timestamp,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         shared_market_data: impl Into<SharedFeeds<'a>>,
     ) -> Result<Option<StrategyEngineCycle>, TradingHoldError<S::Error>> {

@@ -1,7 +1,7 @@
 use monte_core::{InstrumentId, Side, SignalId, Timestamp};
 use monte_engine::MarketDataEngine;
 use monte_execution::OrderEvent;
-use monte_signals::SignalSnapshot;
+use monte_signals::{SignalValue, ValueRef};
 use monte_strategy::{StrategyEngine, StrategyEngineOrderEventCycle};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -533,24 +533,23 @@ impl FillMarkouts {
 /// Where PnL marks are read: the signals as they are now, or as a batch case
 /// last saw them.
 pub(crate) trait PnlMarks {
-    fn snapshot(&self, signal: &SignalId) -> Option<SignalSnapshot>;
+    fn snapshot(&self, signal: &SignalId) -> Option<ValueRef<'_>>;
 
     /// The mark signal's value, if valid.
     fn pnl_mark(&self, signal: Option<&SignalId>) -> Option<f64> {
-        let snapshot = self.snapshot(signal?)?;
-        snapshot.is_valid.then(|| snapshot.value.as_f64()).flatten()
+        self.snapshot(signal?)?.as_f64()
     }
 }
 
 impl PnlMarks for MarketDataEngine {
-    fn snapshot(&self, signal: &SignalId) -> Option<SignalSnapshot> {
-        self.signal_snapshot(signal)
+    fn snapshot(&self, signal: &SignalId) -> Option<ValueRef<'_>> {
+        self.signal(signal)
     }
 }
 
-impl PnlMarks for BTreeMap<SignalId, SignalSnapshot> {
-    fn snapshot(&self, signal: &SignalId) -> Option<SignalSnapshot> {
-        self.get(signal).cloned()
+impl PnlMarks for BTreeMap<SignalId, Option<SignalValue>> {
+    fn snapshot(&self, signal: &SignalId) -> Option<ValueRef<'_>> {
+        self.get(signal)?.as_ref().map(SignalValue::as_ref)
     }
 }
 

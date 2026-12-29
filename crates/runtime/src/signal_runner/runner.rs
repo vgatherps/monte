@@ -514,23 +514,14 @@ impl SignalRunnerCore {
 
         let mut emitted = 0;
         for (idx, output) in self.outputs.iter_mut().enumerate() {
-            let Some(snapshot) = self
-                .market_data
-                .signal_snapshot_by_index(output.signal_index)
-            else {
-                output.pending_publish_at_ns = None;
-                output.pending_event_ts_ns = None;
-                output.pending_valid = None;
-                output.pending_value = None;
-                output.retry_backoff_ns = 0;
-                continue;
-            };
             let feeds_valid = output
                 .required_feeds
                 .iter()
                 .all(|&feed_idx| self.market_data.feeds.is_valid_at(feed_idx));
-            let converted_value = SignalOutputValue::from_signal_value(&snapshot.value);
-            let effective_valid = snapshot.is_valid && feeds_valid && converted_value.is_some();
+            let converted_value = self.market_data.signal_by_index(output.signal_index)
+                .filter(|_| feeds_valid)
+                .and_then(SignalOutputValue::from_signal_value);
+            let effective_valid = converted_value.is_some();
             let signal_dirty = self.dirty_scratch[idx];
             // Impulses reset during after_packet. Until another notification
             // arrives, retry the value captured before that reset.
@@ -538,7 +529,7 @@ impl SignalRunnerCore {
             let effective_value = if pending {
                 output.pending_value.clone()
             } else {
-                effective_valid.then_some(converted_value).flatten()
+                converted_value
             };
 
             let (should_publish, throttled_due_ns) = match &output.last_published {

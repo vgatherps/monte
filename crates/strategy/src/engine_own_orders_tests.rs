@@ -102,10 +102,9 @@ fn engine(feeds_show_own_orders: bool) -> StrategyEngine {
 fn value(engine: &StrategyEngine, id: &str) -> f64 {
     let snapshot = engine
         .market_data
-        .signal_snapshot(&SignalId::from(id))
-        .unwrap();
-    assert!(snapshot.is_valid, "{id} is invalid");
-    match snapshot.value {
+        .signal_value(&SignalId::from(id))
+        .unwrap_or_else(|| panic!("{id} is invalid"));
+    match snapshot {
         SignalValue::Number(value) => value,
         other => panic!("expected a number, got {other:?}"),
     }

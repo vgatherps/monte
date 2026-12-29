@@ -41,8 +41,8 @@ mod pending;
 mod profile;
 mod signals;
 
-use context::SignalIndices;
-pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, SignalValue, ValueType};
+pub use context::{Dependency, SignalContext, SignalUpdate, SignalValue, ValueRef, ValueType};
+use context::{SignalIndices, SignalSnapshot};
 pub use own_orders::{OwnLevel, OwnRestingOrders};
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
@@ -60,10 +60,11 @@ use signals::{
     build_implied_apy_signal, build_invalid_signal, build_linear_combination_signal,
     build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
     build_now_signal, build_previous_packet_signal, build_price_for_notional_signal,
-    build_price_for_resting_quantity_signal, build_price_for_size_signal, build_realized_apy_signal,
-    build_time_clock_signal, build_time_lag_signal, build_time_to_expiry_signal,
-    build_trade_attr_impulse_signal, build_trade_impact_impulse_signal,
-    build_tree_ensemble_signal, build_volume_clocked_ema_signal, build_weighted_ema_signal,
+    build_price_for_resting_quantity_signal, build_price_for_size_signal,
+    build_realized_apy_signal, build_time_clock_signal, build_time_lag_signal,
+    build_time_to_expiry_signal, build_trade_attr_impulse_signal,
+    build_trade_impact_impulse_signal, build_tree_ensemble_signal, build_volume_clocked_ema_signal,
+    build_weighted_ema_signal,
 };
 pub use signals::{PropagationGate, time_clock_interval_ns};
 
@@ -396,6 +397,15 @@ pub trait Signal {
 
     fn value(&self) -> SignalValue;
     fn is_valid(&self) -> bool;
+
+    /// Returns the output the graph caches. An override must return the same
+    /// value and validity as `(self.value(), self.is_valid())`.
+    fn snapshot(&self) -> SignalSnapshot {
+        SignalSnapshot {
+            value: self.value(),
+            is_valid: self.is_valid(),
+        }
+    }
 }
 
 pub type SignalConstructor = fn(&SignalConfig) -> Result<Box<dyn Signal>, BuildError>;
@@ -713,16 +723,19 @@ impl SignalGraph {
         self.profile.set_enabled(enabled);
     }
 
-    pub fn signal_snapshot(&self, id: &SignalId) -> Option<SignalSnapshot> {
-        self.context.snapshot(id).cloned()
+    /// Returns `None` for an invalid column or an unknown ID.
+    pub fn signal(&self, id: &SignalId) -> Option<ValueRef<'_>> {
+        self.signal_by_index(self.signal_index(id)?)
     }
 
     pub fn signal_index(&self, id: &SignalId) -> Option<usize> {
         self.context.signal_index(id)
     }
 
-    pub fn signal_snapshot_by_index(&self, index: usize) -> Option<&SignalSnapshot> {
-        self.context.snapshot_by_index(index)
+    /// Returns `None` for an invalid column or an unknown index.
+    pub fn signal_by_index(&self, index: usize) -> Option<ValueRef<'_>> {
+        let snapshot = self.context.snapshot_by_index(index)?;
+        snapshot.is_valid.then(|| snapshot.value.as_ref())
     }
 
     pub fn signal_value_type_by_index(&self, index: usize) -> Option<ValueType> {
@@ -730,13 +743,13 @@ impl SignalGraph {
     }
 
     pub fn signal_value(&self, id: &SignalId) -> Option<SignalValue> {
-        self.signal_snapshot(id).map(|snapshot| snapshot.value)
+        self.signal(id).map(SignalValue::from)
     }
 
     pub fn is_valid(&self, id: &SignalId) -> bool {
-        self.signal_snapshot(id)
-            .map(|snapshot| snapshot.is_valid)
-            .unwrap_or(false)
+        self.context
+            .snapshot(id)
+            .is_some_and(|snapshot| snapshot.is_valid)
     }
 
     pub fn notification_filter<'a>(
@@ -778,7 +791,8 @@ impl SignalGraph {
     /// All instruments subscribed to book, trade, or raw market data updates by at least one
     /// signal in the graph, in sorted instrument ID order.
     pub fn subscribed_instruments(&self) -> Vec<InstrumentId> {
-        self.feed_subscriptions.keys()
+        self.feed_subscriptions
+            .keys()
             .chain(self.market_data_update_subscribers.keys())
             .cloned()
             .collect::<BTreeSet<_>>()
@@ -798,7 +812,12 @@ impl SignalGraph {
         visited[root_index] = true;
         while let Some(index) = stack.pop() {
             let signal_id = &self.order[index];
-            instruments.extend(self.signals[index].market_data_update_subscriptions().iter().cloned());
+            instruments.extend(
+                self.signals[index]
+                    .market_data_update_subscriptions()
+                    .iter()
+                    .cloned(),
+            );
             for (instrument, subs) in &self.feed_subscriptions {
                 if subs.contains_subscriber(signal_id) {
                     instruments.insert(instrument.clone());
@@ -972,10 +991,7 @@ impl SignalGraph {
             .is_some_and(|subs| (subs.mask & (1u8 << kind)) != 0)
     }
 
-    pub fn on_market_data_update(
-        &mut self,
-        event: &MarketDataUpdate,
-    ) -> Vec<SignalNotification> {
+    pub fn on_market_data_update(&mut self, event: &MarketDataUpdate) -> Vec<SignalNotification> {
         let mut notifications = Vec::new();
         self.on_market_data_update_into(event, &mut notifications);
         notifications
@@ -1095,8 +1111,8 @@ impl SignalGraph {
             {
                 always_pos += 1;
             }
-            let next_always = (always_pos < always_len)
-                .then(|| self.always_after_packet_subscribers[always_pos]);
+            let next_always =
+                (always_pos < always_len).then(|| self.always_after_packet_subscribers[always_pos]);
             let next_dirty = dirty_after_packet.first();
             let index = match (next_always, next_dirty) {
                 (Some(a), Some(d)) if a < d => {
@@ -1244,11 +1260,7 @@ impl SignalGraph {
         notifications
     }
 
-    pub fn set_now_ns_into(
-        &mut self,
-        now_ns: u64,
-        notifications: &mut Vec<SignalNotification>,
-    ) {
+    pub fn set_now_ns_into(&mut self, now_ns: u64, notifications: &mut Vec<SignalNotification>) {
         let advances = match &mut self.event_scopes {
             Some(scopes) => scopes.advance(now_ns),
             None => now_ns != self.context.now_ns(),
@@ -1297,7 +1309,9 @@ impl SignalGraph {
         debug_assert!(
             self.own_resting_order_subscribers.iter().all(|index| {
                 let signal = &self.signals[*index];
-                !signal.own_resting_order_subscriptions().contains(instrument)
+                !signal
+                    .own_resting_order_subscriptions()
+                    .contains(instrument)
                     || signal.book_update_subscriptions().contains(instrument)
             }),
             "set_own_resting_orders_without_notify requires every own_resting_order_subscriptions subscriber for {instrument} to also subscribe to book_update_subscriptions"
@@ -1480,7 +1494,8 @@ impl SignalGraph {
             #[cfg(feature = "profiling")]
             if let Some(callback_start) = callback_start {
                 let elapsed = callback_start.elapsed();
-                self.profile.record_feed_callback(&self.order[index], elapsed);
+                self.profile
+                    .record_feed_callback(&self.order[index], elapsed);
                 self.profile
                     .event_profile_mut(event_kind)
                     .feed_callback
@@ -2049,7 +2064,10 @@ impl SignalGraph {
             .into_iter()
             .map(|(instrument, (mask, by_kind))| {
                 let by_kind = by_kind.map(Arc::<[usize]>::from);
-                (instrument, MarketDataInstrumentSubscribers { mask, by_kind })
+                (
+                    instrument,
+                    MarketDataInstrumentSubscribers { mask, by_kind },
+                )
             })
             .collect();
         (global_mask, map)
@@ -2081,13 +2099,7 @@ impl SignalGraph {
     ) -> SignalContext {
         let snapshots = order
             .iter()
-            .map(|id| {
-                let signal = signals.get(id).expect("topological id exists");
-                SignalSnapshot {
-                    value: signal.value(),
-                    is_valid: signal.is_valid(),
-                }
-            })
+            .map(|id| signals.get(id).expect("topological id exists").snapshot())
             .collect();
         SignalContext::new(signal_indices.clone(), snapshots)
     }
@@ -2103,13 +2115,7 @@ impl SignalGraph {
     }
 
     fn refresh_context_snapshot(&mut self, index: usize) {
-        let snapshot = {
-            let signal = &self.signals[index];
-            SignalSnapshot {
-                value: signal.value(),
-                is_valid: signal.is_valid(),
-            }
-        };
+        let snapshot = self.signals[index].snapshot();
         self.context.update_snapshot(index, snapshot);
     }
 
@@ -2233,18 +2239,16 @@ pub trait MutableSignalState {
     }
 
     fn set_value_and_validity(&mut self, next: Option<SignalValue>) -> SignalUpdate {
-        let old_value = self.value_mut().clone();
-        let old_validity = *self.valid_mut();
-        let (new_value, new_validity) = match next {
-            Some(value) => (value, true),
-            None => (old_value.clone(), false),
-        };
-
-        *self.value_mut() = new_value.clone();
-        *self.valid_mut() = new_validity;
-
+        let new_validity = next.is_some();
+        let stored = self.value_mut();
+        // On invalidation a retained NaN still compares unequal to itself.
+        let value_dirty = *stored != *next.as_ref().unwrap_or(stored);
+        if let Some(value) = next {
+            *stored = value;
+        }
+        let old_validity = std::mem::replace(self.valid_mut(), new_validity);
         SignalUpdate {
-            value_dirty: old_value != new_value,
+            value_dirty,
             validity_changed: old_validity != new_validity,
         }
     }
@@ -2364,7 +2368,10 @@ pub fn required_usize_param(config: &SignalConfig, field: &str) -> Result<usize,
     }
 }
 
-pub fn required_f64_array_param(config: &SignalConfig, field: &str) -> Result<Vec<f64>, BuildError> {
+pub fn required_f64_array_param(
+    config: &SignalConfig,
+    field: &str,
+) -> Result<Vec<f64>, BuildError> {
     let Some(Value::Array(values)) = config.params.get(field) else {
         return if config.params.contains_key(field) {
             Err(BuildError::InvalidField {
@@ -2424,7 +2431,10 @@ pub fn required_signal_id_array_param(
         .collect()
 }
 
-pub fn required_signal_id_param(config: &SignalConfig, field: &str) -> Result<SignalId, BuildError> {
+pub fn required_signal_id_param(
+    config: &SignalConfig,
+    field: &str,
+) -> Result<SignalId, BuildError> {
     match config.params.get(field) {
         Some(Value::String(value)) => Ok(SignalId::from(value.as_str())),
         Some(_) => Err(BuildError::InvalidField {

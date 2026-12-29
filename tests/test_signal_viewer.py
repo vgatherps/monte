@@ -1376,6 +1376,20 @@ class SignalViewerTests(unittest.TestCase):
             self.assertEqual(paths(None, None, actions), (None, fills))
             self.assertEqual(paths(None, None, None), (None, None))
 
+    def test_an_invalid_fair_value_is_not_shown_as_a_price(self) -> None:
+        shown = _run_viewer_js(
+            """
+            const records = [
+              { fair_value: 0, fair_value_is_valid: false },
+              { fair_value: 0, fair_value_is_valid: true },
+              { fair_value: 2 },
+              { fair_value: null, fair_value_is_valid: null },
+            ];
+            this.__result = [actionMetaText, responseMetaText].map(text => records.map(text));
+            """
+        )
+        self.assertEqual(shown, [["fv invalid", "fv 0", "fv 2", ""]] * 2)
+
     def test_ended_orders_leave_the_book_and_a_refused_cancel_does_not(self) -> None:
         run = self.FIXTURES / "simulations/univ4_monusdc_500_2026-11-29_074510_080000"
         self.assertEqual(

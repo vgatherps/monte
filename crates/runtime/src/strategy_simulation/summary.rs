@@ -1,7 +1,7 @@
 use monte_core::{InstrumentId, SignalId, Timestamp};
 use monte_execution::FillLiquidity;
 use monte_post_trade::{ActionRecord, FillRecord};
-use monte_signals::SignalSnapshot;
+use monte_signals::SignalValue;
 use monte_strategy::{StrategyEngine, StrategyMetrics, StrategyRuntime};
 use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
@@ -337,7 +337,7 @@ pub(crate) fn final_pnl_marks(
 
 pub(crate) fn final_pnl_marks_from_snapshots(
     engine: &StrategyEngine,
-    fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+    fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
     last_pnl_marks: Option<&BTreeMap<InstrumentId, f64>>,
     last_metrics: Option<StrategyMetrics>,
 ) -> Result<BTreeMap<InstrumentId, f64>> {

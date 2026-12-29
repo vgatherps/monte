@@ -758,7 +758,7 @@ fn summarize_single_case(
 fn summarize_multi_case(
     case: &mut SimulationStrategyCase,
     case_spec: &SimulationStrategyCaseSpec,
-    final_fair_values: &BTreeMap<SignalId, monte_signals::SignalSnapshot>,
+    final_fair_values: &BTreeMap<SignalId, Option<monte_signals::SignalValue>>,
     gas: &BTreeMap<InstrumentId, Gas>,
     #[cfg(feature = "profiling")] profile: &mut SimulationProfile,
 ) -> Result<SimulationSummary> {

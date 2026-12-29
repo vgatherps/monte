@@ -3,7 +3,7 @@ pub(crate) use monte_core::strategy_telemetry::{
     StrategyActorSnapshot, StrategyFeedSnapshot, StrategyOrderSnapshot, StrategyPositionSnapshot,
 };
 use monte_execution::{LiveOrder, OrderStatus};
-use monte_signals::{SignalSnapshot, SignalValue};
+use monte_signals::ValueRef;
 use monte_strategy::{StrategyEngine, StrategyMetrics, StrategyMode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -197,27 +197,25 @@ fn actor_snapshots(engine: &StrategyEngine) -> Vec<StrategyActorSnapshot> {
         .actors()
         .iter()
         .map(|slot| {
-            let snapshot = engine.market_data.signal_snapshot(&slot.valuation);
+            let snapshot = engine.market_data.signal(&slot.valuation);
             StrategyActorSnapshot {
                 actor_id: slot.actor.id().to_string(),
                 actor_type: slot.actor_type.clone(),
                 instrument: slot.instrument.to_string(),
                 valuation: slot.valuation.to_string(),
-                fair_value: snapshot.as_ref().map(signal_snapshot_value),
-                fair_value_number: snapshot
-                    .as_ref()
-                    .and_then(|snapshot| snapshot.value.as_f64()),
-                fair_value_is_valid: snapshot.is_some_and(|snapshot| snapshot.is_valid),
+                fair_value: snapshot.map(signal_snapshot_value),
+                fair_value_number: snapshot.and_then(ValueRef::as_f64),
+                fair_value_is_valid: snapshot.is_some(),
             }
         })
         .collect()
 }
 
-fn signal_snapshot_value(snapshot: &SignalSnapshot) -> JsonValue {
-    match &snapshot.value {
-        SignalValue::Number(value) => serde_json::json!(value),
-        SignalValue::Integer(value) => serde_json::json!(value.to_string()),
-        SignalValue::Text(value) => serde_json::json!(value),
+fn signal_snapshot_value(snapshot: ValueRef<'_>) -> JsonValue {
+    match snapshot {
+        ValueRef::Number(value) => serde_json::json!(value),
+        ValueRef::Integer(value) => serde_json::json!(value.to_string()),
+        ValueRef::Text(value) => serde_json::json!(value),
     }
 }
 
@@ -265,4 +263,49 @@ fn order_status_text(status: OrderStatus) -> &'static str {
         OrderStatus::Rejected => "rejected",
         OrderStatus::Expired => "expired",
     }
+}
+
+#[test]
+fn actor_snapshot_distinguishes_an_invalid_valuation_from_zero() {
+    use crate::bot::tests::runtime_config_json;
+    use monte_config::RuntimeConfig;
+    use monte_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
+    use monte_feed::FeedBookLevel;
+    use monte_signals::SignalRegistry;
+    use serde_json::json;
+
+    let mut raw: JsonValue = serde_json::from_str(runtime_config_json()).unwrap();
+    let strategy = &mut raw["strategy"];
+    let midpoint = strategy["actors"][0]["valuation"].clone();
+    strategy["signals"].as_array_mut().unwrap().push(json!({
+        "id": "LinearCombination:zero", "type": "LinearCombination",
+        "signals": [midpoint], "weights": [0.0]
+    }));
+    strategy["actors"][0]["valuation"] = "LinearCombination:zero".into();
+    let config = RuntimeConfig::from_json(&raw.to_string()).unwrap();
+    let mut engine = crate::build_strategy_engine_with_prod_strategy_id(
+        &config,
+        &SignalRegistry::with_builtins(),
+        1,
+    )
+    .unwrap();
+    let actor = |engine: &StrategyEngine| serde_json::to_value(&actor_snapshots(engine)[0]).unwrap();
+    let invalid = actor(&engine);
+    assert_eq!(invalid.get("fair_value"), Some(&JsonValue::Null));
+    assert_eq!(invalid.get("fair_value_number"), Some(&JsonValue::Null));
+    assert_eq!(invalid["fair_value_is_valid"], false);
+
+    let book = BookSnapshot::new(
+        1,
+        "KURU2.XAUT0USDC",
+        vec![FeedBookLevel::aggregate(99.0, 1.0)],
+        vec![FeedBookLevel::aggregate(101.0, 1.0)],
+    );
+    engine
+        .on_market_data_packet(MarketDataPacket::single(MarketDataUpdate::book_snapshot(book)))
+        .unwrap();
+    let zero = actor(&engine);
+    assert_eq!(zero["fair_value"], 0.0);
+    assert_eq!(zero["fair_value_number"], 0.0);
+    assert_eq!(zero["fair_value_is_valid"], true);
 }

@@ -6,7 +6,7 @@ use crate::process::{SampleRow, SampleSink};
 use anyhow::{Context, Result, bail};
 use monte_config::SignalSamplingConfig;
 use monte_core::Timestamp;
-use monte_signals::{SignalSnapshot, SignalValue, ValueType};
+use monte_signals::{ValueRef, ValueType};
 use std::{
     fs::{self, File},
     io::{self, BufWriter, Seek, SeekFrom, Write},
@@ -430,20 +430,20 @@ impl TypedCells {
     pub(crate) fn set(
         &mut self,
         slot: ColumnSlot,
-        snapshot: Option<&SignalSnapshot>,
+        snapshot: Option<ValueRef<'_>>,
     ) -> Result<(), String> {
-        let Some(snapshot) = snapshot.filter(|snapshot| snapshot.is_valid) else {
+        let Some(snapshot) = snapshot else {
             return Ok(());
         };
-        match (slot, &snapshot.value) {
-            (ColumnSlot::Number(index), SignalValue::Number(value)) => self.values[index] = *value,
-            (ColumnSlot::Integer { value, exact }, SignalValue::Integer(integer)) => {
-                self.integers[exact] = i64::try_from(*integer)
+        match (slot, snapshot) {
+            (ColumnSlot::Number(index), ValueRef::Number(value)) => self.values[index] = value,
+            (ColumnSlot::Integer { value, exact }, ValueRef::Integer(integer)) => {
+                self.integers[exact] = i64::try_from(integer)
                     .map_err(|_| format!("{integer} does not fit a 64-bit integer"))?;
-                self.values[value] = *integer as f64;
+                self.values[value] = integer as f64;
             }
-            (ColumnSlot::Text(index), SignalValue::Text(text)) => {
-                self.text[index] = Some(text.clone());
+            (ColumnSlot::Text(index), ValueRef::Text(text)) => {
+                self.text[index] = Some(text.to_owned());
             }
             (_, value) => {
                 return Err(format!(

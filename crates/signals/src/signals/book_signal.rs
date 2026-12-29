@@ -147,12 +147,12 @@ impl<R: BookReader, const EXCLUDE_OWN: bool> Signal for BookSignal<R, EXCLUDE_OW
 #[cfg(test)]
 mod tests {
     use crate::test_support::{apply_book_from_levels, assert_notification, signal_config};
-    use crate::{SignalGraph, SignalRegistry, SignalValue};
+    use crate::{SignalGraph, SignalRegistry};
     use monte_core::SignalId;
     use serde_json::json;
 
     #[test]
-    fn direct_readers_skip_adjusted_books_and_retain_values_while_invalid() {
+    fn direct_readers_skip_adjusted_books_and_return_none_while_invalid() {
         let instrument = ("instrument", json!("EX.A"));
         let mut graph = SignalGraph::from_configs(
             &[
@@ -181,16 +181,9 @@ mod tests {
         update(&mut graph, bids());
         let invalidated = update(&mut graph, vec![]);
         assert!(update(&mut graph, vec![]).is_empty());
-        for (id, value) in [
-            ("Midpoint:m", 101.),
-            ("Microprice:m", 101.),
-            ("BookField:b", 100.),
-        ] {
+        for id in ["Midpoint:m", "Microprice:m", "BookField:b"] {
             assert_notification(&invalidated, id, false, true);
-            assert_eq!(
-                graph.signal_value(&SignalId::from(id)),
-                Some(SignalValue::Number(value))
-            );
+            assert_eq!(graph.signal(&SignalId::from(id)), None);
         }
         let restored = update(&mut graph, bids());
         for id in ["Midpoint:m", "Microprice:m", "BookField:b"] {

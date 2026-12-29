@@ -6,7 +6,7 @@ use monte_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use monte_feed::{BookUpdate, FeedBookLevel, TradeUpdate};
 use monte_market_data::live_consume::{EnvelopeMeta, ParsedEnvelope};
 use monte_signals::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
+    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, ValueRef,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -1892,10 +1892,9 @@ fn strictly_older_offchain_packet_is_dropped_and_does_not_overwrite_fresh_book()
         .unwrap();
     let snap = runner
         .market_data()
-        .signal_snapshot_by_index(mid_idx)
+        .signal_by_index(mid_idx)
         .unwrap();
-    assert!(snap.is_valid);
-    assert_eq!(snap.value, SignalValue::Number(101.0));
+    assert_eq!(snap, ValueRef::Number(101.0));
 }
 
 #[test]
@@ -2346,10 +2345,9 @@ fn bbo_does_not_regress_after_publisher_session_change() {
         .unwrap();
     let snap = runner
         .market_data()
-        .signal_snapshot_by_index(mid_idx)
+        .signal_by_index(mid_idx)
         .unwrap();
-    assert!(snap.is_valid);
-    assert_eq!(snap.value, SignalValue::Number(102.0));
+    assert_eq!(snap, ValueRef::Number(102.0));
 }
 
 #[test]

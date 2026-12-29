@@ -253,10 +253,9 @@ mod tests {
         let updates = runtime.on_after_packet();
 
         assert_notification(&updates, "Cond:maybe_selected", false, true);
-        assert!(!runtime.is_valid(&SignalId::from("Cond:maybe_selected")));
         assert_eq!(
             runtime.signal_value(&SignalId::from("Cond:maybe_selected")),
-            Some(SignalValue::Number(7.0))
+            None
         );
     }
 }
