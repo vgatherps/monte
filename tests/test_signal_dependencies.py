@@ -167,7 +167,8 @@ class SignalDependencyTests(unittest.TestCase):
             for field, value in signal.params.items():
                 if isinstance(value, Signal):
                     invalid = value.to_json()
-                    message = rf"{field} must be a Number"
+                    expected = {"moments": "CovarianceMoments", "window": "WindowSamples"}.get(field, "Number")
+                    message = rf"{field} must be a {expected}"
                 elif field == "signals":
                     invalid = [price, weight.to_json()]
                     message = r"signals\[1\] must be a Number"
