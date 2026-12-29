@@ -667,11 +667,11 @@ fn book_activity_samples_linked_orders_with_excess_and_mismatched_prints() {
 timestamp,BookSampler:b,TradeSampler:t,best_ask_quantity_0,BookActivityImpulse:base,BookActivityImpulse:notional
 100,1,0,10,0,0
 200,1,1,7,0,0
-200,1,0,5,2,202
+200,1,0,5,0,0
 300,1,0,10,0,0
-400,1,1,7,0,0
-400,1,0,7,2,204
-400,0,1,7,2,204
+400,1,1,7,3,303
+400,1,0,7,3,303
+400,0,1,7,0,0
 "
     );
 }
