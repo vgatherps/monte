@@ -75,18 +75,18 @@ only one observation. After-packet cleanup resets the impulses to zero.
 The Signal ignores that reset because it represents no new trade. The
 output holds between samples, including when the clock is inactive or invalid.
 
-Each output stays invalid until its own minimum is met. A sampled invalid or
-non-finite input clears shared history and restarts warmup for all outputs.
-Zero IQR invalidates
-only `scaled`, which recovers when the spread returns. Non-finite results
+The outputs stay invalid until the window contains `min_periods` samples.
+A sampled invalid or non-finite input clears the window and restarts warmup
+for all outputs. Zero IQR invalidates only `scaled`, which recovers when the
+spread returns. Non-finite results
 are invalid. Always check [Signal validity](../concepts/signals.md).
 
 ## Window size and performance
 
-Outputs with matching input, clock and window share one history,
-even with different `min_periods`. Each requested quartile is calculated at most
-once per sample. The graph picks
-the implementation at construction from the fixed window size.
+All outputs of one `RollingRankStats` use the same window. A different
+`min_periods` creates a separate node with its own history. Each node computes
+the quartiles once per sample after warmup. The window size determines which
+implementation the node uses:
 
 - Below 8,192 observations, a sorted array gives constant-time access to
   quartiles. Inserting and evicting samples can move up to the entire array.

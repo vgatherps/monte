@@ -10,26 +10,19 @@ fitted value.
 The slope has units of `y` per unit of `x`, the residual has units of `y`,
 and covariance has units of `x` times `y`. Correlation and R² are dimensionless.
 
-## Subscriptions, Callbacks, And Skip Logic
+## Sampling and state
 
-- **Signal dependencies:** `x`, `y`, and `clock` (deduplicated if any share an
-  ID). `x` and `y` must be declared in `dependencies()` so `EWCovariance` can
-  read their latest snapshots from `SignalContext` on clock ticks.
-- **Feed subscriptions:** None (derived signal; never subscribes to raw book or
-  trade feeds, `on_after_packet`, or global `now` — `now_subscribed() == false`).
-- **Clock behavior** — On a value or validity change to any dependency,
-  the signal checks whether `clock` is valid, finite and nonzero. If it is
-  inactive, the callback returns before reading `x` or `y` or borrowing shared
-  state. A clock that stays nonzero allows subsequent input changes to trigger
-  samples. A nonzero clock becoming valid can also trigger a sample without
-  changing its value.
-- **One sample per tick** — Use a pulse clock such as `TimeClock`. It returns
-  to zero after sampling. The gate skips the falling edge and input changes
-  between ticks, so the output holds its level until the next pulse.
-- **Shared state** — Siblings with the same `(x, y, clock, half_life_s, demean)`
-  share moments even when output thresholds differ. `PropagationGate` runs
-  the update once per propagation. After a valid sample, callbacks with
-  `now <= last_ts` leave the state unchanged.
+`EWCovarianceStats` reads `x`, `y` and `clock`. A change in value or validity
+on any input can trigger a sample while `clock` is valid, finite and nonzero.
+After a valid sample, the next timestamp must be later than the previous one.
+
+Use a pulse such as `TimeClock` for one sample per tick. The output holds
+when the pulse returns to zero and between ticks. If the clock stays nonzero,
+changes to `x` or `y` can trigger more samples.
+
+All outputs of one `EWCovarianceStats` use the same running moments. Changing
+`min_samples`, `min_var` or `min_w_sum` creates a separate node with its own
+state.
 
 ## Parameters
 
