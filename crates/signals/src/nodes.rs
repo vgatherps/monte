@@ -67,9 +67,10 @@ impl Frame<'_> {
         unsafe { *self.resets.add(index as usize / 64) |= 1 << (index % 64) };
     }
 
+    /// # Safety
+    /// `words` must point to a bit array in this frame that covers `slot`.
     #[inline(always)]
-    pub(crate) fn test(&self, words: *mut u64, slot: u32) -> bool {
-        // SAFETY: callers use frame bit arrays and slots resolved against this graph.
+    pub(crate) unsafe fn test(&self, words: *const u64, slot: u32) -> bool {
         unsafe { *words.add(slot as usize / 64) & (1 << (slot % 64)) != 0 }
     }
 

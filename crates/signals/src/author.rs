@@ -421,10 +421,14 @@ impl<'a, T: ValueKind> Input<'a, T> {
     }
     pub fn cloned(self) -> Option<T> where T: PortValue { self.get().map(T::capture) }
     #[inline(always)]
-    pub fn is_valid(self) -> bool { self.frame.test(self.frame.valid, T::slot(self.address)) }
+    pub fn is_valid(self) -> bool {
+        // SAFETY: the input address was resolved against this graph's slots.
+        unsafe { self.frame.test(self.frame.valid, T::slot(self.address)) }
+    }
     pub fn fired(self) -> Option<T::Read<'a>> {
         let slot = T::slot(self.address);
-        if self.frame.test(self.frame.changed, slot) || self.frame.test(self.frame.flipped, slot) {
+        // SAFETY: both bit arrays cover every resolved input slot.
+        if unsafe { self.frame.test(self.frame.changed, slot) || self.frame.test(self.frame.flipped, slot) } {
             self.get()
         } else { None }
     }
@@ -527,7 +531,10 @@ impl<'a, T: ValueKind> Port<'a> for Output<'a, T> {
 
 impl<T: ValueKind> Output<'_, T> {
     #[inline(always)]
-    fn valid(&self) -> bool { self.frame.test(self.frame.valid, self.out.slot) }
+    fn valid(&self) -> bool {
+        // SAFETY: this port owns an output slot in the same frame.
+        unsafe { self.frame.test(self.frame.valid, self.out.slot) }
+    }
 
     #[inline(always)]
     fn publish(&self, changed: bool) {
