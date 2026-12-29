@@ -245,8 +245,8 @@ proptest! {
             );
             for (index, id) in reference.order.iter().enumerate() {
                 prop_assert_eq!(
-                    graph.signal_snapshot_by_index(index),
-                    reference.signal_snapshot_by_index(index),
+                    graph.signal_by_index(index),
+                    reference.signal_by_index(index),
                     "{} after event {}", id, i
                 );
             }

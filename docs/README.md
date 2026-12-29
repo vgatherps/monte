@@ -28,7 +28,7 @@ Skim these five terms before diving in (full definitions in the [Glossary](gloss
 
 - **Segment:** a UTC-aligned 15-minute Avro file recording one instrument's market data stream.
 - **Feed:** the live or replayed order book and trade state for one instrument, plus a validity flag.
-- **Signal:** a deterministic value (plus `is_valid`) updated as packets arrive — composed in Python, executed in Rust.
+- **Signal:** the output of a calculation in the Signal graph. You configure it in Python, and Rust updates it as packets arrive. An invalid Signal has no value.
 - **Valuation:** a Signal that estimates fair value for an instrument (for example, a fitted `LinearCombination`).
 - **Actor:** a strategy component (`Quoter` for passive resting limit orders, `Aggressor` for immediate-or-cancel taker orders) that turns a valuation and position into order requests.
 

@@ -9,7 +9,7 @@ Key takeaways:
 - **One graph from research to live:** `signal_sampling`, `strategy_simulation`, and `monte_bot` run the exact same Rust `SignalGraph` over the exact same packet lifecycle.
 - **Compute once, reuse everywhere:** deterministic content-hashed IDs deduplicate shared sub-Signals, and dirty propagation only re-evaluates nodes whose inputs actually changed.
 - **Deterministic order by construction:** explicit dependencies are validated and topologically sorted at startup, eliminating hidden callback-ordering bugs.
-- **First-class validity:** every node outputs `(value, is_valid)`, so stale feeds, thin books, and warmup periods propagate automatically and stop Actors from quoting on bad numbers.
+- **An invalid Signal has no value.** If a stale Feed or a thin book makes an Actor's valuation invalid, the Actor places no new orders.
 - **Clean boundary between valuation and execution:** Signals estimate state and fair value; Actors are terminal consumers that never feed back into the graph.
 
 ## Contents
@@ -32,7 +32,7 @@ Key takeaways:
 | **Regime filters** | Often live in a notebook filter and get forgotten in prod | Scattered `if` checks duplicated across strategies | Signals in the graph (`Cond`, spread/staleness guards) enforced everywhere |
 | **Shared computation** | N/A offline; often duplicated in prod | Every strategy recomputes its own midpoints, EMAs, and trade flow | Content-hashed nodes are instantiated and computed once |
 | **Callback ordering** | Vectorized columns hide event-order bugs | Fragile — depends on manual call order inside `on_book` / `on_trade` | Topological sort over explicit `dependencies()` |
-| **Missing / stale data** | `NaN`s handled ad hoc in pandas | Easy to accidentally trade on a stale float or `0.0` | Explicit `(value, is_valid)` pair checked by every consumer |
+| **Missing / stale data** | `NaN`s handled ad hoc in pandas | Easy to accidentally trade on a stale float or `0.0` | An invalid Signal has no value, so consumers can distinguish it from `0.0` |
 | **Iteration speed** | Fast to prototype, slow and risky to ship | Slow — every experiment requires editing and rebuilding strategy code | Fast — compose existing Rust primitives from Python without recompiling |
 
 ## 1. Zero Research-to-Production Skew
@@ -55,7 +55,7 @@ flowchart LR
 
 ## 2. Composition Over Monoliths
 
-A Signal compresses high-dimensional, streaming market data (every level of multiple order books plus every trade print) into a single `(value, is_valid)` stream.
+A Signal can turn a stream of book updates into a single price. For example, `Midpoint` returns the average of the best bid and ask. If either side is missing, it has no value.
 
 When Signals are small, single-purpose nodes:
 
@@ -85,13 +85,13 @@ In `SignalGraph`:
 
 Trading on a stale, uninitialized, or illiquid number is far worse than not quoting at all. In ad-hoc code, "missing" gets overloaded with `0.0`, `NaN`, or the last seen price, and every consumer has to remember to guard against it.
 
-Every Signal in `SignalGraph` carries an explicit boolean `is_valid` alongside `value`:
+An invalid Signal has no value. Here's how that affects the graph:
 
 - A `BookField` goes invalid if the requested level disappears.
 - `PriceForSize` / `PriceForNotional` go invalid if displayed depth is too thin.
 - A source Signal goes invalid if its underlying `Feed` goes stale or disconnects.
 - Composed Signals propagate invalidity downstream automatically unless a node explicitly handles it (for example, `Cond` or `Hold`).
-- Terminal consumers act on `is_valid`: `signal_sampling` writes a blank cell, and Actors pull or suppress orders rather than quoting on a stale valuation.
+- `signal_sampling` writes a blank cell for an invalid Signal. An Actor whose valuation is invalid cancels resting orders and places no new ones.
 
 ## 6. Clean Separation Between Valuation and Execution
 

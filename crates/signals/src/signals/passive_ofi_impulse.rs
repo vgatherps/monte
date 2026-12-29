@@ -1229,7 +1229,7 @@ mod tests {
                         .into_iter()
                         .filter(|n| &n.id == id)
                         .collect::<Vec<_>>();
-                    trace.push((graph.signal_snapshot(id).unwrap(), updates));
+                    trace.push((graph.signal_value(id), updates));
                 };
             let updates =
                 graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&feed, 1));
@@ -1539,11 +1539,11 @@ mod tests {
         let net_id = SignalId::from("PassiveOFIImpulse:net");
 
         // Starts invalid before feed is seeded.
-        assert!(!graph.signal_snapshot(&net_id).unwrap().is_valid);
+        assert!(!graph.is_valid(&net_id));
 
         let mut feed = seeded_feed(&graph, &[(99.9, 10.0)], &[(100.1, 10.0)]);
         send_snapshot(&mut graph, &feed, 1);
-        assert!(graph.signal_snapshot(&net_id).unwrap().is_valid);
+        assert!(graph.is_valid(&net_id));
         assert_signal_number_close(&graph, "PassiveOFIImpulse:net", 0.0);
 
         // Reseed snapshot with completely different quantities must emit 0.0, not a spike.
@@ -1555,14 +1555,14 @@ mod tests {
         // Crossed / empty book invalidates signal and clears reference state.
         let empty_feed = seeded_feed(&graph, &[], &[(100.1, 2.0)]);
         send_book_delta(&mut graph, &empty_feed, Side::Buy, 99.9, 0.0, 3);
-        assert!(!graph.signal_snapshot(&net_id).unwrap().is_valid);
+        assert!(!graph.is_valid(&net_id));
         graph.on_after_packet();
-        assert!(!graph.signal_snapshot(&net_id).unwrap().is_valid);
+        assert!(!graph.is_valid(&net_id));
 
         // Recovery via non-snapshot update re-seeds cleanly at 0.0 without spiking.
         feed = seeded_feed(&graph, &[(99.9, 100.0)], &[(100.1, 100.0)]);
         send_book_delta(&mut graph, &feed, Side::Buy, 99.9, 100.0, 4);
-        assert!(graph.signal_snapshot(&net_id).unwrap().is_valid);
+        assert!(graph.is_valid(&net_id));
         assert_signal_number_close(&graph, "PassiveOFIImpulse:net", 0.0);
     }
 
@@ -1882,21 +1882,18 @@ mod tests {
             TradeUpdate::new(5, Side::Buy, 102.0, 2.0),
         ));
         let cancel = graph
-            .signal_snapshot(&SignalId::from("PassiveOFIImpulse:cancel"))
+            .signal(&SignalId::from("PassiveOFIImpulse:cancel"))
             .unwrap()
-            .value
             .as_f64()
             .unwrap();
         let qc = graph
-            .signal_snapshot(&SignalId::from("PassiveOFIImpulse:queue_cancel"))
+            .signal(&SignalId::from("PassiveOFIImpulse:queue_cancel"))
             .unwrap()
-            .value
             .as_f64()
             .unwrap();
         let rc = graph
-            .signal_snapshot(&SignalId::from("PassiveOFIImpulse:reprice_cancel"))
+            .signal(&SignalId::from("PassiveOFIImpulse:reprice_cancel"))
             .unwrap()
-            .value
             .as_f64()
             .unwrap();
         assert!(

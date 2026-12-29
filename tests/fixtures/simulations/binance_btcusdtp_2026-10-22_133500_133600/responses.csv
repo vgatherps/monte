@@ -153,7 +153,7 @@ timestamp,answer_observed_ts,venue_ts,response_apply_ts,latest_market_data_sourc
 1792676103087407701,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,78,,,,BINANCE.BTCUSDTP,sell,82011,0.001,0,0,0.003,Midpoint:a1423edd229cb402,82008.8,true,,,,82009.8,1.009
 1792676103089426068,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,74,,,,BINANCE.BTCUSDTP,buy,82007.3,0.001,0,0,0.003,Midpoint:a1423edd229cb402,82008.3,true,,,,82009.8,1.009
 1792676103089426068,,,,,,accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,79,sim-79,,,BINANCE.BTCUSDTP,buy,82006.2,0.001,0.001,0,0.003,Midpoint:a1423edd229cb402,82008.3,true,,,,82009.8,1.009
-1792676103089603007,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,79,,,,BINANCE.BTCUSDTP,buy,82006.2,0.001,0,0,0.003,Midpoint:a1423edd229cb402,82008,false,,,,82009.8,1.009
+1792676103089603007,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,79,,,,BINANCE.BTCUSDTP,buy,82006.2,0.001,0,0,0.003,Midpoint:a1423edd229cb402,0,false,,,,82009.8,1.009
 1792676103158543365,,,,,,accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,80,sim-80,,,BINANCE.BTCUSDTP,buy,82003.5,0.001,0.001,0,0.003,Midpoint:a1423edd229cb402,82005.65,true,,82005.6,0.125,82005.7,37.666
 1792676103158543365,,,,,,accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,81,sim-81,,,BINANCE.BTCUSDTP,sell,82007.8,0.001,0.001,0,0.003,Midpoint:a1423edd229cb402,82005.65,true,,82005.6,0.125,82005.7,37.666
 1792676103336196050,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,81,sim-81,,,BINANCE.BTCUSDTP,sell,82007.8,0.001,0,0,0.003,Midpoint:a1423edd229cb402,82005.6,true,,82005.3,0.755,82005.4,11.264
@@ -1443,8 +1443,8 @@ timestamp,answer_observed_ts,venue_ts,response_apply_ts,latest_market_data_sourc
 1792676152828993979,,,,,,accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,729,sim-728,,,BINANCE.BTCUSDTP,buy,81866.4,0.001,0.001,0,0.001,Midpoint:a1423edd229cb402,81868.45,true,,81866.7,13.489,,
 1792676152829050749,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,729,,,,BINANCE.BTCUSDTP,buy,81866.4,0.001,0,0,0.001,Midpoint:a1423edd229cb402,81868.75,true,,81866.7,13.489,,
 1792676152829050749,,,,,,accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,730,sim-729,,,BINANCE.BTCUSDTP,buy,81866.7,0.001,0.001,0,0.001,Midpoint:a1423edd229cb402,81868.75,true,,81866.7,13.489,,
-1792676152832009164,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,726,,,,BINANCE.BTCUSDTP,sell,81870.2,0.001,0,0,0.001,Midpoint:a1423edd229cb402,81868.75,false,,81866.7,13.489,,
-1792676152832009164,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,730,,,,BINANCE.BTCUSDTP,buy,81866.7,0.001,0,0,0.001,Midpoint:a1423edd229cb402,81868.75,false,,81866.7,13.489,,
+1792676152832009164,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,726,,,,BINANCE.BTCUSDTP,sell,81870.2,0.001,0,0,0.001,Midpoint:a1423edd229cb402,0,false,,81866.7,13.489,,
+1792676152832009164,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,730,,,,BINANCE.BTCUSDTP,buy,81866.7,0.001,0,0,0.001,Midpoint:a1423edd229cb402,0,false,,81866.7,13.489,,
 1792676152922800984,,,,,,accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,731,sim-730,,,BINANCE.BTCUSDTP,buy,81869,0.001,0.001,0,0.001,Midpoint:a1423edd229cb402,81871.05,true,,81871,4.848,81871.2,0.002
 1792676152922800984,,,,,,accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,732,sim-731,,,BINANCE.BTCUSDTP,sell,81873.1,0.001,0.001,0,0.001,Midpoint:a1423edd229cb402,81871.05,true,,81871,4.848,81871.2,0.002
 1792676153024559266,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,731,sim-730,,,BINANCE.BTCUSDTP,buy,81869,0.001,0,0,0.001,Midpoint:a1423edd229cb402,81871.15,true,,81871,11.903,81871.3,11.434
@@ -1676,7 +1676,7 @@ timestamp,answer_observed_ts,venue_ts,response_apply_ts,latest_market_data_sourc
 1792676157230626612,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,850,,,,BINANCE.BTCUSDTP,sell,81857.2,0.001,0,0,0.004,Midpoint:a1423edd229cb402,81855,true,,,,81856.1,106.483
 1792676157231005841,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,848,,,,BINANCE.BTCUSDTP,buy,81853.3,0.001,0,0,0.004,Midpoint:a1423edd229cb402,81854.25,true,,,,81856.1,106.483
 1792676157231005841,,,,,,accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,851,sim-849,,,BINANCE.BTCUSDTP,buy,81852.2,0.001,0.001,0,0.004,Midpoint:a1423edd229cb402,81854.25,true,,,,81856.1,106.483
-1792676157231102161,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,851,,,,BINANCE.BTCUSDTP,buy,81852.2,0.001,0,0,0.004,Midpoint:a1423edd229cb402,81854.25,false,,,,81856.1,106.483
+1792676157231102161,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,851,,,,BINANCE.BTCUSDTP,buy,81852.2,0.001,0,0,0.004,Midpoint:a1423edd229cb402,0,false,,,,81856.1,106.483
 1792676157308729443,,,,,,accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,852,sim-850,,,BINANCE.BTCUSDTP,buy,81846.6,0.001,0.001,0,0.004,Midpoint:a1423edd229cb402,81848.65,true,,81848.6,6.595,81848.7,0.034
 1792676157308729443,,,,,,accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,853,sim-851,,,BINANCE.BTCUSDTP,sell,81850.7,0.001,0.001,0,0.004,Midpoint:a1423edd229cb402,81848.65,true,,81848.6,6.595,81848.7,0.034
 1792676157625445129,,,,,,cancel_accepted,,Strategy:default,0,Quoter:c2d2971a4f42d393,Quoter,853,sim-851,,,BINANCE.BTCUSDTP,sell,81850.7,0.001,0,0,0.004,Midpoint:a1423edd229cb402,81848.54999999999,true,,81847.9,0.22300000000000003,81848.7,0.081

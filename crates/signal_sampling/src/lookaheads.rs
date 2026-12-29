@@ -320,10 +320,7 @@ impl EventClockKind {
 }
 
 pub(crate) fn signal_number(engine: &MarketDataEngine, signal_id: &SignalId) -> Option<f64> {
-    engine
-        .signal_snapshot(signal_id)
-        .filter(|snapshot| snapshot.is_valid)
-        .and_then(|snapshot| snapshot.value.as_f64())
+    engine.signal(signal_id)?.as_f64()
 }
 
 fn string_param(config: &LookaheadConfig, field: &str) -> Result<String> {

@@ -12,7 +12,7 @@ use monte_engine::{
     MarketDataPacket, MarketDataUpdate, SourceExchange, VenueEventLoop,
 };
 use monte_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
-use monte_signals::{SignalNotification, SignalRegistry, SignalSnapshot, SignalValue};
+use monte_signals::{SignalNotification, SignalRegistry, ValueRef};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::{Value as JsonValue, json};
@@ -65,7 +65,7 @@ struct TraceFrame {
     update: Option<TraceUpdate>,
     book: TraceBook,
     books: Vec<TraceBook>,
-    signals: BTreeMap<String, TraceSignalSnapshot>,
+    signals: BTreeMap<String, TraceSignalRecord>,
     notifications: Vec<TraceNotification>,
 }
 
@@ -138,7 +138,7 @@ struct TraceBookLevel {
 }
 
 #[derive(Serialize)]
-struct TraceSignalSnapshot {
+struct TraceSignalRecord {
     is_valid: bool,
     formatted: String,
     value: JsonValue,
@@ -715,26 +715,26 @@ fn trace_book_level(level: &BookLevel) -> TraceBookLevel {
 fn trace_signal_snapshots(
     engine: &MarketDataEngine,
     signal_ids: &[SignalId],
-) -> BTreeMap<String, TraceSignalSnapshot> {
+) -> BTreeMap<String, TraceSignalRecord> {
     signal_ids
         .iter()
         .map(|id| {
             (
                 id.to_string(),
-                trace_signal_snapshot(engine.signal_snapshot(id)),
+                trace_signal_snapshot(engine.signal(id)),
             )
         })
         .collect()
 }
 
-fn trace_signal_snapshot(snapshot: Option<SignalSnapshot>) -> TraceSignalSnapshot {
+fn trace_signal_snapshot(snapshot: Option<ValueRef<'_>>) -> TraceSignalRecord {
     match snapshot {
-        Some(snapshot) if snapshot.is_valid => TraceSignalSnapshot {
+        Some(snapshot) => TraceSignalRecord {
             is_valid: true,
-            formatted: format_signal_value(&snapshot.value),
-            value: signal_value_json(&snapshot.value),
+            formatted: format_signal_value(snapshot),
+            value: signal_value_json(snapshot),
         },
-        Some(_) | None => TraceSignalSnapshot {
+        None => TraceSignalRecord {
             is_valid: false,
             formatted: String::new(),
             value: JsonValue::Null,
@@ -742,11 +742,11 @@ fn trace_signal_snapshot(snapshot: Option<SignalSnapshot>) -> TraceSignalSnapsho
     }
 }
 
-fn signal_value_json(value: &SignalValue) -> JsonValue {
+fn signal_value_json(value: ValueRef<'_>) -> JsonValue {
     match value {
-        SignalValue::Number(value) => json!(value),
-        SignalValue::Integer(value) => json!(value.to_string()),
-        SignalValue::Text(value) => json!(value),
+        ValueRef::Number(value) => json!(value),
+        ValueRef::Integer(value) => json!(value.to_string()),
+        ValueRef::Text(value) => json!(value),
     }
 }
 

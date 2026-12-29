@@ -10,7 +10,7 @@ use monte_feed::{
 };
 use monte_signals::{
     BuildError as SignalGraphBuildError, OwnRestingOrders, SignalGraph, SignalNotification,
-    SignalRegistry, SignalSnapshot,
+    SignalRegistry, SignalValue, ValueRef,
 };
 #[cfg(feature = "profiling")]
 use monte_signals::{SignalEventPhaseProfile, SignalGraphProfile, TimedCounter};
@@ -1743,16 +1743,20 @@ impl MarketDataEngine {
         self.signal_graph.on_time_clock_cleanup()
     }
 
-    pub fn signal_snapshot(&self, id: &SignalId) -> Option<SignalSnapshot> {
-        self.signal_graph.signal_snapshot(id)
+    pub fn signal(&self, id: &SignalId) -> Option<ValueRef<'_>> {
+        self.signal_graph.signal(id)
+    }
+
+    pub fn signal_value(&self, id: &SignalId) -> Option<SignalValue> {
+        self.signal_graph.signal_value(id)
     }
 
     pub fn signal_index(&self, id: &SignalId) -> Option<usize> {
         self.signal_graph.signal_index(id)
     }
 
-    pub fn signal_snapshot_by_index(&self, index: usize) -> Option<&SignalSnapshot> {
-        self.signal_graph.signal_snapshot_by_index(index)
+    pub fn signal_by_index(&self, index: usize) -> Option<ValueRef<'_>> {
+        self.signal_graph.signal_by_index(index)
     }
 
     pub fn signal_value_type_by_index(&self, index: usize) -> Option<monte_signals::ValueType> {
@@ -1765,12 +1769,11 @@ impl MarketDataEngine {
     pub fn signal_snapshots_for<'a>(
         &self,
         ids: impl IntoIterator<Item = &'a SignalId>,
-    ) -> BTreeMap<SignalId, SignalSnapshot> {
+    ) -> BTreeMap<SignalId, Option<SignalValue>> {
         ids.into_iter()
             .filter_map(|id| {
-                self.signal_graph
-                    .signal_snapshot(id)
-                    .map(|snapshot| (id.clone(), snapshot))
+                let index = self.signal_index(id)?;
+                Some((id.clone(), self.signal_by_index(index).map(SignalValue::from)))
             })
             .collect()
     }
@@ -1783,18 +1786,18 @@ impl MarketDataEngine {
     pub fn refresh_signal_snapshots<'a>(
         &self,
         ids: impl IntoIterator<Item = &'a SignalId>,
-        snapshots: &mut BTreeMap<SignalId, SignalSnapshot>,
+        snapshots: &mut BTreeMap<SignalId, Option<SignalValue>>,
     ) {
         for id in ids {
-            match self.signal_graph.signal_snapshot(id) {
-                Some(snapshot) => match snapshots.get_mut(id) {
-                    Some(entry) => *entry = snapshot,
-                    None => {
-                        snapshots.insert(id.clone(), snapshot);
-                    }
-                },
+            let Some(index) = self.signal_index(id) else {
+                snapshots.remove(id);
+                continue;
+            };
+            let value = self.signal_by_index(index).map(SignalValue::from);
+            match snapshots.get_mut(id) {
+                Some(entry) => *entry = value,
                 None => {
-                    snapshots.remove(id);
+                    snapshots.insert(id.clone(), value);
                 }
             }
         }
@@ -2116,9 +2119,8 @@ mod aggregate_books_for_tests {
     }
 
     fn activity(engine: &MarketDataEngine, id: &str) -> f64 {
-        let snapshot = engine.signal_snapshot(&SignalId::from(id)).unwrap();
-        assert!(snapshot.is_valid);
-        let monte_signals::SignalValue::Number(value) = snapshot.value else {
+        let snapshot = engine.signal_value(&SignalId::from(id)).unwrap();
+        let monte_signals::SignalValue::Number(value) = snapshot else {
             panic!()
         };
         value
@@ -2410,7 +2412,7 @@ mod now_ns_tests {
     }
 
     fn now_signal(engine: &MarketDataEngine) -> Option<i128> {
-        match engine.signal_snapshot(&SignalId::from("Now"))?.value {
+        match engine.signal_value(&SignalId::from("Now"))? {
             monte_signals::SignalValue::Integer(value) => Some(value),
             _ => None,
         }
@@ -2544,8 +2546,7 @@ mod now_ns_tests {
         );
         assert_eq!(
             engine
-                .signal_snapshot(&SignalId::from("TimeClock:100ms"))
-                .map(|snapshot| snapshot.value),
+                .signal_value(&SignalId::from("TimeClock:100ms")),
             Some(monte_signals::SignalValue::Number(1.0))
         );
         assert_eq!(engine.now_ns(), 1_130_000_123);
@@ -2751,6 +2752,32 @@ mod scalar_feed_tests {
     use serde_json::json;
 
     #[test]
+    fn snapshots_keep_invalid_columns_but_skip_unknown_ids() {
+        let id = SignalId::from("price");
+        let unknown = SignalId::from("unknown");
+        let config = serde_json::from_value(json!({
+            "id": "price", "type": "ExternalScalar", "instrument": "EXT_MODEL.MONUSDC", "key": "price"
+        })).unwrap();
+        let instrument = InstrumentId::from("EXT_MODEL.MONUSDC");
+        let mut engine = MarketDataEngine::from_signal_configs(
+            &[config], [instrument.clone()], &SignalRegistry::with_builtins(),
+        ).unwrap();
+        let index = engine.signal_index(&id).unwrap();
+        let mut values = engine.signal_snapshots_for([&id, &unknown]);
+        assert_eq!(values, BTreeMap::from([(id.clone(), None)]));
+        values.insert(unknown.clone(), Some(SignalValue::Number(5.0)));
+        for (time, price) in [(1, Some(0.0)), (2, None)] {
+            engine.on_packet(MarketDataPacket::scalar_update(ScalarUpdate::new(
+                time, instrument.clone(), "price", price,
+            )));
+            engine.refresh_signal_snapshots([&id, &unknown], &mut values);
+            assert_eq!(values, BTreeMap::from([(id.clone(), price.map(SignalValue::Number))]));
+            assert_eq!(engine.signal_by_index(index), price.map(ValueRef::Number));
+            assert_eq!(engine.signal(&unknown), None);
+        }
+    }
+
+    #[test]
     fn scalar_only_feed_seeds_on_finite_value_and_feed_health_gates_feed_is_valid() {
         let instrument = InstrumentId::from("EXT_MODEL.MONUSDC");
         let signal_id = SignalId::from("ExternalScalar:fair");
@@ -2772,7 +2799,7 @@ mod scalar_feed_tests {
 
         assert!(engine.feeds[&instrument].seed_on_scalar());
         assert!(!engine.feed_is_valid(&instrument));
-        assert!(!engine.signal_snapshot(&signal_id).unwrap().is_valid);
+        assert!(engine.signal(&signal_id).is_none());
 
         // Leading None invalidation must NOT seed the feed.
         engine.on_packet(MarketDataPacket::scalar_update(ScalarUpdate::new(
@@ -2782,7 +2809,7 @@ mod scalar_feed_tests {
             None,
         )));
         assert!(!engine.feed_is_valid(&instrument));
-        assert!(!engine.signal_snapshot(&signal_id).unwrap().is_valid);
+        assert!(engine.signal(&signal_id).is_none());
 
         // First finite scalar seeds both the feed and ExternalScalar.
         let cycles = engine.on_packet(MarketDataPacket::scalar_update(ScalarUpdate::new(
@@ -2794,22 +2821,21 @@ mod scalar_feed_tests {
         assert_eq!(cycles.len(), 1);
         assert!(matches!(cycles[0], MarketDataEngineCycle::Scalar { .. }));
         assert!(engine.feed_is_valid(&instrument));
-        let snap = engine.signal_snapshot(&signal_id).unwrap();
-        assert!(snap.is_valid);
-        assert_eq!(snap.value, SignalValue::Number(0.025));
+        let snap = engine.signal_value(&signal_id).unwrap();
+        assert_eq!(snap, SignalValue::Number(0.025));
 
         // Feed-level stale/gapped marks gate `feed_is_valid` uniformly (without
         // mutating signal validity directly), matching book and trade signals.
         assert!(engine.set_feed_stale(&instrument, true));
         assert!(!engine.feed_is_valid(&instrument));
-        assert!(engine.signal_snapshot(&signal_id).unwrap().is_valid);
+        assert!(engine.signal(&signal_id).is_some());
 
         assert!(engine.set_feed_stale(&instrument, false));
         assert!(engine.feed_is_valid(&instrument));
 
         assert!(engine.set_feed_gapped(&instrument, true));
         assert!(!engine.feed_is_valid(&instrument));
-        assert!(engine.signal_snapshot(&signal_id).unwrap().is_valid);
+        assert!(engine.signal(&signal_id).is_some());
 
         assert!(engine.set_feed_gapped(&instrument, false));
         assert!(engine.feed_is_valid(&instrument));
@@ -2823,7 +2849,7 @@ mod scalar_feed_tests {
             None,
         )));
         assert!(engine.feed_is_valid(&instrument));
-        assert!(!engine.signal_snapshot(&signal_id).unwrap().is_valid);
+        assert!(engine.signal(&signal_id).is_none());
     }
 
     /// A scalar update's cycle leads with what the new time changed, as a
@@ -2951,7 +2977,7 @@ mod scalar_feed_tests {
             !engine.feed_is_valid(&instrument),
             "combined feed with book subscribers must wait for its book snapshot"
         );
-        assert!(engine.signal_snapshot(&scalar_id).unwrap().is_valid);
+        assert!(engine.signal(&scalar_id).is_some());
 
         engine.on_book_snapshot(BookSnapshot::new(
             2_000,
@@ -2966,7 +2992,7 @@ mod scalar_feed_tests {
             "book snapshot must preserve previously stored scalars"
         );
         assert_eq!(
-            engine.signal_snapshot(&mid_id).unwrap().value,
+            engine.signal_value(&mid_id).unwrap(),
             SignalValue::Number(100.5)
         );
     }

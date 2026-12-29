@@ -330,7 +330,7 @@ mod tests {
             }
             batched.finish_packet_valuations(&mut actual);
             for id in eager.topological_order() {
-                assert_eq!(eager.signal_snapshot(id), batched.signal_snapshot(id));
+                assert_eq!(eager.signal(id), batched.signal(id));
             }
             assert_eq!(
                 eager.context.propagation_id(),
@@ -368,7 +368,7 @@ mod tests {
             }
             batched.finish_packet_valuations(&mut out);
             for (index, id) in eager.topological_order().iter().enumerate() {
-                assert_eq!(eager.signal_snapshot(id), batched.signal_snapshot(id));
+                assert_eq!(eager.signal(id), batched.signal(id));
                 assert_eq!(
                     eager.context.numeric[index].to_bits(),
                     batched.context.numeric[index].to_bits()

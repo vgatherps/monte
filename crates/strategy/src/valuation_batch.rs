@@ -1,7 +1,7 @@
 use crate::{ActorSlot, MarketDataEngine, price_collar::valid_reference};
 use monte_actors::usable_edge_bps;
 use monte_core::SignalId;
-use monte_signals::{SignalNotification, SignalSnapshot, SignalUpdate};
+use monte_signals::{SignalNotification, SignalUpdate, SignalValue};
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -24,7 +24,7 @@ pub struct ValuationBatch {
 #[derive(Clone)]
 struct Valuation {
     index: usize,
-    before: SignalSnapshot,
+    before: Option<SignalValue>,
 }
 
 impl ValuationBatch {
@@ -36,10 +36,7 @@ impl ValuationBatch {
                 slots[index] = values.len();
                 values.push(Valuation {
                     index,
-                    before: data
-                        .signal_snapshot_by_index(index)
-                        .expect("valuation index")
-                        .clone(),
+                    before: data.signal_by_index(index).map(SignalValue::from),
                 });
             }
         }
@@ -81,8 +78,8 @@ impl ValuationBatch {
     ) -> impl Iterator<Item = (&'a SignalId, bool)> {
         self.order_references.iter().filter_map(move |&slot| {
             let value = &self.values[slot];
-            let before = valid_reference(Some(&value.before));
-            let after = valid_reference(data.signal_snapshot_by_index(value.index));
+            let before = valid_reference(value.before.as_ref().map(SignalValue::as_ref));
+            let after = valid_reference(data.signal_by_index(value.index));
             (before != after).then(|| {
                 (
                     &data.signal_graph.topological_order()[value.index],
@@ -111,18 +108,16 @@ impl ValuationBatch {
         self.edges
             .iter()
             .filter(|edge| {
-                let after = data.signal_snapshot_by_index(edge.index);
-                usable_edge_bps(&edge.before) != after.and_then(usable_edge_bps)
+                let after = data.signal_by_index(edge.index);
+                edge.before.as_ref().and_then(|v| usable_edge_bps(v.as_ref()))
+                    != after.and_then(usable_edge_bps)
             })
             .map(|edge| &data.signal_graph.topological_order()[edge.index])
     }
 
     fn capture_values(values: &mut [Valuation], data: &MarketDataEngine) {
         for value in values {
-            let snapshot = data
-                .signal_snapshot_by_index(value.index)
-                .expect("valuation index");
-            value.before.clone_from(snapshot);
+            value.before = data.signal_by_index(value.index).map(SignalValue::from);
         }
     }
 
@@ -145,16 +140,11 @@ impl ValuationBatch {
             let Some(value) = self.values.get(self.slots[index]) else {
                 continue;
             };
-            let after = data
-                .signal_snapshot_by_index(index)
-                .expect("valuation index");
+            let after = data.signal_by_index(index);
+            let before = value.before.as_ref().map(SignalValue::as_ref);
             let update = SignalUpdate {
-                // Invalid snapshots retain a number from the last valid update.
-                value_dirty: n.update.value_dirty
-                    && (value.before.is_valid || after.is_valid)
-                    && value.before.value != after.value,
-                validity_changed: n.update.validity_changed
-                    && value.before.is_valid != after.is_valid,
+                value_dirty: n.update.value_dirty && before != after,
+                validity_changed: n.update.validity_changed && before.is_some() != after.is_some(),
             };
             if update != n.update {
                 result.to_mut()[i].update = update;

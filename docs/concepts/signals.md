@@ -2,7 +2,7 @@
 
 Think of the `SignalGraph` as a **reactive DAG (like a spreadsheet)** of
 streaming computations over market events. Each **Signal** node consumes market
-data or other Signals and outputs a `(value, is_valid)` pair whenever its inputs
+data or other Signals and publishes a value or becomes invalid when its inputs
 change. You wire Signals together in Python, serialize them to JSON, and Rust
 runs the exact same graph in signal sampling, simulation, and live trading.
 
@@ -11,9 +11,8 @@ Key rules:
 - **Compose in Python or implement in Rust:** build from library types such as
   `Midpoint`, `PriceForSize`, `LinearCombination`, and `Expression` when they
   express the idea, or write a custom Rust Signal when you need custom state.
-- **Every Signal has a value and a validity flag.** Invalid means "do not
-  use": an Actor whose valuation is invalid places no orders, and signal
-  sampling writes a blank cell. Check `is_valid`, never the number.
+- **An invalid Signal has no value.** An Actor whose valuation is invalid
+  places no new orders, and signal sampling writes a blank cell.
 - **Impulse Signals hold a value only for the packet that produced it,** then
   reset (for example, the size of the trade that just printed).
 - **Two input styles:** a *source* Signal subscribes to raw book or trade updates;
@@ -86,22 +85,17 @@ flowchart LR
 
 ## Validity
 
-Every Signal has two outputs:
+`SignalGraph::signal` returns `Some(value)` for a valid output and `None`
+for an invalid one. Zero and empty text are valid values. In post-trade
+records, check the validity flag: an invalid fair value is recorded as zero
+with `fair_value_is_valid` set to `false`.
 
-| Output | Meaning |
-| --- | --- |
-| `value` | A `SignalValue`, usually a number. |
-| `is_valid` | Whether consumers may use `value`. |
+Examples of invalid Signals:
 
-- **Actors must check validity.** Signal sampling writes a blank cell for an
-  invalid Signal.
-- **Read `is_valid`, not the number.** An invalid Signal may keep its old
-  number internally.
-- **Examples of invalidity:**
-  - a book field when the requested level is missing.
-  - fixed-notional depth (average price to fill a fixed quote value, e.g. $10k)
-    when visible book size is insufficient.
-  - a composed Signal when a required dependency is invalid.
+- A book field when the requested level is missing.
+- Fixed-notional depth (average price to fill a fixed quote value, e.g. $10k)
+  when visible book size is insufficient.
+- A composed Signal when a required dependency is invalid.
 
 ## Impulses
 

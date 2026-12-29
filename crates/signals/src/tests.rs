@@ -99,10 +99,9 @@ fn propagates_validity_changes_without_value_changes() {
 
     assert_notification(&updates, "Midpoint:a", false, true);
     assert_notification(&updates, "LinearCombination:fair", false, true);
-    assert!(!runtime.is_valid(&SignalId::from("LinearCombination:fair")));
     assert_eq!(
         runtime.signal_value(&SignalId::from("LinearCombination:fair")),
-        Some(SignalValue::Number(56.5))
+        None
     );
 }
 

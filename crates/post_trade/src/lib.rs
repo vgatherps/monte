@@ -16,7 +16,7 @@ use monte_core::{
     ResponseLifecycleTimestamps, Side, SignalId, StrategyId, TimeInForce, Timestamp, VenueOrderId,
 };
 use monte_execution::{FillLiquidity, LiveOrder, OrderEvent, OrderRequest};
-use monte_signals::SignalSnapshot;
+use monte_signals::SignalValue;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 
@@ -176,11 +176,12 @@ pub struct SignalRecord {
 }
 
 impl SignalRecord {
-    pub fn from_snapshot(signal_id: impl Into<SignalId>, snapshot: &SignalSnapshot) -> Self {
+    pub fn from_snapshot(signal_id: impl Into<SignalId>, snapshot: Option<&SignalValue>) -> Self {
+        let value = snapshot.and_then(SignalValue::as_f64);
         Self {
             signal_id: signal_id.into(),
-            value: snapshot.value.as_f64().unwrap_or(0.0),
-            is_valid: snapshot.is_valid,
+            value: value.unwrap_or(0.0),
+            is_valid: value.is_some(),
         }
     }
 }
@@ -210,9 +211,10 @@ impl DecisionContextRecord {
         strategy_mode: StrategyMode,
         position_instr: f64,
         fair_value_signal_id: impl Into<SignalId>,
-        fair_value: &SignalSnapshot,
+        fair_value: Option<&SignalValue>,
         book: Option<&BookEvent>,
     ) -> Self {
+        let fair_value = fair_value.and_then(SignalValue::as_f64);
         Self {
             strategy_id: strategy_id.into(),
             prod_strategy_id,
@@ -220,8 +222,8 @@ impl DecisionContextRecord {
             strategy_mode: strategy_mode.into(),
             position_instr,
             fair_value_signal_id: fair_value_signal_id.into(),
-            fair_value: fair_value.value.as_f64().unwrap_or(0.0),
-            fair_value_is_valid: fair_value.is_valid,
+            fair_value: fair_value.unwrap_or(0.0),
+            fair_value_is_valid: fair_value.is_some(),
             bbo: book.map(BboRecord::from_book).unwrap_or_default(),
             top_level_signals: Vec::new(),
         }
@@ -859,10 +861,7 @@ mod tests {
             StrategyMode::Normal,
             50.0,
             "Midpoint:fair",
-            &SignalSnapshot {
-                value: SignalValue::Number(100.0),
-                is_valid: true,
-            },
+            Some(&SignalValue::Number(100.0)),
             Some(&BookEvent::new(
                 "KURU1.MONUSDC",
                 vec![BookLevel::new(99.0, 1000.0)],

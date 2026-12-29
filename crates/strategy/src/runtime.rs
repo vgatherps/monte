@@ -15,7 +15,7 @@ use monte_core::venue_capabilities::venue_capabilities_for_instrument;
 use monte_core::{ActorId, BookEvent, InstrumentId, Side, SignalId, StrategyId};
 use monte_engine::SourceExchange;
 use monte_execution::{CancelOrderIdentifier, OrderManager};
-use monte_signals::{SignalNotification, SignalSnapshot, SignalUpdate};
+use monte_signals::{SignalNotification, SignalValue, SignalUpdate};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -121,16 +121,13 @@ impl ActorSlot {
     /// counts as invalid, never as a request for `valuation`.
     pub fn side_fair_values<'a>(
         &self,
-        snapshot_for: impl Fn(&SignalId) -> Option<&'a SignalSnapshot>,
+        snapshot_for: impl Fn(&SignalId) -> Option<&'a SignalValue>,
     ) -> Option<SideFairValues> {
-        let side = |id: &Option<SignalId>| match id {
-            Some(id) => snapshot_for(id).map(Some),
-            None => Some(None),
-        };
+        let read = |id: &SignalId| snapshot_for(id).map(SignalValue::as_ref);
         SideFairValues::new(
-            snapshot_for(&self.valuation)?,
-            side(&self.bid_valuation)?,
-            side(&self.ask_valuation)?,
+            read(&self.valuation),
+            self.bid_valuation.as_ref().map(read),
+            self.ask_valuation.as_ref().map(read),
         )
     }
 
@@ -685,7 +682,7 @@ impl StrategyRuntime {
 
     pub(crate) fn holds_quotes(
         &mut self,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
     ) -> bool {
         let [slot] = self.actors.as_slice() else {
             return false;
@@ -697,7 +694,7 @@ impl StrategyRuntime {
         {
             return false;
         }
-        let Some(fair) = slot.side_fair_values(|id| fair_values.get(id)) else {
+        let Some(fair) = slot.side_fair_values(|id| fair_values.get(id)?.as_ref()) else {
             return false;
         };
         let position = self.position_for_instrument(&slot.instrument);
@@ -749,7 +746,7 @@ impl StrategyRuntime {
     #[cfg(test)]
     pub fn collect_actor_intents(
         &self,
-        fair_value: SignalSnapshot,
+        fair_value: Option<SignalValue>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Vec<OrderIntent> {
         self.collect_actor_intents_with(
@@ -761,7 +758,7 @@ impl StrategyRuntime {
 
     pub fn collect_actor_intents_from_snapshots(
         &self,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Vec<OrderIntent> {
         self.collect_actor_intents_with(
@@ -773,7 +770,7 @@ impl StrategyRuntime {
 
     pub fn collect_actor_intents_from_updates(
         &self,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         signal_notifications: &[SignalNotification],
         force_all: bool,
@@ -809,7 +806,7 @@ impl StrategyRuntime {
 
     pub(crate) fn collect_actor_intents_from_updates_and_books(
         &self,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         signal_notifications: &[SignalNotification],
         force_all: bool,
@@ -837,7 +834,7 @@ impl StrategyRuntime {
                 // handled there too. When the main valuation transitions
                 // `invalid -> valid` without changing value, wake the Actor
                 // via `on_signal_update` so it resumes quoting or trading.
-                if actor_input_changed || (update.validity_changed && ctx.fair_value.is_valid) {
+                if actor_input_changed || (update.validity_changed && ctx.fair_value.is_some()) {
                     let mut intents = slot.actor.on_signal_update(ctx);
                     if update.validity_changed {
                         intents.extend(slot.actor.on_signal_valid_update(ctx));
@@ -870,7 +867,7 @@ impl StrategyRuntime {
 
     pub fn collect_actor_intents_from_end_of_packet_updates(
         &self,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         signal_notifications: &[SignalNotification],
     ) -> Vec<OrderIntent> {
@@ -925,7 +922,7 @@ impl StrategyRuntime {
     /// order would be submitted twice.
     pub fn collect_actor_intents_from_order_events(
         &self,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         events: &[ActorOrderEvent],
         mode_changed: bool,
@@ -935,7 +932,7 @@ impl StrategyRuntime {
 
     pub(crate) fn dispatch_order_events(
         &self,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         events: &[ActorOrderEvent],
         mode_changed: bool,
@@ -989,7 +986,7 @@ impl StrategyRuntime {
                         // or one whose edge is unknown.
                         matches!(event.event, ActorOrderEventKind::CancelRejected { .. })
                             && (allows_only_cancels
-                                || (ctx.edge_signal.is_some()
+                                || (slot.edge_signal.is_some()
                                     && ctx.edge_signal_number().is_none())
                                 || (ctx.mode == StrategyMode::ReducePosition
                                     && !side_reduces_position(event.side, ctx.instrument_position)))
@@ -1012,7 +1009,7 @@ impl StrategyRuntime {
     fn collect_actor_intents_with(
         &self,
         books: &BTreeMap<InstrumentId, BookEvent>,
-        snapshot_for: impl Fn(&SignalId) -> Option<SignalSnapshot>,
+        snapshot_for: impl Fn(&SignalId) -> Option<Option<SignalValue>>,
         mut actor_intents: impl FnMut(&ActorSlot, &ActorContext) -> Vec<OrderIntent>,
     ) -> Vec<OrderIntent> {
         let mut intents = Vec::new();
@@ -1033,7 +1030,7 @@ impl StrategyRuntime {
         books: &BTreeMap<InstrumentId, BookEvent>,
         intents: &mut Vec<OrderIntent>,
         phase: ActorPhase,
-        snapshot_for: impl Fn(&SignalId) -> Option<SignalSnapshot>,
+        snapshot_for: impl Fn(&SignalId) -> Option<Option<SignalValue>>,
         mut actor_intents: impl FnMut(&ActorSlot, &ActorContext, bool) -> Vec<OrderIntent>,
     ) {
         let held = match phase {
@@ -1048,7 +1045,7 @@ impl StrategyRuntime {
             // the execution limit also depends on it. Never substitute the book.
             let reference = match &slot.order_reference_price {
                 Some(id) if !held => {
-                    crate::price_collar::valid_reference(snapshot_for(id).as_ref())
+                    crate::price_collar::valid_reference(snapshot_for(id).flatten().as_ref().map(SignalValue::as_ref))
                 }
                 _ => None,
             };
@@ -1080,29 +1077,19 @@ impl StrategyRuntime {
             };
             let fair_value = match snapshot_for(&slot.valuation) {
                 Some(fair_value) => fair_value,
-                None if allow_missing => SignalSnapshot {
-                    value: monte_signals::SignalValue::Number(f64::NAN),
-                    is_valid: false,
-                },
+                None if allow_missing => None,
                 None => continue,
             };
             // A missing configured input is invalid, never a request for the default.
-            let optional_snapshot = |signal_id: &Option<SignalId>| {
-                signal_id.as_ref().map(|signal_id| {
-                    snapshot_for(signal_id).unwrap_or(SignalSnapshot {
-                        value: monte_signals::SignalValue::Number(f64::NAN),
-                        is_valid: false,
-                    })
-                })
-            };
+            let read = |id: &SignalId| snapshot_for(id).flatten();
             let ctx = ActorContext {
                 instrument_position: self.position_for_instrument(&slot.instrument),
                 global_position: self.global_position_for_slot(slot),
                 mode: self.effective_mode(),
                 fair_value,
-                bid_fair_value: optional_snapshot(&slot.bid_valuation),
-                ask_fair_value: optional_snapshot(&slot.ask_valuation),
-                edge_signal: optional_snapshot(&slot.edge_signal),
+                bid_fair_value: slot.bid_valuation.as_ref().map(read),
+                ask_fair_value: slot.ask_valuation.as_ref().map(read),
+                edge_signal: slot.edge_signal.as_ref().and_then(read),
                 book,
                 tick_size: slot.tick_size,
                 order_rules: slot.actor_order_rules(),

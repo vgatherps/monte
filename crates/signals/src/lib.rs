@@ -41,8 +41,8 @@ mod pending;
 mod profile;
 mod signals;
 
-use context::SignalIndices;
-pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, SignalValue, ValueType};
+use context::{SignalIndices, SignalSnapshot};
+pub use context::{Dependency, SignalContext, SignalUpdate, SignalValue, ValueRef, ValueType};
 pub use own_orders::{OwnLevel, OwnRestingOrders};
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
@@ -722,16 +722,19 @@ impl SignalGraph {
         self.profile.set_enabled(enabled);
     }
 
-    pub fn signal_snapshot(&self, id: &SignalId) -> Option<SignalSnapshot> {
-        self.context.snapshot(id).cloned()
+    /// Returns `None` for an invalid column or an unknown ID.
+    pub fn signal(&self, id: &SignalId) -> Option<ValueRef<'_>> {
+        self.signal_by_index(self.signal_index(id)?)
     }
 
     pub fn signal_index(&self, id: &SignalId) -> Option<usize> {
         self.context.signal_index(id)
     }
 
-    pub fn signal_snapshot_by_index(&self, index: usize) -> Option<&SignalSnapshot> {
-        self.context.snapshot_by_index(index)
+    /// Returns `None` for an invalid column or an unknown index.
+    pub fn signal_by_index(&self, index: usize) -> Option<ValueRef<'_>> {
+        let snapshot = self.context.snapshot_by_index(index)?;
+        snapshot.is_valid.then(|| snapshot.value.as_ref())
     }
 
     pub fn signal_value_type_by_index(&self, index: usize) -> Option<ValueType> {
@@ -739,13 +742,11 @@ impl SignalGraph {
     }
 
     pub fn signal_value(&self, id: &SignalId) -> Option<SignalValue> {
-        self.signal_snapshot(id).map(|snapshot| snapshot.value)
+        self.signal(id).map(SignalValue::from)
     }
 
     pub fn is_valid(&self, id: &SignalId) -> bool {
-        self.signal_snapshot(id)
-            .map(|snapshot| snapshot.is_valid)
-            .unwrap_or(false)
+        self.context.snapshot(id).is_some_and(|snapshot| snapshot.is_valid)
     }
 
     pub fn notification_filter<'a>(

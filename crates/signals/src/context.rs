@@ -19,15 +19,47 @@ pub enum SignalValue {
     Text(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ValueRef<'a> {
+    Number(f64),
+    Integer(i128),
+    Text(&'a str),
+}
+
 impl SignalValue {
-    pub fn as_f64(&self) -> Option<f64> {
+    pub fn as_ref(&self) -> ValueRef<'_> {
         match self {
-            Self::Number(value) => Some(*value),
-            Self::Integer(value) => Some(*value as f64),
+            Self::Number(n) => ValueRef::Number(*n),
+            Self::Integer(n) => ValueRef::Integer(*n),
+            Self::Text(text) => ValueRef::Text(text),
+        }
+    }
+
+    pub fn as_f64(&self) -> Option<f64> {
+        self.as_ref().as_f64()
+    }
+}
+
+impl ValueRef<'_> {
+    pub fn as_f64(self) -> Option<f64> {
+        match self {
+            Self::Number(n) => Some(n),
+            Self::Integer(n) => Some(n as f64),
             Self::Text(_) => None,
         }
     }
 }
+
+impl From<ValueRef<'_>> for SignalValue {
+    fn from(value: ValueRef<'_>) -> Self {
+        match value {
+            ValueRef::Number(n) => Self::Number(n),
+            ValueRef::Integer(n) => Self::Integer(n),
+            ValueRef::Text(text) => Self::Text(text.to_owned()),
+        }
+    }
+}
+
 
 /// The [`SignalValue`] variant a signal publishes while valid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,11 +90,19 @@ impl TryFrom<&SignalValue> for monte_core::signal_envelope::SignalOutputValue {
     type Error = &'static str;
 
     fn try_from(value: &SignalValue) -> Result<Self, Self::Error> {
+        value.as_ref().try_into()
+    }
+}
+
+impl TryFrom<ValueRef<'_>> for monte_core::signal_envelope::SignalOutputValue {
+    type Error = &'static str;
+
+    fn try_from(value: ValueRef<'_>) -> Result<Self, Self::Error> {
         match value {
-            SignalValue::Number(v) if v.is_finite() => Ok(Self::Number(*v)),
-            SignalValue::Number(_) => Err("non-finite floating-point signal value"),
-            SignalValue::Integer(v) => Ok(Self::Integer(*v)),
-            SignalValue::Text(v) => Ok(Self::Text(v.clone())),
+            ValueRef::Number(v) if v.is_finite() => Ok(Self::Number(v)),
+            ValueRef::Number(_) => Err("non-finite floating-point signal value"),
+            ValueRef::Integer(v) => Ok(Self::Integer(v)),
+            ValueRef::Text(v) => Ok(Self::Text(v.to_owned())),
         }
     }
 }

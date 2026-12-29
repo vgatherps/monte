@@ -19,7 +19,7 @@ use monte_execution::{
 use monte_feed::{BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
 use monte_post_trade::{ActionTriggerType, ActionType, InMemoryPostTradeSink, PostTradeRecord};
 use monte_signals::{
-    SignalNotification, SignalRegistry, SignalSnapshot, SignalUpdate, SignalValue,
+    SignalNotification, SignalRegistry, SignalUpdate, SignalValue,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,18 +60,18 @@ fn first_valid_fair_value_initializes_launch_mark() {
 
     assert!(!state.launch_fair_value_initialized);
     assert_eq!(
-        mark_at(&mut state, position, position, fair_value(5.0, false), 0),
+        mark_at(&mut state, position, position, None, 0),
         None
     );
     assert_eq!(state.mode, StrategyMode::NormalPaused);
 
-    let initial = mark_at(&mut state, position, position, fair_value(5.0, true), 0).unwrap();
+    let initial = mark_at(&mut state, position, position, Some(SignalValue::Number(5.0)), 0).unwrap();
     assert!(state.launch_fair_value_initialized);
     assert_eq!(state.starting_position_fair_value, 5.0);
     assert_eq!(initial.pnl, 0.0);
     assert_eq!(initial.mode, StrategyMode::Normal);
 
-    let repriced = mark_at(&mut state, position, position, fair_value(5.50, true), 0).unwrap();
+    let repriced = mark_at(&mut state, position, position, Some(SignalValue::Number(5.50)), 0).unwrap();
     assert_eq!(repriced.pnl, -25_000.0);
 }
 
@@ -80,12 +80,12 @@ fn pnl_monitor_enters_reduce_and_shutdown_modes() {
     let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
     state.quote_pnl = -600.0;
 
-    let reduce = mark(&mut state, fair_value(100.0, true)).unwrap();
+    let reduce = mark(&mut state, Some(SignalValue::Number(100.0))).unwrap();
     assert_eq!(reduce.mode, StrategyMode::ReducePosition);
     assert_eq!(reduce.drawdown, 600.0);
 
     state.quote_pnl = -1600.0;
-    let shutdown = mark(&mut state, fair_value(100.0, true)).unwrap();
+    let shutdown = mark(&mut state, Some(SignalValue::Number(100.0))).unwrap();
     assert_eq!(shutdown.mode, StrategyMode::Stopped);
     assert_eq!(shutdown.drawdown, 1600.0);
 
@@ -125,26 +125,26 @@ fn set_mode_records_only_real_changes_and_keeps_the_latest() {
 fn invalid_fair_value_pauses_and_valid_fair_value_resumes_strategy() {
     let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
 
-    assert_eq!(mark(&mut state, fair_value(100.0, false)), None);
+    assert_eq!(mark(&mut state, None), None);
     assert_eq!(state.mode, StrategyMode::NormalPaused);
 
-    let resumed = mark(&mut state, fair_value(100.0, true)).unwrap();
+    let resumed = mark(&mut state, Some(SignalValue::Number(100.0))).unwrap();
     assert_eq!(resumed.mode, StrategyMode::Normal);
     assert_eq!(state.mode, StrategyMode::Normal);
 
     state.quote_pnl = -600.0;
-    let reduce = mark(&mut state, fair_value(100.0, true)).unwrap();
+    let reduce = mark(&mut state, Some(SignalValue::Number(100.0))).unwrap();
     assert_eq!(reduce.mode, StrategyMode::ReducePosition);
 
-    assert_eq!(mark(&mut state, fair_value(100.0, false)), None);
+    assert_eq!(mark(&mut state, None), None);
     assert_eq!(state.mode, StrategyMode::ReducePositionPaused);
 
-    let reduce_resumed = mark(&mut state, fair_value(100.0, true)).unwrap();
+    let reduce_resumed = mark(&mut state, Some(SignalValue::Number(100.0))).unwrap();
     assert_eq!(reduce_resumed.mode, StrategyMode::ReducePosition);
     assert_eq!(state.mode, StrategyMode::ReducePosition);
 
     state.mode = StrategyMode::Stopped;
-    assert_eq!(mark(&mut state, fair_value(100.0, false)), None);
+    assert_eq!(mark(&mut state, None), None);
     assert_eq!(state.mode, StrategyMode::Stopped);
 }
 
@@ -158,7 +158,7 @@ fn valid_fair_value_waits_resume_delay_before_unpausing_strategy() {
             &mut state,
             0.0,
             0.0,
-            fair_value(100.0, false),
+            None,
             90_000_000_000
         ),
         None
@@ -169,7 +169,7 @@ fn valid_fair_value_waits_resume_delay_before_unpausing_strategy() {
         &mut state,
         0.0,
         0.0,
-        fair_value(100.0, true),
+        Some(SignalValue::Number(100.0)),
         100_000_000_000,
     )
     .unwrap();
@@ -181,7 +181,7 @@ fn valid_fair_value_waits_resume_delay_before_unpausing_strategy() {
         &mut state,
         0.0,
         0.0,
-        fair_value(100.0, true),
+        Some(SignalValue::Number(100.0)),
         109_999_999_999,
     )
     .unwrap();
@@ -192,7 +192,7 @@ fn valid_fair_value_waits_resume_delay_before_unpausing_strategy() {
         &mut state,
         0.0,
         0.0,
-        fair_value(100.0, true),
+        Some(SignalValue::Number(100.0)),
         110_000_000_000,
     )
     .unwrap();
@@ -211,7 +211,7 @@ fn resume_delay_preserves_paused_reduce_mode_until_elapsed() {
             &mut state,
             0.0,
             0.0,
-            fair_value(100.0, false),
+            None,
             90_000_000_000
         ),
         None
@@ -221,7 +221,7 @@ fn resume_delay_preserves_paused_reduce_mode_until_elapsed() {
         &mut state,
         0.0,
         0.0,
-        fair_value(100.0, true),
+        Some(SignalValue::Number(100.0)),
         100_000_000_000,
     )
     .unwrap();
@@ -232,7 +232,7 @@ fn resume_delay_preserves_paused_reduce_mode_until_elapsed() {
         &mut state,
         0.0,
         0.0,
-        fair_value(100.0, true),
+        Some(SignalValue::Number(100.0)),
         110_000_000_000,
     )
     .unwrap();
@@ -262,7 +262,7 @@ fn funding_counts_in_pnl_apart_from_fill_quote() {
     assert_close(state.funding_quote, -1.25);
     // Long 2 marked at its fill price: the fill nets to zero, the funding
     // does not.
-    let metrics = mark_at(&mut state, 2.0, 0.0, fair_value(100.0, true), 0).unwrap();
+    let metrics = mark_at(&mut state, 2.0, 0.0, Some(SignalValue::Number(100.0)), 0).unwrap();
     assert_close(metrics.pnl, -1.25);
     assert_close(state.pnl_from_position_value(200.0), -1.25);
 }
@@ -270,15 +270,15 @@ fn funding_counts_in_pnl_apart_from_fill_quote() {
 #[test]
 fn funding_paid_enters_reduce_and_shutdown_modes() {
     let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
-    assert_eq!(mark(&mut state, fair_value(100.0, true)).unwrap().pnl, 0.0);
+    assert_eq!(mark(&mut state, Some(SignalValue::Number(100.0))).unwrap().pnl, 0.0);
 
     state.apply_funding(-600.0);
-    let reduce = mark(&mut state, fair_value(100.0, true)).unwrap();
+    let reduce = mark(&mut state, Some(SignalValue::Number(100.0))).unwrap();
     assert_eq!(reduce.mode, StrategyMode::ReducePosition);
     assert_eq!(reduce.drawdown, 600.0);
 
     state.apply_funding(-1000.0);
-    let shutdown = mark(&mut state, fair_value(100.0, true)).unwrap();
+    let shutdown = mark(&mut state, Some(SignalValue::Number(100.0))).unwrap();
     assert_eq!(shutdown.mode, StrategyMode::Stopped);
     assert_eq!(shutdown.drawdown, 1600.0);
     assert_eq!(state.quote_pnl, 0.0);
@@ -288,13 +288,13 @@ fn funding_paid_enters_reduce_and_shutdown_modes() {
 fn funding_received_raises_the_high_water_mark() {
     let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
     state.apply_funding(300.0);
-    let received = mark(&mut state, fair_value(100.0, true)).unwrap();
+    let received = mark(&mut state, Some(SignalValue::Number(100.0))).unwrap();
     assert_eq!(received.pnl, 300.0);
     assert_eq!(received.high_water_mark, 300.0);
 
     // Paying it back is a drawdown from that mark.
     state.apply_funding(-300.0);
-    let paid = mark(&mut state, fair_value(100.0, true)).unwrap();
+    let paid = mark(&mut state, Some(SignalValue::Number(100.0))).unwrap();
     assert_eq!(paid.pnl, 0.0);
     assert_eq!(paid.drawdown, 300.0);
     assert_eq!(paid.mode, StrategyMode::Normal);
@@ -653,7 +653,7 @@ fn configured_reference_is_required_even_without_a_collar() {
     let id = SignalId::from("Midpoint:risk");
     slot.order_reference_price = Some(id.clone());
     runtime.add_actor(slot);
-    let mut values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let mut values = BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
     let orders =
         |values: &BTreeMap<_, _>| runtime.collect_actor_intents_from_snapshots(values, &books());
     assert!(
@@ -663,16 +663,16 @@ fn configured_reference_is_required_even_without_a_collar() {
     );
     assert!(orders(&values).is_empty());
     for invalid in [
-        fair_value(100.0, false),
-        fair_value(0.0, true),
-        fair_value(-1.0, true),
-        fair_value(f64::INFINITY, true),
-        fair_value(f64::NAN, true),
+        None,
+        Some(SignalValue::Number(0.0)),
+        Some(SignalValue::Number(-1.0)),
+        Some(SignalValue::Number(f64::INFINITY)),
+        Some(SignalValue::Number(f64::NAN)),
     ] {
         values.insert(id.clone(), invalid);
         assert!(orders(&values).is_empty());
     }
-    values.insert(id, fair_value(100.0, true));
+    values.insert(id, Some(SignalValue::Number(100.0)));
     assert_eq!(orders(&values).len(), 2);
 }
 
@@ -771,7 +771,7 @@ fn added_actors_inherit_the_configured_order_reference() {
             Some(&id)
         );
         let mut values =
-            BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+            BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
         let books = BTreeMap::from([(
             InstrumentId::from(instrument),
             BookEvent::new(
@@ -785,7 +785,7 @@ fn added_actors_inherit_the_configured_order_reference() {
                 .collect_actor_intents_from_snapshots(&values, &books)
                 .is_empty()
         );
-        values.insert(id, fair_value(100.0, true));
+        values.insert(id, Some(SignalValue::Number(100.0)));
         assert_eq!(
             runtime
                 .collect_actor_intents_from_snapshots(&values, &books)
@@ -1451,9 +1451,9 @@ fn runtime_cancels_quoter_in_cancel_only_modes_when_book_or_valuation_missing() 
         instrument: InstrumentId::from("KURU1.MONUSDC"),
     }];
     let empty_books: BTreeMap<InstrumentId, BookEvent> = BTreeMap::new();
-    let empty_fair_values: BTreeMap<SignalId, SignalSnapshot> = BTreeMap::new();
+    let empty_fair_values: BTreeMap<SignalId, Option<SignalValue>> = BTreeMap::new();
     let valid_fair_values =
-        BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+        BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
     let accepted = ActorOrderEvent {
         timestamp: 42,
         internal_order_id: InternalOrderId::from("Strategy:test|Quoter:q1|buy|1"),
@@ -1512,9 +1512,9 @@ fn runtime_cancels_quoter_in_cancel_only_modes_when_book_or_valuation_missing() 
 #[test]
 fn runtime_skips_actors_in_trading_modes_when_book_or_valuation_missing() {
     let empty_books: BTreeMap<InstrumentId, BookEvent> = BTreeMap::new();
-    let empty_fair_values: BTreeMap<SignalId, SignalSnapshot> = BTreeMap::new();
+    let empty_fair_values: BTreeMap<SignalId, Option<SignalValue>> = BTreeMap::new();
     let valid_fair_values =
-        BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+        BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
 
     for mode in [StrategyMode::Normal, StrategyMode::ReducePosition] {
         let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
@@ -1913,7 +1913,7 @@ fn runtime_collects_reduce_only_aggressor_sell_after_drawdown() {
     );
 
     assert_eq!(
-        runtime.collect_actor_intents(fair_value(100.0, true), &books),
+        runtime.collect_actor_intents(Some(SignalValue::Number(100.0)), &books),
         vec![OrderIntent::SubmitIoc {
             actor_id: ActorId::from("Aggressor:a1"),
             instrument: InstrumentId::from("KURU1.MONUSDC"),
@@ -1948,7 +1948,7 @@ fn runtime_blocks_sell_intents_that_would_exceed_max_short_position() {
 
     assert!(
         runtime
-            .collect_actor_intents(fair_value(100.0, true), &books)
+            .collect_actor_intents(Some(SignalValue::Number(100.0)), &books)
             .is_empty()
     );
 }
@@ -2042,7 +2042,7 @@ fn blocked_submit_then_cancel_reprice_cancels_all_stale_sells() {
                 .unwrap();
         }
         runtime.sync_resting_orders(&manager);
-        let intents = runtime.collect_actor_intents(fair_value(105.0, true), &books());
+        let intents = runtime.collect_actor_intents(Some(SignalValue::Number(105.0)), &books());
         assert!(!intents.iter().any(|intent| matches!(
             intent,
             OrderIntent::SubmitLimit {
@@ -2114,7 +2114,7 @@ fn runtime_short_limit_counts_a_sell_until_its_cancel_is_confirmed() {
 
     // 900 short plus the 100 resting sell is already the 1000 limit.
     assert_eq!(
-        runtime.collect_actor_intents(fair_value(100.0, true), &books()),
+        runtime.collect_actor_intents(Some(SignalValue::Number(100.0)), &books()),
         vec![OrderIntent::Cancel {
             actor_id: ActorId::from("Actor:test"),
             instrument: InstrumentId::from("KURU1.MONUSDC"),
@@ -2165,7 +2165,7 @@ fn runtime_short_limit_counts_unanswered_ioc_sells() {
     // 600 short plus 300 in flight plus 100 is exactly the 1000 limit, so
     // one more unit is refused. Buys in flight do not offset sells.
     assert_eq!(
-        runtime.collect_actor_intents(fair_value(100.0, true), &books()),
+        runtime.collect_actor_intents(Some(SignalValue::Number(100.0)), &books()),
         vec![submit(100.0)]
     );
 }
@@ -2220,7 +2220,7 @@ fn runtime_short_limit_counts_a_modify_in_flight_once() {
     assert_eq!(runtime.working_sell_quantity(), 120.0);
     // 800 short plus 120 working plus 80 more is exactly the 1000 limit.
     assert_eq!(
-        runtime.collect_actor_intents(fair_value(100.0, true), &books()),
+        runtime.collect_actor_intents(Some(SignalValue::Number(100.0)), &books()),
         vec![submit]
     );
 }
@@ -2298,7 +2298,7 @@ fn runtime_short_limit_groups_modifies_across_a_missing_parent() {
     );
     assert_eq!(
         runtime.collect_actor_intents(
-            fair_value(100., true),
+            Some(SignalValue::Number(100.)),
             &BTreeMap::from([(instrument, book)])
         ),
         vec![reprice]
@@ -2363,7 +2363,7 @@ fn runtime_short_limit_for_modify_counts_only_added_sell_quantity() {
     );
 
     assert_eq!(
-        runtime.collect_actor_intents(fair_value(100.0, true), &books()),
+        runtime.collect_actor_intents(Some(SignalValue::Number(100.0)), &books()),
         vec![OrderIntent::ModifyLimit {
             actor_id: ActorId::from("Actor:test"),
             instrument: InstrumentId::from("KURU1.MONUSDC"),
@@ -2411,7 +2411,7 @@ fn runtime_short_limit_converts_blocked_modify_to_cancel() {
     );
 
     assert_eq!(
-        runtime.collect_actor_intents(fair_value(100.0, true), &books()),
+        runtime.collect_actor_intents(Some(SignalValue::Number(100.0)), &books()),
         vec![OrderIntent::Cancel {
             actor_id: ActorId::from("Actor:test"),
             instrument: InstrumentId::from("KURU1.MONUSDC"),
@@ -2444,7 +2444,7 @@ fn valuation_becoming_valid_with_unchanged_value_wakes_quoter_and_aggressor() {
         0.01,
     ));
 
-    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
     let crossed_books = BTreeMap::from([(
         InstrumentId::from("KURU1.MONUSDC"),
         BookEvent::new(
@@ -2515,7 +2515,7 @@ fn actor_value_callbacks_run_before_actor_validity_callbacks() {
         "KURU1.MONUSDC",
         0.01,
     ));
-    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
     let notifications = [SignalNotification {
         id: SignalId::from("Midpoint:fair"),
         update: SignalUpdate {
@@ -2551,7 +2551,7 @@ fn single_valuation_merges_split_updates_before_dispatch() {
         0.01,
     ));
     let id = SignalId::from("Midpoint:fair");
-    let fair_values = BTreeMap::from([(id.clone(), fair_value(100.0, false))]);
+    let fair_values = BTreeMap::from([(id.clone(), None)]);
     let notice = |id, value_dirty, validity_changed| SignalNotification {
         id,
         update: SignalUpdate {
@@ -2749,8 +2749,8 @@ fn impulse_wakeups_compare_with_the_packet_start_after_cleanup() {
             matches!(intent, OrderIntent::Cancel { actor_id, .. } if actor_id.as_str() == "Actor:probe")
         }), wakes, "packet {time}");
         assert_eq!(
-            engine.market_data.signal_snapshot(&impulse),
-            Some(fair_value(0.0, true))
+            engine.market_data.signal_value(&impulse),
+            Some(SignalValue::Number(0.0))
         );
     }
 }
@@ -2853,7 +2853,7 @@ fn actor_end_of_packet_signal_changes_use_dedicated_callback() {
         "KURU1.MONUSDC",
         0.01,
     ));
-    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
     let notifications = [SignalNotification {
         id: SignalId::from("Midpoint:fair"),
         update: SignalUpdate {
@@ -2882,7 +2882,7 @@ fn side_valuation_runtime(
     ask_value: f64,
     ask_valid: bool,
     resting_orders: Vec<RestingOrder>,
-) -> (StrategyRuntime, BTreeMap<SignalId, SignalSnapshot>) {
+) -> (StrategyRuntime, BTreeMap<SignalId, Option<SignalValue>>) {
     let mut runtime = StrategyRuntime::new(flat_state(DrawdownParams::new(500.0, 1500.0)));
     runtime.add_actor(
         ActorSlot::new(
@@ -2895,10 +2895,10 @@ fn side_valuation_runtime(
         .with_resting_orders(resting_orders),
     );
     let fair_values = BTreeMap::from([
-        (SignalId::from("Midpoint:fair"), fair_value(100.0, true)),
+        (SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0))),
         (
             SignalId::from("Midpoint:ask"),
-            fair_value(ask_value, ask_valid),
+            ask_valid.then_some(SignalValue::Number(ask_value)),
         ),
     ]);
     (runtime, fair_values)
@@ -2944,11 +2944,11 @@ fn edge_signal_alone_maintains_reprices_pulls_and_restores_quotes() {
         .to_vec();
 
     let mut values = BTreeMap::from([
-        (SignalId::from("Midpoint:fair"), fair_value(100.0, true)),
-        (edge.clone(), fair_value(2.5, true)),
+        (SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0))),
+        (edge.clone(), Some(SignalValue::Number(2.5))),
     ]);
     let update = |runtime: &StrategyRuntime,
-                  values: &BTreeMap<SignalId, SignalSnapshot>,
+                  values: &BTreeMap<SignalId, Option<SignalValue>>,
                   validity_changed: bool| {
         let notifications = [SignalNotification {
             id: edge.clone(),
@@ -2963,16 +2963,16 @@ fn edge_signal_alone_maintains_reprices_pulls_and_restores_quotes() {
     };
     assert!(!runtime.holds_quotes(&values));
     assert!(update(&runtime, &values, false).is_empty());
-    values.insert(edge.clone(), fair_value(6.0, true));
+    values.insert(edge.clone(), Some(SignalValue::Number(6.0)));
     let repriced = update(&runtime, &values, false);
     assert!(repriced.contains(&quoter_submit(Side::Buy, 99.94)));
     assert!(repriced.contains(&quoter_submit(Side::Sell, 100.06)));
 
     for snapshot in [
         None,
-        Some(fair_value(f64::NAN, true)),
-        Some(fair_value(f64::INFINITY, true)),
-        Some(fair_value(6.0, false)),
+        Some(Some(SignalValue::Number(f64::NAN))),
+        Some(Some(SignalValue::Number(f64::INFINITY))),
+        Some(None),
     ] {
         values.remove(&edge);
         if let Some(snapshot) = snapshot {
@@ -2984,7 +2984,7 @@ fn edge_signal_alone_maintains_reprices_pulls_and_restores_quotes() {
         ));
     }
     runtime.actors_mut()[0].resting_orders.clear();
-    values.insert(edge.clone(), fair_value(6.0, true));
+    values.insert(edge.clone(), Some(SignalValue::Number(6.0)));
     assert_eq!(
         update(&runtime, &values, true),
         vec![
@@ -3386,7 +3386,7 @@ fn runtime_routes_order_events_to_owner_actor() {
         "KURU1.MONUSDC",
         0.01,
     ));
-    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
     let event = ActorOrderEvent {
         timestamp: 42,
         internal_order_id: InternalOrderId::from("Strategy:test|Actor:probe|buy|1"),
@@ -3458,7 +3458,7 @@ fn runtime_wakes_all_actors_after_fill_order_event() {
         "CRYSTAL.MONUSDC",
         0.01,
     ));
-    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
     let books = BTreeMap::from([
         (
             InstrumentId::from("KURU1.MONUSDC"),
@@ -3541,7 +3541,7 @@ fn quoter_replenishes_fully_filled_side_on_fill_wakeup() {
             modify_group: None,
         }]),
     );
-    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
     let event = ActorOrderEvent {
         timestamp: 42,
         internal_order_id: InternalOrderId::from("Strategy:test|Quoter:q1|buy|1"),
@@ -3607,11 +3607,8 @@ fn market_data_engine_processes_snapshot_packets() {
     assert_eq!(cycles.len(), 1);
     assert_eq!(cycles[0].timestamp(), 123);
     assert_eq!(
-        engine.signal_snapshot(&SignalId::from("Midpoint:spot")),
-        Some(SignalSnapshot {
-            value: SignalValue::Number(100.0),
-            is_valid: true,
-        })
+        engine.signal_value(&SignalId::from("Midpoint:spot")),
+        Some(SignalValue::Number(100.0))
     );
     assert_eq!(
         engine
@@ -3669,11 +3666,8 @@ fn market_data_engine_processes_each_update_in_a_packet() {
     assert!(matches!(cycles[1], MarketDataEngineCycle::Book { .. }));
     assert!(matches!(cycles[2], MarketDataEngineCycle::Trade { .. }));
     assert_eq!(
-        engine.signal_snapshot(&SignalId::from("Midpoint:spot")),
-        Some(SignalSnapshot {
-            value: SignalValue::Number(100.0),
-            is_valid: true,
-        })
+        engine.signal_value(&SignalId::from("Midpoint:spot")),
+        Some(SignalValue::Number(100.0))
     );
 }
 
@@ -3708,11 +3702,8 @@ fn market_data_engine_cleans_supported_feed_books_on_trade_with_synthetic_book_c
         vec![FeedBookLevel::aggregate(101.0, 3.0)],
     )));
     assert_eq!(
-        engine.signal_snapshot(&signal_id),
-        Some(SignalSnapshot {
-            value: SignalValue::Number(3.0),
-            is_valid: true,
-        })
+        engine.signal_value(&signal_id),
+        Some(SignalValue::Number(3.0))
     );
 
     let (cycles, cycle_feeds) = on_packet_with_feeds(
@@ -3746,11 +3737,8 @@ fn market_data_engine_cleans_supported_feed_books_on_trade_with_synthetic_book_c
     assert_eq!(cycle_feeds[1].sell_book().quantity_at(101.0), 1.75);
     assert_eq!(signal_notifications.len(), 1);
     assert_eq!(
-        engine.signal_snapshot(&signal_id),
-        Some(SignalSnapshot {
-            value: SignalValue::Number(1.75),
-            is_valid: true,
-        })
+        engine.signal_value(&signal_id),
+        Some(SignalValue::Number(1.75))
     );
     assert_eq!(
         engine
@@ -4619,10 +4607,7 @@ fn aftermath_reducing_bid_uses_the_same_mark_as_flatness() {
     )]);
     let fair = BTreeMap::from([(
         SignalId::from("Midpoint:fair"),
-        SignalSnapshot {
-            value: SignalValue::Number(100.0),
-            is_valid: true,
-        },
+        Some(SignalValue::Number(100.0)),
     )]);
     // A lower mark must not permanently raise the minimum quantity.
     for mark in [99.99, 100.01, 100.0, 99.99] {
@@ -4660,10 +4645,7 @@ fn aftermath_aggressor_needs_a_valid_mark_even_with_a_high_bid() {
     )]);
     let fair = BTreeMap::from([(
         SignalId::from("Midpoint:fair"),
-        SignalSnapshot {
-            value: SignalValue::Number(100.0),
-            is_valid: true,
-        },
+        Some(SignalValue::Number(100.0)),
     )]);
     for mark in [Some(100.0), None, Some(0.0), Some(99.99)] {
         let marks = mark.map(|price| BTreeMap::from([(id.clone(), price)]));
@@ -4693,10 +4675,7 @@ fn an_aggressor_trades_under_a_minimum_that_covers_only_resting_orders() {
         )]);
         let fair_values = BTreeMap::from([(
             SignalId::from("Midpoint:fair"),
-            SignalSnapshot {
-                value: SignalValue::Number(100.0),
-                is_valid: true,
-            },
+            Some(SignalValue::Number(100.0)),
         )]);
         let quantities: Vec<f64> = runtime
             .collect_actor_intents_from_updates(&fair_values, &books, &[], true)
@@ -4860,7 +4839,7 @@ fn an_aggressor_is_refused_a_side_valuation() {
 fn quoter_levels_build_on_a_multiple_of_the_tick_size() {
     let config = quoter_levels_config(r#""num_levels": 3, "level_spacing": 0.05"#);
     let runtime = StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01)).unwrap();
-    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
 
     let buy_prices: Vec<f64> = runtime
         .collect_actor_intents_from_snapshots(&fair_values, &books())
@@ -4961,7 +4940,7 @@ fn from_config_builds_runtime_with_actor_valuations() {
         SignalId::from("Midpoint:fair")
     );
 
-    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
     assert_eq!(
         runtime.collect_actor_intents_from_snapshots(&fair_values, &books()),
         vec![
@@ -5128,7 +5107,7 @@ fn linear_projector_uses_initial_positions_and_fill_updates() {
         .with_starting_position("KURU1.MONUSDC", 1000.0)
         .with_starting_position("EXCH.BIGMONUSD", -9.0);
     let mut runtime = StrategyRuntime::from_config(&config, &options).unwrap();
-    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
     assert_eq!(
         runtime.position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
         1000.0
@@ -5277,7 +5256,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
         StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01)).unwrap();
     let fair_values = BTreeMap::from([(
         SignalId::from("Midpoint:coinbase_mon"),
-        fair_value(100.0, true),
+        Some(SignalValue::Number(100.0)),
     )]);
     let books = BTreeMap::from([
         (
@@ -6598,11 +6577,8 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
         .unwrap();
     assert_eq!(deferred, cycle);
     assert_eq!(
-        engine.market_data.signal_snapshot(&fair_signal),
-        Some(SignalSnapshot {
-            value: SignalValue::Number(3.0),
-            is_valid: true,
-        })
+        engine.market_data.signal_value(&fair_signal),
+        Some(SignalValue::Number(3.0))
     );
 }
 
@@ -6647,11 +6623,8 @@ fn engine_warmup_updates_market_data_without_trading() {
     assert_eq!(
         engine
             .market_data
-            .signal_snapshot(&SignalId::from("Midpoint:fair")),
-        Some(SignalSnapshot {
-            value: SignalValue::Number(100.0),
-            is_valid: true,
-        })
+            .signal_value(&SignalId::from("Midpoint:fair")),
+        Some(SignalValue::Number(100.0))
     );
     assert!(!engine.strategy.state.launch_fair_value_initialized);
 
@@ -6772,11 +6745,7 @@ fn engine_time_clock_updates_clocked_valuation_and_trades_after_start() {
         assert!(cycle.metrics.is_none());
     }
     assert!(
-        !engine
-            .market_data
-            .signal_snapshot(&SignalId::from("EMA:clocked"))
-            .unwrap()
-            .is_valid
+        engine.market_data.signal(&SignalId::from("EMA:clocked")).is_none()
     );
 
     let clock_cycle = engine
@@ -6788,20 +6757,14 @@ fn engine_time_clock_updates_clocked_valuation_and_trades_after_start() {
     assert_eq!(
         engine
             .market_data
-            .signal_snapshot(&SignalId::from("EMA:clocked")),
-        Some(SignalSnapshot {
-            value: SignalValue::Number(100.0),
-            is_valid: true,
-        })
+            .signal_value(&SignalId::from("EMA:clocked")),
+        Some(SignalValue::Number(100.0))
     );
     assert_eq!(
         engine
             .market_data
-            .signal_snapshot(&SignalId::from("TimeClock:1s")),
-        Some(SignalSnapshot {
-            value: SignalValue::Number(0.0),
-            is_valid: true,
-        })
+            .signal_value(&SignalId::from("TimeClock:1s")),
+        Some(SignalValue::Number(0.0))
     );
 }
 
@@ -8382,7 +8345,7 @@ fn flat_state(drawdown_params: DrawdownParams) -> StrategyState {
 }
 
 /// Mark a flat one-instrument strategy's PnL monitor the way the engine does.
-fn mark(state: &mut StrategyState, fair_value: SignalSnapshot) -> Option<StrategyMetrics> {
+fn mark(state: &mut StrategyState, fair_value: Option<SignalValue>) -> Option<StrategyMetrics> {
     mark_at(state, 0.0, 0.0, fair_value, 0)
 }
 
@@ -8392,10 +8355,10 @@ fn mark_at(
     state: &mut StrategyState,
     position: f64,
     starting_position: f64,
-    fair_value: SignalSnapshot,
+    fair_value: Option<SignalValue>,
     timestamp: monte_core::Timestamp,
 ) -> Option<StrategyMetrics> {
-    let Some(value) = fair_value.value.as_f64().filter(|_| fair_value.is_valid) else {
+    let Some(value) = fair_value.as_ref().and_then(SignalValue::as_f64) else {
         state.mark_invalid_pnl_marks();
         return None;
     };
@@ -8405,13 +8368,6 @@ fn mark_at(
         starting_position * value,
         timestamp,
     )
-}
-
-fn fair_value(value: f64, is_valid: bool) -> SignalSnapshot {
-    SignalSnapshot {
-        value: SignalValue::Number(value),
-        is_valid,
-    }
 }
 
 fn books() -> BTreeMap<InstrumentId, BookEvent> {
@@ -8902,7 +8858,7 @@ fn shared_actor_notifications_match_per_case_decisions() {
     let mut snapshots = shared.signal_snapshots_for(ordinary.fair_value_signal_ids());
     let books = shared.aggregate_books_for(ordinary.actor_instruments());
     let feeds = SharedFeeds::for_batch(shared);
-    snapshots.insert(SignalId::from("Midpoint:fair"), fair_value(105.0, true));
+    snapshots.insert(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(105.0)));
     let marks = ordinary.pnl_mark_values_from(&snapshots).unwrap();
     let feeds = feeds.with_pnl_marks(&marks);
     let mut last_metrics = None;
@@ -9098,8 +9054,8 @@ fn pnl_mark_values_from_rejects_non_finite_marks() {
     .unwrap();
 
     let valid_marks = BTreeMap::from([
-        (SignalId::from("Midpoint:kuru"), fair_value(100.0, true)),
-        (SignalId::from("Midpoint:crystal"), fair_value(200.0, true)),
+        (SignalId::from("Midpoint:kuru"), Some(SignalValue::Number(100.0))),
+        (SignalId::from("Midpoint:crystal"), Some(SignalValue::Number(200.0))),
     ]);
     assert_eq!(
         engine.pnl_mark_values_from(&valid_marks),
@@ -9111,8 +9067,8 @@ fn pnl_mark_values_from_rejects_non_finite_marks() {
 
     for bad_value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let one_bad = BTreeMap::from([
-            (SignalId::from("Midpoint:kuru"), fair_value(bad_value, true)),
-            (SignalId::from("Midpoint:crystal"), fair_value(200.0, true)),
+            (SignalId::from("Midpoint:kuru"), Some(SignalValue::Number(bad_value))),
+            (SignalId::from("Midpoint:crystal"), Some(SignalValue::Number(200.0))),
         ]);
         assert!(
             engine.pnl_mark_values_from(&one_bad).is_none(),
@@ -9419,7 +9375,7 @@ fn runtime_reevaluates_only_rejected_actor_on_cancel_rejected_when_stopped() {
         "CRYSTAL.MONUSDC",
         0.01,
     ));
-    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
     let books = BTreeMap::from([
         (
             InstrumentId::from("KURU1.MONUSDC"),
@@ -9858,27 +9814,27 @@ fn batch_quote_hold_requires_current_orders_position_mode_and_valuation() {
     assert!(runtime.holds_quotes(&values));
     // Each side holds against its own valuation, and only while it is valid.
     let ask = SignalId::from("Midpoint:ask");
-    for (value, is_valid, holds) in [
-        (100.001, true, true),
-        (100.001, false, false),
-        (101.0, true, false),
-        (100.0, true, true),
+    for (value, holds) in [
+        (Some(100.001), true),
+        (None, false),
+        (Some(101.0), false),
+        (Some(100.0), true),
     ] {
-        values.insert(ask.clone(), fair_value(value, is_valid));
-        assert_eq!(runtime.holds_quotes(&values), holds, "{value} {is_valid}");
+        values.insert(ask.clone(), value.map(SignalValue::Number));
+        assert_eq!(runtime.holds_quotes(&values), holds, "{value:?}");
     }
     values.remove(&ask);
     assert!(!runtime.holds_quotes(&values));
     runtime.actors_mut()[0].ask_valuation = None;
     assert!(runtime.holds_quotes(&values));
     let id = SignalId::from("Midpoint:fair");
-    values.insert(id.clone(), fair_value(100.001, true));
+    values.insert(id.clone(), Some(SignalValue::Number(100.001)));
     assert!(runtime.holds_quotes(&values));
-    values.insert(id.clone(), fair_value(100.001, false));
+    values.insert(id.clone(), None);
     assert!(!runtime.holds_quotes(&values));
-    values.insert(id.clone(), fair_value(101.0, true));
+    values.insert(id.clone(), Some(SignalValue::Number(101.0)));
     assert!(!runtime.holds_quotes(&values));
-    values.insert(id, fair_value(100.0, true));
+    values.insert(id, Some(SignalValue::Number(100.0)));
     assert!(runtime.holds_quotes(&values));
     runtime.state.mode = StrategyMode::Stopped;
     assert!(!runtime.holds_quotes(&values));
@@ -10020,7 +9976,9 @@ fn missing_valuation_does_not_block_a_protective_cancel() {
     let record = &cycle.action_records[0];
     assert_eq!(record.internal_order_id.as_ref(), Some(&id));
     assert!(!record.fair_value_is_valid);
+    assert_eq!(record.fair_value, 0.0);
     assert!(!record.top_level_signals[0].is_valid);
+    assert_eq!(record.top_level_signals[0].value, 0.0);
 }
 
 #[test]

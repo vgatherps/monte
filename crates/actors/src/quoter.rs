@@ -203,7 +203,7 @@ impl Actor for Quoter {
     }
 
     fn on_signal_valid_update(&self, ctx: &ActorContext) -> Vec<OrderIntent> {
-        if ctx.fair_value.is_valid {
+        if ctx.fair_value.is_some() {
             Vec::new()
         } else {
             self.cancel_all()

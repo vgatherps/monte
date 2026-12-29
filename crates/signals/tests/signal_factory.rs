@@ -60,8 +60,8 @@ fn factory_state_is_shared_only_within_one_graph_and_registered_type() {
     for _ in 0..2 {
         let graph = SignalGraph::from_configs(&configs, &registry).unwrap();
         for (id, count) in [("first", 2.0), ("second", 2.0), ("third", 1.0)] {
-            let snapshot = graph.signal_snapshot(&SignalId::from(id)).unwrap();
-            assert_eq!(snapshot.value, SignalValue::Number(count));
+            let snapshot = graph.signal_value(&SignalId::from(id)).unwrap();
+            assert_eq!(snapshot, SignalValue::Number(count));
         }
     }
 }

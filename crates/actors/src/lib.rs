@@ -8,7 +8,7 @@ pub use order_rules::OrderSizeRules;
 pub use quoter::{Quoter, QuoterPriceChangeMode};
 
 use monte_core::{ActorId, BookEvent, InstrumentId, InternalOrderId, Side, Timestamp};
-use monte_signals::SignalSnapshot;
+use monte_signals::{SignalValue, ValueRef};
 use std::borrow::Cow;
 use std::ops::RangeInclusive;
 
@@ -27,11 +27,8 @@ pub enum ActorOrderStatus {
 
 /// The edge an Actor can price from, in basis points: `None` while the Signal
 /// is invalid, not finite or negative.
-pub fn usable_edge_bps(snapshot: &SignalSnapshot) -> Option<f64> {
-    snapshot
-        .value
-        .as_f64()
-        .filter(|value| snapshot.is_valid && value.is_finite() && *value >= 0.0)
+pub fn usable_edge_bps(value: ValueRef<'_>) -> Option<f64> {
+    value.as_f64().filter(|n| n.is_finite() && *n >= 0.0)
 }
 
 /// The order an actor treats as its resting order on `side`: a live or
@@ -131,16 +128,17 @@ pub struct ActorContext<'a> {
     pub instrument_position: f64,
     pub global_position: Option<f64>,
     pub mode: StrategyMode,
-    pub fair_value: SignalSnapshot,
+    pub fair_value: Option<SignalValue>,
     /// The Quoter's `bid_valuation`, if it has one: the bid is priced and
-    /// maintained against it instead of `fair_value`.
-    pub bid_fair_value: Option<SignalSnapshot>,
+    /// maintained against it instead of `fair_value`. `Some(None)` means
+    /// the side has a valuation but it is invalid.
+    pub bid_fair_value: Option<Option<SignalValue>>,
     /// The Quoter's `ask_valuation`, if it has one; see `bid_fair_value`.
-    pub ask_fair_value: Option<SignalSnapshot>,
+    pub ask_fair_value: Option<Option<SignalValue>>,
     /// The edge per side in basis points, before position skew, if the
     /// Actor's `baseline_edge_bps` is a Signal rather than a number. While it
     /// is invalid or negative, the Actor does not trade.
-    pub edge_signal: Option<SignalSnapshot>,
+    pub edge_signal: Option<SignalValue>,
     pub book: Cow<'a, BookEvent>,
     pub tick_size: f64,
     /// The venue's size rules, which a reducing order is sized by.
@@ -171,19 +169,15 @@ impl ActorContext<'_> {
         self.submits_muted || side_muted
     }
     pub fn fair_value_number(&self) -> Option<f64> {
-        if !self.fair_value.is_valid {
-            return None;
-        }
-        self.fair_value.value.as_f64()
+        self.fair_value.as_ref()?.as_f64()
     }
 
     /// The `edge_signal`'s value. `None` while it is invalid, not finite or
     /// negative, or if the Actor has none. A negative edge would bid above
     /// fair value and offer below it.
     pub fn edge_signal_number(&self) -> Option<f64> {
-        self.edge_signal.as_ref().and_then(usable_edge_bps)
+        self.edge_signal.as_ref().and_then(|s| usable_edge_bps(s.as_ref()))
     }
-
     /// The value one side is priced against: its own valuation where the
     /// Actor has one, else `fair_value`. `None` while `fair_value` or that
     /// side's valuation is invalid.
@@ -195,8 +189,7 @@ impl ActorContext<'_> {
         };
         match side_fair_value {
             None => Some(fair_value),
-            Some(snapshot) if snapshot.is_valid => snapshot.value.as_f64(),
-            Some(_) => None,
+            Some(value) => value.as_ref()?.as_f64(),
         }
     }
 }
@@ -301,16 +294,15 @@ impl SideFairValues {
     /// `fair_value` must be valid even if each side has its own valuation,
     /// because an Actor cancels both sides without it.
     pub fn new(
-        fair_value: &SignalSnapshot,
-        bid: Option<&SignalSnapshot>,
-        ask: Option<&SignalSnapshot>,
+        fair_value: Option<ValueRef<'_>>,
+        bid: Option<Option<ValueRef<'_>>>,
+        ask: Option<Option<ValueRef<'_>>>,
     ) -> Option<Self> {
-        let number =
-            |snapshot: &SignalSnapshot| snapshot.value.as_f64().filter(|_| snapshot.is_valid);
-        let fair_value = number(fair_value)?;
+        let fair_value = fair_value?.as_f64()?;
+        let side = |value: Option<ValueRef<'_>>| value?.as_f64();
         Some(Self {
-            bid: bid.map_or(Some(fair_value), number)?,
-            ask: ask.map_or(Some(fair_value), number)?,
+            bid: bid.map_or(Some(fair_value), side)?,
+            ask: ask.map_or(Some(fair_value), side)?,
         })
     }
 }
@@ -526,7 +518,7 @@ mod tests {
     use super::*;
     use crate::helpers::{side_allowed, skewed_edges};
     use monte_core::BookLevel;
-    use monte_signals::{SignalSnapshot, SignalValue};
+    use monte_signals::SignalValue;
 
     /// (buy edge, sell edge) in bps, rounded to stay clear of float noise.
     fn edges(params: &ActorParams, position: f64, global_position: Option<f64>) -> (f64, f64) {
@@ -680,8 +672,8 @@ mod tests {
                             (Some(99.93), Some(100.2)),
                         ] {
                             let mut context = ctx(position, StrategyMode::Normal, true, Vec::new());
-                            context.bid_fair_value = bid.map(|value| number_snapshot(value, true));
-                            context.ask_fair_value = ask.map(|value| number_snapshot(value, true));
+                            context.bid_fair_value = bid.map(|value| Some(SignalValue::Number(value)));
+                            context.ask_fair_value = ask.map(|value| Some(SignalValue::Number(value)));
                             let orders: Vec<_> = quoter
                                 .on_signal_update(&context)
                                 .into_iter()
@@ -697,9 +689,9 @@ mod tests {
                                 .collect();
                             assert!(!orders.is_empty());
                             let fair = SideFairValues::new(
-                                &context.fair_value,
-                                context.bid_fair_value.as_ref(),
-                                context.ask_fair_value.as_ref(),
+                                context.fair_value.as_ref().map(SignalValue::as_ref),
+                                context.bid_fair_value.as_ref().map(|v| v.as_ref().map(SignalValue::as_ref)),
+                                context.ask_fair_value.as_ref().map(|v| v.as_ref().map(SignalValue::as_ref)),
                             )
                             .unwrap();
                             let range = quoter
@@ -728,7 +720,7 @@ mod tests {
                                         let values = [at(&range.bid, i), at(&range.ask, k)];
                                         // The main value prices neither side here.
                                         let [bid, ask] =
-                                            values.map(|value| Some(number_snapshot(value, true)));
+                                            values.map(|value| Some(Some(SignalValue::Number(value))));
                                         context.bid_fair_value = bid;
                                         context.ask_fair_value = ask;
                                         assert!(quoter.on_signal_update(&context).is_empty());
@@ -779,8 +771,8 @@ mod tests {
                 (99.9, range.ask.end() + step, Side::Sell),
             ] {
                 assert!(!range.contains(SideFairValues { bid, ask }));
-                context.bid_fair_value = Some(number_snapshot(bid, true));
-                context.ask_fair_value = Some(number_snapshot(ask, true));
+                context.bid_fair_value = Some(Some(SignalValue::Number(bid)));
+                context.ask_fair_value = Some(Some(SignalValue::Number(ask)));
                 let intents = quoter.on_signal_update(&context);
                 assert!(!intents.is_empty(), "{mode:?} {side:?} at {bid}, {ask}");
                 assert!(intents.iter().all(|intent| matches!(
@@ -797,15 +789,19 @@ mod tests {
     /// neither side, since each cancels orders.
     #[test]
     fn side_fair_values_need_every_valuation_valid() {
-        let good = number_snapshot(100.0, true);
-        let bad = number_snapshot(100.0, false);
-        let (bid, ask) = (number_snapshot(99.0, true), number_snapshot(101.0, true));
+        let good = Some(SignalValue::Number(100.0));
+        let bad = None;
+        let (bid, ask) = (Some(SignalValue::Number(99.0)), Some(SignalValue::Number(101.0)));
         assert_eq!(
-            SideFairValues::new(&good, None, None),
+            SideFairValues::new(good.as_ref().map(SignalValue::as_ref), None, None),
             Some(both_sides(100.0))
         );
         assert_eq!(
-            SideFairValues::new(&good, Some(&bid), Some(&ask)),
+            SideFairValues::new(
+                good.as_ref().map(SignalValue::as_ref),
+                Some(bid.as_ref().map(SignalValue::as_ref)),
+                Some(ask.as_ref().map(SignalValue::as_ref)),
+            ),
             Some(SideFairValues {
                 bid: 99.0,
                 ask: 101.0
@@ -817,7 +813,11 @@ mod tests {
             (&good, Some(&bad), None),
             (&good, None, Some(&bad)),
         ] {
-            assert_eq!(SideFairValues::new(fair, bid, ask), None);
+            assert_eq!(SideFairValues::new(
+                fair.as_ref().map(SignalValue::as_ref),
+                bid.map(|v| v.as_ref().map(SignalValue::as_ref)),
+                ask.map(|v| v.as_ref().map(SignalValue::as_ref)),
+            ), None);
             let orders = vec![
                 resting_order(Side::Buy, 99.98, 1000.0),
                 resting_order(Side::Sell, 100.02, 1000.0),
@@ -863,10 +863,7 @@ mod tests {
             (4.0, 99.94, 100.03),
             (8.0, 99.88, 100.06),
         ] {
-            context.edge_signal = Some(SignalSnapshot {
-                value: SignalValue::Number(value),
-                is_valid: true,
-            });
+            context.edge_signal = Some(SignalValue::Number(value));
             assert_eq!(
                 quoter.on_signal_update(&context),
                 vec![submit_limit(Side::Buy, bid), submit_limit(Side::Sell, ask)]
@@ -874,12 +871,12 @@ mod tests {
         }
 
         // A negative edge would quote through fair value, so it pulls quotes.
-        context.edge_signal.as_mut().unwrap().value = SignalValue::Number(-1.0);
+        context.edge_signal = Some(SignalValue::Number(-1.0));
         assert!(matches!(
             quoter.on_signal_update(&context).as_slice(),
             [OrderIntent::CancelAllForActor { .. }]
         ));
-        context.edge_signal.as_mut().unwrap().value = SignalValue::Number(8.0);
+        context.edge_signal = Some(SignalValue::Number(8.0));
 
         // With zero exit edge, both boundaries use the Signal's 8 bps.
         // Orders 3 bps either side of fair would move with a 2 bps scale.
@@ -915,24 +912,12 @@ mod tests {
         params.baseline_edge_bps = None;
         let actor = Aggressor::new(params);
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
-        context.fair_value.value = SignalValue::Number(102.0);
-        for (value, is_valid) in [
-            (3.0, false),
-            (f64::NAN, true),
-            (f64::INFINITY, true),
-            (f64::NEG_INFINITY, true),
-            (-1.0, true),
-        ] {
-            context.edge_signal = Some(SignalSnapshot {
-                value: SignalValue::Number(value),
-                is_valid,
-            });
+        context.fair_value = Some(SignalValue::Number(102.0));
+        for value in [None, Some(f64::NAN), Some(f64::INFINITY), Some(f64::NEG_INFINITY), Some(-1.0)] {
+            context.edge_signal = value.map(SignalValue::Number);
             assert!(actor.on_signal_update(&context).is_empty());
         }
-        context.edge_signal = Some(SignalSnapshot {
-            value: SignalValue::Number(4.0),
-            is_valid: true,
-        });
+        context.edge_signal = Some(SignalValue::Number(4.0));
         assert!(matches!(
             actor.on_signal_update(&context).as_slice(),
             [OrderIntent::SubmitIoc {
@@ -1443,7 +1428,7 @@ mod tests {
     fn quoter_prices_each_side_off_its_side_valuation() {
         let quoter = sample_quoter();
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
-        context.ask_fair_value = Some(number_snapshot(101.0, true));
+        context.ask_fair_value = Some(Some(SignalValue::Number(101.0)));
 
         // The bid has no side valuation, so it stays 2 bps under fair value
         // 100; the ask is 2 bps over its own 101, rounded up.
@@ -1455,7 +1440,7 @@ mod tests {
             ]
         );
 
-        context.bid_fair_value = Some(number_snapshot(99.0, true));
+        context.bid_fair_value = Some(Some(SignalValue::Number(99.0)));
         assert_eq!(
             quoter.on_signal_update(&context),
             vec![
@@ -1471,7 +1456,7 @@ mod tests {
         let bid = resting_order(Side::Buy, 99.98, 1000.0);
         let ask = resting_order(Side::Sell, 100.02, 1000.0);
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![bid, ask]);
-        context.ask_fair_value = Some(number_snapshot(100.05, true));
+        context.ask_fair_value = Some(Some(SignalValue::Number(100.05)));
 
         // The ask still has 2 bps over fair value 100, but it is under its
         // own valuation 100.05, so it moves out; the bid holds.
@@ -1501,7 +1486,7 @@ mod tests {
             let position = if reduces { 5_000.0 } else { 0.0 };
             let mut context = ctx(position, mode, true, resting);
             context.tick_size = 0.0001;
-            context.fair_value = number_snapshot(0.9999, true);
+            context.fair_value = Some(SignalValue::Number(0.9999));
             context.book = Cow::Owned(BookEvent::new(
                 instrument,
                 vec![BookLevel::new(0.99, 1000.0)],
@@ -1569,12 +1554,12 @@ mod tests {
         let bid = resting_order(Side::Buy, 99.98, 1000.0);
         let ask = resting_order(Side::Sell, 100.02, 1000.0);
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![bid, ask.clone()]);
-        context.ask_fair_value = Some(number_snapshot(100.0, false));
+        context.ask_fair_value = Some(None);
 
         assert_eq!(quoter.on_signal_update(&context), vec![cancel_order(&ask)]);
 
         let mut flat = ctx(0.0, StrategyMode::Normal, true, vec![]);
-        flat.ask_fair_value = Some(number_snapshot(100.0, false));
+        flat.ask_fair_value = Some(None);
         assert_eq!(
             quoter.on_signal_update(&flat),
             vec![submit_limit(Side::Buy, 99.98)]
@@ -1585,8 +1570,8 @@ mod tests {
     fn quoter_cancels_everything_when_fair_value_is_invalid_despite_side_valuations() {
         let quoter = sample_quoter();
         let mut context = ctx(0.0, StrategyMode::Normal, false, vec![]);
-        context.bid_fair_value = Some(number_snapshot(99.0, true));
-        context.ask_fair_value = Some(number_snapshot(101.0, true));
+        context.bid_fair_value = Some(Some(SignalValue::Number(99.0)));
+        context.ask_fair_value = Some(Some(SignalValue::Number(101.0)));
 
         assert_eq!(
             quoter.on_signal_update(&context),
@@ -1601,7 +1586,7 @@ mod tests {
     fn quoter_levels_price_each_side_off_its_side_valuation() {
         let quoter = sample_quoter().with_levels(2, Some(0.05));
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
-        context.ask_fair_value = Some(number_snapshot(101.0, true));
+        context.ask_fair_value = Some(Some(SignalValue::Number(101.0)));
 
         assert_eq!(
             quoter.on_signal_update(&context),
@@ -1955,12 +1940,12 @@ mod tests {
             let mut context = ctx(0.0, StrategyMode::Normal, true, orders.clone());
             context.tick_size = tick_size;
 
-            context.fair_value.value = SignalValue::Number(3.9594e-6);
+            context.fair_value = Some(SignalValue::Number(3.9594e-6));
             let held = side_intents(&quoter.on_signal_update(&context), Side::Buy, &orders);
             assert!(held.is_empty(), "{mode:?} x{num_levels}: {held:?}");
 
             // Down 2 bps: the bid should move 8 ticks, which is only 8e-10.
-            context.fair_value.value = SignalValue::Number(3.9586e-6);
+            context.fair_value = Some(SignalValue::Number(3.9586e-6));
             let moved = side_intents(&quoter.on_signal_update(&context), Side::Buy, &orders);
             assert!(!moved.is_empty(), "{mode:?} x{num_levels} kept a stale bid");
         }
@@ -1978,7 +1963,7 @@ mod tests {
             vec![resting_order(Side::Buy, 1e-6, 1000.0)],
         );
         context.tick_size = 1e-9;
-        context.fair_value.value = SignalValue::Number(1e-6);
+        context.fair_value = Some(SignalValue::Number(1e-6));
         assert!(
             quoter
                 .on_signal_update(&context)
@@ -2021,7 +2006,7 @@ mod tests {
                 resting_order(Side::Sell, 100.01, 1000.0),
             ],
         );
-        context.fair_value.value = SignalValue::Number(100.00000000001);
+        context.fair_value = Some(SignalValue::Number(100.00000000001));
 
         for muted in [false, true] {
             context.side_submits_muted = [false, muted];
@@ -2135,7 +2120,7 @@ mod tests {
                 ],
             );
             context.tick_size = 0.000_001;
-            context.fair_value.value = SignalValue::Number(0.031_196_999_999_999_996);
+            context.fair_value = Some(SignalValue::Number(0.031_196_999_999_999_996));
             assert!(
                 quoter.on_signal_update(&context).is_empty(),
                 "{mode:?} emitted a no-op reprice for zero-edge Buy/Sell: {:?}",
@@ -2157,7 +2142,7 @@ mod tests {
                     resting_order(Side::Sell, 100.03, 1000.0),
                 ],
             );
-            context.fair_value.value = SignalValue::Number(100.0);
+            context.fair_value = Some(SignalValue::Number(100.0));
             for muted in [false, true] {
                 context.side_submits_muted = [false, muted];
                 let intents = side_intents(
@@ -2191,7 +2176,7 @@ mod tests {
                     resting_order(Side::Sell, 100.03, 1000.0),
                 ],
             );
-            context.fair_value.value = SignalValue::Number(100.0);
+            context.fair_value = Some(SignalValue::Number(100.0));
             context.book = Cow::Owned(BookEvent::new(
                 "KURU1.MONUSDC",
                 vec![BookLevel::new(100.03, 700.0)],
@@ -2495,7 +2480,7 @@ mod tests {
     fn quoter_levels_are_venue_prices_when_the_spacing_has_no_whole_inverse() {
         let quoter = sample_quoter().with_levels(3, Some(0.03));
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
-        context.fair_value.value = SignalValue::Number(90.14);
+        context.fair_value = Some(SignalValue::Number(90.14));
 
         assert_eq!(
             quoter.on_signal_update(&context),
@@ -2518,7 +2503,7 @@ mod tests {
         // At 99.94 the 99.95 bid has negative edge; the submit price rounds
         // down to 99.90, which already rests. The two orders left are
         // num_levels - 1, so the outermost level is not refilled.
-        context.fair_value.value = SignalValue::Number(99.94);
+        context.fair_value = Some(SignalValue::Number(99.94));
 
         assert_eq!(
             side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
@@ -2545,7 +2530,7 @@ mod tests {
         let mut context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
         // At 99.89 the bid rounds down to 99.85: the ladder moves out two
         // levels, leaving two of four orders, so one outer level is added.
-        context.fair_value.value = SignalValue::Number(99.89);
+        context.fair_value = Some(SignalValue::Number(99.89));
 
         assert_eq!(
             side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
@@ -2564,7 +2549,7 @@ mod tests {
         let mut context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
         // The 99.95 bid keeps enough edge at 99.962, so the ladder holds with
         // num_levels - 1 orders rather than adding the outermost level.
-        context.fair_value.value = SignalValue::Number(99.962);
+        context.fair_value = Some(SignalValue::Number(99.962));
 
         assert!(side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys).is_empty());
     }
@@ -2591,7 +2576,7 @@ mod tests {
         let mut context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
         // The 99.95 bid keeps 1.2 bps of the 2 bps submit edge, above the
         // 1 bps prop_maintain floor, though a new bid would round to 99.90.
-        context.fair_value.value = SignalValue::Number(99.962);
+        context.fair_value = Some(SignalValue::Number(99.962));
 
         assert!(side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys).is_empty());
     }
@@ -2861,7 +2846,7 @@ mod tests {
 
         // Fair value moves up to 100.02 -> resting_edge_bps ≈ -3.0 < -2.0 -> reprices outward.
         let mut adverse_ctx = ctx(100_000.0, StrategyMode::Normal, true, resting.clone());
-        adverse_ctx.fair_value.value = SignalValue::Number(100.02);
+        adverse_ctx.fair_value = Some(SignalValue::Number(100.02));
         assert_eq!(
             quoter.on_signal_update(&adverse_ctx),
             vec![
@@ -2877,7 +2862,7 @@ mod tests {
         // Fair value moves down to 99.98 -> resting_edge_bps ≈ +1.0 > 0.0 and
         // desired 99.98 (ceil of 99.970002) improves 99.99 -> reprices inward.
         let mut favorable_ctx = ctx(100_000.0, StrategyMode::Normal, true, resting);
-        favorable_ctx.fair_value.value = SignalValue::Number(99.98);
+        favorable_ctx.fair_value = Some(SignalValue::Number(99.98));
         assert_eq!(
             quoter.on_signal_update(&favorable_ctx),
             vec![
@@ -2911,7 +2896,7 @@ mod tests {
             modify_group: None,
         }];
         let mut slight_move = ctx(100_000.0, StrategyMode::Normal, true, zero_resting);
-        slight_move.fair_value.value = SignalValue::Number(100.005); // resting_edge ≈ -0.5 >= -1.0
+        slight_move.fair_value = Some(SignalValue::Number(100.005)); // resting_edge ≈ -0.5 >= -1.0
         assert!(zero_quoter.on_signal_update(&slight_move).is_empty());
 
         // Near-zero positive float residue (e.g. +1e-15) must also use the
@@ -3084,7 +3069,7 @@ mod tests {
         // keeping at least the configured edge.
         let aggressor = sample_aggressor();
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
-        context.fair_value.value = SignalValue::Number(100.0037);
+        context.fair_value = Some(SignalValue::Number(100.0037));
         context.book = Cow::Owned(BookEvent::new(
             "KURU1.MONUSDC",
             vec![BookLevel::new(100.05, 700.0)],
@@ -3117,7 +3102,7 @@ mod tests {
         let aggressor = sample_aggressor();
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
         context.tick_size = 0.0001;
-        context.fair_value.value = SignalValue::Number(1680.7498);
+        context.fair_value = Some(SignalValue::Number(1680.7498));
         context.book = Cow::Owned(BookEvent::new(
             "KURU1.MONUSDC",
             vec![BookLevel::new(1681.0, 700.0)],
@@ -3145,7 +3130,7 @@ mod tests {
         let aggressor = sample_aggressor();
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
         context.tick_size = 0.0001;
-        context.fair_value.value = SignalValue::Number(1680.749726);
+        context.fair_value = Some(SignalValue::Number(1680.749726));
         context.book = Cow::Owned(BookEvent::new(
             "KURU1.MONUSDC",
             vec![BookLevel::new(1681.0, 700.0)],
@@ -3171,7 +3156,7 @@ mod tests {
         // buy limit rounded down to 99.99.
         let aggressor = sample_aggressor();
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
-        context.fair_value.value = SignalValue::Number(100.001);
+        context.fair_value = Some(SignalValue::Number(100.001));
         context.book = Cow::Owned(BookEvent::new(
             "KURU1.MONUSDC",
             vec![BookLevel::new(100.012, 700.0)],
@@ -3403,16 +3388,9 @@ mod tests {
             }]
         );
 
-        context.fair_value.is_valid = false;
+        context.fair_value = None;
         assert!(aggressor.on_signal_update(&context).is_empty());
         assert!(aggressor.on_signal_valid_update(&context).is_empty());
-    }
-
-    fn number_snapshot(value: f64, is_valid: bool) -> SignalSnapshot {
-        SignalSnapshot {
-            value: SignalValue::Number(value),
-            is_valid,
-        }
     }
 
     fn sample_quoter() -> Quoter {
@@ -3567,10 +3545,7 @@ mod tests {
             instrument_position,
             global_position: None,
             mode,
-            fair_value: SignalSnapshot {
-                value: SignalValue::Number(100.0),
-                is_valid: fair_value_valid,
-            },
+            fair_value: fair_value_valid.then_some(SignalValue::Number(100.0)),
             bid_fair_value: None,
             ask_fair_value: None,
             edge_signal: None,
