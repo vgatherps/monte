@@ -86,7 +86,7 @@ impl Dispatch<'_> {
     }
 
     #[inline]
-    fn deliver<const BATCH: bool, const TIMED: bool>(
+    fn visit_subscribers<const BATCH: bool, const TIMED: bool>(
         &mut self, subscribers: impl Iterator<Item = usize>,
         invoke: impl Fn(&Handlers, *mut u8, &Frame<'_>) -> u64,
         #[cfg(feature = "profiling")] kind: Callback,
@@ -236,21 +236,21 @@ impl Engine {
         let mut pass = self.dispatch();
         #[cfg(feature = "profiling")]
         if let Callback::Feed(event) = kind { pass.event = Some(event); }
-        macro_rules! deliver {
+        macro_rules! choose_loop {
             ($timed:literal) => {
                 if pass.batch.is_some() {
-                    pass.deliver::<true, $timed>(subscribers, invoke, #[cfg(feature = "profiling")] kind);
+                    pass.visit_subscribers::<true, $timed>(subscribers, invoke, #[cfg(feature = "profiling")] kind);
                 } else {
-                    pass.deliver::<false, $timed>(subscribers, invoke, #[cfg(feature = "profiling")] kind);
+                    pass.visit_subscribers::<false, $timed>(subscribers, invoke, #[cfg(feature = "profiling")] kind);
                 }
             };
         }
         #[cfg(feature = "profiling")]
         if pass.profile.enabled() {
-            deliver!(true);
+            choose_loop!(true);
             return self.complete(notes);
         }
-        deliver!(false);
+        choose_loop!(false);
         self.complete(notes);
     }
 
