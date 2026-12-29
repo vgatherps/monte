@@ -262,6 +262,44 @@ fn outputs_publish_when_feed_subscriptions_come_from_another_graph() {
 }
 
 #[test]
+fn event_handlers_read_the_current_event_through_a_computed_input() {
+    #[derive(Params)]
+    struct ReadTrade { instrument: InstrumentId }
+    #[derive(Io)]
+    struct ReadTradeIo<'a> { doubled: Input<'a, f64>, observed: Output<'a, f64> }
+    #[signal(name = "ReadTrade", params = Self)]
+    impl ReadTrade {
+        #[on(trade(instrument))]
+        fn trade(&mut self, io: ReadTradeIo<'_>, _: &FeedTradeUpdate<'_>) {
+            io.observed.write_or_invalidate(io.doubled.get());
+        }
+    }
+
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<ReadTrade>();
+    let mut signals: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"trade", "type":"TradeAttrImpulse", "attr":"quantity", "instrument":"EX.A"},
+        {"id":"double", "type":"LinearCombination", "signals":["trade"], "weights":[2.0]},
+        {"id":"seen", "type":"ReadTrade", "instrument":"EX.A", "doubled":"double"},
+        {"id":"tail", "type":"Expression", "signals":["double"], "expression":"s0 + 1"},
+        {"id":"z", "type":"TradeAttrImpulse", "attr":"quantity", "instrument":"EX.A"}
+    ])).unwrap();
+    // A foreign feed starts in the second block, then goes back to the first.
+    for i in 0..64 {
+        signals.push(serde_json::from_value(json!({
+            "id": format!("y{i}"), "type":"Constant", "value":i
+        })).unwrap());
+    }
+    let mut graph = SignalGraph::from_configs(&signals, &registry).unwrap();
+    let mut feed = Feed::new("EX.A");
+    for id in ["z", "trade", "seen"] { feed.subscriptions_mut().subscribe_trade_updates(id); }
+    graph.on_trade_update(&FeedTradeUpdate::new(&feed, TradeUpdate::new(1, Side::Buy, 101., 3.)));
+    assert_eq!(graph.signal_value(&"seen".into()), Some(6.0.into()));
+    // Settling through "seen" must leave the higher "tail" wake for the final drain.
+    assert_eq!(graph.signal_value(&"tail".into()), Some(7.0.into()));
+}
+
+#[test]
 fn foreign_feed_runs_each_signal_in_subscription_order() {
     thread_local! { static ORDER: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) }; }
     #[derive(Params)]

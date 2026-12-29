@@ -638,7 +638,7 @@ mod tests {
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
         let tick = |graph: &mut SignalGraph, ts| {
             graph.on_time_clock(ts, &[SEC]);
-            graph.on_time_clock_cleanup();
+            graph.on_after_packet();
         };
         for step in 1..=5 {
             let ts = step * SEC;
@@ -810,7 +810,7 @@ mod tests {
             let ts = step * SEC;
             graph.set_now_ns(ts);
             graph.on_time_clock(ts, &[SEC]);
-            graph.on_time_clock_cleanup();
+            graph.on_after_packet();
         }
         assert_eq!(num(&graph, "b_dm"), 0.0);
         assert!((num(&graph, "b_zm") - 2.0).abs() < 1e-12);

@@ -201,34 +201,6 @@ pub(crate) fn run_after_packet_sampling(
     signal_sampling.notifications_buf = notifications;
 }
 
-pub(crate) fn run_after_packet_sampling_with_notifications(
-    market_data: &mut MarketDataEngine,
-    signal_sampling: &mut SignalSamplingProcess,
-    mut notifications: Vec<SignalNotification>,
-) {
-    #[cfg(feature = "profiling")]
-    let after_start = signal_sampling.profile.enabled().then(Instant::now);
-    market_data.on_after_packet_into(&mut notifications);
-    #[cfg(feature = "profiling")]
-    if let Some(after_start) = after_start {
-        signal_sampling
-            .profile
-            .after_packet
-            .record(after_start.elapsed());
-    }
-
-    #[cfg(feature = "profiling")]
-    let sampling_after_start = signal_sampling.profile.enabled().then(Instant::now);
-    signal_sampling.on_market_data_after_packet(&notifications, market_data);
-    #[cfg(feature = "profiling")]
-    if let Some(sampling_after_start) = sampling_after_start {
-        signal_sampling
-            .profile
-            .sampling_after_packet
-            .record(sampling_after_start.elapsed());
-    }
-}
-
 struct PendingTimeLookahead {
     target_ns: Timestamp,
     row_index: usize,
@@ -922,8 +894,7 @@ impl SignalSamplingProcess {
             self.append_sample(tick.timestamp_ns, engine, true);
         }
         if tick.has_time_clock() {
-            let cleanup_notifications = engine.on_time_clock_cleanup();
-            run_after_packet_sampling_with_notifications(engine, self, cleanup_notifications);
+            run_after_packet_sampling(engine, self);
         }
         self.fulfill_time_lookaheads_at(tick.timestamp_ns, engine);
 

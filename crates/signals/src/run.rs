@@ -87,7 +87,7 @@ impl Dispatch<'_> {
     }
 
     #[inline]
-    fn visit_subscribers<const BATCH: bool, const TIMED: bool, const SETTLE: bool>(
+    fn visit_subscribers<const BATCH: bool, const TIMED: bool>(
         &mut self, subscribers: impl Iterator<Item = usize>,
         invoke: impl Fn(&Handlers, *mut u8, &Frame<'_>) -> u64,
         #[cfg(feature = "profiling")] kind: Callback,
@@ -97,14 +97,12 @@ impl Dispatch<'_> {
             // Feed subscription indices are public input. Check before indexing any word.
             let table = self.tables[index];
             let block = index / 64;
-            if SETTLE {
-                // A foreign feed can go backwards. Its direct call can put work
-                // back in any block from this one on, but never in an earlier one.
-                if first < block { self.drain::<BATCH, TIMED>(first, block, self.change); }
-                first = block;
-                let limit = u64::MAX >> (63 - index % 64);
-                self.block::<true, BATCH, TIMED>(block, self.change, limit);
-            }
+            // A foreign feed can go backwards. Its direct call can put work
+            // back in any block from this one on, but never in an earlier one.
+            if first < block { self.drain::<BATCH, TIMED>(first, block, self.change); }
+            first = block;
+            let limit = u64::MAX >> (63 - index % 64);
+            self.block::<true, BATCH, TIMED>(block, self.change, limit);
             // SAFETY: the table and offset belong to the same installed node.
             unsafe {
                 let ptr = self.frame.nodes.add(self.change[index].offset as usize);
@@ -153,6 +151,10 @@ impl Dispatch<'_> {
                 }
             }
         };
+        if !candle {
+            reset(self);
+            self.drain::<false, TIMED>(0, blocks, self.change);
+        }
         // All packet handlers must see their inputs before cleanup propagates.
         match scopes {
             None => self.after_packet::<TIMED>(blocks, |_| true),
@@ -227,7 +229,7 @@ impl Engine {
         self.data.flipped.fill(0);
     }
 
-    fn deliver<const SETTLE: bool>(&mut self, subscribers: impl Iterator<Item = usize>,
+    fn deliver(&mut self, subscribers: impl Iterator<Item = usize>,
         invoke: impl Fn(&Handlers, *mut u8, &Frame<'_>) -> u64,
         #[cfg(feature = "profiling")] kind: Callback,
         notes: &mut Vec<SignalNotification>,
@@ -238,9 +240,9 @@ impl Engine {
         macro_rules! choose_loop {
             ($timed:literal) => {
                 if pass.batch.is_some() {
-                    pass.visit_subscribers::<true, $timed, SETTLE>(subscribers, invoke, #[cfg(feature = "profiling")] kind);
+                    pass.visit_subscribers::<true, $timed>(subscribers, invoke, #[cfg(feature = "profiling")] kind);
                 } else {
-                    pass.visit_subscribers::<false, $timed, SETTLE>(subscribers, invoke, #[cfg(feature = "profiling")] kind);
+                    pass.visit_subscribers::<false, $timed>(subscribers, invoke, #[cfg(feature = "profiling")] kind);
                 }
             };
         }
@@ -342,7 +344,7 @@ macro_rules! invoke {
 
 impl Engine {
     pub fn market_data_event(&mut self, event: &MarketDataUpdate, indices: &[usize], notes: &mut Vec<SignalNotification>) {
-        self.deliver::<false>(indices.iter().copied(), invoke!(market_data, event), #[cfg(feature = "profiling")] Callback::Feed(SignalEventKind::MarketDataUpdate), notes);
+        self.deliver(indices.iter().copied(), invoke!(market_data, event), #[cfg(feature = "profiling")] Callback::Feed(SignalEventKind::MarketDataUpdate), notes);
     }
 }
 
@@ -353,11 +355,11 @@ macro_rules! feed {
             let subs = feed.subscriptions();
             if let Some(indices) = subs.$indices(self.id) {
                 if indices.is_empty() { return; }
-                self.engine.deliver::<false>(indices.iter().copied(), invoke,
+                self.engine.deliver(indices.iter().copied(), invoke,
                     #[cfg(feature = "profiling")] Callback::Feed(SignalEventKind::$kind), notes);
             } else if !subs.$ids().is_empty() {
                 let indices = subs.$ids().iter().filter_map(|id| self.node_indices.get(id).copied());
-                self.engine.deliver::<false>(indices, invoke,
+                self.engine.deliver(indices, invoke,
                     #[cfg(feature = "profiling")] Callback::Feed(SignalEventKind::$kind), notes);
             }
         }
@@ -394,7 +396,7 @@ impl SignalGraph {
         let ids = event.feed.subscriptions().scalar_update_subscribers();
         if ids.is_empty() { return; }
         let indices = ids.iter().filter_map(|id| self.node_indices.get(id).copied());
-        self.engine.deliver::<false>(indices, invoke!(scalar, event), #[cfg(feature = "profiling")] Callback::Feed(SignalEventKind::Scalar), notes);
+        self.engine.deliver(indices, invoke!(scalar, event), #[cfg(feature = "profiling")] Callback::Feed(SignalEventKind::Scalar), notes);
     }
 
     pub(super) fn orders_event(
@@ -404,36 +406,27 @@ impl SignalGraph {
         let Some(subscribers) = self.own_resting_order_subscribers.get(instrument) else { return };
         let indices = subscribers.targets(delivery).iter().copied().filter(|&i| self.event_scopes.as_ref().is_none_or(|s| s.reaches(i, false)));
         let event = OwnOrdersUpdate { instrument, feed };
-        self.engine.deliver::<false>(indices, invoke!(own_orders, &event), #[cfg(feature = "profiling")] Callback::Other, notes);
+        self.engine.deliver(indices, invoke!(own_orders, &event), #[cfg(feature = "profiling")] Callback::Other, notes);
     }
 
     pub(super) fn now_event(&mut self, notes: &mut Vec<SignalNotification>) {
         let indices = self.now_subscribers.iter().copied().filter(|&i| self.event_scopes.as_ref().is_none_or(|s| s.reaches(i, true)));
-        self.engine.deliver::<false>(indices, invoke!(now), #[cfg(feature = "profiling")] Callback::Other, notes);
+        self.engine.deliver(indices, invoke!(now), #[cfg(feature = "profiling")] Callback::Other, notes);
     }
 
     pub(super) fn before_event(&mut self, notes: &mut Vec<SignalNotification>) {
         let indices = self.before_end_of_packet_subscribers.iter().copied().filter(|&i| self.event_scopes.as_ref().is_none_or(|s| s.reaches(i, false)));
-        self.engine.deliver::<true>(indices, invoke!(before_end_of_packet), #[cfg(feature = "profiling")] Callback::Before, notes);
+        self.engine.deliver(indices, invoke!(before_end_of_packet), #[cfg(feature = "profiling")] Callback::Before, notes);
     }
 
     pub(super) fn clock_event(&mut self, intervals: &[u64], notes: &mut Vec<SignalNotification>) {
         let indices = self.time_clock_subscribers.iter().filter_map(|&(i, ns)| intervals.contains(&ns).then_some(i));
-        self.engine.deliver::<false>(indices, invoke!(clock), #[cfg(feature = "profiling")] Callback::Clock, notes);
-    }
-
-    pub fn on_time_clock_cleanup(&mut self) -> Vec<SignalNotification> {
-        let mut notes = Vec::new();
-        let indices = self.time_clock_subscribers.iter().map(|&(i, _)| i)
-            .filter(|&i| self.event_scopes.as_ref().is_none_or(|s| s.reaches(i, false)));
-        self.engine.resets.fill(0);
-        self.engine.deliver::<false>(indices, invoke!(clock_reset), #[cfg(feature = "profiling")] Callback::Other, &mut notes);
-        notes
+        self.engine.deliver(indices, invoke!(clock), #[cfg(feature = "profiling")] Callback::Clock, notes);
     }
 
     pub(super) fn candle_event(&mut self, instrument: &InstrumentId, event: &Candle, notes: &mut Vec<SignalNotification>) {
         if let Some(indices) = self.candle_subscribers.get(instrument) {
-            self.engine.deliver::<false>(indices.iter().copied(), invoke!(candle, event), #[cfg(feature = "profiling")] Callback::Other, notes);
+            self.engine.deliver(indices.iter().copied(), invoke!(candle, event), #[cfg(feature = "profiling")] Callback::Other, notes);
         }
     }
 }

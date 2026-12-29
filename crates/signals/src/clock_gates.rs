@@ -218,7 +218,6 @@ fn apply(graph: &mut SignalGraph, now_ns: u64, event: &Event) -> Vec<Vec<SignalN
             graph.on_time_clock(now_ns, &[SECOND]),
             graph.on_before_end_of_packet(),
             graph.on_after_packet(),
-            graph.on_time_clock_cleanup(),
         ],
     }
 }
@@ -331,7 +330,7 @@ fn wakes_a_gated_signal_only_while_its_clock_is_active() {
     assert_eq!(calls(&graph), Some(SignalValue::Number(2.0)));
 
     // Turning the clock off does not.
-    graph.on_time_clock_cleanup();
+    graph.on_after_packet();
     apply_book(&mut graph, "EX.A", 12.0, 14.0);
     assert_eq!(calls(&graph), Some(SignalValue::Number(2.0)));
 }

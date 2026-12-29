@@ -1256,7 +1256,6 @@ fn profiling_counts_candles_but_not_clock_ticks_for_a_clock_dependent() {
     let mut graph = new_graph();
     for tick in 1..=3 {
         let _ = graph.on_time_clock(tick * INTERVAL_NS, &[INTERVAL_NS]);
-        let _ = graph.on_time_clock_cleanup();
         let _ = graph.on_after_packet();
     }
     assert_eq!(graph.profile().signals[&sum].signal_updates.count, 3);
