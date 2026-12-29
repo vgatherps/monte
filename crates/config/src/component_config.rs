@@ -2,7 +2,7 @@ use monte_core::SignalId;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
 pub struct SignalConfig {
     #[serde(default)]
     pub id: Option<SignalId>,

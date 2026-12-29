@@ -42,6 +42,12 @@ from monte.strategy import Quoter, Strategy
 
 
 class SignalSerializationTests(unittest.TestCase):
+    def test_integer_valuation_round_trips_without_a_conversion(self) -> None:
+        from monte.signals import Now
+
+        now = Now()
+        self.assertEqual(signal_from_dict(signal_to_dict(now)), now)
+
     def test_save_and_load_signal_closure(self) -> None:
         valuation = LinearCombination(
             weights=[0.8, 0.2],

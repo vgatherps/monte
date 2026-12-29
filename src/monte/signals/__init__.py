@@ -10,6 +10,7 @@ from .book import (
     PriceForRestingQuantity,
     PriceForSize,
 )
+from .generated import *
 from .component import (
     Accumulator,
     Aggregate,
@@ -23,7 +24,6 @@ from .component import (
     Hold,
     Invalid,
     LinearCombination,
-    Now,
     PreviousPacket,
     TimeClock,
     TimeLag,
@@ -52,6 +52,7 @@ from .trade import (
 __all__ = [
     "Accumulator",
     "Aggregate",
+    "Blockchain",
     "BlockchainAttr",
     "BollingerBand",
     "RollingRank",
