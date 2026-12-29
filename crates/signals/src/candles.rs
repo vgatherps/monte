@@ -3,7 +3,10 @@ use monte_core::{Candle, InstrumentId};
 
 impl SignalGraph {
     /// A tick graph must have a feed for every subscribed instrument.
-    pub fn validate_tick_inputs(&self, has_feed: impl Fn(&InstrumentId) -> bool) -> Result<(), BuildError> {
+    pub fn validate_tick_inputs(
+        &self,
+        has_feed: impl Fn(&InstrumentId) -> bool,
+    ) -> Result<(), BuildError> {
         for (index, id) in self.engine.order.iter().enumerate() {
             let subs = &self.subscriptions[index];
             if !subs.candle.is_empty() {
@@ -15,7 +18,8 @@ impl SignalGraph {
             }
             if let Some(instrument) = subs.feeds().find(|i| !has_feed(i)) {
                 return Err(BuildError::InvalidField {
-                    signal: Some(id.clone()), field: "subscription".into(),
+                    signal: Some(id.clone()),
+                    field: "subscription".into(),
                     message: format!("missing feed for {instrument}"),
                 });
             }

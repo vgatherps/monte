@@ -563,11 +563,15 @@ fn custom_signal_types_build_from_config() {
     #[derive(Default)]
     struct CustomSignal;
     #[derive(Io)]
-    struct CustomIo<'a> { value: Output<'a, f64> }
+    struct CustomIo<'a> {
+        value: Output<'a, f64>,
+    }
     #[signal(name = "PrivateAlpha")]
     impl CustomSignal {
         #[on(startup)]
-        fn start(&mut self, io: CustomIo<'_>) { io.value.write(42.0); }
+        fn start(&mut self, io: CustomIo<'_>) {
+            io.value.write(42.0);
+        }
     }
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<CustomSignal>();
@@ -597,38 +601,76 @@ fn trade_handlers_price_the_book_after_trade_impact() {
         exclude: bool,
     }
     #[derive(Io)]
-    struct TradeAskIo<'a> { pricing: BookPricing<'a>, ask: Output<'a, f64> }
+    struct TradeAskIo<'a> {
+        pricing: BookPricing<'a>,
+        ask: Output<'a, f64>,
+    }
     #[signal(name = "TradeAsk", params = Self)]
     impl TradeAsk {
         #[on(trade(instrument))]
         fn trade(&mut self, io: TradeAskIo<'_>, event: &FeedTradeUpdate<'_>) {
-            io.ask.write_or_invalidate(io.pricing.excluding_own_orders(self.exclude)
-                .price_for_size(event.feed, Side::Sell, 1., true, None));
+            io.ask.write_or_invalidate(
+                io.pricing
+                    .excluding_own_orders(self.exclude)
+                    .price_for_size(event.feed, Side::Sell, 1., true, None),
+            );
         }
     }
 
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<TradeAsk>();
     let configs = [
-        signal_config("prices", "SidePriceForSize", vec![("side", "ask".into()), ("instrument", "EX.A".into()), ("target_qty", 1.into())]),
+        signal_config(
+            "prices",
+            "SidePriceForSize",
+            vec![
+                ("side", "ask".into()),
+                ("instrument", "EX.A".into()),
+                ("target_qty", 1.into()),
+            ],
+        ),
         signal_config("trade", "TradeAsk", vec![("instrument", "EX.A".into())]),
-        signal_config("others", "SidePriceForSize", vec![("side", "ask".into()), ("instrument", "EX.A".into()), ("target_qty", 1.into()), ("exclude_own_orders", true.into())]),
-        signal_config("trade_others", "TradeAsk", vec![("instrument", "EX.A".into()), ("exclude", true.into())]),
+        signal_config(
+            "others",
+            "SidePriceForSize",
+            vec![
+                ("side", "ask".into()),
+                ("instrument", "EX.A".into()),
+                ("target_qty", 1.into()),
+                ("exclude_own_orders", true.into()),
+            ],
+        ),
+        signal_config(
+            "trade_others",
+            "TradeAsk",
+            vec![("instrument", "EX.A".into()), ("exclude", true.into())],
+        ),
     ];
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
     let mut feed = Feed::from_levels(
         "EX.A",
         vec![FeedBookLevel::aggregate(9., 2.)],
-        vec![FeedBookLevel::aggregate(10., 1.), FeedBookLevel::aggregate(11., 2.)],
+        vec![
+            FeedBookLevel::aggregate(10., 1.),
+            FeedBookLevel::aggregate(11., 2.),
+        ],
     );
     graph.apply_feed_subscriptions(&mut feed);
-    graph.set_own_resting_orders(&"EX.A".into(), crate::OwnRestingOrders::from_orders([(Side::Buy, 9., 1.)]), Some(&feed));
+    graph.set_own_resting_orders(
+        &"EX.A".into(),
+        crate::OwnRestingOrders::from_orders([(Side::Buy, 9., 1.)]),
+        Some(&feed),
+    );
     graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&feed, 1));
-    for id in ["prices", "others"] { assert_eq!(graph.signal_value(&id.into()), Some(10.0.into())); }
+    for id in ["prices", "others"] {
+        assert_eq!(graph.signal_value(&id.into()), Some(10.0.into()));
+    }
     let trade = TradeUpdate::new(2, Side::Buy, 10., 1.);
     assert!(feed.apply_trade_impact(&trade));
     graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
-    for id in ["trade", "trade_others"] { assert_eq!(graph.signal_value(&id.into()), Some(11.0.into())); }
+    for id in ["trade", "trade_others"] {
+        assert_eq!(graph.signal_value(&id.into()), Some(11.0.into()));
+    }
 }
 
 #[test]
