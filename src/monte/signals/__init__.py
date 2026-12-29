@@ -10,7 +10,6 @@ from .book import (
 )
 from .market_update import BlockchainAttr, CandleField, MarketDataCounter
 from .generated import *
-from .generated import BookChange
 from .component import (
     Aggregate, BollingerBand, EWCovariance, LinearCombination, RealizedApy, RollingRank, RollingRankStats, TreeEnsemble,
 )
