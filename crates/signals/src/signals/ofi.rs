@@ -29,8 +29,8 @@
 
 mod matching;
 
-use super::side_sign;
 use super::passive_flow::{BboState, Execution, Level, Unit, valid_book_bbo, visit_levels};
+use super::side_sign;
 use crate::prelude::*;
 use matching::{Packet, Removal, add};
 use monte_core::Side;
@@ -201,7 +201,9 @@ impl BookDiffSignal {
 
     #[on(trade(trades))]
     fn trade(&mut self, io: BookDiffIo<'_>, event: &FeedTradeUpdate<'_>) {
-        if event.book_trade { io.publish(self.book.trade(event.feed, event.update)); }
+        if event.book_trade {
+            io.publish(self.book.trade(event.feed, event.update));
+        }
     }
 }
 
@@ -212,7 +214,6 @@ enum Update {
 }
 
 impl BookDiffIo<'_> {
-    #[inline(always)]
     fn publish(self, update: Update) {
         match update {
             Update::Invalid => self.diff.invalidate(),
@@ -237,7 +238,6 @@ pub(crate) struct FlowIo<'a> {
 }
 
 impl FlowIo<'_> {
-    #[inline(always)]
     fn accumulate(self, sums: &mut [f64; 3], change: [f64; 3], seed: bool) {
         for ((sum, inc), out) in
             sums.iter_mut()
@@ -253,7 +253,6 @@ impl FlowIo<'_> {
         }
     }
 
-    #[inline(always)]
     fn reset(self, sums: &mut [f64; 3]) {
         let valid = self.diff.is_valid();
         for (sum, out) in sums.iter_mut().zip([self.total, self.queue, self.reprice]) {
@@ -412,6 +411,7 @@ impl OfiNetSignal {
 }
 
 impl<const N: usize> Packet<N> {
+    // Specialize the contribution and removal calls for each component in the hot loop.
     #[inline(always)]
     fn change(
         &mut self,
@@ -583,7 +583,6 @@ impl OfiBook {
         })
     }
 
-    #[inline(never)]
     fn seed_from_feed(&mut self, feed: &Feed, mid: f64, bbo: BboState) {
         self.prev_mid = mid;
         self.prev_bbo = Some(bbo);

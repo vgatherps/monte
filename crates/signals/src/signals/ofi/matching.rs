@@ -1,7 +1,7 @@
 //! Trades and book reductions can arrive in either order in one packet.
 //! On a match, revise just the affected contributions.
-use super::{Level, apply_power};
 use super::super::passive_flow::PendingLevels;
+use super::{Level, apply_power};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Removal {
@@ -71,7 +71,9 @@ fn match_levels<const N: usize>(
     pending.consume(level, qty, before_qty, |part, original, remaining| {
         let fraction = (original - remaining) / original;
         let events = &mut transitions[part.transition];
-        for ((event, signed), change) in events.iter_mut().zip(&mut part.signed).zip(&mut correction) {
+        for ((event, signed), change) in
+            events.iter_mut().zip(&mut part.signed).zip(&mut correction)
+        {
             let before = event.value(power);
             let amount = *signed * fraction;
             event.raw -= amount;
@@ -96,6 +98,7 @@ impl<const N: usize> Packet<N> {
         self.trades.clear();
     }
 
+    // Inline to specialize the selection function for each removal.
     #[inline(always)]
     pub(super) fn book(
         &mut self,
@@ -143,8 +146,16 @@ impl<const N: usize> Packet<N> {
             for (event, amount) in events.iter_mut().zip(signed) {
                 event.outstanding += usize::from(amount != 0.);
             }
-            self.books.push(removal.level, linked, removal.before, qty,
-                Contribution { transition: self.transitions.len(), signed });
+            self.books.push(
+                removal.level,
+                linked,
+                removal.before,
+                qty,
+                Contribution {
+                    transition: self.transitions.len(),
+                    signed,
+                },
+            );
         }
         for event in &mut events {
             if event.outstanding == 0 {
@@ -156,7 +167,14 @@ impl<const N: usize> Packet<N> {
     }
 
     pub(super) fn match_book(&mut self, level: Level, qty: &mut f64, power: f64) -> [f64; N] {
-        match_levels(&mut self.books, level, &mut self.transitions, qty, 0., power)
+        match_levels(
+            &mut self.books,
+            level,
+            &mut self.transitions,
+            qty,
+            0.,
+            power,
+        )
     }
 
     pub(super) fn provisional(
@@ -173,7 +191,16 @@ impl<const N: usize> Packet<N> {
             denom,
             outstanding: usize::from(raw != 0.),
         });
-        self.trades.push(level, false, qty, qty, Contribution { transition: self.transitions.len(), signed });
+        self.trades.push(
+            level,
+            false,
+            qty,
+            qty,
+            Contribution {
+                transition: self.transitions.len(),
+                signed,
+            },
+        );
         self.transitions.push(events);
         Self::values(events, power)
     }
@@ -194,8 +221,8 @@ impl<const N: usize> Packet<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proptest::prelude::*;
     use monte_core::Side;
+    use proptest::prelude::*;
     use rustc_hash::FxHashMap;
     use std::collections::VecDeque;
     proptest! {
