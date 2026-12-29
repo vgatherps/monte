@@ -1,7 +1,8 @@
 use crate::prelude::*;
 
 pub struct PreviousPacket<T> {
-    pending: Option<T>,
+    // No capture leaves the last output alone. A captured invalid input clears it.
+    pending: Option<Option<T>>,
 }
 
 impl<T> Default for PreviousPacket<T> {
@@ -19,12 +20,14 @@ pub struct PreviousPacketIo<'a, T: PortValue> {
 impl<T: PortValue + PartialEq> PreviousPacket<T> {
     #[on(change, ignore_cleanup, before_end_of_packet)]
     fn capture(&mut self, io: PreviousPacketIo<'_, T>) {
-        self.pending = io.input_signal.cloned();
+        self.pending = Some(io.input_signal.cloned());
     }
 
     #[on(after_packet)]
     fn publish(&mut self, io: PreviousPacketIo<'_, T>) {
-        io.previous.set_or_invalidate(self.pending.take());
+        if let Some(value) = self.pending.take() {
+            io.previous.set_or_invalidate(value);
+        }
     }
 }
 #[cfg(test)]
@@ -89,6 +92,19 @@ mod tests {
 
         runtime.on_after_packet();
         assert_signal_number_close(&runtime, "PreviousPacket:accumulated_quantity", 5.0);
+    }
+
+    #[test]
+    fn cleanup_without_another_capture_preserves_the_last_packet() {
+        let mut runtime = trade_packet_runtime();
+        apply_trade(&mut runtime, 1, 2.0);
+        runtime.on_before_end_of_packet();
+        runtime.on_after_packet();
+        // Exercise the handler itself a second time, without scheduling a capture.
+        let id = SignalId::from("PreviousPacket:quantity");
+        runtime.dirty_after_packet.insert(runtime.node_indices[&id]);
+        assert!(runtime.on_after_packet().is_empty());
+        assert_signal_number_close(&runtime, id.as_str(), 2.0);
     }
 
     #[test]
