@@ -148,11 +148,11 @@ class HourlyMarketStatsTests(unittest.TestCase):
             for target in (100, 1000, 10000, 25000, 50000, 100000):
                 self.assertIn([prices["bid", target], prices["ask", target]],
                               [s["signals"] for s in spec["signals"] if s["type"] == "Expression"])
-            counts, = [s["id"] for s in spec["signals"] if s["type"] == "MarketDataCounts"]
-            self.assertEqual(
-                [by_id[node]["input_signal"] for node, _ in outputs[-2:]],
-                [f"{counts}.packets", f"{counts}.updates"],
-            )
+            counts, = [s for s in spec["signals"] if s["type"] == "MarketDataCounts"]
+            for (node, _), field in zip(outputs[-2:], ("packets", "updates"), strict=True):
+                number = by_id[by_id[node]["input_signal"]]
+                self.assertEqual(number["type"], "ToNumber")
+                self.assertEqual(number["input"], f"{counts['id']}.{field}")
 
             self.assertEqual([row.hour for row in result.rows], list(range(24)))
             first, last = result.rows[0], result.rows[23]

@@ -313,12 +313,14 @@ class SignalViewerTests(unittest.TestCase):
             trace.write_text(json.dumps({"signals": [{"id": "count", "label": "Updates"}]}), encoding="utf-8")
             self.assertTrue(_enrich_viewer_trace_signal_tree_from_strategy(trace))
             tree, = json.loads(trace.read_text(encoding="utf-8"))["signal_tree"]
-            self.assertEqual(tree["id"], "running")
-            self.assertEqual(
-                [(child["role"], child["id"]) for child in tree["children"]],
-                [("input_signal", "count"), ("sample_signal", "tick")],
-            )
-            self.assertEqual(tree["children"][0]["label"], "Updates")
+            self.assertEqual(tree["id"], strategy["actors"][0]["valuation"])
+            number, clock = tree["children"]
+            self.assertEqual([number["role"], clock["role"]], ["input_signal", "sample_signal"])
+            self.assertEqual(clock["id"], strategy["signals"][1]["id"])
+            count, = number["children"]
+            self.assertEqual(count["role"], "input")
+            self.assertEqual(count["id"], strategy["signals"][0]["id"])
+            self.assertEqual(count["label"], "Updates")
 
     def test_serve_signal_viewer_trace_enriches_signal_tree_from_strategy_json(self) -> None:
         with TemporaryDirectory() as root:
