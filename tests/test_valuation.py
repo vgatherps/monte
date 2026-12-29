@@ -18,6 +18,7 @@ from monte.signals import (
     AggressorTrade,
     BlockchainAttr,
     BollingerBands,
+    BookActivityImpulse,
     BookField,
     Cond,
     Constant,
@@ -189,11 +190,10 @@ class SignalSerializationTests(unittest.TestCase):
     def test_saved_outputs_match_the_current_constructors(self) -> None:
         instrument = "COINBASE.MONUSD"
         trade = Trade(instrument)
-        from monte.signals import BookActivity, EWCovarianceStats, RollingRankStats
+        from monte.signals import EWCovarianceStats, RollingRankStats
 
         mid = Midpoint(instrument)
         nodes = {
-            "BookActivityImpulse": BookActivity(instrument),
             "RollingRank": RollingRankStats(mid, TimeClock(1), 2),
             "EWCovariance": EWCovarianceStats(mid, mid, TimeClock(1), min_samples=2),
             "TradeAttrImpulse": trade,
@@ -202,11 +202,21 @@ class SignalSerializationTests(unittest.TestCase):
             "AggressorTradeImpulse": AggressorTrade(instrument),
             "BollingerBand": BollingerBands(trade.price, TimeClock(1), 20, 2.0),
         }
-        split = {fn.__name__: fn for fn in (PriceForSize, PriceForNotional, PriceForRestingQuantity, BookField)}
+        split = {fn.__name__: fn for fn in (PriceForSize, PriceForNotional, PriceForRestingQuantity, BookField, BookActivityImpulse)}
         root = Path(__file__).parent / "fixtures/signal_configs"
         for name in [*nodes, *split, "PassiveOFIImpulse", "BlockchainAttr", "TradeImpactImpulse", "Aggregate"]:
             with self.subTest(name=name):
                 saved = json.loads((root / f"{name}.json").read_text())
+                if name == "BookActivityImpulse":
+                    from monte.signals.serde import _stored_id
+                    template = saved["signals"][0]
+                    for metric in ("gross_add", "gross_cancel", "net_liquidity", "bid_add", "ask_add", "bid_cancel", "ask_cancel"):
+                        for unit in ("base", "notional", "normalized"):
+                            entry = template | {"metric": metric, "unit": unit}
+                            entry["id"] = _stored_id(entry)
+                            if entry["id"] not in saved["output_signals"]:
+                                saved["signals"].append(entry)
+                                saved["output_signals"].append(entry["id"])
                 loaded = deserialize_signal_closure(saved["signals"])
                 if name in split:
                     from monte.signals.serde import _upgrade_signals
@@ -223,8 +233,6 @@ class SignalSerializationTests(unittest.TestCase):
                         params = {k: v for k, v in spec.items() if k not in ("id", "type")}
                         constructor = PassiveOFIImpulse if name == "PassiveOFIImpulse" else TradeImpactImpulse
                         expected = constructor(**params)
-                    elif name == "BookActivityImpulse":
-                        expected = getattr(nodes[name], f"{spec['metric']}_{spec['unit']}")
                     elif name == "Aggregate":
                         trigger = TimeClock(1) if spec["sample_signal"] else None
                         stats = RunningStats(MarketDataCounts(instrument).updates, trigger, spec["start_ns"])

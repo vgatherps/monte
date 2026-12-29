@@ -153,7 +153,7 @@ pub use profile::{
 };
 pub use signals::{Hold, PreviousPacket};
 use signals::{
-    BookActivitySignal, RollingRankSignal, EwCovarianceSignal, RealizedApySignal,
+    BookActivitySignal, AmountBaseSignal, AmountNotionalSignal, AmountNormalizedSignal, RollingRankSignal, EwCovarianceSignal, RealizedApySignal,
     AggressorTradeSignal, BollingerBandsSignal, BookDiffSignal, OfiAddSignal,
     OfiCancelSignal, OfiNetSignal, TradePacketSignal,
     AccumulatorSignal, TradeSignal, RunningStatsSignal, BlockchainSignal,
@@ -307,6 +307,9 @@ impl SignalRegistry {
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
         registry.register_signal::<BookActivitySignal>();
+        registry.register_signal::<AmountBaseSignal>();
+        registry.register_signal::<AmountNotionalSignal>();
+        registry.register_signal::<AmountNormalizedSignal>();
         registry.register_signal::<RollingRankSignal>();
         registry.register_signal::<EwCovarianceSignal>();
         registry.register_signal::<RealizedApySignal>();

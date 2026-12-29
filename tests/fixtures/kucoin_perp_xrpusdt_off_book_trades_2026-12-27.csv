@@ -1,4 +1,4 @@
-timestamp,TradeSampler:ed8891def067c4de,best_bid_price_0,best_bid_quantity_0,best_ask_quantity_0,best_ask_price_0,trade_signed_quantity,trade_price,OFINet:f90d1d7cde050573,OFICancel:f90d1d7cde050573.total,BookActivity:fa078a27671da7ba.gross_cancel_base
+timestamp,TradeSampler:ed8891def067c4de,best_bid_price_0,best_bid_quantity_0,best_ask_quantity_0,best_ask_price_0,trade_signed_quantity,trade_price,OFINet:f90d1d7cde050573,OFICancel:f90d1d7cde050573.total,Expression:9fa49132d236d3a2
 1798352203921986433,1,0.80184,360,750,0.80191,710,0.8019,0,0,0
 1798352204057199741,1,0.80184,360,750,0.80191,-1640,0.8019,0,0,0
 1798352204107312166,1,0.80184,360,750,0.80191,-10,0.80189,0,0,0

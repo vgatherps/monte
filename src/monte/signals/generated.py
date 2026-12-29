@@ -7,6 +7,10 @@ from monte.signals import _params
 from monte.signals.signal import Integer, Number, Output, Param, Signal, Text, _Node, _input, _signal_list
 
 
+class BookAmount(Signal):
+    pass
+
+
 class BookChange(Signal):
     pass
 
@@ -58,6 +62,48 @@ class AggressorTrade(_Node):
     ) -> None:
         super().__init__('AggressorTrade', {
             'instrument': _params.string('instrument', instrument),
+        })
+
+
+class AmountBase(Number):
+    _inputs = ('amount',)
+
+    amount = Param[BookAmount]()
+
+    def __init__(
+        self,
+        amount: BookAmount,
+    ) -> None:
+        super().__init__('AmountBase', {
+            'amount': _input('amount', amount, BookAmount),
+        })
+
+
+class AmountNormalized(Number):
+    _inputs = ('amount',)
+
+    amount = Param[BookAmount]()
+
+    def __init__(
+        self,
+        amount: BookAmount,
+    ) -> None:
+        super().__init__('AmountNormalized', {
+            'amount': _input('amount', amount, BookAmount),
+        })
+
+
+class AmountNotional(Number):
+    _inputs = ('amount',)
+
+    amount = Param[BookAmount]()
+
+    def __init__(
+        self,
+        amount: BookAmount,
+    ) -> None:
+        super().__init__('AmountNotional', {
+            'amount': _input('amount', amount, BookAmount),
         })
 
 
@@ -118,27 +164,10 @@ class BookActivity(_Node):
     instrument = Param[str]()
     levels = Param[int]()
     passive_only = Param[bool]()
-    gross_add_base = Output(Number)
-    gross_cancel_base = Output(Number)
-    net_liquidity_base = Output(Number)
-    bid_add_base = Output(Number)
-    ask_add_base = Output(Number)
-    bid_cancel_base = Output(Number)
-    ask_cancel_base = Output(Number)
-    gross_add_notional = Output(Number)
-    gross_cancel_notional = Output(Number)
-    net_liquidity_notional = Output(Number)
-    bid_add_notional = Output(Number)
-    ask_add_notional = Output(Number)
-    bid_cancel_notional = Output(Number)
-    ask_cancel_notional = Output(Number)
-    gross_add_normalized = Output(Number)
-    gross_cancel_normalized = Output(Number)
-    net_liquidity_normalized = Output(Number)
-    bid_add_normalized = Output(Number)
-    ask_add_normalized = Output(Number)
-    bid_cancel_normalized = Output(Number)
-    ask_cancel_normalized = Output(Number)
+    bid_add = Output(BookAmount)
+    ask_add = Output(BookAmount)
+    bid_cancel = Output(BookAmount)
+    ask_cancel = Output(BookAmount)
 
     def __init__(
         self,
@@ -1069,6 +1098,9 @@ _VARIANTS = {
 _SIGNALS = [
     'Accumulator',
     'AggressorTrade',
+    'AmountBase',
+    'AmountNormalized',
+    'AmountNotional',
     'Blockchain',
     'BollingerBands',
     'BookActivity',
@@ -1112,4 +1144,4 @@ _SIGNALS = [
     'WeightedEMA',
 ]
 
-__all__ = [*_SIGNALS, 'BookChange']
+__all__ = [*_SIGNALS, 'BookAmount', 'BookChange']

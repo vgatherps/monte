@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 from .generated import (
+    AmountBase,
+    AmountNormalized,
+    AmountNotional,
     BookActivity,
+    BookAmount,
     BookCurve,
     BookDiff,
     BookLevel,
@@ -110,9 +114,22 @@ def BookActivityImpulse(
     passive_only: bool = True,
 ) -> Number:
     """Read additions or cancellations in the top levels of the book."""
-    if unit not in ("normalized", "base", "notional"):
+    amount = {"normalized": AmountNormalized, "base": AmountBase, "notional": AmountNotional}.get(unit)
+    if amount is None:
         raise ValueError("unit must be normalized, base, or notional")
-    field = f"{metric}_{unit}"
-    if field not in BookActivity._outputs:
+    activity = BookActivity(instrument.strip(), levels, passive_only)
+    if metric in activity._outputs:
+        return amount(getattr(activity, metric))
+    if metric not in ("gross_add", "gross_cancel", "net_liquidity"):
         raise ValueError(f"unknown book activity metric {metric!r}")
-    return getattr(BookActivity(instrument.strip(), levels, passive_only), field)
+
+    def total(bid: BookAmount, ask: BookAmount) -> Number:
+        return Expression("s0 + s1", [amount(bid), amount(ask)])
+
+    if metric == "gross_add":
+        return total(activity.bid_add, activity.ask_add)
+    if metric == "gross_cancel":
+        return total(activity.bid_cancel, activity.ask_cancel)
+    return Expression("s0 - s1", [
+        total(activity.bid_add, activity.ask_add), total(activity.bid_cancel, activity.ask_cancel),
+    ])

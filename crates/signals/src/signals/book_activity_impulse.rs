@@ -1,7 +1,7 @@
 //! Uniform top-N book additions and cancellations. All views of the same
 //! window share one book, one packet matcher and the three unit totals.
 use super::passive_flow::{
-    Execution, Level, PendingLevels, Unit, consume_quantity, valid_book_bbo, visit_levels,
+    Execution, Level, PendingLevels, consume_quantity, valid_book_bbo, visit_levels,
 };
 use crate::prelude::*;
 use monte_core::Side;
@@ -14,25 +14,14 @@ use monte_feed::{
 /// would look like a cancellation. A window no deeper never sees that.
 const MAX_LEVELS: usize = MIN_RETAINED_LEVELS;
 
-#[derive(Clone, Copy)]
-enum Metric {
-    GrossAdd,
-    GrossCancel,
-    NetLiquidity,
-    BidAdd,
-    AskAdd,
-    BidCancel,
-    AskCancel,
-}
-
-#[derive(Default, Clone, Copy)]
-struct Amount {
+#[derive(Default, Clone, Copy, PartialEq)]
+struct BookAmount {
     base: f64,
     notional: f64,
     normalized: f64,
 }
 
-impl Amount {
+impl BookAmount {
     fn accumulate(&mut self, price: f64, qty: f64, depth: f64) {
         self.base += qty;
         self.notional += price * qty;
@@ -40,22 +29,56 @@ impl Amount {
             self.normalized += price * qty / depth;
         }
     }
+}
 
-    fn value(self, unit: Unit) -> f64 {
-        // A later trade can reverse the entire original contribution.
-        match unit {
-            Unit::Base => self.base,
-            Unit::Notional => self.notional,
-            Unit::Normalized => self.normalized,
-        }
-        .max(0.)
+impl Value for BookAmount {
+    const NAME: &'static str = "BookAmount";
+}
+
+#[derive(Io)]
+pub(crate) struct AmountIo<'a> {
+    amount: Input<'a, BookAmount>,
+    value: Output<'a, f64>,
+}
+
+// Matching a later trade can leave a small negative remainder in one unit.
+#[derive(Default)]
+pub(crate) struct AmountBaseSignal;
+
+#[signal(name = "AmountBase")]
+impl AmountBaseSignal {
+    #[on(change, cleanup)]
+    fn read(&mut self, io: AmountIo<'_>) {
+        io.value.set_or_invalidate(io.amount.get().map(|amount| amount.base.max(0.)));
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct AmountNotionalSignal;
+
+#[signal(name = "AmountNotional")]
+impl AmountNotionalSignal {
+    #[on(change, cleanup)]
+    fn read(&mut self, io: AmountIo<'_>) {
+        io.value.set_or_invalidate(io.amount.get().map(|amount| amount.notional.max(0.)));
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct AmountNormalizedSignal;
+
+#[signal(name = "AmountNormalized")]
+impl AmountNormalizedSignal {
+    #[on(change, cleanup)]
+    fn read(&mut self, io: AmountIo<'_>) {
+        io.value.set_or_invalidate(io.amount.get().map(|amount| amount.normalized.max(0.)));
     }
 }
 
 #[derive(Default)]
 struct Flow {
-    add: Amount,
-    cancel: Amount,
+    add: BookAmount,
+    cancel: BookAmount,
 }
 
 #[derive(Default)]
@@ -69,20 +92,6 @@ impl Activity {
         match side {
             Side::Buy => &mut self.bid,
             Side::Sell => &mut self.ask,
-        }
-    }
-
-    fn select(&self, metric: Metric, unit: Unit) -> f64 {
-        let add = || self.bid.add.value(unit) + self.ask.add.value(unit);
-        let cancel = || self.bid.cancel.value(unit) + self.ask.cancel.value(unit);
-        match metric {
-            Metric::GrossAdd => add(),
-            Metric::GrossCancel => cancel(),
-            Metric::NetLiquidity => add() - cancel(),
-            Metric::BidAdd => self.bid.add.value(unit),
-            Metric::AskAdd => self.ask.add.value(unit),
-            Metric::BidCancel => self.bid.cancel.value(unit),
-            Metric::AskCancel => self.ask.cancel.value(unit),
         }
     }
 }
@@ -376,27 +385,10 @@ pub(crate) struct BookActivitySignal {
 
 #[derive(Io)]
 pub(crate) struct ActivityIo<'a> {
-    gross_add_base: Output<'a, f64>,
-    gross_cancel_base: Output<'a, f64>,
-    net_liquidity_base: Output<'a, f64>,
-    bid_add_base: Output<'a, f64>,
-    ask_add_base: Output<'a, f64>,
-    bid_cancel_base: Output<'a, f64>,
-    ask_cancel_base: Output<'a, f64>,
-    gross_add_notional: Output<'a, f64>,
-    gross_cancel_notional: Output<'a, f64>,
-    net_liquidity_notional: Output<'a, f64>,
-    bid_add_notional: Output<'a, f64>,
-    ask_add_notional: Output<'a, f64>,
-    bid_cancel_notional: Output<'a, f64>,
-    ask_cancel_notional: Output<'a, f64>,
-    gross_add_normalized: Output<'a, f64>,
-    gross_cancel_normalized: Output<'a, f64>,
-    net_liquidity_normalized: Output<'a, f64>,
-    bid_add_normalized: Output<'a, f64>,
-    ask_add_normalized: Output<'a, f64>,
-    bid_cancel_normalized: Output<'a, f64>,
-    ask_cancel_normalized: Output<'a, f64>,
+    bid_add: Output<'a, BookAmount>,
+    ask_add: Output<'a, BookAmount>,
+    bid_cancel: Output<'a, BookAmount>,
+    ask_cancel: Output<'a, BookAmount>,
 }
 
 /// Packet additions and cancellations across a uniform top-of-book window.
@@ -418,28 +410,11 @@ impl BookActivitySignal {
     }
 
     fn publish(&self, io: ActivityIo<'_>) {
-        let value = |metric, unit| self.book.seeded.then(|| self.book.packet.activity.select(metric, unit));
-        io.gross_add_base.set_or_invalidate(value(Metric::GrossAdd, Unit::Base));
-        io.gross_cancel_base.set_or_invalidate(value(Metric::GrossCancel, Unit::Base));
-        io.net_liquidity_base.set_or_invalidate(value(Metric::NetLiquidity, Unit::Base));
-        io.bid_add_base.set_or_invalidate(value(Metric::BidAdd, Unit::Base));
-        io.ask_add_base.set_or_invalidate(value(Metric::AskAdd, Unit::Base));
-        io.bid_cancel_base.set_or_invalidate(value(Metric::BidCancel, Unit::Base));
-        io.ask_cancel_base.set_or_invalidate(value(Metric::AskCancel, Unit::Base));
-        io.gross_add_notional.set_or_invalidate(value(Metric::GrossAdd, Unit::Notional));
-        io.gross_cancel_notional.set_or_invalidate(value(Metric::GrossCancel, Unit::Notional));
-        io.net_liquidity_notional.set_or_invalidate(value(Metric::NetLiquidity, Unit::Notional));
-        io.bid_add_notional.set_or_invalidate(value(Metric::BidAdd, Unit::Notional));
-        io.ask_add_notional.set_or_invalidate(value(Metric::AskAdd, Unit::Notional));
-        io.bid_cancel_notional.set_or_invalidate(value(Metric::BidCancel, Unit::Notional));
-        io.ask_cancel_notional.set_or_invalidate(value(Metric::AskCancel, Unit::Notional));
-        io.gross_add_normalized.set_or_invalidate(value(Metric::GrossAdd, Unit::Normalized));
-        io.gross_cancel_normalized.set_or_invalidate(value(Metric::GrossCancel, Unit::Normalized));
-        io.net_liquidity_normalized.set_or_invalidate(value(Metric::NetLiquidity, Unit::Normalized));
-        io.bid_add_normalized.set_or_invalidate(value(Metric::BidAdd, Unit::Normalized));
-        io.ask_add_normalized.set_or_invalidate(value(Metric::AskAdd, Unit::Normalized));
-        io.bid_cancel_normalized.set_or_invalidate(value(Metric::BidCancel, Unit::Normalized));
-        io.ask_cancel_normalized.set_or_invalidate(value(Metric::AskCancel, Unit::Normalized));
+        let activity = &self.book.packet.activity;
+        io.bid_add.set_or_invalidate(self.book.seeded.then_some(activity.bid.add));
+        io.ask_add.set_or_invalidate(self.book.seeded.then_some(activity.ask.add));
+        io.bid_cancel.set_or_invalidate(self.book.seeded.then_some(activity.bid.cancel));
+        io.ask_cancel.set_or_invalidate(self.book.seeded.then_some(activity.ask.cancel));
     }
 
     #[on(book(instrument))]
@@ -519,11 +494,28 @@ mod tests {
     const INST: &str = "EX.A";
 
     fn build(n: usize) -> (SignalGraph, Feed) {
-        let configs = [("passive", true), ("all", false)].map(|(id, passive)| {
-            signal_config(id, "BookActivity", vec![
+        let mut configs = Vec::new();
+        for (id, passive) in [("passive", true), ("all", false)] {
+            configs.push(signal_config(id, "BookActivity", vec![
                 ("instrument", json!(INST)), ("levels", json!(n)), ("passive_only", json!(passive)),
-            ])
-        });
+            ]));
+            for (unit, kind) in [("base", "AmountBase"), ("normalized", "AmountNormalized"), ("notional", "AmountNotional")] {
+                for action in ["add", "cancel"] {
+                    let sides = ["bid", "ask"].map(|side| {
+                        let name = format!("{id}_{side}_{action}_{unit}");
+                        configs.push(signal_config(&name, kind, vec![("amount", json!(format!("{id}.{side}_{action}")))]));
+                        name
+                    });
+                    configs.push(signal_config(&format!("{id}_gross_{action}_{unit}"), "Expression", vec![
+                        ("signals", json!(sides)), ("expression", json!("s0 + s1")),
+                    ]));
+                }
+            }
+        }
+        configs.push(signal_config("passive_net_liquidity_notional", "Expression", vec![
+            ("signals", json!(["passive_gross_add_notional", "passive_gross_cancel_notional"])),
+            ("expression", json!("s0 - s1")),
+        ]));
         let mut g = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
         let mut f = Feed::from_levels(
             INST,
@@ -537,10 +529,10 @@ mod tests {
             ],
         );
         g.apply_feed_subscriptions(&mut f);
-        assert!(!g.is_valid(&SignalId::from("passive.gross_cancel_base")));
+        assert!(!g.is_valid(&SignalId::from("passive_gross_cancel_base")));
         g.set_now_ns(1);
         g.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&f, 1));
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 0.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 0.);
         g.on_after_packet();
         g.set_now_ns(2);
         (g, f)
@@ -574,14 +566,14 @@ mod tests {
         g.on_book_update(&FeedBookUpdate::new(&f, u));
         ask(&mut g, &mut f, 101., 6.);
         g.on_before_end_of_packet();
-        assert_eq!(num(&g, "passive.bid_cancel_base"), 4.);
-        assert_eq!(num(&g, "passive.ask_cancel_base"), 4.);
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 8.);
-        assert_eq!(num(&g, "passive.net_liquidity_notional"), -804.);
-        assert!((num(&g, "passive.gross_cancel_normalized") - 400. / 4020. - 404. / 3620.).abs() < 1e-12);
+        assert_eq!(num(&g, "passive_bid_cancel_base"), 4.);
+        assert_eq!(num(&g, "passive_ask_cancel_base"), 4.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 8.);
+        assert_eq!(num(&g, "passive_net_liquidity_notional"), -804.);
+        assert!((num(&g, "passive_gross_cancel_normalized") - 400. / 4020. - 404. / 3620.).abs() < 1e-12);
         g.on_after_packet();
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 0.);
-        assert_eq!(num(&g, "passive.net_liquidity_notional"), 0.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 0.);
+        assert_eq!(num(&g, "passive_net_liquidity_notional"), 0.);
     }
 
     #[test]
@@ -591,10 +583,10 @@ mod tests {
             if trade_first {
                 buy(&mut g, &f, 2.);
                 buy(&mut g, &f, 1.);
-                assert_eq!(num(&g, "passive.gross_cancel_base"), 0.);
+                assert_eq!(num(&g, "passive_gross_cancel_base"), 0.);
             } else {
                 ask(&mut g, &mut f, 101., 5.);
-                assert_eq!(num(&g, "passive.gross_cancel_base"), 5.);
+                assert_eq!(num(&g, "passive_gross_cancel_base"), 5.);
             }
             ask(&mut g, &mut f, 102., 12.);
             if trade_first {
@@ -603,12 +595,12 @@ mod tests {
                 buy(&mut g, &f, 2.);
                 buy(&mut g, &f, 1.);
             }
-            assert_eq!(num(&g, "passive.gross_cancel_base"), 2.);
-            assert_eq!(num(&g, "all.gross_cancel_base"), 5.);
-            assert_eq!(num(&g, "passive.gross_add_base"), 2.);
-            assert_eq!(num(&g, "passive.net_liquidity_notional"), 2.);
+            assert_eq!(num(&g, "passive_gross_cancel_base"), 2.);
+            assert_eq!(num(&g, "all_gross_cancel_base"), 5.);
+            assert_eq!(num(&g, "passive_gross_add_base"), 2.);
+            assert_eq!(num(&g, "passive_net_liquidity_notional"), 2.);
             let depth = if trade_first { 4224. } else { 4020. };
-            assert!((num(&g, "passive.gross_cancel_normalized") - 202. / depth).abs() < 1e-12);
+            assert!((num(&g, "passive_gross_cancel_normalized") - 202. / depth).abs() < 1e-12);
         }
     }
 
@@ -618,14 +610,14 @@ mod tests {
         buy(&mut g, &f, 3.);
         g.on_after_packet();
         ask(&mut g, &mut f, 101., 7.);
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 3.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 3.);
         buy(&mut g, &f, 1.);
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 2.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 2.);
         g.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&f, 2));
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 0.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 0.);
         buy(&mut g, &f, 1.);
         ask(&mut g, &mut f, 101., 5.);
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 1.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 1.);
     }
 
     #[test]
@@ -636,11 +628,11 @@ mod tests {
         let mut event = FeedBookUpdate::new(&f, u);
         event.is_trade_order = true;
         g.on_book_update(&event);
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 2.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 2.);
         buy(&mut g, &f, 7.);
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 3.);
-        assert_eq!(num(&g, "all.gross_cancel_base"), 10.);
-        assert!((num(&g, "passive.gross_cancel_normalized") - 202. / 4020. - 101. / 3818.).abs() < 1e-12);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 3.);
+        assert_eq!(num(&g, "all_gross_cancel_base"), 10.);
+        assert!((num(&g, "passive_gross_cancel_normalized") - 202. / 4020. - 101. / 3818.).abs() < 1e-12);
     }
 
     #[test]
@@ -650,15 +642,15 @@ mod tests {
             let t = TradeUpdate::new(2, Side::Buy, 102., 3.);
             assert!(f.apply_trade_impact(&t));
             g.on_trade_update(&FeedTradeUpdate::new(&f, t));
-            assert_eq!(num(&g, "passive.ask_cancel_base"), 10.);
+            assert_eq!(num(&g, "passive_ask_cancel_base"), 10.);
             g.on_book_update(&FeedBookUpdate::synthetic(&f, 2));
-            assert_eq!(num(&g, "passive.ask_cancel_base"), 10.);
-            assert_eq!(num(&g, "all.gross_cancel_base"), if n == 1 { 10. } else { 13. });
+            assert_eq!(num(&g, "passive_ask_cancel_base"), 10.);
+            assert_eq!(num(&g, "all_gross_cancel_base"), if n == 1 { 10. } else { 13. });
             let depth = if n == 1 { 2010. } else { 4020. };
-            assert!((num(&g, "passive.gross_cancel_normalized") - 1010. / depth).abs() < 1e-12);
+            assert!((num(&g, "passive_gross_cancel_normalized") - 1010. / depth).abs() < 1e-12);
             g.on_after_packet();
             ask(&mut g, &mut f, 102., 5.);
-            assert_eq!(num(&g, "passive.ask_cancel_base"), 2.);
+            assert_eq!(num(&g, "passive_ask_cancel_base"), 2.);
         }
     }
 
@@ -669,22 +661,22 @@ mod tests {
         assert!(f.apply_trade_impact(&t));
         g.on_trade_update(&FeedTradeUpdate::new(&f, t));
         g.on_book_update(&FeedBookUpdate::synthetic(&f, 2));
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 0.);
-        assert_eq!(num(&g, "all.gross_cancel_base"), 3.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 0.);
+        assert_eq!(num(&g, "all_gross_cancel_base"), 3.);
         ask(&mut g, &mut f, 101., 5.);
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 2.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 2.);
         ask(&mut g, &mut f, 102., 0.);
         let t = TradeUpdate::new(2, Side::Buy, 101., 5.);
         assert!(f.apply_trade_impact(&t));
         g.on_trade_update(&FeedTradeUpdate::new(&f, t));
         g.on_book_update(&FeedBookUpdate::synthetic(&f, 2));
-        assert!(!g.is_valid(&SignalId::from("passive.gross_cancel_base")));
-        assert!(!g.is_valid(&SignalId::from("passive.gross_add_base")));
+        assert!(!g.is_valid(&SignalId::from("passive_gross_cancel_base")));
+        assert!(!g.is_valid(&SignalId::from("passive_gross_add_base")));
         g.on_after_packet();
-        assert!(!g.is_valid(&SignalId::from("passive.gross_cancel_base")));
+        assert!(!g.is_valid(&SignalId::from("passive_gross_cancel_base")));
         ask(&mut g, &mut f, 101., 5.);
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 0.);
-        assert_eq!(num(&g, "passive.gross_add_base"), 0.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 0.);
+        assert_eq!(num(&g, "passive_gross_add_base"), 0.);
     }
 
     fn batch(g: &mut SignalGraph, f: &mut Feed, changes: &[(Side, f64, f64)]) {
@@ -709,9 +701,9 @@ mod tests {
                 changes.push((Side::Buy, 100., qty));
             }
             batch(&mut g, &mut f, &changes);
-            assert_eq!(num(&g, "passive.bid_cancel_base"), removed);
-            assert_eq!(num(&g, "passive.gross_add_base"), 10.);
-            assert!((num(&g, "passive.gross_cancel_normalized") - 100. * removed / 2015.).abs() < 1e-12);
+            assert_eq!(num(&g, "passive_bid_cancel_base"), removed);
+            assert_eq!(num(&g, "passive_gross_add_base"), 10.);
+            assert!((num(&g, "passive_gross_cancel_normalized") - 100. * removed / 2015.).abs() < 1e-12);
         }
     }
 
@@ -727,12 +719,12 @@ mod tests {
                 (Side::Sell, 101., 4.),
             ],
         );
-        assert_eq!(num(&g, "passive.ask_cancel_base"), 6.);
-        assert_eq!(num(&g, "passive.gross_add_base"), 10.);
+        assert_eq!(num(&g, "passive_ask_cancel_base"), 6.);
+        assert_eq!(num(&g, "passive_gross_add_base"), 10.);
         buy(&mut g, &f, 5.);
-        assert_eq!(num(&g, "passive.ask_cancel_base"), 1.);
-        assert_eq!(num(&g, "all.gross_cancel_base"), 6.);
-        assert!((num(&g, "passive.gross_cancel_normalized") - 101. / 2010.).abs() < 1e-12);
+        assert_eq!(num(&g, "passive_ask_cancel_base"), 1.);
+        assert_eq!(num(&g, "all_gross_cancel_base"), 6.);
+        assert!((num(&g, "passive_gross_cancel_normalized") - 101. / 2010.).abs() < 1e-12);
         g.on_after_packet();
         batch(
             &mut g,
@@ -743,19 +735,19 @@ mod tests {
                 (Side::Sell, 101., 7.),
             ],
         );
-        assert_eq!(num(&g, "passive.ask_cancel_base"), 10.);
-        assert_eq!(num(&g, "passive.gross_add_base"), 3.);
+        assert_eq!(num(&g, "passive_ask_cancel_base"), 10.);
+        assert_eq!(num(&g, "passive_gross_add_base"), 3.);
     }
 
     #[test]
     fn window_motion_does_not_create_flow_and_batch_uses_one_depth() {
         let (mut g, mut f) = build(1);
         ask(&mut g, &mut f, 101., 0.);
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 10.);
-        assert_eq!(num(&g, "passive.gross_add_base"), 0.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 10.);
+        assert_eq!(num(&g, "passive_gross_add_base"), 0.);
         ask(&mut g, &mut f, 101., 10.);
-        assert_eq!(num(&g, "passive.gross_cancel_base"), 10.);
-        assert_eq!(num(&g, "passive.gross_add_base"), 10.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 10.);
+        assert_eq!(num(&g, "passive_gross_add_base"), 10.);
         g.on_after_packet();
         let bid = f.update_level_quantity(2, Side::Buy, 100., 6.);
         let ask = f.update_level_quantity(2, Side::Sell, 101., 6.);
@@ -763,7 +755,7 @@ mod tests {
             &f,
             MultiLevelBookUpdate::new(2, vec![bid, ask]),
         ));
-        assert!((num(&g, "passive.gross_cancel_normalized") - 804. / 2010.).abs() < 1e-12);
+        assert!((num(&g, "passive_gross_cancel_normalized") - 804. / 2010.).abs() < 1e-12);
     }
 
     #[test]

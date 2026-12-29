@@ -115,7 +115,8 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 "Trade" | "TradePacket" | "AggressorTrade" |
                 "BollingerBands" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" |
                 "SidePriceForSize" | "SidePriceForNotional" | "SidePriceForRestingQuantity" | "Expression" |
-                "BookDiff" | "OFIAdd" | "OFICancel" | "BookActivity" | "RollingRankStats" | "EWCovarianceStats" |
+                "BookDiff" | "OFIAdd" | "OFICancel" | "BookActivity" | "AmountBase" | "AmountNotional" | "AmountNormalized" |
+                "RollingRankStats" | "EWCovarianceStats" |
                 "OFINet" | "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse" | "RunningStats")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
@@ -208,11 +209,33 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         } else if name == "BookActivityImpulse" {
             let metric = params.remove("metric").unwrap_or_else(|| "gross_cancel".into());
             let unit = params.remove("unit").unwrap_or_else(|| "normalized".into());
-            let Some(metric @ ("gross_add" | "gross_cancel" | "net_liquidity" | "bid_add" | "ask_add" | "bid_cancel" | "ask_cancel")) = metric.as_str() else { return Err(invalid("metric")) };
-            let Some(unit @ ("base" | "notional" | "normalized")) = unit.as_str() else { return Err(invalid("unit")) };
+            let kind = match unit.as_str() {
+                Some("base") => "AmountBase",
+                Some("notional") => "AmountNotional",
+                Some("normalized") => "AmountNormalized",
+                _ => return Err(invalid("unit")),
+            };
             if params.get("levels").and_then(Value::as_u64) == Some(3) { params.remove("levels"); }
             if params.get("passive_only") == Some(&Value::Bool(true)) { params.remove("passive_only"); }
-            format!("{}.{metric}_{unit}", share("BookActivity", params)?)
+            let activity = share("BookActivity", params)?;
+            let mut value = |field: &str| {
+                let mut amount = |side: &str| share(kind, Map::from_iter([
+                    ("amount".into(), format!("{activity}.{side}").into()),
+                ]));
+                let inputs = match field {
+                    "gross_add" => [amount("bid_add")?, amount("ask_add")?],
+                    "gross_cancel" => [amount("bid_cancel")?, amount("ask_cancel")?],
+                    "bid_add" | "ask_add" | "bid_cancel" | "ask_cancel" => return amount(field),
+                    _ => return Err(invalid("metric")),
+                };
+                share("Expression", expression("s0 + s1", inputs))
+            };
+            if metric == "net_liquidity" {
+                let inputs = [value("gross_add")?, value("gross_cancel")?];
+                share("Expression", expression("s0 - s1", inputs))?.to_string()
+            } else {
+                value(metric.as_str().ok_or_else(|| invalid("metric"))?)?.to_string()
+            }
         } else if name == "TradeImpactImpulse" {
             let metric = params.remove("metric").unwrap_or_else(|| "signed_power_notional".into());
             let ty = match metric.as_str() {
