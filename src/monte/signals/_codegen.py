@@ -262,6 +262,7 @@ def generate(schema, module=None):
                 ])
     used = _references("\n".join(wrappers))
     custom = []
+    value_types = []
     for kind in schema["custom_types"]:
         base = _base(kind)
         if base not in used:
@@ -270,6 +271,7 @@ def generate(schema, module=None):
             shared.append(base)
         else:
             used.add("Signal")
+            value_types.append(base)
             custom.extend(["", "", f"class {base}(Signal):", "    pass"])
 
     lines = [header + ". Do not edit.", "from __future__ import annotations", ""]
@@ -293,7 +295,8 @@ def generate(schema, module=None):
                 wrapper = name if len(versions) == 1 and name in exports else f"_{name}{kind}"
                 lines.append(f"    {version['name']!r}: {wrapper},")
         lines.append("}")
-    lines.extend(["", "", "__all__ = [", *(f"    {name!r}," for name in exports), "]", ""])
+    lines.extend(["", "", "_SIGNALS = [", *(f"    {name!r}," for name in exports), "]"])
+    lines.extend(["", f"__all__ = [*_SIGNALS{''.join(f', {name!r}' for name in value_types)}]", ""])
     return "\n".join(lines)
 
 

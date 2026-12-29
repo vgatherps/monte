@@ -136,6 +136,8 @@ class SignalCodegenTests(unittest.TestCase):
         namespace = {"__name__": __name__}
         exec(source, namespace)
         self.assertNotIn("Midpoint", namespace)
+        self.assertIn("Changes", namespace["__all__"])
+        self.assertNotIn("Changes", registered_signal_types())
         changes = namespace["OrderChanges"]("KURU.MONUSDC", "EX.B")
         self.assertEqual(changes.left, "KURU1.MONUSDC")
         self.assertEqual(changes.required_instruments, {"KURU1.MONUSDC", "EX.B"})

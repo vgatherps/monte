@@ -1064,7 +1064,7 @@ _VARIANTS = {
 }
 
 
-__all__ = [
+_SIGNALS = [
     'Accumulator',
     'AggressorTrade',
     'Blockchain',
@@ -1109,3 +1109,5 @@ __all__ = [
     'VolumeClockedEMA',
     'WeightedEMA',
 ]
+
+__all__ = [*_SIGNALS, 'BookChange']
