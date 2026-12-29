@@ -14,7 +14,7 @@ pub(crate) struct NowIo<'a> {
 impl NowSignal {
     #[on(now)]
     fn advance(&mut self, io: NowIo<'_>) {
-        io.timestamp.set(io.now.ns().into());
+        io.timestamp.write(io.now.ns().into());
     }
 }
 #[cfg(test)]

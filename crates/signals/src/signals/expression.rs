@@ -307,7 +307,7 @@ impl ExpressionSignal {
 
     #[on(change, cleanup)]
     fn evaluate(&mut self, io: ExpressionIo<'_>) {
-        io.result.set_or_invalidate(self.expression.eval_raw(&io.signals));
+        io.result.write_or_invalidate(self.expression.eval_raw(&io.signals));
     }
 }
 

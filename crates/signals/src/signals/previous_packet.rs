@@ -26,7 +26,7 @@ impl<T: PortValue + ValueEq> PreviousPacket<T> {
     #[on(after_packet)]
     fn publish(&mut self, io: PreviousPacketIo<'_, T>) {
         if let Some(value) = self.pending.take() {
-            io.previous.set_or_invalidate(value);
+            io.previous.write_or_invalidate(value);
         }
     }
 }

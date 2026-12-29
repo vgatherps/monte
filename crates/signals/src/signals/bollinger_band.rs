@@ -118,13 +118,13 @@ impl BollingerBandsSignal {
             return;
         };
         let mean = state.ema.mean();
-        io.middle.set(mean);
+        io.middle.write(mean);
         let floor = io.min_std.map_or(Some(0.0), |s| s.get().filter(|n| *n >= 0.0));
         let half = io.num_std.get().filter(|n| *n >= 0.0).zip(floor)
             .map(|(n, floor)| n * self.std_dev.max(floor));
-        io.upper.set_or_invalidate(half.map(|w| mean + w));
-        io.lower.set_or_invalidate(half.map(|w| mean - w));
-        io.percent_b.set_or_invalidate(half.and_then(|w| state.percent_b(w)));
+        io.upper.write_or_invalidate(half.map(|w| mean + w));
+        io.lower.write_or_invalidate(half.map(|w| mean - w));
+        io.percent_b.write_or_invalidate(half.and_then(|w| state.percent_b(w)));
     }
 }
 

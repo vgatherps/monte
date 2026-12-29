@@ -218,7 +218,7 @@ impl BookDiffIo<'_> {
         match update {
             Update::Invalid => self.diff.invalidate(),
             Update::Skip => {}
-            Update::Change(change) => self.diff.emit(change),
+            Update::Change(change) => self.diff.write_noeq(change),
         }
     }
 }
@@ -246,9 +246,9 @@ impl FlowIo<'_> {
         {
             if inc != 0. && inc.is_finite() {
                 *sum += inc;
-                out.set(*sum);
+                out.write(*sum);
             } else if seed {
-                out.set(*sum);
+                out.write(*sum);
             }
         }
     }
@@ -259,7 +259,7 @@ impl FlowIo<'_> {
             if !valid {
                 out.invalidate();
             } else if *sum != 0. {
-                out.set(0.);
+                out.write(0.);
             }
             *sum = 0.;
         }
@@ -399,14 +399,14 @@ impl OfiNetSignal {
         if change.is_finite() {
             self.net += change;
         }
-        io.net.set(self.net);
+        io.net.write(self.net);
     }
 
     #[on(after_packet)]
     fn reset(&mut self, io: NetIo<'_>) {
         self.packet.clear();
         self.net = 0.;
-        io.net.set_or_invalidate(io.diff.is_valid().then_some(0.));
+        io.net.write_or_invalidate(io.diff.is_valid().then_some(0.));
     }
 }
 

@@ -28,9 +28,9 @@ fn staged_orders_reach_each_reader_once_with_the_packet_final_book() {
         fn read(&mut self, io: Read<'_>, instrument: &InstrumentId) {
             let qty = io.orders.get(instrument).map_or(0., |orders| orders.quantity_at(Side::Buy, 101.));
             let price = |i| io.orders.level(instrument, Side::Buy, i).map(|x| x.price);
-            io.own.emit(qty);
-            io.bid.emit_or_invalidate(price(0));
-            io.next.emit_or_invalidate(price(1));
+            io.own.write_noeq(qty);
+            io.bid.write_or_invalidate_noeq(price(0));
+            io.next.write_or_invalidate_noeq(price(1));
         }
     }
     let mut registry = SignalRegistry::new();
@@ -85,13 +85,13 @@ fn subscribes_to_batches_and_a_union_of_raw_payloads() {
         #[on(market_data(instrument, MarketDataUpdateFilter::LEVEL.union(MarketDataUpdateFilter::SCALAR)))]
         fn raw(&mut self, io: CountIo<'_>, _: &MarketDataUpdate) {
             self.count += 1.0;
-            io.total.set(self.count);
+            io.total.write(self.count);
         }
 
         #[on(multi_book(instrument))]
         fn batch(&mut self, io: CountIo<'_>, _: &FeedMultiLevelBookUpdate<'_>) {
             self.count += 1.0;
-            io.total.set(self.count);
+            io.total.write(self.count);
         }
     }
 
@@ -130,7 +130,7 @@ impl Pulse {
     fn spread(&mut self, io: PulseIo<'_>, event: &FeedBookUpdate<'_>) {
         match (event.feed.best_bid(), event.feed.best_ask()) {
             (Some(bid), Some(ask)) if bid.price > 0.0 && ask.price >= bid.price => {
-                io.value.set((ask.price - bid.price) / (0.5 * (bid.price + ask.price)) * 10_000.0);
+                io.value.write((ask.price - bid.price) / (0.5 * (bid.price + ask.price)) * 10_000.0);
             }
             _ => io.value.invalidate(),
         }
@@ -138,12 +138,12 @@ impl Pulse {
 
     #[on(trade(instrument))]
     fn fire(&mut self, io: PulseIo<'_>, event: &FeedTradeUpdate<'_>) {
-        io.value.emit(event.update.size);
+        io.value.write_noeq(event.update.size);
     }
 
     #[on(startup, after_packet)]
     fn reset(&mut self, io: PulseIo<'_>) {
-        io.value.set(0.0);
+        io.value.write(0.0);
     }
 }
 
@@ -165,12 +165,12 @@ impl Total {
     fn total(&mut self, io: TotalIo<'_>) {
         let extra = io.extra.and_then(Input::get).unwrap_or(0.0);
         let total = io.terms.iter().try_fold(extra, |sum, n| Some(sum + n?));
-        io.sum.set_or_invalidate(total);
+        io.sum.write_or_invalidate(total);
     }
 
     #[on(after_packet)]
     fn finish(&mut self, io: TotalIo<'_>) {
-        io.sum.set(-1.0);
+        io.sum.write(-1.0);
     }
 }
 
@@ -226,7 +226,7 @@ fn event_handlers_read_the_current_event_through_a_computed_input() {
     impl ReadTrade {
         #[on(trade(instrument))]
         fn trade(&mut self, io: ReadTradeIo<'_>, _: &FeedTradeUpdate<'_>) {
-            io.observed.set_or_invalidate(io.doubled.get());
+            io.observed.write_or_invalidate(io.doubled.get());
         }
     }
 
@@ -254,7 +254,7 @@ fn foreign_feed_runs_each_signal_in_subscription_order() {
         #[on(trade(instrument))]
         fn trade(&mut self, io: PulseIo<'_>, _: &FeedTradeUpdate<'_>) {
             ORDER.with_borrow_mut(|order| order.push(self.label));
-            io.value.emit(self.label as f64);
+            io.value.write_noeq(self.label as f64);
         }
     }
     let mut registry = SignalRegistry::new();
@@ -326,7 +326,7 @@ fn cleanup_observes_both_after_packet_resets_together() {
             let mut terms = io.terms.iter();
             let first = terms.next().unwrap();
             assert_eq!(first, terms.next().unwrap());
-            io.sum.set_or_invalidate(first);
+            io.sum.write_or_invalidate(first);
         }
     }
     let mut registry = SignalRegistry::new();
@@ -363,17 +363,17 @@ impl Pair {
     }
 
     #[on(startup)]
-    fn start(&mut self, io: PairIo<'_>) { io.second.set(0.0); }
+    fn start(&mut self, io: PairIo<'_>) { io.second.write(0.0); }
 
     #[on(trade(instrument))]
     fn trade(&mut self, io: PairIo<'_>, _: &FeedTradeUpdate<'_>) {
-        io.second.set(0.0);
+        io.second.write(0.0);
     }
 
     #[on(after_packet)]
     fn reset(&mut self, io: PairIo<'_>) {
-        io.first.set(0.0);
-        io.second.emit(0.0);
+        io.first.write(0.0);
+        io.second.write_noeq(0.0);
     }
 }
 
@@ -431,20 +431,20 @@ impl Quotes {
     }
 
     #[on(startup)]
-    fn start(&mut self, io: QuotesIo<'_>) { io.mid.set(0.0); }
+    fn start(&mut self, io: QuotesIo<'_>) { io.mid.write(0.0); }
 
     #[on(book(instrument))]
     fn book(&mut self, io: QuotesIo<'_>, e: &FeedBookUpdate<'_>) {
         let touch = e.feed.best_bid().zip(e.feed.best_ask()).map(|(b, a)| Touch(b.price, a.price));
-        io.mid.set_or_invalidate(touch.as_ref().map(|t| (t.0 + t.1) / 2.0));
-        io.width.set_or_invalidate(touch.as_ref().map(|t| t.1 - t.0));
-        io.touch.set_or_invalidate(touch);
+        io.mid.write_or_invalidate(touch.as_ref().map(|t| (t.0 + t.1) / 2.0));
+        io.width.write_or_invalidate(touch.as_ref().map(|t| t.1 - t.0));
+        io.touch.write_or_invalidate(touch);
     }
 
     #[on(trade(instrument))]
     fn trade(&mut self, io: QuotesIo<'_>, e: &FeedTradeUpdate<'_>) {
-        io.price.set(Print(e.update.price));
-        io.touch.emit(Touch(e.feed.best_bid().unwrap().price, e.feed.best_ask().unwrap().price));
+        io.price.write(Print(e.update.price));
+        io.touch.write_noeq(Touch(e.feed.best_bid().unwrap().price, e.feed.best_ask().unwrap().price));
     }
 }
 
@@ -472,7 +472,7 @@ impl Spread {
         match touch {
             Some(Touch(bid, ask)) => {
                 assert_eq!(io.mid.get(), Some((bid + ask) / 2.0));
-                io.spread.emit(ask - bid);
+                io.spread.write_noeq(ask - bid);
             }
             None => io.spread.invalidate(),
         }
@@ -529,7 +529,7 @@ fn validation_and_equality_apply_before_waking_custom_readers() {
         #[on(now)]
         fn tick(&mut self, io: PublishIo<'_>) {
             let sample = Sample(io.time.ns());
-            if io.time.ns() == 3 { io.out.emit(sample); } else { io.out.set(sample); }
+            if io.time.ns() == 3 { io.out.write_noeq(sample); } else { io.out.write(sample); }
         }
     }
     #[derive(Default)]
@@ -540,7 +540,7 @@ fn validation_and_equality_apply_before_waking_custom_readers() {
     impl Read {
         #[on(change, ignore_cleanup)]
         fn observe(&mut self, io: ReadIo<'_>) {
-            io.out.emit_or_invalidate(io.sample.fired().map(|s| i128::from(s.0)));
+            io.out.write_or_invalidate_noeq(io.sample.fired().map(|s| i128::from(s.0)));
         }
     }
     let mut registry = SignalRegistry::new();
@@ -614,7 +614,7 @@ fn custom_output_mutation_preserves_storage_and_controls_wakeups() {
             if let Some(count) = io.count.get() {
                 let address = std::ptr::from_ref(count).addr();
                 assert_eq!(*self.address.get_or_insert(address), address);
-                io.seen.emit(count.0 as f64);
+                io.seen.write_noeq(count.0 as f64);
             } else {
                 io.seen.invalidate();
             }
@@ -698,7 +698,7 @@ fn fired_ignores_stale_inputs_even_when_notifications_are_filtered() {
             let price = io.touch.fired().map(|t| t.0)
                 .or_else(|| io.clock.fired())
                 .or_else(|| io.seed.fired());
-            io.last.emit_or_invalidate(price);
+            io.last.write_or_invalidate_noeq(price);
         }
     }
 
@@ -749,7 +749,7 @@ fn a_default_must_satisfy_its_own_limits() {
     #[signal(name = "Scale", params = Self)]
     impl Scale {
         #[on(startup)]
-        fn start(&mut self, io: PulseIo<'_>) { io.value.set(self.scale); }
+        fn start(&mut self, io: PulseIo<'_>) { io.value.write(self.scale); }
     }
     SignalRegistry::new().register_signal::<Scale>();
 }
@@ -766,7 +766,7 @@ fn distinct_custom_types_need_distinct_names() {
     #[signal(name = "Source")]
     impl Source {
         #[on(startup)]
-        fn start(&mut self, io: OtherIo<'_>) { io.out.emit(Other); }
+        fn start(&mut self, io: OtherIo<'_>) { io.out.write_noeq(Other); }
     }
     let mut registry = SignalRegistry::new();
     registry.register_signal::<Quotes>();

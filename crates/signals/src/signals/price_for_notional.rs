@@ -21,7 +21,7 @@ impl SidePriceForNotionalSignal {
         let price = io.pricing.price_for_notional(
             event.feed, self.side.side(), self.target_notional, self.invalid_if_out_of_size, self.max_depth_bps,
         );
-        io.price.set_or_invalidate(price);
+        io.price.write_or_invalidate(price);
     }
 }
 

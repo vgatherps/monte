@@ -55,7 +55,7 @@ impl AccumulatorSignal {
     }
 
     #[on(startup)]
-    fn start(&mut self, io: AccumulatorIo<'_>) { io.sum.set(0.0); }
+    fn start(&mut self, io: AccumulatorIo<'_>) { io.sum.write(0.0); }
 
     fn invalidate(&mut self, sum: Output<'_, f64>) {
         self.corrupted |= self.has_accumulated;
@@ -71,7 +71,7 @@ impl AccumulatorSignal {
                 self.total = 0.0;
                 self.has_accumulated = false;
                 self.corrupted = false;
-                return io.sum.set(0.0);
+                return io.sum.write(0.0);
             }
         }
         if self.corrupted {
@@ -87,7 +87,7 @@ impl AccumulatorSignal {
             }
             self.has_accumulated = true;
         }
-        io.sum.set(self.total);
+        io.sum.write(self.total);
     }
 }
 
@@ -325,7 +325,7 @@ mod tests {
         #[signal(name = "TestNaN")]
         impl TestNan {
             #[on(startup)]
-            fn start(&mut self, io: NanIo<'_>) { io.value.set(f64::NAN); }
+            fn start(&mut self, io: NanIo<'_>) { io.value.write(f64::NAN); }
         }
         let mut registry = SignalRegistry::with_builtins();
         registry.register_signal::<TestNan>();

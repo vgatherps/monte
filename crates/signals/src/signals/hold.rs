@@ -35,7 +35,7 @@ impl<T: PortValue + ValueEq> Hold<T> {
     #[on(change, cleanup)]
     fn hold(&mut self, io: HoldIo<'_, T>) {
         if io.update_signal.active() {
-            io.held.set_or_invalidate(io.input_signal.cloned());
+            io.held.write_or_invalidate(io.input_signal.cloned());
         }
     }
 }

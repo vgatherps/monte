@@ -29,7 +29,7 @@ impl SpreadBps {
         match (event.feed.best_bid(), event.feed.best_ask()) {
             (Some(bid), Some(ask)) if bid.price > 0.0 && ask.price >= bid.price => {
                 let mid = 0.5 * (bid.price + ask.price);
-                io.spread.set((ask.price - bid.price) / mid * 10_000.0);
+                io.spread.write((ask.price - bid.price) / mid * 10_000.0);
             }
             _ => io.spread.invalidate(),
         }

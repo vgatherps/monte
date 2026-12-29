@@ -19,11 +19,11 @@ impl BlockchainSignal {
     #[on(book(instrument))]
     fn update(&mut self, io: BlockchainIo<'_>, event: &FeedBookUpdate<'_>) {
         let feed = event.feed;
-        io.block_number.set_or_invalidate(feed.block_number().map(Into::into));
-        io.transaction_index.set_or_invalidate(feed.transaction_index().map(Into::into));
-        io.log_index.set_or_invalidate(feed.log_index().map(Into::into));
+        io.block_number.write_or_invalidate(feed.block_number().map(Into::into));
+        io.transaction_index.write_or_invalidate(feed.transaction_index().map(Into::into));
+        io.log_index.write_or_invalidate(feed.log_index().map(Into::into));
         if let Some(hash) = feed.transaction_hash() {
-            io.transaction_hash.set_str(hash);
+            io.transaction_hash.write_str(hash);
         } else {
             io.transaction_hash.invalidate();
         }

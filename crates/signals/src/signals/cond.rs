@@ -35,7 +35,7 @@ pub(crate) struct CondIo<'a> {
 impl CondSignal {
     #[on(change, cleanup)]
     fn select(&mut self, io: CondIo<'_>) {
-        io.result.set_or_invalidate(io.condition.get().and_then(|condition| {
+        io.result.write_or_invalidate(io.condition.get().and_then(|condition| {
             if condition != 0.0 { io.signal_if_true.get() } else { io.signal_if_false.get() }
         }));
     }

@@ -2942,7 +2942,7 @@ mod market_data_update_dispatch_tests {
 
         #[on(startup)]
         fn start(&mut self, io: RawTradeIo<'_>) {
-            io.size.set(0.0);
+            io.size.write(0.0);
         }
 
         #[on(market_data(instrument, MarketDataUpdateFilter::TRADES))]
@@ -2957,7 +2957,7 @@ mod market_data_update_dispatch_tests {
                 log.borrow_mut()
                     .push(format!("{}:raw={size}", self.id.as_str()));
             });
-            io.size.emit(size);
+            io.size.write_noeq(size);
         }
     }
 
@@ -2983,7 +2983,7 @@ mod market_data_update_dispatch_tests {
 
         #[on(startup)]
         fn start(&mut self, io: FeedTradeIo<'_>) {
-            io.size.set(0.0);
+            io.size.write(0.0);
         }
 
         #[on(trade(instrument))]
@@ -2993,7 +2993,7 @@ mod market_data_update_dispatch_tests {
                 log.borrow_mut()
                     .push(format!("{}:feed={size}", self.id.as_str()));
             });
-            io.size.emit(size);
+            io.size.write_noeq(size);
         }
     }
 

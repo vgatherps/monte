@@ -106,7 +106,7 @@ impl TreeEnsembleSignal {
     #[on(startup)]
     fn start(&mut self, io: TreeIo<'_>) {
         if io.clock.is_none() && (self.allow_missing || self.trees.features.is_empty()) {
-            io.prediction.set_or_invalidate(self.predict());
+            io.prediction.write_or_invalidate(self.predict());
         }
     }
 
@@ -117,7 +117,7 @@ impl TreeEnsembleSignal {
             if input.is_none() && !self.allow_missing { return io.prediction.invalidate(); }
             *slot = input.map(|x| x as f32);
         }
-        io.prediction.set_or_invalidate(self.predict());
+        io.prediction.write_or_invalidate(self.predict());
     }
 
     fn predict(&self) -> Option<f64> {

@@ -163,7 +163,7 @@ pub(crate) struct WindowRankSignal;
 impl WindowRankSignal {
     #[on(change, ignore_cleanup)]
     fn read(&mut self, io: StatisticIo<'_>) {
-        io.value.set_or_invalidate(io.window.get().map(Window::rank));
+        io.value.write_or_invalidate(io.window.get().map(Window::rank));
     }
 }
 
@@ -174,7 +174,7 @@ pub(crate) struct WindowQ25Signal;
 impl WindowQ25Signal {
     #[on(change, ignore_cleanup)]
     fn read(&mut self, io: StatisticIo<'_>) {
-        io.value.set_or_invalidate(io.window.get().map(|w| w.quartile(1)));
+        io.value.write_or_invalidate(io.window.get().map(|w| w.quartile(1)));
     }
 }
 
@@ -185,7 +185,7 @@ pub(crate) struct WindowMedianSignal;
 impl WindowMedianSignal {
     #[on(change, ignore_cleanup)]
     fn read(&mut self, io: StatisticIo<'_>) {
-        io.value.set_or_invalidate(io.window.get().map(|w| w.quartile(2)));
+        io.value.write_or_invalidate(io.window.get().map(|w| w.quartile(2)));
     }
 }
 
@@ -196,7 +196,7 @@ pub(crate) struct WindowQ75Signal;
 impl WindowQ75Signal {
     #[on(change, ignore_cleanup)]
     fn read(&mut self, io: StatisticIo<'_>) {
-        io.value.set_or_invalidate(io.window.get().map(|w| w.quartile(3)));
+        io.value.write_or_invalidate(io.window.get().map(|w| w.quartile(3)));
     }
 }
 
@@ -207,7 +207,7 @@ pub(crate) struct WindowLatestSignal;
 impl WindowLatestSignal {
     #[on(change, ignore_cleanup)]
     fn read(&mut self, io: StatisticIo<'_>) {
-        io.value.set_or_invalidate(io.window.get().map(Window::latest));
+        io.value.write_or_invalidate(io.window.get().map(Window::latest));
     }
 }
 

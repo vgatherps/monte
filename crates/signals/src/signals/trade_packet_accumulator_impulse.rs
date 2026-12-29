@@ -120,15 +120,15 @@ impl TradePacketSignal {
     #[inline(always)]
     fn publish_packet(&self, io: PacketIo<'_>, price: f64) {
         let p = &self.packet;
-        io.count.set(p.trade_count as f64);
-        io.quantity.set(p.total_quantity);
-        io.signed_quantity.set(p.signed_quantity);
-        io.average_price.set(p.average_price(price));
-        io.notional.set(p.total_notional);
-        io.buy_notional.set(p.buy_notional);
-        io.sell_notional.set(p.sell_notional);
-        io.min_price.set_or_invalidate((p.trade_count != 0).then_some(p.min_price));
-        io.max_price.set_or_invalidate((p.trade_count != 0).then_some(p.max_price));
+        io.count.write(p.trade_count as f64);
+        io.quantity.write(p.total_quantity);
+        io.signed_quantity.write(p.signed_quantity);
+        io.average_price.write(p.average_price(price));
+        io.notional.write(p.total_notional);
+        io.buy_notional.write(p.buy_notional);
+        io.sell_notional.write(p.sell_notional);
+        io.min_price.write_or_invalidate((p.trade_count != 0).then_some(p.min_price));
+        io.max_price.write_or_invalidate((p.trade_count != 0).then_some(p.max_price));
     }
 }
 

@@ -151,10 +151,10 @@ How the two interact:
   to the same feed callback and `B` depends on `A`, `A` is called first.
   Otherwise they run in Signal ID order; see
   [Signal Order](../architecture/packet-lifecycle.md#signal-order).
-- **`set()` and `emit()` wake readers differently.** If only `A` subscribes
-  to the feed, `B` runs through `#[on(change, ...)]`. Calling `set()` on the
+- **`write()` and `write_noeq()` wake readers differently.** If only `A` subscribes
+  to the feed, `B` runs through `#[on(change, ...)]`. Calling `write()` on the
   output `B` reads wakes it only when the value or validity changes.
-  Calling `emit()` wakes it even when the value is the same.
+  Calling `write_noeq()` wakes it even when the value is the same.
 - **A trigger is still just a dependency.** For a clock, a trade impulse, or
   an accumulator that drives part of the graph, depend on it. Do not
   subscribe to a feed to notice that another Signal changed.

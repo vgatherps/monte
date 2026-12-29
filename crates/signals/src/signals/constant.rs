@@ -20,5 +20,5 @@ pub(crate) struct ConstantIo<'a> { out: Output<'a, f64> }
 #[signal(name = "Constant", params = Self)]
 impl ConstantSignal {
     #[on(startup)]
-    fn start(&mut self, io: ConstantIo<'_>) { io.out.set(self.value); }
+    fn start(&mut self, io: ConstantIo<'_>) { io.out.write(self.value); }
 }

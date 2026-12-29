@@ -51,7 +51,7 @@ pub(crate) struct AmountBaseSignal;
 impl AmountBaseSignal {
     #[on(change, cleanup)]
     fn read(&mut self, io: AmountIo<'_>) {
-        io.value.set_or_invalidate(io.amount.get().map(|amount| amount.base.max(0.)));
+        io.value.write_or_invalidate(io.amount.get().map(|amount| amount.base.max(0.)));
     }
 }
 
@@ -62,7 +62,7 @@ pub(crate) struct AmountNotionalSignal;
 impl AmountNotionalSignal {
     #[on(change, cleanup)]
     fn read(&mut self, io: AmountIo<'_>) {
-        io.value.set_or_invalidate(io.amount.get().map(|amount| amount.notional.max(0.)));
+        io.value.write_or_invalidate(io.amount.get().map(|amount| amount.notional.max(0.)));
     }
 }
 
@@ -73,7 +73,7 @@ pub(crate) struct AmountNormalizedSignal;
 impl AmountNormalizedSignal {
     #[on(change, cleanup)]
     fn read(&mut self, io: AmountIo<'_>) {
-        io.value.set_or_invalidate(io.amount.get().map(|amount| amount.normalized.max(0.)));
+        io.value.write_or_invalidate(io.amount.get().map(|amount| amount.normalized.max(0.)));
     }
 }
 
@@ -413,10 +413,10 @@ impl BookActivitySignal {
 
     fn publish(&self, io: ActivityIo<'_>) {
         let activity = &self.book.packet.activity;
-        io.bid_add.set_or_invalidate(self.book.seeded.then_some(activity.bid.add));
-        io.ask_add.set_or_invalidate(self.book.seeded.then_some(activity.ask.add));
-        io.bid_cancel.set_or_invalidate(self.book.seeded.then_some(activity.bid.cancel));
-        io.ask_cancel.set_or_invalidate(self.book.seeded.then_some(activity.ask.cancel));
+        io.bid_add.write_or_invalidate(self.book.seeded.then_some(activity.bid.add));
+        io.ask_add.write_or_invalidate(self.book.seeded.then_some(activity.ask.add));
+        io.bid_cancel.write_or_invalidate(self.book.seeded.then_some(activity.bid.cancel));
+        io.ask_cancel.write_or_invalidate(self.book.seeded.then_some(activity.ask.cancel));
     }
 
     #[on(book(instrument))]

@@ -139,7 +139,7 @@ struct DoubleIo<'a> {
 impl Double {
     #[on(change, cleanup)]
     fn calculate(&mut self, io: DoubleIo<'_>) {
-        io.doubled.set_or_invalidate(io.input.get().map(|x| 2.0 * x));
+        io.doubled.write_or_invalidate(io.input.get().map(|x| 2.0 * x));
     }
 }
 ```
@@ -190,14 +190,15 @@ Use an `InstrumentId` field for one instrument, or `Option<InstrumentId>` to
 skip a subscription when the field is `None`. `market_data` takes
 any `MarketDataUpdateFilter` expression, for example
 `MarketDataUpdateFilter::TRADES.union(MarketDataUpdateFilter::LEVEL)`.
-`set(x)` makes the output valid. `invalidate()` marks it invalid and keeps
-the value from before the call. Both `set` and `emit` invalidate non-finite
-numbers. `set_or_invalidate` and `emit_or_invalidate` take an `Option` and
-invalidate on `None`.
+`write(x)` makes the output valid. `invalidate()` marks it invalid and keeps
+the value from before the call. Both `write` and `write_noeq` invalidate non-finite
+numbers. `write_or_invalidate` and `write_or_invalidate_noeq` take an `Option`
+and invalidate on `None`. For borrowed text, `write_str` and `write_str_noeq`
+reuse the output string’s buffer.
 
-A write consumes the output. Decide what to publish before calling `set`,
-`emit` or `invalidate`. Readers run if the value or validity changed, or
-if `emit` published a valid value again.
+A write consumes the output. Decide what to publish before calling `write`,
+`write_noeq` or `invalidate`. Readers run if the value or validity changed, or
+if `write_noeq` published a valid value again.
 
 ## Sharing Computation Across Outputs
 
@@ -235,7 +236,7 @@ before counting a pulse. `Inputs<'a, T>` has `get(index)` and `iter()`, not
 `fired()`. Give each input you need to track its own field.
 
 Outputs start invalid. To start and reset at zero, use one handler:
-`#[on(startup, after_packet)] fn reset(&mut self, io: MyIo<'_>) { io.out.set(0.0); }`.
+`#[on(startup, after_packet)] fn reset(&mut self, io: MyIo<'_>) { io.out.write(0.0); }`.
 
 Use `reset: Option<Input<'a, f64>>` for an optional input. Missing or null
 means `io.reset` is `None`. A connected input can still be invalid.
@@ -276,7 +277,7 @@ struct Scale {
 impl Scale {
     #[on(change, cleanup)]
     fn calculate(&mut self, io: DoubleIo<'_>) {
-        io.doubled.set_or_invalidate(io.input.get().map(|x| self.factor * x));
+        io.doubled.write_or_invalidate(io.input.get().map(|x| self.factor * x));
     }
 }
 ```
@@ -299,25 +300,28 @@ Two `#[signal]` Signals can share a value without copying it:
 #[derive(PartialEq)]
 struct Touch { bid: f64, ask: f64 }
 impl Value for Touch { const NAME: &'static str = "Touch"; }
+impl ValueEq for Touch {}
 
 // Producer field: touch: Output<'a, Touch>
-io.touch.set(Touch { bid, ask });
+io.touch.write(Touch { bid, ask });
 // Reader field: touch: Input<'a, Touch>
-io.spread.set_or_invalidate(io.touch.get().map(|t| t.ask - t.bid));
+io.spread.write_or_invalidate(io.touch.get().map(|t| t.ask - t.bid));
 ```
 
 `get()` returns `Option<&T>` for the duration of the call. The type must be
 `'static`. Choose a stable `NAME` for diagnostics and the generated Python type.
-`set` needs `PartialEq`; `emit` does not. The graph checks the types at
-build time. Only `Input<'a, T>` and `Inputs<'a, T>` of the same type can
+`write` needs `ValueEq`, which uses `PartialEq` unless you override
+`check_eq`. `write_noeq` skips the comparison. Both methods invalidate the
+output if `Value::validate` returns false. The graph checks types at build time. Only `Input<'a, T>` and `Inputs<'a, T>` of the same type can
 read the value. To sample a field or show it in the runner, publish that
 field as a separate `f64`, `i128` or `String` output.
 
-For a custom value with `Default`, `io.touch.triggered_mut()` gives mutable
-access and wakes readers. `untriggered_mut()` changes neither validity nor
-notifications. Drop the guard, then call `io.touch.trigger()` to publish the
-value or `io.touch.invalidate()` to keep the state without publishing it.
-The first mutable access creates the value. Later calls reuse it.
+For a custom value with `Default`, `io.touch.triggered_mut()` returns `&mut T`
+and wakes readers. `untriggered_mut()` returns the same kind of borrow without
+changing validity or waking readers. After the borrow ends, call
+`io.touch.trigger()` to publish the value or `io.touch.invalidate()` to keep
+the state while marking it invalid. The first mutable access creates the
+value. Later calls reuse it.
 
 ## Python Wrapper
 After registering your signal, generate its Python class from the registry.

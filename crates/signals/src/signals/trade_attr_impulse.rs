@@ -22,18 +22,18 @@ impl TradeSignal {
     #[on(trade(instrument))]
     fn trade(&mut self, io: TradeAttrIo<'_>, event: &FeedTradeUpdate<'_>) {
         let side = side_sign(event.update.side);
-        io.side.emit(side);
-        io.price.emit(event.update.price);
-        io.quantity.emit(event.update.size);
-        io.signed_quantity.emit(side * event.update.size);
+        io.side.write_noeq(side);
+        io.price.write_noeq(event.update.price);
+        io.quantity.write_noeq(event.update.size);
+        io.signed_quantity.write_noeq(side * event.update.size);
     }
 
     #[on(startup, after_packet)]
     fn reset(&mut self, io: TradeAttrIo<'_>) {
-        io.side.set(0.0);
-        io.price.set(0.0);
-        io.quantity.set(0.0);
-        io.signed_quantity.set(0.0);
+        io.side.write(0.0);
+        io.price.write(0.0);
+        io.quantity.write(0.0);
+        io.signed_quantity.write(0.0);
     }
 }
 

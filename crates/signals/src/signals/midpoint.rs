@@ -38,7 +38,7 @@ impl MidpointSignal {
         if self.exclude_own_orders {
             self.adjusted(io, event.feed.instrument());
         } else {
-            io.price.set_or_invalidate(midpoint(
+            io.price.write_or_invalidate(midpoint(
                 event.feed.best_bid().map(|level| level.price),
                 event.feed.best_ask().map(|level| level.price),
             ));
@@ -48,7 +48,7 @@ impl MidpointSignal {
     #[on(own_orders(instrument, self.exclude_own_orders.then_some([1, 1])))]
     fn adjusted(&mut self, io: MidpointIo<'_>, instrument: &InstrumentId) {
         let (bid, ask) = io.orders.best(instrument);
-        io.price.set_or_invalidate(midpoint(bid.map(|x| x.price), ask.map(|x| x.price)));
+        io.price.write_or_invalidate(midpoint(bid.map(|x| x.price), ask.map(|x| x.price)));
     }
 }
 

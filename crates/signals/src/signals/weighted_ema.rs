@@ -56,7 +56,7 @@ impl WeightedEmaSignal {
             return io.mean.invalidate();
         }
         self.sums = Some((numerator, denominator));
-        io.mean.set(mean);
+        io.mean.write(mean);
     }
 }
 

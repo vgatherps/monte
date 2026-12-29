@@ -287,7 +287,7 @@ fn custom_signal_runs_through_signal_sampling_with_custom_registry() {
     impl CustomFixed {
         #[on(startup)]
         fn start(&mut self, io: FixedIo<'_>) {
-            io.value.set(7.5);
+            io.value.write(7.5);
         }
     }
 

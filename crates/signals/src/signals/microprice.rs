@@ -50,7 +50,7 @@ impl MicropriceSignal {
         if self.exclude_own_orders {
             self.adjusted(io, event.feed.instrument());
         } else {
-            io.price.set_or_invalidate(microprice(
+            io.price.write_or_invalidate(microprice(
                 event.feed.buy_book().best().map(crate::AdjustedLevel::from),
                 event.feed.sell_book().best().map(crate::AdjustedLevel::from),
             ));
@@ -60,7 +60,7 @@ impl MicropriceSignal {
     #[on(own_orders(instrument, self.exclude_own_orders.then_some([1, 1])))]
     fn adjusted(&mut self, io: MicropriceIo<'_>, instrument: &InstrumentId) {
         let (bid, ask) = io.orders.best(instrument);
-        io.price.set_or_invalidate(microprice(bid, ask));
+        io.price.write_or_invalidate(microprice(bid, ask));
     }
 }
 

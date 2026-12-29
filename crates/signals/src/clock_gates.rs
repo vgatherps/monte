@@ -262,13 +262,13 @@ struct ProbeIo<'a> {
 #[signal(name = "Probe")]
 impl Probe {
     #[on(startup)]
-    fn start(&mut self, io: ProbeIo<'_>) { io.calls.set(0.0); }
+    fn start(&mut self, io: ProbeIo<'_>) { io.calls.write(0.0); }
     #[on(change, while_active(clock))]
     fn tick(&mut self, io: ProbeIo<'_>) {
         assert!(io.clock.active());
         assert!(io.input.is_valid());
         self.calls += 1;
-        io.calls.set(self.calls.into());
+        io.calls.write(self.calls.into());
     }
 }
 
@@ -286,7 +286,7 @@ fn an_already_woken_reader_sees_the_clock_fall() {
     impl Observe {
         #[on(change, while_active(clock))]
         fn see(&mut self, io: ProbeIo<'_>) {
-            io.calls.set(if io.clock.active() { 1.0 } else { 0.0 });
+            io.calls.write(if io.clock.active() { 1.0 } else { 0.0 });
         }
     }
     let mut registry = SignalRegistry::with_builtins();
@@ -311,7 +311,7 @@ fn rejects_a_gating_clock_that_is_not_a_dependency() {
     #[signal(name = "Broken")]
     impl Broken {
         #[on(change, while_active(missing))]
-        fn tick(&mut self, io: ProbeIo<'_>) { io.calls.set(0.0); }
+        fn tick(&mut self, io: ProbeIo<'_>) { io.calls.write(0.0); }
     }
     let mut registry = probe_registry();
     registry.register_signal::<Broken>();

@@ -25,12 +25,12 @@ impl TimeClockSignal {
 
     #[on(clock(interval_ns))]
     fn pulse(&mut self, io: ClockIo<'_>) {
-        io.tick.set(1.0);
+        io.tick.write(1.0);
     }
 
     #[on(startup, clock_reset)]
     fn reset(&mut self, io: ClockIo<'_>) {
-        io.tick.set(0.0);
+        io.tick.write(0.0);
     }
 }
 

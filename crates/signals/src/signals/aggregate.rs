@@ -52,9 +52,9 @@ impl RunningStatsSignal {
 
     #[on(startup)]
     fn start(&mut self, io: StatsIo<'_>) {
-        io.sum.set(0.0);
-        io.delta.set(0.0);
-        io.count.set(0.0);
+        io.sum.write(0.0);
+        io.delta.write(0.0);
+        io.count.write(0.0);
     }
 
     #[on(change)]
@@ -87,15 +87,15 @@ impl RunningStatsSignal {
         self.min = self.min.min(input);
         self.max = self.max.max(input);
         if self.count == 1 {
-            io.first.set(input);
+            io.first.write(input);
         }
-        io.last.set(input);
-        io.count.set(self.count as f64);
-        io.sum.set(self.sum);
-        io.delta.set(self.delta);
-        io.min.set(self.min);
-        io.max.set(self.max);
-        io.mean.set(self.sum / self.count as f64);
+        io.last.write(input);
+        io.count.write(self.count as f64);
+        io.sum.write(self.sum);
+        io.delta.write(self.delta);
+        io.min.write(self.min);
+        io.max.write(self.max);
+        io.mean.write(self.sum / self.count as f64);
     }
 }
 

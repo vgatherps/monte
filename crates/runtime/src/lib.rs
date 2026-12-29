@@ -1518,7 +1518,7 @@ mod tests {
         impl CustomFixed {
             #[on(startup)]
             fn start(&mut self, io: FixedIo<'_>) {
-                io.value.set(100.0);
+                io.value.write(100.0);
             }
         }
 

@@ -33,8 +33,8 @@ impl MarketDataCountsSignal {
 
     #[on(startup)]
     fn start(&mut self, io: CountsIo<'_>) {
-        io.packets.set(0);
-        io.updates.set(0);
+        io.packets.write(0);
+        io.updates.write(0);
     }
 
     #[on(book(instrument))]
@@ -53,10 +53,10 @@ impl MarketDataCountsSignal {
         if !self.counted_packet {
             self.counted_packet = true;
             self.packets += 1;
-            io.packets.set(self.packets);
+            io.packets.write(self.packets);
         }
         self.updates += 1;
-        io.updates.set(self.updates);
+        io.updates.write(self.updates);
     }
 
     #[on(after_packet)]

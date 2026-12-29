@@ -550,7 +550,7 @@ mod tests {
         impl CustomClock {
             #[on(clock(interval_ns))]
             fn tick(&mut self, io: Tick<'_>) {
-                io.time.set(io.now.ns().into());
+                io.time.write(io.now.ns().into());
             }
         }
         let mut registry = SignalRegistry::with_builtins();

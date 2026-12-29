@@ -83,10 +83,11 @@ When the event fires:
 3. `C` reads the new `A`. If `C` also wakes `D`, `D` still runs only once.
 4. `D` reads the final values of both `B` and `C`.
 
-### Snapshots and `SignalUpdate`
+### Outputs and `SignalUpdate`
 
-A handler reads `Input` fields and writes `Output` fields. The graph stores
-one snapshot per output and publishes all writes before dependents run.
+A handler reads `Input` fields and writes `Output` fields. Dependents see
+all its writes together. At the end of each dispatch, the graph reports at
+most one notification per selected output, in output order.
 
 ## Dirty Flags
 
@@ -94,7 +95,7 @@ The graph sets `SignalUpdate.value_dirty` when a value changes and
 `validity_changed` when the output becomes valid or invalid. Either flag
 wakes dependents. An invalid output can still hold its old value.
 
-Use `set` for a price or moving average. Use `emit` for an occurrence:
+Use `write` for a price or moving average. Use `write_noeq` for an occurrence:
 it sets `value_dirty` even when the value repeats. Two consecutive buys
 can both emit `+1`, and the accumulator needs to see both. Call `invalidate`
 when an output no longer has a usable value.
@@ -169,7 +170,7 @@ packet. Both walk their subscribed nodes in topological order:
 - `#[on(after_packet)]` runs if a handler ran during the packet, even if it
   wrote nothing. Startup alone does not schedule cleanup.
 - **The impulse lifecycle:**
-  1. A handler calls `emit`.
+  1. A handler calls `write_noeq`.
   2. Downstream Signals and external consumers observe that value during the
      packet and at end-of-packet.
   3. The after-packet handler resets the impulse to its neutral value (or invalid)

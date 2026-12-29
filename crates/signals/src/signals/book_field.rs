@@ -33,7 +33,7 @@ macro_rules! level_signal {
                     BookSide::Bid => event.feed.buy_book().levels().get(self.level),
                     BookSide::Ask => event.feed.sell_book().levels().get(self.level),
                 };
-                io.value.set_or_invalidate(level.map($read));
+                io.value.write_or_invalidate(level.map($read));
             }
 
             fn own_depth(&self) -> Option<[usize; 2]> {
@@ -47,7 +47,7 @@ macro_rules! level_signal {
             #[on(own_orders(instrument, self.own_depth()))]
             fn adjusted(&mut self, io: LevelIo<'_>, instrument: &InstrumentId) {
                 let level = io.orders.level(instrument, self.side.side(), self.level);
-                io.value.set_or_invalidate(level.map(|x| x.$field));
+                io.value.write_or_invalidate(level.map(|x| x.$field));
             }
         }
     };
@@ -78,7 +78,7 @@ macro_rules! curve_signal {
                     BookSide::Bid => self.price(event.feed.buy_book()),
                     BookSide::Ask => self.price(event.feed.sell_book()),
                 };
-                io.value.set_or_invalidate(value);
+                io.value.write_or_invalidate(value);
             }
 
             fn price<const BUY: bool>(&self, book: &SideBook<BUY>) -> Option<f64> {

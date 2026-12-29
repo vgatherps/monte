@@ -53,7 +53,7 @@ impl ImpliedApySignal {
 
     #[on(now, change, cleanup)]
     fn recompute(&mut self, io: ApyIo<'_>) {
-        io.value.set_or_invalidate(self.apy(io.now.ns(), io.input.get()));
+        io.value.write_or_invalidate(self.apy(io.now.ns(), io.input.get()));
     }
 
     fn apy(&self, now_ns: u64, price: Option<f64>) -> Option<f64> {

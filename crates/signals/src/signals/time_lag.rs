@@ -44,7 +44,7 @@ impl TimeLagSignal {
             self.history.pop_front();
         }
         let (ts, value) = self.history[0];
-        io.lagged.set_or_invalidate(if ts <= target { value } else { None });
+        io.lagged.write_or_invalidate(if ts <= target { value } else { None });
     }
 
     #[on(change, cleanup)]

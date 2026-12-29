@@ -260,7 +260,7 @@ pub(crate) struct EwCovSignal {
 impl EwCovSignal {
     #[on(change, ignore_cleanup)]
     fn read(&mut self, io: CovIo<'_>) {
-        io.value.set_or_invalidate(io.moments.get().and_then(|m| {
+        io.value.write_or_invalidate(io.moments.get().and_then(|m| {
             m.compute(CovOutput::Cov, self.min_samples, 0., self.min_w_sum)
         }));
     }
@@ -278,7 +278,7 @@ struct EstimateParams {
 
 impl EstimateParams {
     fn read(&self, io: CovIo<'_>, output: CovOutput) {
-        io.value.set_or_invalidate(io.moments.get().and_then(|m| {
+        io.value.write_or_invalidate(io.moments.get().and_then(|m| {
             m.compute(output, self.min_samples, self.min_var, self.min_w_sum)
         }));
     }

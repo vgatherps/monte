@@ -21,7 +21,7 @@ impl SidePriceForSizeSignal {
         let price = io.pricing.price_for_size(
             event.feed, self.side.side(), self.target_qty, self.invalid_if_out_of_size, self.max_depth_bps,
         );
-        io.price.set_or_invalidate(price);
+        io.price.write_or_invalidate(price);
     }
 }
 

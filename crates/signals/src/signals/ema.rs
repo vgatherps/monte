@@ -87,7 +87,7 @@ impl EmaSignal {
             _ => None,
         }
         .filter(|state| state.mean().is_finite());
-        io.mean.set_or_invalidate(self.state.map(EmaState::mean));
+        io.mean.write_or_invalidate(self.state.map(EmaState::mean));
     }
 }
 

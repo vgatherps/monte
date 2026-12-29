@@ -19,11 +19,11 @@ pub(crate) struct CandleIo<'a> {
 impl CandleSignal {
     #[on(candle(instrument))]
     fn update(&mut self, io: CandleIo<'_>, candle: &Candle) {
-        io.open.set(candle.open);
-        io.high.set(candle.high);
-        io.low.set(candle.low);
-        io.close.set(candle.close);
-        io.volume.set(candle.volume);
+        io.open.write(candle.open);
+        io.high.write(candle.high);
+        io.low.write(candle.low);
+        io.close.write(candle.close);
+        io.volume.write(candle.volume);
     }
 }
 

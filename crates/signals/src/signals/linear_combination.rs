@@ -43,7 +43,7 @@ impl LinearCombinationSignal {
             let Some(value) = input else { return io.sum.invalidate() };
             sum += weight * value;
         }
-        io.sum.set(sum);
+        io.sum.write(sum);
     }
 }
 

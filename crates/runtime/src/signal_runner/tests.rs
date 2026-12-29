@@ -825,8 +825,8 @@ fn custom_signal_with_integer_and_text_values_serializes_cleanly() {
         #[on(book(instrument))]
         fn update(&mut self, io: LabelIo<'_>, event: &FeedBookUpdate<'_>) {
             match event.feed.best_bid() {
-                Some(bid) if bid.price >= 100.0 => io.label.set("high".into()),
-                Some(_) => io.label.set("low".into()),
+                Some(bid) if bid.price >= 100.0 => io.label.write("high".into()),
+                Some(_) => io.label.write("low".into()),
                 None => io.label.invalidate(),
             }
         }

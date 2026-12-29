@@ -43,7 +43,7 @@ pub mod params;
 /// #[signal(name = "Bad")]
 /// impl Bad {
 ///     #[on(chagne, cleanup)]
-///     fn read(&mut self, io: BadIo<'_>) { io.out.set_or_invalidate(io.input.get()); }
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write_or_invalidate(io.input.get()); }
 /// }
 /// ```
 /// ```compile_fail
@@ -53,7 +53,7 @@ pub mod params;
 /// #[signal(name = "Bad")]
 /// impl Bad {
 ///     #[on(change)]
-///     fn read(&mut self, io: BadIo<'_>) { io.out.set_or_invalidate(io.input.get()); }
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write_or_invalidate(io.input.get()); }
 /// }
 /// ```
 /// ```compile_fail
@@ -84,7 +84,7 @@ pub mod params;
 ///         fn publish(&mut self, io: CounterIo<'_>) { self.count += 1; super::publish(self, io); }
 ///     }
 /// }
-/// fn publish(c: &counter::Counter, io: counter::CounterIo<'_>) { io.out.set(c.count as f64); }
+/// fn publish(c: &counter::Counter, io: counter::CounterIo<'_>) { io.out.write(c.count as f64); }
 /// # fn main() {}
 /// ```
 /// ```compile_fail
@@ -93,7 +93,7 @@ pub mod params;
 /// ```compile_fail,E0382
 /// use monte_signals::prelude::*;
 /// fn reset(out: Output<'_, f64>) {
-///     out.set(0.0);
+///     out.write(0.0);
 ///     out.invalidate();
 /// }
 /// ```

@@ -492,7 +492,7 @@ fn custom_signal_types_build_from_config() {
     #[signal(name = "PrivateAlpha")]
     impl CustomSignal {
         #[on(startup)]
-        fn start(&mut self, io: CustomIo<'_>) { io.value.set(42.0); }
+        fn start(&mut self, io: CustomIo<'_>) { io.value.write(42.0); }
     }
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<CustomSignal>();
@@ -523,7 +523,7 @@ fn trade_handlers_price_the_book_after_trade_impact() {
     impl TradeAsk {
         #[on(trade(instrument))]
         fn trade(&mut self, io: TradeAskIo<'_>, event: &FeedTradeUpdate<'_>) {
-            io.ask.set_or_invalidate(io.pricing.price_for_size(event.feed, Side::Sell, 1., true, None));
+            io.ask.write_or_invalidate(io.pricing.price_for_size(event.feed, Side::Sell, 1., true, None));
         }
     }
 
@@ -567,7 +567,7 @@ fn silent_feed_handlers_reset_once_per_packet_in_dependency_order() {
         fn reset(&mut self, io: ProbeIo<'_>) {
             if std::mem::take(&mut self.pending) {
                 self.calls += 1.;
-                io.count.set(self.calls + io.previous.and_then(Input::get).unwrap_or(0.));
+                io.count.write(self.calls + io.previous.and_then(Input::get).unwrap_or(0.));
             }
         }
     }
@@ -612,9 +612,9 @@ fn a_dependency_change_schedules_an_after_packet_reset() {
     #[signal(name = "DepResetImpulse")]
     impl DepResetImpulse {
         #[on(change, ignore_cleanup)]
-        fn changed(&mut self, io: ResetIo<'_>) { io.pulse.emit_or_invalidate(io.input.get()); }
+        fn changed(&mut self, io: ResetIo<'_>) { io.pulse.write_or_invalidate_noeq(io.input.get()); }
         #[on(after_packet)]
-        fn reset(&mut self, io: ResetIo<'_>) { io.pulse.set(0.0); }
+        fn reset(&mut self, io: ResetIo<'_>) { io.pulse.write(0.0); }
     }
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<DepResetImpulse>();
@@ -738,9 +738,9 @@ fn profiling_counts_distinct_called_packets_across_multiple_callbacks_in_one_pac
     #[signal(name = "DepResetProbe")]
     impl DepResetProbe {
         #[on(change, ignore_cleanup)]
-        fn changed(&mut self, io: ResetIo<'_>) { io.value.emit_or_invalidate(io.input.get()); }
+        fn changed(&mut self, io: ResetIo<'_>) { io.value.write_or_invalidate_noeq(io.input.get()); }
         #[on(after_packet)]
-        fn reset(&mut self, io: ResetIo<'_>) { io.value.emit(0.0); }
+        fn reset(&mut self, io: ResetIo<'_>) { io.value.write_noeq(0.0); }
     }
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<DepResetProbe>();
@@ -800,7 +800,7 @@ fn time_clock_probe_registry() -> SignalRegistry {
         #[on(clock(interval_ns))]
         fn tick(&mut self, io: Tick<'_>) {
             self.ticks += 1.0;
-            io.ticks.set(self.ticks);
+            io.ticks.write(self.ticks);
         }
     }
     let mut registry = SignalRegistry::with_builtins();

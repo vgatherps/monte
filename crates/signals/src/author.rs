@@ -560,15 +560,15 @@ impl<T: ValueKind> Output<'_, T> {
     }
 
     #[inline(always)]
-    pub fn set(self, value: T) where T: ValueEq { value.store(self, Some(T::check_eq)); }
+    pub fn write(self, value: T) where T: ValueEq { value.store(self, Some(T::check_eq)); }
     #[inline(always)]
-    pub fn emit(self, value: T) { value.store(self, None); }
+    pub fn write_noeq(self, value: T) { value.store(self, None); }
     #[inline(always)]
-    pub fn set_or_invalidate(self, value: Option<T>) where T: ValueEq {
-        match value { Some(value) => self.set(value), None => self.invalidate() }
+    pub fn write_or_invalidate(self, value: Option<T>) where T: ValueEq {
+        match value { Some(value) => self.write(value), None => self.invalidate() }
     }
-    pub fn emit_or_invalidate(self, value: Option<T>) {
-        match value { Some(value) => self.emit(value), None => self.invalidate() }
+    pub fn write_or_invalidate_noeq(self, value: Option<T>) {
+        match value { Some(value) => self.write_noeq(value), None => self.invalidate() }
     }
 }
 
@@ -648,13 +648,13 @@ impl ValueKind for String {
 }
 
 impl Output<'_, String> {
-    pub fn set_str(self, value: &str) { self.store_str(value, false); }
-    pub fn emit_str(self, value: &str) { self.store_str(value, true); }
+    pub fn write_str(self, value: &str) { self.store_str(value, false); }
+    pub fn write_str_noeq(self, value: &str) { self.store_str(value, true); }
 
-    fn store_str(self, value: &str, emit: bool) {
+    fn store_str(self, value: &str, noeq: bool) {
         // SAFETY: the destination is this port's String, disjoint from every input.
         let old = unsafe { &mut *self.frame.data.add(self.out.offset as usize).cast::<String>() };
-        let changed = emit || old != value;
+        let changed = noeq || old != value;
         if changed { value.clone_into(old); } else if self.valid() { return; }
         self.publish(changed);
     }

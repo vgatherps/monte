@@ -42,7 +42,7 @@ impl TimeToExpirySignal {
     #[on(now)]
     fn advance(&mut self, io: ExpiryIo<'_>) {
         let now = io.now.ns();
-        io.remaining.set_or_invalidate((now != 0 && now < self.expiry_ns)
+        io.remaining.write_or_invalidate((now != 0 && now < self.expiry_ns)
             .then(|| (self.expiry_ns - now) as f64 / self.unit_ns));
     }
 }

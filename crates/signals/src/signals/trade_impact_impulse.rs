@@ -35,7 +35,7 @@ fn accumulate(total: &mut f64, contribution: f64, io: ImpactIo<'_>) {
     if contribution.is_finite() {
         *total += contribution;
         // Even a trade at the midpoint wakes readers. Overflow invalidates until cleanup.
-        io.total.emit(*total);
+        io.total.write_noeq(*total);
     }
 }
 
@@ -63,7 +63,7 @@ impl SignedPowerNotionalImpulseSignal {
     #[on(startup, after_packet)]
     fn reset(&mut self, io: ImpactIo<'_>) {
         self.total = 0.0;
-        io.total.set(0.0);
+        io.total.write(0.0);
     }
 }
 
@@ -117,7 +117,7 @@ impl TradeImpactBpsImpulseSignal {
     #[on(startup, after_packet)]
     fn reset(&mut self, io: ImpactIo<'_>) {
         self.total = 0.0;
-        io.total.set(0.0);
+        io.total.write(0.0);
     }
 }
 

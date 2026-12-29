@@ -77,7 +77,7 @@ impl VolumeClockedEmaSignal {
         };
         let mean = sum / mass;
         if mean.is_finite() { self.sums = Some((sum, mass)); }
-        io.mean.set(mean);
+        io.mean.write(mean);
     }
 }
 

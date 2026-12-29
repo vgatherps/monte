@@ -72,7 +72,7 @@ impl RealizedApySignal {
         let growth = self.growth(io.now.ns(), io.input.get());
         if growth == self.published { return; }
         self.published = growth;
-        io.apy.set_or_invalidate(growth.map(Growth::annualized));
+        io.apy.write_or_invalidate(growth.map(Growth::annualized));
     }
 
     fn growth(&mut self, now: u64, input: Option<f64>) -> Option<Growth> {

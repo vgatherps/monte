@@ -17,7 +17,7 @@ impl ExternalScalarSignal {
     #[on(scalar(instrument))]
     fn update(&mut self, io: ScalarIo<'_>, event: &FeedScalarUpdate<'_>) {
         if event.update.key == self.key {
-            io.value.set_or_invalidate(event.update.finite_value());
+            io.value.write_or_invalidate(event.update.finite_value());
         }
     }
 }

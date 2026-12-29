@@ -21,7 +21,7 @@ impl SidePriceForRestingQuantitySignal {
         let price = io.pricing.price_for_resting_quantity(
             event.feed, self.side.opposite(), self.levels, self.max_size, self.max_depth_bps,
         );
-        io.price.set_or_invalidate(price);
+        io.price.write_or_invalidate(price);
     }
 }
 

@@ -90,31 +90,31 @@ impl AggressorTradeSignal {
     fn print(&mut self, io: AggressorIo<'_>, update: &MarketDataUpdate) {
         let Some(trade) = self.open.fold(update) else { return };
         let sign = side_sign(trade.side);
-        io.side.emit(sign);
+        io.side.write_noeq(sign);
         let a = &self.open;
-        io.count.emit(a.count as f64);
-        io.quantity.emit(a.quantity);
-        io.signed_quantity.emit(sign * a.quantity);
-        io.average_price.emit(if a.quantity == 0.0 { trade.price } else { a.notional / a.quantity });
-        io.notional.emit(a.notional);
-        io.buy_notional.emit(if sign > 0.0 { a.notional } else { 0.0 });
-        io.sell_notional.emit(if sign < 0.0 { a.notional } else { 0.0 });
-        io.min_price.emit(a.min_price);
-        io.max_price.emit(a.max_price);
+        io.count.write_noeq(a.count as f64);
+        io.quantity.write_noeq(a.quantity);
+        io.signed_quantity.write_noeq(sign * a.quantity);
+        io.average_price.write_noeq(if a.quantity == 0.0 { trade.price } else { a.notional / a.quantity });
+        io.notional.write_noeq(a.notional);
+        io.buy_notional.write_noeq(if sign > 0.0 { a.notional } else { 0.0 });
+        io.sell_notional.write_noeq(if sign < 0.0 { a.notional } else { 0.0 });
+        io.min_price.write_noeq(a.min_price);
+        io.max_price.write_noeq(a.max_price);
         let hex = format_u64_hex(a.key);
         let text = std::str::from_utf8(&hex).expect("ascii hex");
-        io.aggressor_key.emit_str(text);
+        io.aggressor_key.write_str_noeq(text);
     }
 
     #[on(startup, after_packet)]
     fn reset(&mut self, io: AggressorIo<'_>) {
-        io.count.set(0.0);
-        io.quantity.set(0.0);
-        io.signed_quantity.set(0.0);
+        io.count.write(0.0);
+        io.quantity.write(0.0);
+        io.signed_quantity.write(0.0);
         io.average_price.invalidate();
-        io.notional.set(0.0);
-        io.buy_notional.set(0.0);
-        io.sell_notional.set(0.0);
+        io.notional.write(0.0);
+        io.buy_notional.write(0.0);
+        io.sell_notional.write(0.0);
         io.min_price.invalidate();
         io.max_price.invalidate();
         io.side.invalidate();
