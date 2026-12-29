@@ -8,7 +8,10 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from monte.signal_sampling import BookSampler, SignalSampling, SignalSamplingSpec, TradeSampler
-from monte.signals import BookActivityImpulse, PassiveOFIImpulse, deserialize_signal_closure
+from monte.signals import (
+    AmountBase, AmountNormalized, AmountNotional, BookActivity, BookActivityImpulse,
+    Expression, PassiveOFIImpulse, deserialize_signal,
+)
 from tests.signal_sampling_fixture import assert_matches_fixture, trades_lead
 from tests.venue_sampling import FIXTURES_DIR, MARKET_DATA_ROOT, book_level_fields, trade_fields
 
@@ -35,6 +38,7 @@ def sampling_spec(output, extra):
 class BookActivityImpulseTests(unittest.TestCase):
     def test_ids_round_trip_and_feeds(self):
         default = BookActivityImpulse(INSTRUMENT)
+        self.assertEqual(BookActivityImpulse(f"  {INSTRUMENT} ").id, default.id)
         self.assertEqual(default.id, BookActivityImpulse(
             INSTRUMENT, metric="gross_cancel", levels=3, unit="normalized", passive_only=True
         ).id)
@@ -51,9 +55,25 @@ class BookActivityImpulseTests(unittest.TestCase):
         spec = sampling_spec("out.csv", signals).to_dict()
         self.assertEqual([feed["instrument"] for feed in spec["feeds"]], [INSTRUMENT])
         self.assertEqual(len(set(spec["output_signals"])), len(signals) + 6)
-        restored = deserialize_signal_closure([s.to_json() for s in signals])
         for signal in signals:
-            self.assertEqual(restored[signal.id], signal)
+            restored = deserialize_signal(signal.id, spec["signals"])
+            self.assertEqual(restored, signal)
+
+    def test_activity_totals_use_the_requested_unit_and_sides(self):
+        activity = BookActivity(INSTRUMENT)
+        for unit, reader in (("base", AmountBase), ("notional", AmountNotional), ("normalized", AmountNormalized)):
+            def value(metric):
+                return BookActivityImpulse(INSTRUMENT, unit=unit, metric=metric)
+
+            self.assertEqual(value("ask_add").amounts, (activity.ask_add,))
+            adds, cancels = value("gross_add"), value("gross_cancel")
+            self.assertIsInstance(adds, reader)
+            self.assertIsInstance(cancels, reader)
+            self.assertEqual(adds.amounts, (activity.bid_add, activity.ask_add))
+            self.assertEqual(cancels.amounts, (activity.bid_cancel, activity.ask_cancel))
+            net = value("net_liquidity")
+            self.assertIsInstance(net, Expression)
+            self.assertEqual(net.signals, (adds, cancels))
 
     def test_bad_parameters(self):
         for kwargs in (

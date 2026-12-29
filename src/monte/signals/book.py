@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from .generated import (
+    AmountBase,
+    AmountNormalized,
+    AmountNotional,
+    BookActivity,
     BookCurveFarPrice,
     BookCurveNearPrice,
     BookDiff,
     BookLevelPrice,
     BookLevelQuantity,
+    Expression,
     OFIAdd,
     OFICancel,
     OFINet,
@@ -118,62 +121,29 @@ def PassiveOFIImpulse(
     return flow if output is None else getattr(flow, output)
 
 
+def BookActivityImpulse(
+    instrument: str,
+    *,
+    metric: str = "gross_cancel",
+    levels: int = 3,
+    unit: str = "normalized",
+    passive_only: bool = True,
+) -> Number:
+    """Read additions or cancellations in the top levels of the book."""
+    amount = {"normalized": AmountNormalized, "base": AmountBase, "notional": AmountNotional}.get(unit)
+    if amount is None:
+        raise ValueError("unit must be normalized, base, or notional")
+    activity = BookActivity(instrument.strip(), levels, passive_only)
+    if metric in activity._outputs:
+        return amount([getattr(activity, metric)])
+    if metric not in ("gross_add", "gross_cancel", "net_liquidity"):
+        raise ValueError(f"unknown book activity metric {metric!r}")
 
-@dataclass(frozen=True, eq=False)
-class BookActivityImpulse(Number):
-    """Packet additions and cancellations with equal weight for each tracked price."""
-
-    _METRICS = frozenset({
-        "gross_add", "gross_cancel", "net_liquidity",
-        "bid_add", "ask_add", "bid_cancel", "ask_cancel",
-    })
-
-    def __init__(
-        self,
-        instrument: str,
-        *,
-        metric: str = "gross_cancel",
-        levels: int = 3,
-        unit: str = "normalized",
-        passive_only: bool = True,
-    ) -> None:
-        if not isinstance(instrument, str) or not instrument.strip():
-            raise ValueError("instrument must be a non-empty string")
-        if not isinstance(metric, str) or metric not in self._METRICS:
-            raise ValueError(f"metric must be one of {sorted(self._METRICS)}")
-        if isinstance(levels, bool) or not isinstance(levels, int) or not 1 <= levels <= 20:
-            raise ValueError("levels must be an integer between 1 and 20")
-        if unit not in ("normalized", "base", "notional"):
-            raise ValueError("unit must be normalized, base, or notional")
-        if not isinstance(passive_only, bool):
-            raise ValueError("passive_only must be a bool")
-        super().__init__(
-            name="BookActivityImpulse",
-            params={
-                "instrument": instrument.strip(),
-                "metric": metric,
-                "levels": levels,
-                "unit": unit,
-                "passive_only": passive_only,
-            },
-        )
-
-    @property
-    def instrument(self) -> str:
-        return str(self.params["instrument"])
-
-    @property
-    def metric(self) -> str:
-        return str(self.params["metric"])
-
-    @property
-    def levels(self) -> int:
-        return int(self.params["levels"])
-
-    @property
-    def unit(self) -> str:
-        return str(self.params["unit"])
-
-    @property
-    def passive_only(self) -> bool:
-        return bool(self.params["passive_only"])
+    if metric == "gross_add":
+        return amount([activity.bid_add, activity.ask_add])
+    if metric == "gross_cancel":
+        return amount([activity.bid_cancel, activity.ask_cancel])
+    return Expression("s0 - s1", [
+        amount([activity.bid_add, activity.ask_add]),
+        amount([activity.bid_cancel, activity.ask_cancel]),
+    ])

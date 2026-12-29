@@ -227,6 +227,7 @@ pub use profile::{
 pub use signals::PropagationGate;
 pub use signals::{Hold, PreviousPacket};
 use signals::{
+    BookActivitySignal, AmountBaseSignal, AmountNotionalSignal, AmountNormalizedSignal,
     AggressorTradeSignal, BookDiffSignal, OfiAddSignal, OfiCancelSignal, OfiNetSignal,
     TradePacketSignal, AccumulatorSignal, TradeSignal, BlockchainSignal, BookLevelPriceSignal,
     BookLevelQuantitySignal, BookCurveNearPriceSignal, BookCurveFarPriceSignal, CondSignal,
@@ -635,6 +636,10 @@ impl SignalRegistry {
 
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
+        registry.register_signal::<BookActivitySignal>();
+        registry.register_signal::<AmountBaseSignal>();
+        registry.register_signal::<AmountNotionalSignal>();
+        registry.register_signal::<AmountNormalizedSignal>();
         registry.register_signal::<MidpointSignal>();
         registry.register_signal::<MicropriceSignal>();
         registry.register_signal::<SidePriceForSizeSignal>();
@@ -687,7 +692,6 @@ impl SignalRegistry {
         registry.register_factory::<signals::RollingRankFactory>("RollingRank");
         registry.register("Aggregate", build_aggregate_signal);
         registry.register("CandleField", build_candle_field_signal);
-        registry.register_factory::<signals::BookActivityFactory>("BookActivityImpulse");
         registry.register("ImpliedApy", build_implied_apy_signal);
         registry.register("RealizedApy", build_realized_apy_signal);
         registry
@@ -1330,7 +1334,6 @@ impl SignalGraph {
     ) {
         #[cfg(feature = "profiling")]
         let start = self.engine.profile.enabled().then(Instant::now);
-        self.engine.context.advance_feed_event_id();
         self.engine.context.prepare_book_update(event.feed);
         self.book_event(event, notifications);
         self.record_book_delivery(event.feed.instrument(), own_orders::Delivery::AfterSingle);
@@ -1356,7 +1359,6 @@ impl SignalGraph {
     ) {
         #[cfg(feature = "profiling")]
         let start = self.engine.profile.enabled().then(Instant::now);
-        self.engine.context.advance_feed_event_id();
         self.engine.context.prepare_book_update(event.feed);
         self.multi_book_event(event, notifications);
         self.record_book_delivery(event.feed.instrument(), own_orders::Delivery::AfterMulti);
@@ -1381,7 +1383,6 @@ impl SignalGraph {
         let start = self.engine.profile.enabled().then(Instant::now);
         // Some feeds apply the trade to the book before the synthetic book callback.
         self.engine.context.clear_book_pricing();
-        self.engine.context.advance_feed_event_id();
         self.trade_event(event, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
@@ -1459,7 +1460,6 @@ impl SignalGraph {
         let mask = &self.feed_masks[slot].raw[kind];
         #[cfg(feature = "profiling")]
         let start = self.engine.profile.enabled().then(Instant::now);
-        self.engine.context.advance_feed_event_id();
         self.engine.event(Event::Raw(event), mask, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
