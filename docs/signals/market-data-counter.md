@@ -2,6 +2,8 @@
 
 `MarketDataCounts(instrument)` counts source book and trade updates for one
 instrument. Both outputs start at a valid integer zero and never reset.
+Sample either count directly for an exact integer. Python inserts `ToNumber`
+when you use a count in a formula.
 
 ```python
 from monte.signals import MarketDataCounts

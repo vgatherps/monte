@@ -112,7 +112,8 @@ pub(crate) fn bit(i: usize) -> u64 { 1 << (i % 64) }
 impl Data {
     pub fn new(types: Vec<PortType>) -> Self {
         let mut builder = Builder::new();
-        // All outputs have a number cell so the slot also addresses its bit.
+        // One slot indexes both the number and its validity bit. Non-numbers
+        // leave a hole here and live at their typed offset instead.
         builder.reserve(Layout::array::<f64>(types.len()).unwrap());
         let offsets = types.iter().map(|ty| match ty {
             PortType::Number => 0,

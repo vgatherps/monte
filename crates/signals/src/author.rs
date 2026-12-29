@@ -49,13 +49,6 @@ impl PortType {
             Self::Named(ty) => ty.name,
         }
     }
-
-    pub(crate) fn accepts(self, actual: Self) -> bool {
-        match (self, actual) {
-            (Self::Number, Self::Integer) => true,
-            _ => self.name() == actual.name(),
-        }
-    }
 }
 
 #[doc(hidden)]
@@ -588,7 +581,7 @@ impl ValueKind for f64 {
     fn slot(slot: u32) -> u32 { slot }
     #[inline(always)]
     unsafe fn read(frame: &Frame<'_>, slot: u32) -> f64 {
-        // SAFETY: the slot addresses the leading array, including integer producers.
+        // SAFETY: wiring verified a number slot in the leading array.
         unsafe { *frame.data.cast::<f64>().add(slot as usize) }
     }
     #[inline(always)]
@@ -625,16 +618,11 @@ impl ValueKind for i128 {
         unsafe { *frame.data.add(offset as usize).cast::<i128>() }
     }
     fn store(self, out: Output<'_, Self>, eq: Option<fn(&Self, &Self) -> bool>) {
-        // SAFETY: this port owns both cells. Number inputs accept integers, so
-        // update the f64 conversion together with the exact i128.
-        unsafe {
-            let old = &mut *out.frame.data.add(out.out.offset as usize).cast::<i128>();
-            let changed = !eq.is_some_and(|equal| equal(old, &self));
-            if !changed && out.valid() { return; }
-            *old = self;
-            *out.frame.data.cast::<f64>().add(out.out.slot as usize) = self as f64;
-            out.publish(changed);
-        }
+        // SAFETY: this port owns the integer initialized by Data::new.
+        let old = unsafe { &mut *out.frame.data.add(out.out.offset as usize).cast::<i128>() };
+        let changed = !eq.is_some_and(|equal| equal(old, &self));
+        if changed { *old = self; } else if out.valid() { return; }
+        out.publish(changed);
     }
 }
 

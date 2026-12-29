@@ -17,9 +17,9 @@ None.
 - Updates before each event is applied and holds through the event's tail, so
   every callback for a single packet reads the same value.
 - Live, a packet's `now_ns` is the time the strategy process received it.
-- **Float precision note:** arithmetic in [`Expression`](expression.md) converts
-  `Now` to a 64-bit float (`f64`), which rounds a current epoch nanosecond
-  timestamp to a multiple of 256 ns.
+- Sample `Now()` directly to keep every nanosecond. In arithmetic, Python
+  inserts `ToNumber`, which rounds current epoch timestamps to the nearest
+  multiple of 256 ns.
 
 ## Python Usage
 

@@ -61,8 +61,9 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
         ("Aggregate", json!([
             {"id":"counts","type":"MarketDataCounts","instrument":INSTRUMENT},
             {"id":"clock","type":"TimeClock","interval_seconds":1},
-            {"id":"stats","type":"RunningStats","input_signal":"counts.updates","start_ns":1},
-            {"id":"ticks","type":"RunningStats","input_signal":"counts.updates","sample_signal":"clock","start_ns":1}
+            {"id":"n","type":"ToNumber","input":"counts.updates"},
+            {"id":"stats","type":"RunningStats","input_signal":"n","start_ns":1},
+            {"id":"ticks","type":"RunningStats","input_signal":"n","sample_signal":"clock","start_ns":1}
         ]), vec!["stats.sum","stats.delta","stats.min","stats.max","ticks.mean","stats.first","stats.last","stats.count"]),
         ("TradeImpactImpulse", json!([
             {"id":"flow","type":"SignedPowerNotionalImpulse","instrument":INSTRUMENT},

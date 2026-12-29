@@ -160,7 +160,7 @@ use signals::{
     EmaSignal, ExpressionSignal, ImpliedApySignal, ExternalScalarSignal,
     InvalidSignal, LinearCombinationSignal,
     MarketDataCountsSignal, MicropriceSignal, MidpointSignal,
-    NowSignal, SidePriceForNotionalSignal,
+    NowSignal, SidePriceForNotionalSignal, ToNumberSignal,
     SidePriceForRestingQuantitySignal, SidePriceForSizeSignal, TimeClockSignal,
     TimeLagSignal, TimeToExpirySignal,
     SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal, TreeEnsembleSignal,
@@ -344,6 +344,7 @@ impl SignalRegistry {
         registry.register_signal::<AggressorTradeSignal>();
         registry.register_signal::<MarketDataCountsSignal>();
         registry.register_signal::<NowSignal>();
+        registry.register_signal::<ToNumberSignal>();
         registry.register_signal::<TimeToExpirySignal>();
         registry.register_signal::<ImpliedApySignal>();
         registry.register_signal::<TreeEnsembleSignal>();
@@ -509,8 +510,13 @@ impl SignalGraph {
             definition.visit_inputs(&mut |field, dep, expected| {
                 if error.is_some() { return; }
                 let message = match references.get(dep) {
-                    Some((_, actual)) if !expected.accepts(*actual) =>
-                        format!("needs {}, but {dep} outputs {}", expected.name(), actual.name()),
+                    Some((_, actual)) if expected.name() != actual.name() => {
+                        let mut message = format!("needs {}, but {dep} outputs {}", expected.name(), actual.name());
+                        if matches!((expected, actual), (PortType::Number, PortType::Integer)) {
+                            message.push_str("; use ToNumber to convert it");
+                        }
+                        message
+                    }
                     Some((source, _)) => {
                         inputs.push((*source).clone());
                         return;
@@ -703,7 +709,7 @@ impl SignalGraph {
     pub fn require_number(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
         let index = self.require_column(id, field)?;
         let ty = self.engine.data.types[index];
-        if !PortType::Number.accepts(ty) {
+        if !matches!(ty, PortType::Number | PortType::Integer) {
             return Err(BuildError::InvalidField {
                 signal: Some(id.clone()), field: field.into(),
                 message: format!("needs number, but {id} outputs {}", ty.name()),

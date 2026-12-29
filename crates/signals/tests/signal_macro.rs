@@ -617,12 +617,22 @@ fn validation_and_equality_apply_before_waking_custom_readers() {
 
 #[test]
 fn mixed_lists_read_integer_conversions_without_rounding_the_integer_column() {
-    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+    let mut configs: Vec<SignalConfig> = serde_json::from_value(json!([
         {"id":"time","type":"Now"},
         {"id":"n","type":"Constant","value":2},
         {"id":"sum","type":"LinearCombination","signals":["time","n","time"],"weights":[2,1,-1]}
     ])).unwrap();
-    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let registry = SignalRegistry::with_builtins();
+    let error = SignalGraph::from_configs(&configs, &registry).unwrap_err().to_string();
+    for part in ["sum", "signals", "number", "time", "integer", "ToNumber"] {
+        assert!(error.contains(part), "{error}");
+    }
+    monte_config::upgrade_signals(&mut configs).unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let converter = configs.iter().find(|s| s.signal_type.as_deref() == Some("ToNumber")).unwrap();
+    assert!(graph.event_sensitive_nodes().any(|(id, mut inputs)| {
+        Some(id) == converter.id.as_ref() && inputs.any(|source| source.as_str() == "time")
+    }));
     let timestamp = (1u64 << 53) + 1;
     graph.set_now_ns(timestamp);
     let slot = graph.signal_index(&"time".into()).unwrap();
@@ -762,8 +772,9 @@ fn fired_ignores_stale_inputs_even_when_notifications_are_filtered() {
     let configs: Vec<SignalConfig> = serde_json::from_value(json!([
         {"id":"start", "type":"Constant", "value":5.0},
         {"id":"now", "type":"Now"},
+        {"id":"ns", "type":"ToNumber", "input":"now"},
         {"id":"quotes", "type":"Quotes"},
-        {"id":"last", "type":"Tape", "seed":"start", "clock":"now", "touch":"quotes.touch"}
+        {"id":"last", "type":"Tape", "seed":"start", "clock":"ns", "touch":"quotes.touch"}
     ])).unwrap();
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
     let last = SignalId::from("last");

@@ -24,15 +24,18 @@ impl SignalAliases {
     }
 
     fn rewrite(&self, input: &mut Value) {
-        let values = match input {
-            Value::Array(items) => items.as_mut_slice(),
-            value => std::slice::from_mut(value),
-        };
-        for value in values {
+        for value in references(input) {
             if let Value::String(id) = value && let Some(reference) = self.0.get(id) {
                 *id = reference.to_string();
             }
         }
+    }
+}
+
+fn references(input: &mut Value) -> &mut [Value] {
+    match input {
+        Value::Array(items) => items.as_mut_slice(),
+        value => std::slice::from_mut(value),
     }
 }
 
@@ -102,6 +105,89 @@ fn upgrade_copies(signals: &mut [SignalConfig], aliases: &mut SignalAliases) {
     }
 }
 
+// The config crate sits below the registry. Only rewrite built-in number
+// ports: a string in an extension's settings need not even be a reference.
+fn number_inputs(ty: &str) -> &'static [&'static str] {
+    match ty {
+        "Accumulator" => &["input_signal", "snap_signal", "reset_signal"],
+        "BollingerBands" => &["input", "clock", "length", "num_std", "min_std"],
+        "Cond" => &["condition", "signal_if_true", "signal_if_false"],
+        "EMA" => &["input", "clock", "length"],
+        "EWMoments" => &["x", "y", "clock"],
+        "Expression" | "LinearCombination" => &["signals"],
+        "Hold" => &["input_signal", "update_signal"],
+        "HoldInteger" | "HoldText" => &["update_signal"],
+        "ImpliedApy" | "RealizedApy" | "TimeLag" => &["input"],
+        "PreviousPacket" => &["input_signal"],
+        "RollingWindow" => &["input", "clock"],
+        "RunningStats" => &["input_signal", "sample_signal"],
+        "TreeEnsemble" => &["signals", "clock"],
+        "VolumeClockedEMA" => &["input", "weight", "half_life"],
+        "WeightedEMA" => &["input", "weight", "clock", "length"],
+        _ => &[],
+    }
+}
+
+// Convert only edges to number inputs, after the saved output names and
+// concrete Hold and PreviousPacket types have been resolved.
+fn convert_integers(signals: &mut Vec<SignalConfig>) -> Result<(), ConfigError> {
+    let mut columns = HashMap::<String, Option<SignalId>>::new();
+    for signal in signals.iter() {
+        let Some(id) = &signal.id else { continue };
+        let outputs: &[&str] = match signal.signal_type.as_deref() {
+            Some("Now" | "HoldInteger" | "PreviousPacketInteger") => {
+                columns.insert(id.to_string(), None);
+                continue;
+            }
+            Some("MarketDataCounts") => &["packets", "updates"],
+            Some("Blockchain") => &["block_number", "transaction_index", "log_index"],
+            _ => continue,
+        };
+        for output in outputs { columns.insert(format!("{id}.{output}"), None); }
+    }
+    if columns.is_empty() { return Ok(()); }
+    for signal in signals.iter() {
+        if signal.signal_type.as_deref() == Some("ToNumber")
+            && let Some(input) = signal.params.get("input").and_then(Value::as_str)
+            && let Some(number) = columns.get_mut(input)
+        {
+            *number = signal.id.clone();
+        }
+    }
+    let mut additions = Vec::new();
+    for signal in signals.iter_mut() {
+        let Some(ty) = &signal.signal_type else { continue };
+        for key in number_inputs(ty) {
+            let Some(input) = signal.params.get_mut(*key) else { continue };
+            for item in references(input) {
+                let Value::String(id) = item else { continue };
+                let Some(number) = columns.get_mut(id) else { continue };
+                let converted = match number {
+                    Some(existing) => existing,
+                    None => {
+                        let params = Map::from_iter([("input".into(), id.clone().into())]);
+                        let node = node_id("ToNumber", &params)?;
+                        additions.push(SignalConfig {
+                            id: Some(node.clone()), signal_type: Some("ToNumber".into()), params,
+                        });
+                        number.insert(node)
+                    }
+                };
+                *id = converted.to_string();
+            }
+        }
+    }
+    signals.extend(additions);
+    Ok(())
+}
+
+// serde_json::Map orders keys, including the ones in nested settings.
+fn node_id(ty: &str, params: &Map<String, Value>) -> Result<SignalId, ConfigError> {
+    let hash = Sha256::digest(serde_json::to_vec(params)?);
+    let suffix = u64::from_be_bytes(hash[..8].try_into().unwrap());
+    Ok(SignalId::from(format!("{ty}:{suffix:016x}")))
+}
+
 // A window's ID includes its input IDs. A saved file need not put those
 // inputs first. Visit them before hashing the window or moments, retaining
 // cycles for the graph's usual cycle check.
@@ -147,13 +233,19 @@ fn order_statistic_inputs(saved: &mut [SignalConfig]) {
 pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases, ConfigError> {
     let mut aliases = SignalAliases::default();
     upgrade_copies(signals, &mut aliases);
+    upgrade_legacy(signals, &mut aliases)?;
+    convert_integers(signals)?;
+    Ok(aliases)
+}
+
+fn upgrade_legacy(signals: &mut Vec<SignalConfig>, aliases: &mut SignalAliases) -> Result<(), ConfigError> {
     let mut saved = signals.extract_if(.., |s| matches!(s.signal_type.as_deref(),
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand"
             | "BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
             | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse"
             | "Aggregate" | "RollingRank" | "EWCovariance" | "BookActivityImpulse")
     )).collect::<Vec<_>>();
-    if saved.is_empty() && aliases.0.is_empty() { return Ok(aliases); }
+    if saved.is_empty() && aliases.0.is_empty() { return Ok(()); }
     let mut ids: HashSet<_> = signals.iter().chain(&saved).filter_map(|s| s.id.clone()).collect();
     // Only an upgraded copy can acquire an existing bare ID. Compare settings
     // after rewriting inputs, since either copy may itself read a saved entry.
@@ -188,10 +280,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 Entry::Vacant(entry) => entry,
             };
             // The same reader can occur in several cases with different saved outputs.
-            // serde_json::Map orders keys, including the ones in nested settings.
-            let hash = Sha256::digest(serde_json::to_vec(&entry.key().1)?);
-            let suffix = u64::from_be_bytes(hash[..8].try_into().unwrap());
-            let node = SignalId::from(format!("{ty}:{suffix:016x}"));
+            let node = node_id(ty, &entry.key().1)?;
             if !ids.insert(node.clone()) {
                 return Err(ConfigError::Validation(vec![ValidationError::new(
                     "signals", format!("conflicting signal id {node}"),
@@ -422,7 +511,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         }
         for index in duplicates.into_iter().rev() { signals.remove(index); }
     }
-    Ok(aliases)
+    Ok(())
 }
 
 impl StrategyConfig {

@@ -110,7 +110,7 @@ mod tests {
     use serde_json::Value;
 
     const PRICE: &str = "packet.min_price";
-    const COUNTER: &str = "counts.packets";
+    const COUNTER: &str = "packets";
     const SECOND: u64 = 1_000_000_000;
 
     fn stats(id: &str, input: &str, extra: Vec<(&str, Value)>) -> monte_config::SignalConfig {
@@ -123,6 +123,7 @@ mod tests {
         let mut configs = vec![
             signal_config("packet", "TradePacket", vec![("instrument", "EX.A".into())]),
             signal_config("counts", "MarketDataCounts", vec![("instrument", "EX.A".into())]),
+            signal_config(COUNTER, "ToNumber", vec![("input", "counts.packets".into())]),
             signal_config("clock", "TimeClock", vec![("interval_seconds", 1.into())]),
         ];
         configs.extend(windows);

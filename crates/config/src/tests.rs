@@ -202,9 +202,21 @@ fn saved_and_typed_copies_share_one_id_only_when_settings_match() {
         let mut signals: Vec<SignalConfig> = serde_json::from_value(original.clone()).unwrap();
         if reverse { signals.reverse(); }
         let aliases = upgrade_signals(&mut signals).unwrap();
-        assert_eq!(signals.len(), 4);
+        let resolve = |input: &Value| signals.iter().find(|s| s.id.as_ref().unwrap().as_str() == input.as_str().unwrap()).unwrap();
+        let source = |input: &Value| {
+            let number = resolve(input);
+            assert_eq!(number.signal_type.as_deref(), Some("ToNumber"));
+            resolve(&number.params["input"])
+        };
         let reader = signals.iter().find(|s| s.signal_type.as_deref() == Some("Expression")).unwrap();
-        assert_eq!(reader.params["signals"], serde_json::json!(["HoldInteger:x", "HoldInteger:x", "PreviousPacketInteger:y"]));
+        let inputs = &reader.params["signals"];
+        assert_eq!(inputs[0], inputs[1]);
+        let hold = source(&inputs[0]);
+        assert_eq!(hold.signal_type.as_deref(), Some("HoldInteger"));
+        assert_eq!(source(&hold.params["update_signal"]), resolve(&hold.params["input_signal"]));
+        let previous = source(&inputs[2]);
+        assert_eq!(previous.signal_type.as_deref(), Some("PreviousPacketInteger"));
+        assert_eq!(resolve(&previous.params["input_signal"]), hold);
         let mut id = SignalId::from("PreviousPacket:y");
         aliases.replace(&mut id);
         assert_eq!(id.as_str(), "PreviousPacketInteger:y");

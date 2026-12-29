@@ -6,7 +6,7 @@ from typing import Any, Mapping
 from monte.market_data.venue_names import canonicalize_payload
 from monte.signal_sampling._spec import JsonObject, find_instruments, json_value, require_reference, sampler_id
 from monte.signals import Number, Signal
-from monte.signals.signal import _input
+from monte.signals.signal import _column
 
 
 @dataclass(frozen=True)
@@ -161,7 +161,7 @@ class EOPSignalSampler(Sampler):
     ) -> None:
         if mode not in {"absolute", "relative"}:
             raise ValueError("mode must be 'absolute' or 'relative'")
-        threshold_signal = threshold if isinstance(threshold, Mapping) else _input("threshold", threshold, Number)
+        threshold_signal = threshold if isinstance(threshold, Mapping) else _column("threshold", threshold, Number)
         require_reference("input_signal", input_signal, Number)
         if isinstance(threshold_signal, Mapping):
             require_reference("threshold", threshold_signal, Number)

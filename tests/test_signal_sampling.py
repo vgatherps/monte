@@ -1118,6 +1118,14 @@ class SignalSamplingSpecTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "does not hold one sampling run"):
                 load_npy_samples(npy_path)
 
+    def test_samplers_and_lookaheads_read_integer_columns_directly(self) -> None:
+        now = Now()
+        sampler = EOPSignalSampler(now, now, "absolute").to_json()
+        lookahead = SignalLookahead(now, now, now).to_json()
+        self.assertEqual((sampler["input_signal"], sampler["threshold"]), (now.id, now.id))
+        for key in ("observation_signal", "clock_signal", "threshold_signal"):
+            self.assertEqual(lookahead[key], now.id)
+
     def test_saved_copies_of_now_load_as_integers(self) -> None:
         from monte.signals import deserialize_signal
 

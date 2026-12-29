@@ -226,7 +226,9 @@ invalid or falls outside its allowed range.
 `Input<'a, T>` with `cloned()` and publish it on an `Output<'a, T>`.
 Register each concrete type, for example `register_signal::<Hold<i128>>()`.
 Python picks the version from the input: `Hold(Now(), trigger)` uses
-`HoldInteger`. Integer outputs can also feed numeric inputs.
+`HoldInteger`. Rust ports must match exactly. To read an integer as `f64`,
+connect it to `ToNumber` first. Python inserts that conversion for number
+inputs and shares it across readers of the same integer.
 Use `is_valid()` to check validity or `get()` to read the value, which is
 `None` for an invalid input. `active()` means a number is valid and nonzero.
 `fired()` reads a valid value only if that input notified in this round of

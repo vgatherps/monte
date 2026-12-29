@@ -1068,6 +1068,21 @@ class TimeToExpiry(Number):
         })
 
 
+class ToNumber(Number):
+    'Convert an exact integer to a floating-point number for arithmetic.'
+    _inputs = ('input',)
+
+    input = Param[Integer]()
+
+    def __init__(
+        self,
+        input: Integer,
+    ) -> None:
+        super().__init__('ToNumber', {
+            'input': _input('input', input, Integer),
+        })
+
+
 class Trade(_Node):
     'Emit the side, price, quantity and signed quantity of each trade.'
 
@@ -1334,6 +1349,7 @@ _SIGNALS = [
     'TimeClock',
     'TimeLag',
     'TimeToExpiry',
+    'ToNumber',
     'Trade',
     'TradeImpactBpsImpulse',
     'TradePacket',

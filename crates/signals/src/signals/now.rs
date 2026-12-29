@@ -30,12 +30,13 @@ mod tests {
         SignalGraph::from_configs(
             &[
                 signal_config("Now", "Now", vec![]),
+                signal_config("ns", "ToNumber", vec![("input", "Now".into())]),
                 signal_config(
                     "Expression:now_ms",
                     "Expression",
                     vec![
                         ("expression", Value::String("s0 / 1000000".to_owned())),
-                        ("signals", Value::from(vec!["Now"])),
+                        ("signals", Value::from(vec!["ns"])),
                     ],
                 ),
             ],
@@ -62,6 +63,11 @@ mod tests {
             Some(SignalValue::Integer(1_792_421_221_000_000_123))
         );
         assert_eq!(runtime.now_ns(), 1_792_421_221_000_000_123);
+        assert_eq!(runtime.signal_value(&"Expression:now_ms".into()), Some((1_792_421_221_000_000_123_u64 as f64 / 1e6).into()));
+        // Two different timestamps can have the same nearest f64.
+        let updates = runtime.set_now_ns(1_792_421_221_000_000_124);
+        assert_eq!(updates.len(), 1);
+        assert_notification(&updates, "Now", true, false);
     }
 
     #[test]

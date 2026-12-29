@@ -282,6 +282,48 @@ class SignalSerializationTests(unittest.TestCase):
         self.assertEqual(result["aliases"], {"first": price.id, "second": price.id})
         self.assertEqual({s["id"]: s for s in result["signals"]}, {n.id: n.to_json() for n in price.closure()})
 
+    def test_shared_integer_conversions_match_out_of_order_saved_formulas(self):
+        from monte.signals import Blockchain, Now, ToNumber
+        from monte.signals.serde import _upgrade_signals
+
+        now, one = Now(), Constant(1)
+        held = Hold(now, one)
+        previous = PreviousPacket(held)
+        counts = MarketDataCounts("COINBASE.MONUSD")
+        chain = Blockchain("KURU2.MONUSDC")
+        values = [now, one, held, previous, counts.updates, chain.transaction_index]
+        total = LinearCombination([1] * len(values), values)
+        formula = total + now
+        self.assertEqual(held.name, "HoldInteger")
+        self.assertEqual(held.input_signal, now)
+        self.assertEqual(total.signals[2], ToNumber(held))
+        self.assertEqual(formula.signals[1], ToNumber(now))
+        self.assertEqual([n for n in formula.closure() if n == ToNumber(now)], [ToNumber(now)])
+        self.assertEqual(RunningStats(one, now).sample_signal, ToNumber(now))
+
+        # Neither consumer follows its producers in this file.
+        saved = [
+            formula.to_json() | {"signals": [total.id, now.id]},
+            total.to_json() | {"signals": [v.id for v in values]},
+            previous.to_json(), held.to_json(), chain.to_json(), counts.to_json(),
+            one.to_json(), now.to_json(),
+        ]
+        converted = _upgrade_signals(saved)["signals"]
+        lookup = {node["id"]: node for node in converted}
+        output = next(node for node in converted if node["type"] == "Expression")
+        mixed, timestamp = (lookup[ref] for ref in output["signals"])
+        self.assertEqual(mixed["type"], "LinearCombination")
+        self.assertEqual(lookup[mixed["signals"][0]], timestamp)
+        for ref, value in zip(mixed["signals"], values, strict=True):
+            source = lookup[ref]
+            if value is one:
+                self.assertEqual(source["type"], "Constant")
+            else:
+                self.assertEqual(source["type"], "ToNumber")
+                node, _, field = source["input"].partition(".")
+                self.assertEqual(lookup[node]["type"], value.name)
+                self.assertEqual(field, value.id.partition(".")[2])
+
     def test_saved_statistics_use_upgraded_inputs_even_when_listed_first(self):
         from monte.signals import EWCovariance, RollingRank
         from monte.signals.serde import _upgrade_signals

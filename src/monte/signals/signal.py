@@ -292,12 +292,20 @@ def require(field: str, value: object, expected: type[_T] | tuple[type[_T], ...]
     raise TypeError(f"{field} must be a {want}, got {actual}")
 
 
-def _input(field: str, value: object, expected: type[_T]) -> _T:
+def _column(field: str, value: object, expected: type[_T]) -> _T:
     if expected is Number and isinstance(value, int | float) and not isinstance(value, bool):
         from .generated import Constant
 
         value = Constant(value)
     return require(field, value, expected)
+
+
+def _input(field: str, value: object, expected: type[_T]) -> _T:
+    if expected is Number and isinstance(value, Integer):
+        from .generated import ToNumber
+
+        value = ToNumber(value)
+    return _column(field, value, expected)
 
 
 def _signal_list(field: str, values: Sequence[object], expected: type[_T]) -> tuple[_T, ...]:

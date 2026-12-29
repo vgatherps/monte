@@ -89,6 +89,7 @@ __all__ = [
     "TimeClock",
     "TimeLag",
     "TimeToExpiry",
+    "ToNumber",
     "AggressorTrade",
     "AggressorTradeImpulse",
     "AmountBase",
