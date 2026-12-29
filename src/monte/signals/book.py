@@ -70,6 +70,13 @@ def PriceForRestingQuantity(
     return _price(PricesForRestingQuantity(instrument, max_depth_bps, levels, max_size), metric)
 
 
+_OFI_COMPONENTS = {
+    "net": (OFINet, None),
+    "add": (OFIAdd, "total"), "queue_add": (OFIAdd, "queue"), "reprice_add": (OFIAdd, "reprice"),
+    "cancel": (OFICancel, "total"), "queue_cancel": (OFICancel, "queue"), "reprice_cancel": (OFICancel, "reprice"),
+}
+
+
 def PassiveOFIImpulse(
     instrument: str,
     band_bps: int | float = 15,
@@ -81,16 +88,12 @@ def PassiveOFIImpulse(
     power: int | float = 1.0,
 ) -> Number:
     """Build BookDiff and return the selected order flow signal."""
+    if component not in _OFI_COMPONENTS:
+        raise ValueError(f"component must be one of: {', '.join(_OFI_COMPONENTS)}")
+    constructor, output = _OFI_COMPONENTS[component]
     diff = BookDiff(instrument, band_bps, unit, passive_only, decay_bps, levels)
-    adds, cancels = OFIAdd(diff, power), OFICancel(diff, power)
-    outputs = {
-        "net": OFINet(diff, power),
-        "add": adds.total, "queue_add": adds.queue, "reprice_add": adds.reprice,
-        "cancel": cancels.total, "queue_cancel": cancels.queue, "reprice_cancel": cancels.reprice,
-    }
-    if component not in outputs:
-        raise ValueError(f"component must be one of: {', '.join(outputs)}")
-    return outputs[component]
+    flow = constructor(diff, power)
+    return flow if output is None else getattr(flow, output)
 
 
 def BookActivityImpulse(

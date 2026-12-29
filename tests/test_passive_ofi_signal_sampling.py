@@ -339,8 +339,8 @@ class PassiveOFISignalSamplingTests(unittest.TestCase):
             PassiveOFIImpulse(INSTRUMENT, levels=0)
         with self.assertRaises(ValueError):
             PassiveOFIImpulse(INSTRUMENT, power=-0.5)
-        with self.assertRaises(ValueError):
-            PassiveOFIImpulse(INSTRUMENT, component="invalid")
+        with self.assertRaisesRegex(ValueError, "component must be one of"):
+            PassiveOFIImpulse(INSTRUMENT, component="invalid", levels=0)
 
 
 if __name__ == "__main__":
