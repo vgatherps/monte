@@ -6,10 +6,10 @@ from typing import ClassVar
 from monte.fit_signals.base import FitSignal
 from monte.fit_signals.book import name_number
 from monte.signals import (
-    Accumulator,
     Constant,
-    TradeAttrImpulse,
-    TradePacketAccumulatorImpulse,
+    Accumulator,
+    Trade,
+    TradePacket,
     VolumeClockedEMA,
 )
 
@@ -27,7 +27,7 @@ class CumulativeTradeVolumeFitSignal(FitSignal):
         return f"trade_cumulative_volume_{self.instrument}"
 
     def get_signal(self) -> Accumulator:
-        packet_quantity = TradePacketAccumulatorImpulse(self.instrument, "quantity")
+        packet_quantity = TradePacket(self.instrument).quantity
         return Accumulator(input_signal=packet_quantity, snap_signal=packet_quantity)
 
 
@@ -55,9 +55,10 @@ class TradeFlowImbalanceFitSignal(FitSignal):
         )
 
     def get_signal(self) -> VolumeClockedEMA:
+        trade = Trade(self.instrument)
         return VolumeClockedEMA(
-            input=TradeAttrImpulse(self.instrument, "side"),
-            weight=TradeAttrImpulse(self.instrument, "quantity"),
+            input=trade.side,
+            weight=trade.quantity,
             half_life=Constant(self.half_life),
             bias_corrected=True,
         )

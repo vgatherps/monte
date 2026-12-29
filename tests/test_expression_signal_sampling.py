@@ -13,7 +13,7 @@ from monte.signal_sampling import (
     BookSampler, EOPSignalSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
 from monte.signals import (
-    BookField, Constant, Expression, TimeClock, TradeAttrImpulse, deserialize_signal_closure,
+    BookField, Constant, Expression, TimeClock, Trade, deserialize_signal_closure,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture, trades_lead
 
@@ -25,7 +25,7 @@ def trade_spec(
     formulas: tuple[str, ...] = ("tanh(s0 / 10000)", "log1p(abs(s0))"),
 ) -> SignalSamplingSpec:
     instrument = "BINANCE.MONUSDTP"
-    quantity = TradeAttrImpulse(instrument, "signed_quantity")
+    quantity = Trade(instrument).signed_quantity
     clock = TimeClock(10)
     fields = [
         BookField(instrument, "bid", "price", 0),
@@ -33,7 +33,7 @@ def trade_spec(
         BookField(instrument, "ask", "quantity", 0),
         BookField(instrument, "ask", "price", 0),
         quantity,
-        TradeAttrImpulse(instrument, "price"),
+        Trade(instrument).price,
         *(Expression(formula, [quantity]) for formula in formulas),
     ]
     return SignalSamplingSpec(

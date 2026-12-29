@@ -14,7 +14,7 @@ from monte.signal_sampling import (
     SignalSamplingSpec,
     TradeSampler,
 )
-from monte.signals import BookField, Microprice, Signal, TradeAttrImpulse
+from monte.signals import BookField, Microprice, Signal, Trade
 from tests.signal_sampling_fixture import assert_matches_fixture
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -32,10 +32,8 @@ def book_level_fields(instrument: str, level: int = 0) -> tuple[Signal, ...]:
 
 
 def trade_fields(instrument: str) -> tuple[Signal, Signal]:
-    return (
-        TradeAttrImpulse(instrument, "signed_quantity"),
-        TradeAttrImpulse(instrument, "price"),
-    )
+    trade = Trade(instrument)
+    return trade.signed_quantity, trade.price
 
 
 def replay_book(

@@ -29,7 +29,7 @@ from monte.signals import (
     Invalid,
     Microprice,
     Midpoint,
-    TradeAttrImpulse,
+    Trade,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
 
@@ -53,8 +53,8 @@ SPREAD = Cond(
     Expression("s1 - s0", [BID, ASK]),
     Invalid(),
 )
-TRADE_SIGNED_QTY = TradeAttrImpulse(INSTRUMENT, "signed_quantity")
-TRADE_PRICE = TradeAttrImpulse(INSTRUMENT, "price")
+TRADE_SIGNED_QTY = Trade(INSTRUMENT).signed_quantity
+TRADE_PRICE = Trade(INSTRUMENT).price
 
 
 def sampling_spec(output_path: Path) -> SignalSamplingSpec:

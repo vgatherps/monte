@@ -40,19 +40,21 @@ same effect as many same-price smaller updates with the same total volume.
 ## Python Usage
 
 ```python
-from monte.signals import Constant, TradeAttrImpulse, VolumeClockedEMA
+from monte.signals import Constant, Trade, VolumeClockedEMA
+
+trade = Trade("COINBASE.MONUSD")
 
 # Volume-clocked trade price:
 vc_price = VolumeClockedEMA(
-    input=TradeAttrImpulse("COINBASE.MONUSD", attr="price"),
-    weight=TradeAttrImpulse("COINBASE.MONUSD", attr="quantity"),
+    input=trade.price,
+    weight=trade.quantity,
     half_life=Constant(10_000),
 )
 
 # Bias-corrected trade flow imbalance in [-1, 1]:
 tfi = VolumeClockedEMA(
-    input=TradeAttrImpulse("COINBASE.MONUSD", attr="side"),
-    weight=TradeAttrImpulse("COINBASE.MONUSD", attr="quantity"),
+    input=trade.side,
+    weight=trade.quantity,
     half_life=Constant(10_000),
     bias_corrected=True,
 )

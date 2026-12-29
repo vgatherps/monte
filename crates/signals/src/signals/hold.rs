@@ -134,8 +134,8 @@ mod tests {
 
         let updates = apply_trade(&mut runtime, 1, Side::Buy, 10.25, 7.5);
 
-        assert_notification(&updates, "TradeAttrImpulse:price");
-        assert_notification(&updates, "TradeAttrImpulse:quantity");
+        assert_notification(&updates, "trade.price");
+        assert_notification(&updates, "trade.quantity");
         assert_notification(&updates, "Hold:last_trade_price");
         assert_signal_number_close(&runtime, "Hold:last_trade_price", 10.25);
 
@@ -195,19 +195,18 @@ mod tests {
     fn trade_price_runtime() -> SignalGraph {
         SignalGraph::from_configs(
             &[
-                crate::test_support::trade_attr_input("price"),
-                crate::test_support::trade_attr_input("quantity"),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Hold:last_trade_price",
                     "Hold",
                     vec![
                         (
                             "input_signal",
-                            Value::String("TradeAttrImpulse:price".to_owned()),
+                            Value::String("trade.price".to_owned()),
                         ),
                         (
                             "update_signal",
-                            Value::String("TradeAttrImpulse:quantity".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                     ],
                 ),

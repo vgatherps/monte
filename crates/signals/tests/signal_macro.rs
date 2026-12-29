@@ -324,7 +324,7 @@ fn subscribes_to_batches_and_a_union_of_raw_payloads() {
     registry.register_signal::<Count>();
     let configs: Vec<SignalConfig> = serde_json::from_value(json!([
         {"type":"Count", "id":"n", "instrument":"EX.A"},
-        {"type":"MarketDataCounter", "mode":"updates", "id":"single", "instrument":"EX.A"}
+        {"type":"MarketDataCounts", "id":"single", "instrument":"EX.A"}
     ]))
     .unwrap();
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
@@ -357,7 +357,7 @@ fn subscribes_to_batches_and_a_union_of_raw_payloads() {
     }
     assert_eq!(graph.signal_value(&"n".into()), Some(3.0.into()));
     assert_eq!(
-        graph.signal_value(&"single".into()),
+        graph.signal_value(&"single.updates".into()),
         Some(monte_signals::SignalValue::Integer(1))
     );
 }
@@ -695,11 +695,11 @@ fn event_handlers_read_the_current_event_through_a_computed_input() {
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<ReadTrade>();
     let mut signals: Vec<SignalConfig> = serde_json::from_value(json!([
-        {"id":"trade", "type":"TradeAttrImpulse", "attr":"quantity", "instrument":"EX.A"},
-        {"id":"double", "type":"LinearCombination", "signals":["trade"], "weights":[2.0]},
+        {"id":"trade", "type":"Trade", "instrument":"EX.A"},
+        {"id":"double", "type":"LinearCombination", "signals":["trade.quantity"], "weights":[2.0]},
         {"id":"seen", "type":"ReadTrade", "instrument":"EX.A", "doubled":"double"},
         {"id":"tail", "type":"Expression", "signals":["double"], "expression":"s0 + 1"},
-        {"id":"z", "type":"TradeAttrImpulse", "attr":"quantity", "instrument":"EX.A"}
+        {"id":"z", "type":"Trade", "instrument":"EX.A"}
     ]))
     .unwrap();
     // A foreign feed starts in the second block, then goes back to the first.

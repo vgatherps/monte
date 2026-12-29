@@ -35,8 +35,8 @@ fn configs() -> Vec<SignalConfig> {
         config("b", "Midpoint", json!({"instrument": "EX.B"})),
         config(
             "qty",
-            "TradeAttrImpulse",
-            json!({"instrument": "EX.A", "attr": "quantity"}),
+            "Trade",
+            json!({"instrument": "EX.A"}),
         ),
         config("one", "Constant", json!({"value": 1.0})),
         config("length", "Constant", json!({"value": 3.0})),
@@ -59,12 +59,12 @@ fn configs() -> Vec<SignalConfig> {
         config(
             "clock_validity",
             "Cond",
-            json!({"condition": "qty", "signal_if_true": "one", "signal_if_false": "off"}),
+            json!({"condition": "qty.quantity", "signal_if_true": "one", "signal_if_false": "off"}),
         ),
         config(
-            "clock_impulse",
-            "TradeAttrImpulse",
-            json!({"instrument": "EX.A", "attr": "quantity"}),
+            "clock_impulse_node",
+            "Trade",
+            json!({"instrument": "EX.A"}),
         ),
         expression("clock_packet", "mod(s0, 2) == 0", &["packets"]),
         // Moves with the input, and is invalid while either book is empty.
@@ -84,12 +84,12 @@ fn configs() -> Vec<SignalConfig> {
         "clock_always",
         "clock_never",
         "clock_validity",
-        "clock_impulse",
+        "clock_impulse_node.quantity",
         "clock_packet",
         "clock_price",
         "clock_chained",
     ] {
-        for input in ["a", "qty", "mean"] {
+        for input in ["a", "qty.quantity", "mean"] {
             let mut add = |name: &str, signal_type: &str, params: Value| {
                 configs.push(config(
                     &format!("{name}_{clock}_{input}"),
@@ -158,7 +158,7 @@ fn configs() -> Vec<SignalConfig> {
     configs.push(config(
         "tree_unclocked",
         "TreeEnsemble",
-        json!({"signals": ["qty"], "trees": tree}),
+        json!({"signals": ["qty.quantity"], "trees": tree}),
     ));
     configs
 }

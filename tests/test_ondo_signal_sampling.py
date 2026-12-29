@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from monte.signal_sampling import BookSampler, SignalSampling, SignalSamplingSpec, TradeSampler
-from monte.signals import BookField, Microprice, TradeAttrImpulse
+from monte.signals import BookField, Microprice, Trade
 from tests.signal_sampling_fixture import assert_matches_fixture
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -19,8 +19,8 @@ class OndoSignalSamplingTests(unittest.TestCase):
             BookField(instrument, "bid", "price", 0),
             BookField(instrument, "ask", "price", 0),
             Microprice(instrument, exclude_own_orders=True),
-            TradeAttrImpulse(instrument, "signed_quantity"),
-            TradeAttrImpulse(instrument, "price"),
+            Trade(instrument).signed_quantity,
+            Trade(instrument).price,
         ]
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "samples.csv"
@@ -42,7 +42,7 @@ class OndoSignalSamplingTests(unittest.TestCase):
         for row in rows:
             self.assertGreater(float(row["best_ask_price_0"]), float(row["best_bid_price_0"]))
         prints = [row for row in rows if float(row["trade_signed_quantity"])]
-        # The 54 prints occupy 36 packets. TradeAttrImpulse exposes the
+        # The 54 prints occupy 36 packets. Trade exposes the
         # final print in each packet, including multi-print sweeps.
         self.assertEqual(len(rows), 364)
         self.assertEqual(len(prints), 36)

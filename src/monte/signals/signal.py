@@ -154,7 +154,8 @@ class _Node(_Frozen):
         params = ", ".join(
             f"{key}={_readable_value(value)}" for key, value in self.params.items()
         )
-        return f"{self.name}({params})"
+        suffix = "" if self._selected is None else f".{self._selected[1]}"
+        return f"{self.name}({params}){suffix}"
 
     def _expanded_readable_str(
         self,
