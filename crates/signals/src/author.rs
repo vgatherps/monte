@@ -588,11 +588,15 @@ impl ValueKind for f64 {
         if !self.is_finite() { return out.invalidate(); }
         // SAFETY: only this port writes the slot, and no input aliases it.
         let old = unsafe { &mut *out.frame.data.cast::<f64>().add(out.out.slot as usize) };
-        let changed = !eq.is_some_and(|equal| equal(old, &self));
-        if !changed && out.valid() { return; }
-        // A recovered -0 replaces +0 even though only validity changed.
-        *old = self;
-        out.publish(changed);
+        if eq.is_some_and(|equal| equal(old, &self)) {
+            if out.valid() { return; }
+            // A recovered -0 replaces +0 even though only validity changed.
+            *old = self;
+            out.publish(false);
+        } else {
+            *old = self;
+            out.publish(true);
+        }
     }
 }
 
@@ -687,11 +691,11 @@ impl<T: Value> Output<'_, T> {
     }
     pub fn triggered_mut(&mut self) -> &mut T where T: Default {
         self.untriggered_mut();
-        self.trigger()
-    }
-    pub fn trigger(&mut self) -> &mut T {
-        assert!(self.cell().is_some(), "trigger requires an initialized value");
         self.publish(true);
         self.cell().as_mut().unwrap()
+    }
+    pub fn trigger(mut self) {
+        assert!(self.cell().is_some(), "trigger requires an initialized value");
+        self.publish(true);
     }
 }
