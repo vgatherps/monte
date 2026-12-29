@@ -95,7 +95,8 @@ def _references(source):
 
 def _wrapper(signal, extension, variants):
     _keys(signal, "name", "doc", "inputs", "params", "outputs", "generic")
-    name = _name(signal["name"])
+    concrete = _name(signal["name"])
+    name = _name(signal.get("generic", concrete))
     inputs = signal.get("inputs", ())
     fields = [*inputs, *signal.get("params", ())]
     outputs = signal["outputs"]
@@ -138,8 +139,8 @@ def _wrapper(signal, extension, variants):
 
     yield ""
     yield ""
-    if extension:
-        yield "@register_signal_type"
+    if extension and not variants:
+        yield f"@register_signal_type(type_name={concrete!r})"
     base = "Signal" if variants else _base(outputs[0]["type"]) if len(outputs) == 1 else "_Node"
     yield f"class {name}({base}):"
     if signal.get("doc"):
@@ -186,14 +187,17 @@ def _wrapper(signal, extension, variants):
         yield "            for kind, variant in cls._variants.items():"
         yield "                if isinstance(source, kind):"
         yield "                    return object.__new__(variant)"
-        yield f"            cls = _{name}Number"
+        if "Number" in kinds:
+            yield f"            cls = _{name}Number"
+        else:
+            yield f"            raise TypeError('{source} must be one of: {', '.join(kinds)}')"
         yield "        return object.__new__(cls)"
         yield ""
     yield "    def __init__("
     yield "        self,"
     yield from arguments
     yield "    ) -> None:"
-    constructor = "self._type" if variants else repr(name)
+    constructor = "self._type" if variants else repr(concrete)
     yield f"        super().__init__({constructor}, {{"
     yield from params
     yield "        })"
@@ -201,7 +205,9 @@ def _wrapper(signal, extension, variants):
         for kind, concrete in kinds.items():
             yield ""
             yield ""
-            parent = f"_{name}Number" if kind == "Integer" else name
+            if extension:
+                yield f"@register_signal_type(type_name={concrete!r})"
+            parent = f"_{name}Number" if kind == "Integer" and "Number" in kinds else name
             yield f"class _{name}{kind}({parent}, {kind}):"
             yield f"    _type = {concrete!r}"
             yield f"    _value_type = {kind}"
@@ -226,9 +232,19 @@ def generate(schema, module=None):
     for signal in signals:
         if family := signal.get("generic"):
             variants.setdefault(family, []).append(signal)
-    signals = [s for s in signals if s.get("generic", s["name"]) == s["name"]]
-    wrappers = [line for signal in signals
-                for line in _wrapper(signal, module, variants.get(signal["name"]))]
+    # A family can start with any registered type. Integer inherits the Number
+    # version when present, so its base class must be emitted first.
+    for versions in variants.values():
+        versions.sort(key=lambda s: s["outputs"][0]["type"] != "number")
+    wrappers = []
+    exports = []
+    for signal in signals:
+        name = signal.get("generic", signal["name"])
+        versions = variants.get(name, ())
+        if versions and (signal is not versions[0] or (module and name in _BUILTINS)):
+            continue
+        exports.append(name)
+        wrappers.extend(_wrapper(signal, module, versions if len(versions) > 1 else None))
     shared = []
     if module:
         for family, versions in variants.items():
@@ -274,9 +290,9 @@ def generate(schema, module=None):
         for name, versions in variants.items():
             for version in versions:
                 kind = _base(version["outputs"][0]["type"])
-                lines.append(f"    {version['name']!r}: _{name}{kind},")
+                wrapper = name if len(versions) == 1 and name in exports else f"_{name}{kind}"
+                lines.append(f"    {version['name']!r}: {wrapper},")
         lines.append("}")
-    exports = [s["name"] for s in signals]
     lines.extend(["", "", "__all__ = [", *(f"    {name!r}," for name in exports), "]", ""])
     return "\n".join(lines)
 
