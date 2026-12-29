@@ -1,0 +1,33 @@
+{
+  "signals": [
+    {
+      "id": "PriceForRestingQuantity:87f4b477322088ec",
+      "type": "PriceForRestingQuantity",
+      "instrument": "COINBASE.MONUSD",
+      "metric": "bid",
+      "levels": 1,
+      "max_depth_bps": 100
+    },
+    {
+      "id": "PriceForRestingQuantity:4b5b053a097f6fa0",
+      "type": "PriceForRestingQuantity",
+      "instrument": "COINBASE.MONUSD",
+      "metric": "ask",
+      "levels": 1,
+      "max_depth_bps": 100
+    },
+    {
+      "id": "PriceForRestingQuantity:b12fd87b59ae8909",
+      "type": "PriceForRestingQuantity",
+      "instrument": "COINBASE.MONUSD",
+      "metric": "mean",
+      "levels": 1,
+      "max_depth_bps": 100
+    }
+  ],
+  "output_signals": [
+    "PriceForRestingQuantity:87f4b477322088ec",
+    "PriceForRestingQuantity:4b5b053a097f6fa0",
+    "PriceForRestingQuantity:b12fd87b59ae8909"
+  ]
+}

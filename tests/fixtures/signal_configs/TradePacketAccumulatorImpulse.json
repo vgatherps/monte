@@ -1,0 +1,69 @@
+{
+  "signals": [
+    {
+      "id": "TradePacketAccumulatorImpulse:b47109c877120763",
+      "type": "TradePacketAccumulatorImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "count"
+    },
+    {
+      "id": "TradePacketAccumulatorImpulse:2d45cb73d7e6ff54",
+      "type": "TradePacketAccumulatorImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "quantity"
+    },
+    {
+      "id": "TradePacketAccumulatorImpulse:8887a0745447975b",
+      "type": "TradePacketAccumulatorImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "signed_quantity"
+    },
+    {
+      "id": "TradePacketAccumulatorImpulse:5df4c3721694fe40",
+      "type": "TradePacketAccumulatorImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "average_price"
+    },
+    {
+      "id": "TradePacketAccumulatorImpulse:a1cb01bd5b104c19",
+      "type": "TradePacketAccumulatorImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "notional"
+    },
+    {
+      "id": "TradePacketAccumulatorImpulse:25925b36c9d11480",
+      "type": "TradePacketAccumulatorImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "buy_notional"
+    },
+    {
+      "id": "TradePacketAccumulatorImpulse:15f045b04c59e9b8",
+      "type": "TradePacketAccumulatorImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "sell_notional"
+    },
+    {
+      "id": "TradePacketAccumulatorImpulse:bddfb9629fce39b3",
+      "type": "TradePacketAccumulatorImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "min_price"
+    },
+    {
+      "id": "TradePacketAccumulatorImpulse:a9c05352f56b31b8",
+      "type": "TradePacketAccumulatorImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "max_price"
+    }
+  ],
+  "output_signals": [
+    "TradePacketAccumulatorImpulse:b47109c877120763",
+    "TradePacketAccumulatorImpulse:2d45cb73d7e6ff54",
+    "TradePacketAccumulatorImpulse:8887a0745447975b",
+    "TradePacketAccumulatorImpulse:5df4c3721694fe40",
+    "TradePacketAccumulatorImpulse:a1cb01bd5b104c19",
+    "TradePacketAccumulatorImpulse:25925b36c9d11480",
+    "TradePacketAccumulatorImpulse:15f045b04c59e9b8",
+    "TradePacketAccumulatorImpulse:bddfb9629fce39b3",
+    "TradePacketAccumulatorImpulse:a9c05352f56b31b8"
+  ]
+}

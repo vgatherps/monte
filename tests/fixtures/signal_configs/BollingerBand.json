@@ -1,0 +1,67 @@
+{
+  "signals": [
+    {
+      "id": "TradeAttrImpulse:8b5c7b01576de402",
+      "type": "TradeAttrImpulse",
+      "instrument": "COINBASE.MONUSD",
+      "attr": "price"
+    },
+    {
+      "id": "TimeClock:1980eeb3d9637145",
+      "type": "TimeClock",
+      "interval_seconds": 1
+    },
+    {
+      "id": "Constant:e6c58fba679eee5e",
+      "type": "Constant",
+      "value": 20
+    },
+    {
+      "id": "Constant:fbc786c7adbdd061",
+      "type": "Constant",
+      "value": 2.0
+    },
+    {
+      "id": "BollingerBand:1c7e68cbbe4d0922",
+      "type": "BollingerBand",
+      "input": "TradeAttrImpulse:8b5c7b01576de402",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "length": "Constant:e6c58fba679eee5e",
+      "num_std": "Constant:fbc786c7adbdd061",
+      "output": "middle"
+    },
+    {
+      "id": "BollingerBand:bbcca3d5bc0bacd8",
+      "type": "BollingerBand",
+      "input": "TradeAttrImpulse:8b5c7b01576de402",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "length": "Constant:e6c58fba679eee5e",
+      "num_std": "Constant:fbc786c7adbdd061",
+      "output": "upper"
+    },
+    {
+      "id": "BollingerBand:3f483feabc84e2d6",
+      "type": "BollingerBand",
+      "input": "TradeAttrImpulse:8b5c7b01576de402",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "length": "Constant:e6c58fba679eee5e",
+      "num_std": "Constant:fbc786c7adbdd061",
+      "output": "lower"
+    },
+    {
+      "id": "BollingerBand:cf7f00d17313d7e3",
+      "type": "BollingerBand",
+      "input": "TradeAttrImpulse:8b5c7b01576de402",
+      "clock": "TimeClock:1980eeb3d9637145",
+      "length": "Constant:e6c58fba679eee5e",
+      "num_std": "Constant:fbc786c7adbdd061",
+      "output": "percent_b"
+    }
+  ],
+  "output_signals": [
+    "BollingerBand:1c7e68cbbe4d0922",
+    "BollingerBand:bbcca3d5bc0bacd8",
+    "BollingerBand:3f483feabc84e2d6",
+    "BollingerBand:cf7f00d17313d7e3"
+  ]
+}

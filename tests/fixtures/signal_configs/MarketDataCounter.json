@@ -1,0 +1,20 @@
+{
+  "signals": [
+    {
+      "id": "MarketDataCounter:52489be179ee89a9",
+      "type": "MarketDataCounter",
+      "instrument": "COINBASE.MONUSD",
+      "mode": "packets"
+    },
+    {
+      "id": "MarketDataCounter:1bf321b0a7ad68b4",
+      "type": "MarketDataCounter",
+      "instrument": "COINBASE.MONUSD",
+      "mode": "updates"
+    }
+  ],
+  "output_signals": [
+    "MarketDataCounter:52489be179ee89a9",
+    "MarketDataCounter:1bf321b0a7ad68b4"
+  ]
+}

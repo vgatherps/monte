@@ -1,0 +1,41 @@
+{
+  "signals": [
+    {
+      "id": "CandleField:974c5ec6b541966f",
+      "type": "CandleField",
+      "instrument": "BINANCE.BTCUSDT",
+      "field": "open"
+    },
+    {
+      "id": "CandleField:37a6ac15d736dbb4",
+      "type": "CandleField",
+      "instrument": "BINANCE.BTCUSDT",
+      "field": "high"
+    },
+    {
+      "id": "CandleField:b44a10bef5d5b3b7",
+      "type": "CandleField",
+      "instrument": "BINANCE.BTCUSDT",
+      "field": "low"
+    },
+    {
+      "id": "CandleField:5063e03b2349f0c6",
+      "type": "CandleField",
+      "instrument": "BINANCE.BTCUSDT",
+      "field": "close"
+    },
+    {
+      "id": "CandleField:bf7abc4b84394c5f",
+      "type": "CandleField",
+      "instrument": "BINANCE.BTCUSDT",
+      "field": "volume"
+    }
+  ],
+  "output_signals": [
+    "CandleField:974c5ec6b541966f",
+    "CandleField:37a6ac15d736dbb4",
+    "CandleField:b44a10bef5d5b3b7",
+    "CandleField:5063e03b2349f0c6",
+    "CandleField:bf7abc4b84394c5f"
+  ]
+}
