@@ -185,14 +185,7 @@ fn if_evaluates_only_selected_branch() {
 fn expression_updates_with_trade_attr_impulse_and_resets_after_packet() {
     let mut runtime = SignalGraph::from_configs(
         &[
-            signal_config(
-                "TradeAttrImpulse:signed_quantity",
-                "TradeAttrImpulse",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("attr", Value::String("signed_quantity".to_owned())),
-                ],
-            ),
+            signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
             signal_config(
                 "Expression:is_trade",
                 "Expression",
@@ -201,7 +194,7 @@ fn expression_updates_with_trade_attr_impulse_and_resets_after_packet() {
                     (
                         "signals",
                         Value::Array(vec![Value::String(
-                            "TradeAttrImpulse:signed_quantity".to_owned(),
+                            "trade.signed_quantity".to_owned(),
                         )]),
                     ),
                 ],
@@ -466,9 +459,16 @@ fn nan_and_inf_invalidate_comparisons_not_sign_and_clamp() {
 
 #[test]
 fn math_functions_handle_extremes_and_invalid_intermediates() {
-    let services = crate::context::SignalContext::new(Default::default());
-    let ctx = SignalContext::empty(&services);
-    let eval = |formula| parse_expression(formula).unwrap().eval(&ctx, &[]);
+    let eval = |formula: &str| {
+        let graph = SignalGraph::from_configs(&[
+            signal_config("one", "Constant", vec![("value", 1.into())]),
+            signal_config("result", "Expression", vec![
+                ("expression", formula.into()), ("signals", serde_json::json!(["one"])),
+            ]),
+        ], &SignalRegistry::with_builtins()).unwrap();
+        let id = "result".into();
+        graph.signal_value(&id).filter(|_| graph.is_valid(&id)).and_then(|v| v.as_f64())
+    };
 
     assert_eq!(eval("expm1(1e-20)"), Some(1e-20));
     assert_eq!(eval("asinh(-1e-20)"), Some(-1e-20));

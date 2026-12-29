@@ -10,13 +10,13 @@ integer nanoseconds (`expiry_ns - now_ns`) before converting to `f64`.
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `expiry_s` | integer | *(required)* | Positive UNIX expiry timestamp in seconds. |
+| `expiry_s` | integer | *(required)* | Positive UNIX timestamp in seconds that fits in `u64` nanoseconds. |
 | `unit` | string | `"years"` | Output unit: `"years"` (365-day year, `31_536_000` seconds, matching Pendle `MarketMathCore.IMPLIED_RATE_TIME`) or `"seconds"`. |
 
 ## Behavior And Validity
 
 - Starts invalid until the first event sets `now_ns`.
-- Updates via `on_now_changed` before each packet or clock tick is applied,
+- Updates via `#[on(now)]` before each packet or clock tick is applied,
   keeping full nanosecond precision without subtracting large epoch floats.
 - Becomes **invalid** once `now_ns >= expiry_s * 1_000_000_000` (at or past
   maturity), preventing division by zero in downstream rate formulas.

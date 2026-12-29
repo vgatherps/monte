@@ -36,11 +36,11 @@ Each configured object is a JSON object with:
 {
   "signals": [
     {
-      "id": "PriceForSize:...",
-      "type": "PriceForSize",
+      "id": "SidePriceForSize:quote",
+      "type": "SidePriceForSize",
+      "side": "bid",
       "instrument": "COINBASE.MONUSD",
-      "target_qty": 1000,
-      "metric": "mean"
+      "target_qty": 1000
     }
   ]
 }
@@ -61,7 +61,7 @@ dependency signal IDs:
   "type": "LinearCombination",
   "weights": [0.8, 0.2],
   "signals": [
-    "PriceForSize:...",
+    "SidePriceForSize:quote",
     "Midpoint:..."
   ]
 }
@@ -86,13 +86,13 @@ How a Rust process turns the JSON into running components:
 4. **Sort signal dependencies topologically** (`topological_order`): if `B`
    depends on `A`, `A` is visited first. Missing references and cycles are
    startup errors. See [Signal Order](packet-lifecycle.md#signal-order).
-5. **Record subscriptions**, walking signals in topological order:
-   - `book_update_subscriptions()` / `trade_update_subscriptions()`: feed
-     callbacks for an instrument, pushed onto each `Feed`;
-   - `before_end_of_packet_subscribed()` / `after_packet_subscribed()`: the
-     packet-tail phases;
-   - `time_clock_interval_ns()`: clock events of the clock with that interval;
-   - `now_subscribed()`: advances of the event time `now_ns`.
+5. **Record subscriptions** from the handlers on each signal. For example:
+   - `#[on(book(instrument))]` and `#[on(trade(instrument))]` subscribe to
+     book updates and trades for the specified instrument;
+   - `#[on(before_end_of_packet)]` runs before the packet is sampled, and
+     `#[on(after_packet)]` runs during cleanup;
+   - `#[on(clock(interval_ns))]` schedules a clock at that interval;
+   - `#[on(now)]` runs when event time advances.
 6. **Construct the terminal consumer.**
 7. **Open the packet source and output sinks.**
 8. **Process packets and clock events.**

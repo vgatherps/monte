@@ -1,40 +1,38 @@
-# Extension Repo Template
+# Extension repo template
 
-This folder is a minimal **extension repo** template (standalone Cargo crate +
-Python package) showing how to define private Signals, fitting scripts, and
-strategy builders without pushing them back to the upstream `monte` repository.
+`SpreadBps("BINANCE.BTCUSDT")` measures the best ask minus the best bid in
+basis points of the midpoint. It starts invalid. Each book update sets the
+spread or invalidates it if either side is missing, the bid is nonpositive,
+or the book is crossed. A bid of 99 and an ask of 101 give 200 bps.
 
-See [`docs/core-workflow/extension-repo.md`](../../docs/core-workflow/extension-repo.md)
-for the full guide, including local research runs and production deployment.
+Copy this directory and point the `monte-*` paths in `Cargo.toml` at your
+Monte checkout. In [src/lib.rs](src/lib.rs), define your Signal with
+`#[signal]` and add it to `signal_registry()`. The binaries in `src/bin/`
+use that registry for signal sampling, strategy simulation, and live trading.
 
-## Layout
-
-- `Cargo.toml` — standalone Cargo workspace depending on `monte`'s crates by path.
-- `build.rs` — stamps `EXTENSION_GIT_COMMIT` so the binaries log both Monte's
-  commit and this extension repo's commit at startup.
-- `src/lib.rs` — implements `SpreadBps`, exports `EXTENSION_BUILD_INFO`, and
-  builds a `SignalRegistry` with `SignalRegistry::with_builtins()` plus your
-  private Signals.
-- `src/bin/signal_sampling.rs`, `src/bin/strategy_simulation.rs`,
-  `src/bin/monte_bot.rs` — thin wrappers calling Monte's
-  `run_cli_with_extension` entrypoints with your `SignalRegistry` and
-  `EXTENSION_BUILD_INFO`.
-- `python/my_signals.py` — registers `SpreadBps` with `@register_signal_type`
-  so Python specs can build and deserialize it.
-
-## Quick Test
+Run these commands from the extension repo. Set `PYTHONPATH` to Monte's
+`src` directory and the extension's `python` directory:
 
 ```sh
-cargo build --manifest-path examples/extension-repo/Cargo.toml --bins
+export PYTHONPATH=/path/to/monte/src:$PWD/python
+cargo test
+cargo build --bins
+cargo run -q --bin signal_sampling -- --describe-signals |
+  python3 -m monte.signals._codegen --module my_signals > target/my_signals.py &&
+  mv target/my_signals.py python/my_signals.py
+```
 
-MONTE_CARGO_MANIFEST_PATH=examples/extension-repo/Cargo.toml \
-MONTE_SIGNAL_MODULES=my_signals \
-PYTHONPATH=src:examples/extension-repo/python \
+Check in `python/my_signals.py`. Regenerate it when the Signal's inputs,
+settings, outputs, or description change. Try a round trip:
+
+```sh
 python3 -c '
 from my_signals import SpreadBps
 from monte.signals import deserialize_signal
 s = SpreadBps("BINANCE.BTCUSDT")
 assert deserialize_signal(s.id, [item.to_json() for item in s.closure()]) == s
-print("OK:", s.id)
 '
 ```
+
+See the [extension repo guide](../../docs/core-workflow/extension-repo.md)
+for Python auto-discovery, research runs, and deployment.

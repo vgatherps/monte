@@ -96,12 +96,12 @@ class SignalViewerTests(unittest.TestCase):
                 self.assertIsNotNone(server._trace_store._index)
                 expected_title = (
                     "Signal viewer: KURU1.MONUSDC "
-                    "PriceForSize(KURU1.MONUSDC, qty=10000, metric=mean)"
+                    f"{signal.readable_str()}"
                 )
                 self.assertEqual(server.title, expected_title)
                 spec = json.loads(server.trace_path.with_name("spec.json").read_text())
                 price_signal = next(
-                    item for item in spec["signals"] if item["type"] == "PriceForSize"
+                    item for item in spec["signals"] if item["type"] == "MeanPriceForSize"
                 )
                 self.assertEqual(price_signal["target_qty"], 10000)
                 self.assertNotIn("size", price_signal)
@@ -135,19 +135,14 @@ class SignalViewerTests(unittest.TestCase):
 
                 with urlopen(f"{server.url}trace.json", timeout=2) as response:
                     served_trace = json.loads(response.read())
-                self.assertEqual(served_trace["signals"][0]["id"], signal.id)
+                self.assertIn(signal.id, [node["id"] for node in served_trace["signals"]])
                 self.assertEqual(
                     served_trace["top_level_signals"],
                     [{"id": signal.id, "label": signal.readable_str()}],
                 )
-                self.assertEqual(
-                    signal.readable_str(),
-                    "PriceForSize(KURU1.MONUSDC, qty=10000, metric=mean)",
-                )
-                self.assertEqual(
-                    served_trace["signal_tree"],
-                    [{"id": signal.id, "label": signal.readable_str(), "children": []}],
-                )
+                tree, = served_trace["signal_tree"]
+                self.assertEqual(tree["id"], signal.id)
+                self.assertEqual([child["id"] for child in tree["children"]], [p.id for p in signal.dependencies()])
                 with urlopen(f"{server.url}trace-manifest.json", timeout=2) as response:
                     manifest = json.loads(response.read())
                 self.assertTrue(manifest["lazy_frames"])
@@ -301,6 +296,31 @@ class SignalViewerTests(unittest.TestCase):
                 [("s0", left.id), ("s1", right.id)],
             )
             self.assertFalse(_enrich_viewer_trace_signal_tree_from_strategy(trace_path))
+
+    def test_saved_aggregate_tree_keeps_trace_ids_after_output_conversion(self) -> None:
+        with TemporaryDirectory() as root:
+            strategy = {
+                "actors": [{"valuation": "running"}],
+                "signals": [
+                    {"id": "count", "type": "MarketDataCounter", "instrument": "EX.A", "mode": "updates"},
+                    {"id": "tick", "type": "TimeClock", "interval_seconds": 1},
+                    {"id": "running", "type": "Aggregate", "mode": "sum",
+                     "input_signal": "count", "sample_signal": "tick"},
+                ],
+            }
+            (Path(root) / "strategy.json").write_text(json.dumps(strategy), encoding="utf-8")
+            trace = Path(root) / "trace.json"
+            trace.write_text(json.dumps({"signals": [{"id": "count", "label": "Updates"}]}), encoding="utf-8")
+            self.assertTrue(_enrich_viewer_trace_signal_tree_from_strategy(trace))
+            tree, = json.loads(trace.read_text(encoding="utf-8"))["signal_tree"]
+            self.assertEqual(tree["id"], strategy["actors"][0]["valuation"])
+            number, clock = tree["children"]
+            self.assertEqual([number["role"], clock["role"]], ["input_signal", "sample_signal"])
+            self.assertEqual(clock["id"], strategy["signals"][1]["id"])
+            count, = number["children"]
+            self.assertEqual(count["role"], "input")
+            self.assertEqual(count["id"], strategy["signals"][0]["id"])
+            self.assertEqual(count["label"], "Updates")
 
     def test_serve_signal_viewer_trace_enriches_signal_tree_from_strategy_json(self) -> None:
         with TemporaryDirectory() as root:
@@ -1508,7 +1528,7 @@ class SignalViewerTests(unittest.TestCase):
                     self,
                     html,
                     "Signal viewer: KURU2.MONUSDC "
-                    "PriceForSize(KURU2.MONUSDC, qty=10000, metric=mean)",
+                    f"{signal.readable_str()}",
                 )
                 self.assertIn('data-panel="actions"', html)
 

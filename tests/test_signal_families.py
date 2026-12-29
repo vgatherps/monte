@@ -47,8 +47,8 @@ from monte.signals import (
     PriceForRestingQuantity,
     PriceForSize,
     TimeClock,
-    TradeAttrImpulse,
-    TradePacketAccumulatorImpulse,
+    Trade,
+    TradePacket,
     VolumeClockedEMA,
     WeightedEMA,
 )
@@ -145,15 +145,15 @@ class SignalFamiliesTests(unittest.TestCase):
                 ),
             ],
         )
-        self.assertEqual(pfn[0].get_signal().to_json()["max_depth_bps"], 25)
+        self.assertEqual(pfn[0].get_signal().max_depth_bps, 25)
         self.assertEqual(PriceForNotionalFitSignal("KURU1.XAUT0USDC", 1000), pfn[0])
-        # Unset depth keeps the original params, so existing signal ids are stable.
         unbounded = PriceForNotional("KURU1.XAUT0USDC", 1000, invalid_if_out_of_size=False)
         self.assertNotIn("max_depth_bps", unbounded.to_json())
-        self.assertIsNone(unbounded.max_depth_bps)
         float_bps = get_pfn_signals("KURU1.XAUT0USDC", notionals=[1000], max_depth_bps=25.0)
         self.assert_fit_signal_names(float_bps, ["pfn_1000_d25_KURU1.XAUT0USDC"])
         self.assertEqual(float_bps[0].get_signal().id, pfn[0].get_signal().id)
+        large = PriceForNotionalFitSignal("KURU1.XAUT0USDC", 1000, max_depth_bps=1e300)
+        self.assertEqual(large.name, "pfn_1000_d1e+300_KURU1.XAUT0USDC")
         with self.assertRaisesRegex(ValueError, "max_depth_bps"):
             PriceForNotional("KURU1.XAUT0USDC", 1000, max_depth_bps=-1)
         with self.assertRaisesRegex(ValueError, "max_depth_bps"):
@@ -271,8 +271,8 @@ class SignalFamiliesTests(unittest.TestCase):
             lengths=[5, 20],
         )
 
-        trade_price = TradeAttrImpulse("BINANCE.MONUSDTP", "price")
-        trade_quantity = TradeAttrImpulse("BINANCE.MONUSDTP", "quantity")
+        trade_price = Trade("BINANCE.MONUSDTP").price
+        trade_quantity = Trade("BINANCE.MONUSDTP").quantity
         trade_clock = Expression("s0 != 0", [trade_quantity])
         expected = [
             WeightedEMA(
@@ -324,8 +324,8 @@ class SignalFamiliesTests(unittest.TestCase):
             half_lives=[1000, 10000],
         )
 
-        trade_price = TradeAttrImpulse("BINANCE.MONUSDTP", "price")
-        trade_quantity = TradeAttrImpulse("BINANCE.MONUSDTP", "quantity")
+        trade_price = Trade("BINANCE.MONUSDTP").price
+        trade_quantity = Trade("BINANCE.MONUSDTP").quantity
         expected = [
             VolumeClockedEMA(
                 input=trade_price,
@@ -367,7 +367,7 @@ class SignalFamiliesTests(unittest.TestCase):
         self,
     ) -> None:
         fit_signal = CumulativeTradeVolumeFitSignal("BINANCE.MONUSDTP")
-        packet_quantity = TradePacketAccumulatorImpulse("BINANCE.MONUSDTP", "quantity")
+        packet_quantity = TradePacket("BINANCE.MONUSDTP").quantity
         expected = Accumulator(
             input_signal=packet_quantity,
             snap_signal=packet_quantity,
@@ -457,8 +457,8 @@ class SignalFamiliesTests(unittest.TestCase):
             self.concrete_signals(fit_signals),
             [
                 VolumeClockedEMA(
-                    input=TradeAttrImpulse("BINANCE.MONUSDTP", "side"),
-                    weight=TradeAttrImpulse("BINANCE.MONUSDTP", "quantity"),
+                    input=Trade("BINANCE.MONUSDTP").side,
+                    weight=Trade("BINANCE.MONUSDTP").quantity,
                     half_life=Constant(half_life),
                     bias_corrected=True,
                 )

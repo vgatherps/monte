@@ -59,8 +59,8 @@ const VALID_STRATEGY: &str = r#"
       ],
       "signals": [
         {
-          "id": "PricesForSize:coinbase",
-          "type": "PricesForSize",
+          "id": "SidePriceForSize:coinbase",
+          "type": "SidePriceForSize", "side": "bid",
           "instrument": "COINBASE.MONUSD",
           "target_qty": 10000
         },
@@ -73,7 +73,7 @@ const VALID_STRATEGY: &str = r#"
           "id": "LinearCombination:fair",
           "type": "LinearCombination",
           "weights": [0.8, 0.2],
-          "signals": ["PricesForSize:coinbase.mean", "Midpoint:okx"]
+          "signals": ["SidePriceForSize:coinbase", "Midpoint:okx"]
         }
       ],
       "feeds": [
@@ -96,13 +96,213 @@ const VALID_STRATEGY: &str = r#"
     "#;
 
 #[test]
+fn saved_valuations_and_marks_follow_each_output() {
+    let mut strategy: Value = serde_json::from_str(VALID_STRATEGY).unwrap();
+    strategy["signals"] = serde_json::json!([
+        {"type":"TradeAttrImpulse","id":"TradeAttrImpulse:p","instrument":"KURU2.MONUSDC","attr":"price"},
+        {"type":"TradeAttrImpulse","id":"TradeAttrImpulse:q","instrument":"KURU2.MONUSDC","attr":"quantity"}
+    ]);
+    for actor in strategy["actors"].as_array_mut().unwrap() {
+        actor["valuation"] = "TradeAttrImpulse:p".into();
+    }
+    strategy["actors"][0]["bid_valuation"] = "TradeAttrImpulse:q".into();
+    strategy["actors"][0]["ask_valuation"] = "TradeAttrImpulse:p".into();
+    for mark in [serde_json::json!("TradeAttrImpulse:p"), serde_json::json!({"KURU2.MONUSDC":"TradeAttrImpulse:p"})] {
+        strategy["pnl_mark_signal"] = mark;
+        let config = StrategyConfig::from_json(&strategy.to_string()).unwrap();
+        let id = config.signals[0].id.as_ref().unwrap();
+        let price = SignalId::from(format!("{id}.price"));
+        assert!(config.actors.iter().all(|actor| actor.valuation() == &price));
+        let q = config.actors[0].as_quoter().unwrap();
+        assert_eq!(q.bid_valuation, Some(format!("{id}.quantity").into()));
+        assert_eq!(q.ask_valuation, Some(price.clone()));
+        assert_eq!(config.pnl_mark_signal.unwrap().signal_ids()[0].1, &price);
+    }
+}
+
+#[test]
+fn shared_saved_signals_keep_the_same_id_across_strategy_cases() {
+    let case = |outputs: &[&str]| {
+        let mut strategy: Value = serde_json::from_str(VALID_STRATEGY).unwrap();
+        let mut signals = vec![serde_json::json!({
+            "type":"LinearCombination","id":"LinearCombination:fair",
+            "weights":[1],"signals":["TradeAttrImpulse:price"]
+        })];
+        signals.extend(outputs.iter().map(|attr| serde_json::json!({
+            "type":"TradeAttrImpulse","id":format!("TradeAttrImpulse:{attr}"),
+            "instrument":"KURU2.MONUSDC","attr":attr
+        })));
+        strategy["signals"] = Value::Array(signals);
+        StrategyConfig::from_json(&strategy.to_string()).unwrap().signals
+    };
+    let expected = case(&["price", "quantity"]);
+    assert_eq!(expected, case(&["quantity", "price"]));
+    assert_eq!(expected, case(&["side", "price"]));
+    assert_eq!(expected, case(&["price"]));
+    let id = expected[1].id.as_ref().unwrap();
+    assert_eq!(expected[0].params["signals"][0], format!("{id}.price"));
+}
+
+#[test]
+fn saved_copies_follow_the_original_column_in_either_order() {
+    for reverse in [false, true] {
+        let mut signals: Vec<SignalConfig> = serde_json::from_value(serde_json::json!([
+            {"id":"hash","type":"BlockchainAttr","instrument":"EX.A","attr":"TransactionHash"},
+            {"id":"held","type":"Hold","input_signal":"hash","update_signal":"one"},
+            {"id":"last","type":"PreviousPacket","input_signal":"held"},
+            {"id":"one","type":"Constant","value":1},
+            {"id":"num","type":"Hold","input_signal":"one","update_signal":"one"},
+            {"id":"now","type":"Now"},
+            {"id":"time","type":"PreviousPacket","input_signal":"now"},
+            {"id":"at","type":"Hold","input_signal":"time","update_signal":"one"}
+        ])).unwrap();
+        if reverse { signals.reverse(); }
+        upgrade_signals(&mut signals).unwrap();
+        let node = |id: &str| signals.iter().find(|s| s.id.as_ref().unwrap().as_str() == id).unwrap();
+        assert_eq!(node("held").signal_type.as_deref(), Some("HoldText"));
+        assert!(node("held").params["input_signal"].as_str().unwrap().ends_with(".transaction_hash"));
+        assert_eq!(node("last").signal_type.as_deref(), Some("PreviousPacketText"));
+        assert_eq!(node("last").params["input_signal"], "held");
+        assert_eq!(node("num").signal_type.as_deref(), Some("Hold"));
+        assert_eq!(node("time").signal_type.as_deref(), Some("PreviousPacketInteger"));
+        assert_eq!(node("at").signal_type.as_deref(), Some("HoldInteger"));
+    }
+}
+
+#[test]
+fn saved_copy_ids_and_their_readers_survive_revalidation_without_selectors() {
+    let config = SignalSamplingConfig::from_json(r#"{
+        "signals":[
+            {"id":"Hold:h","type":"Hold","input_signal":"PreviousPacket:p","update_signal":"Now:n"},
+            {"id":"PreviousPacket:p","type":"PreviousPacket","input_signal":"Now:n"},
+            {"id":"Now:n","type":"Now"}
+        ],
+        "output_signals":["Hold:h"],
+        "samplers":[{"id":"ImpulseSampler:i","type":"ImpulseSampler","input_signal":"Hold:h"}],
+        "lookaheads":[{"id":"TimeLookahead:t","type":"TimeLookahead","seconds":1,"signal":"PreviousPacket:p"}]
+    }"#).unwrap();
+    config.validate().unwrap();
+    assert_eq!(config.signals[0].params["input_signal"], "PreviousPacketInteger:p");
+    assert_eq!(config.output_signals[0].as_str(), "HoldInteger:h");
+    assert_eq!(config.samplers[0].params["input_signal"], "HoldInteger:h");
+    assert_eq!(config.lookaheads[0].params["signal"], "PreviousPacketInteger:p");
+}
+
+#[test]
+fn saved_and_typed_copies_share_one_id_only_when_settings_match() {
+    let original = serde_json::json!([
+        {"id":"Now:n","type":"Now"},
+        {"id":"Hold:x","type":"Hold","input_signal":"Now:n","update_signal":"Now:n"},
+        {"id":"HoldInteger:x","type":"HoldInteger","input_signal":"Now:n","update_signal":"Now:n"},
+        {"id":"PreviousPacket:y","type":"PreviousPacket","input_signal":"Hold:x"},
+        {"id":"PreviousPacketInteger:y","type":"PreviousPacketInteger","input_signal":"HoldInteger:x"},
+        {"id":"Expression:z","type":"Expression","signals":["Hold:x","HoldInteger:x","PreviousPacket:y"]}
+    ]);
+    for reverse in [false, true] {
+        let mut signals: Vec<SignalConfig> = serde_json::from_value(original.clone()).unwrap();
+        if reverse { signals.reverse(); }
+        let aliases = upgrade_signals(&mut signals).unwrap();
+        let resolve = |input: &Value| signals.iter().find(|s| s.id.as_ref().unwrap().as_str() == input.as_str().unwrap()).unwrap();
+        let source = |input: &Value| {
+            let number = resolve(input);
+            assert_eq!(number.signal_type.as_deref(), Some("ToNumber"));
+            resolve(&number.params["input"])
+        };
+        let reader = signals.iter().find(|s| s.signal_type.as_deref() == Some("Expression")).unwrap();
+        let inputs = &reader.params["signals"];
+        assert_eq!(inputs[0], inputs[1]);
+        let hold = source(&inputs[0]);
+        assert_eq!(hold.signal_type.as_deref(), Some("HoldInteger"));
+        assert_eq!(source(&hold.params["update_signal"]), resolve(&hold.params["input_signal"]));
+        let previous = source(&inputs[2]);
+        assert_eq!(previous.signal_type.as_deref(), Some("PreviousPacketInteger"));
+        assert_eq!(resolve(&previous.params["input_signal"]), hold);
+        let mut id = SignalId::from("PreviousPacket:y");
+        aliases.replace(&mut id);
+        assert_eq!(id.as_str(), "PreviousPacketInteger:y");
+    }
+    let mut signals: Vec<SignalConfig> = serde_json::from_value(original).unwrap();
+    signals[2].params.insert("update_signal".into(), "another".into());
+    assert_validation_message_contains(upgrade_signals(&mut signals), "conflicting signal id HoldInteger:x");
+}
+
+#[test]
 fn saved_signals_reject_unknown_outputs_even_when_unreferenced() {
-    let spec = sampling_json(serde_json::json!({
-        "signals": [{
-            "type":"BlockchainAttr", "id":"BlockchainAttr:bad", "instrument":"EX.A", "attr":"Hash"
-        }]
-    }));
-    assert_validation_message_contains(SignalSamplingConfig::from_json(&spec), "invalid attr");
+    for (name, selector, value) in [
+        ("MarketDataCounter", "mode", "count"),
+        ("Aggregate", "mode", "updates"),
+        ("CandleField", "field", "price"),
+        ("BlockchainAttr", "attr", "Hash"),
+        ("TradeAttrImpulse", "attr", "average_price"),
+        ("TradePacketAccumulatorImpulse", "attr", "aggressor_key"),
+        ("AggressorTradeImpulse", "attr", "price"),
+        ("BollingerBand", "output", "mean"),
+        ("TradeImpactImpulse", "metric", "sum"),
+        ("PassiveOFIImpulse", "component", "price"),
+        ("BookField", "field", "size"),
+        ("PriceForSize", "metric", "mid"),
+    ] {
+        let spec = sampling_json(serde_json::json!({
+            "signals": [{
+                "type":name, "id":format!("{name}:bad"), "instrument":"EX.A",
+                "side":"bid", "level":0, (selector):value
+            }]
+        }));
+        assert_validation_message_contains(SignalSamplingConfig::from_json(&spec), &format!("invalid {selector}"));
+    }
+}
+
+#[test]
+fn saved_output_cannot_replace_a_different_signal_with_the_same_id() {
+    let saved = serde_json::json!({
+        "type":"TradeAttrImpulse", "id":"TradeAttrImpulse:p", "instrument":"EX.A", "attr":"price"
+    });
+    let mut signals: Vec<SignalConfig> = serde_json::from_value(serde_json::json!([saved])).unwrap();
+    upgrade_signals(&mut signals).unwrap();
+    signals[0].params.insert("instrument".into(), "EX.B".into());
+    signals.push(serde_json::from_value(saved).unwrap());
+    assert_validation_message_contains(upgrade_signals(&mut signals), "conflicting signal id");
+}
+
+#[test]
+fn saved_sampling_resolves_forward_references_and_extension_inputs() {
+    let config = SignalSamplingConfig::from_json(r#"{
+        "signals":[
+            {"id":"Hold:h","type":"Hold","input_signal":"TradeAttrImpulse:p","update_signal":"TradeAttrImpulse:q"},
+            {"id":"Custom:x","type":"Custom","source":"TradeAttrImpulse:q",
+             "terms":["TradeAttrImpulse:p","TradeAttrImpulse:q"],"label":"last TradeAttrImpulse:p"},
+            {"id":"ExternalScalar:key","type":"ExternalScalar","instrument":"EX.A","key":"TradeAttrImpulse:p"},
+            {"id":"TradeAttrImpulse:p","type":"TradeAttrImpulse","instrument":"EX.A","attr":"price"},
+            {"id":"TradeAttrImpulse:q","type":"TradeAttrImpulse","instrument":"EX.A","attr":"quantity"}
+        ],
+        "output_signals":["TradeAttrImpulse:q","TradeAttrImpulse:p"],
+        "samplers":[
+            {"id":"ImpulseSampler:i","type":"ImpulseSampler","input_signal":"TradeAttrImpulse:q"},
+            {"id":"EOPSignalSampler:e","type":"EOPSignalSampler","input_signal":"TradeAttrImpulse:p",
+             "threshold":"TradeAttrImpulse:q","mode":"absolute"}
+        ],
+        "lookaheads":[
+            {"id":"TimeLookahead:t","type":"TimeLookahead","seconds":1,"signal":"TradeAttrImpulse:p"},
+            {"id":"SignalLookahead:s","type":"SignalLookahead","clock_signal":"TradeAttrImpulse:p",
+             "threshold_signal":"TradeAttrImpulse:q","observation_signal":"TradeAttrImpulse:p"}
+        ]
+    }"#).unwrap();
+    assert_eq!(config.signals[2].params["key"], "TradeAttrImpulse:p");
+    let id = config.signals[3].id.as_ref().unwrap();
+    let (price, qty) = (format!("{id}.price"), format!("{id}.quantity"));
+    assert_eq!(config.output_signals, [SignalId::from(qty.as_str()), SignalId::from(price.as_str())]);
+    assert_eq!(config.signals[0].params["input_signal"], price);
+    assert_eq!(config.signals[0].params["update_signal"], qty);
+    assert_eq!(config.signals[1].params["source"], qty);
+    assert_eq!(config.signals[1].params["terms"], serde_json::json!([price, qty]));
+    assert_eq!(config.signals[1].params["label"], "last TradeAttrImpulse:p");
+    assert_eq!(config.samplers[0].params["input_signal"], qty);
+    assert_eq!(config.samplers[1].params["input_signal"], price);
+    assert_eq!(config.samplers[1].params["threshold"], qty);
+    assert_eq!(config.lookaheads[0].params["signal"], price);
+    assert_eq!(config.lookaheads[1].params["clock_signal"], price);
+    assert_eq!(config.lookaheads[1].params["threshold_signal"], qty);
+    assert_eq!(config.lookaheads[1].params["observation_signal"], price);
 }
 
 #[test]
@@ -181,8 +381,8 @@ fn rejects_invalid_strategy_configs() {
         ),
         (
             "rejects_duplicate_signal_ids",
-            VALID_STRATEGY.replace("Midpoint:okx", "PricesForSize:coinbase"),
-            Validation("duplicate signal id PricesForSize:coinbase"),
+            VALID_STRATEGY.replace("Midpoint:okx", "SidePriceForSize:coinbase"),
+            Validation("duplicate signal id SidePriceForSize:coinbase"),
         ),
         (
             "rejects_side_valuations_on_an_aggressor",
@@ -426,7 +626,7 @@ fn reads_strategy_files_written_with_the_old_pnl_mark_names() {
 fn rejects_an_old_and_a_new_name_for_the_same_setting() {
     let both = VALID_STRATEGY.replace(
         "      \"pnl_monitor_params\": {",
-        "      \"pnl_mark_signal\": \"Midpoint:okx\",\n      \"pnl_valuation\": \"PricesForSize:coinbase.mean\",\n      \"pnl_monitor_params\": {",
+        "      \"pnl_mark_signal\": \"Midpoint:okx\",\n      \"pnl_valuation\": \"SidePriceForSize:coinbase\",\n      \"pnl_monitor_params\": {",
     );
 
     assert!(StrategyConfig::from_json(&both).is_err());
@@ -803,7 +1003,7 @@ fn rejects_invalid_runtime_and_venue_configs() {
 fn parses_quoter_side_valuations() {
     let json = VALID_STRATEGY.replacen(
         "\"valuation\": \"LinearCombination:fair\",",
-        "\"valuation\": \"LinearCombination:fair\", \"bid_valuation\": \"Midpoint:okx\", \"ask_valuation\": \"PricesForSize:coinbase.mean\",",
+        "\"valuation\": \"LinearCombination:fair\", \"bid_valuation\": \"Midpoint:okx\", \"ask_valuation\": \"SidePriceForSize:coinbase\",",
         1,
     );
     let config = StrategyConfig::from_json(&json).unwrap();
@@ -814,7 +1014,7 @@ fn parses_quoter_side_valuations() {
     );
     assert_eq!(
         config.actors[0].fields().ask_valuation,
-        Some(&SignalId::from("PricesForSize:coinbase.mean"))
+        Some(&SignalId::from("SidePriceForSize:coinbase"))
     );
     assert_eq!(config.actors[1].fields().bid_valuation, None);
 }
@@ -1251,21 +1451,21 @@ fn parses_valid_signal_sampling_json() {
             {
               "id": "EOPSignalSampler:coinbase_move",
               "type": "EOPSignalSampler",
-              "input_signal": "PricesForSize:coinbase.mean",
+              "input_signal": "SidePriceForSize:coinbase",
               "threshold": "Constant:threshold",
               "mode": "relative"
             }
           ],
           "signals": [
             {
-              "id": "PricesForSize:coinbase",
-              "type": "PricesForSize",
+              "id": "SidePriceForSize:coinbase",
+              "type": "SidePriceForSize", "side": "bid",
               "instrument": "COINBASE.MONUSD",
               "target_qty": 1000
             },
             {
-              "id": "BookLevel:kuru",
-              "type": "BookLevel",
+              "id": "BookLevelPrice:kuru",
+              "type": "BookLevelPrice", "side": "bid",
               "instrument": "KURU2.MONUSDC"
             },
             {
@@ -1279,7 +1479,7 @@ fn parses_valid_signal_sampling_json() {
               "instrument": "COINBASE.MONUSD"
             }
           ],
-          "output_signals": ["BookLevel:kuru.bid_price"],
+          "output_signals": ["BookLevelPrice:kuru"],
           "init_ts": 1699999900,
           "start_ts": 1700000000,
           "end_ts": 1700003600,
@@ -1298,12 +1498,12 @@ fn parses_valid_signal_sampling_json() {
     );
     assert_eq!(
         config.signals[0].id,
-        Some(SignalId::from("PricesForSize:coinbase"))
+        Some(SignalId::from("SidePriceForSize:coinbase"))
     );
     assert_eq!(config.signals.len(), 3);
     assert_eq!(
         config.output_signals,
-        vec![SignalId::from("BookLevel:kuru.bid_price")]
+        vec![SignalId::from("BookLevelPrice:kuru")]
     );
     assert_eq!(
         config.init_ts.as_ref().and_then(Value::as_i64),

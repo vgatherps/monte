@@ -2,7 +2,6 @@ use crate::data::{Data, bit};
 use crate::nodes::{Frame, Handler, Handlers, Nodes, Target};
 use crate::packet::PacketPlan;
 use crate::*;
-use crate::context::SignalContext;
 
 pub(super) struct Engine {
     nodes: Nodes,

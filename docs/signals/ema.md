@@ -24,7 +24,7 @@ ema   = alpha * input + (1.0 - alpha) * previous
 | --- | --- | --- | --- |
 | `input` | `Signal` | required | Numeric Signal to smooth |
 | `clock` | `Signal` | required | Numeric Signal; updates occur only when `clock` is valid and nonzero |
-| `length` | `Signal` | required | Numeric Signal (typically [`Constant`](constant.md)); clamped to `max(length, 2.0)` |
+| `length` | `Signal` | required | Number or numeric Signal; clamped to `max(length, 2.0)` |
 
 ## Behavior And Validity
 
@@ -41,17 +41,17 @@ ema   = alpha * input + (1.0 - alpha) * previous
   `1 - alpha` per sample even after the published mean rounds to the input.
   When the residual exceeds half the input magnitude, the update uses the
   weighted sum above to preserve small means after large jumps.
-  [BollingerBand](bollinger-band.md) shares this calculation.
+  [BollingerBands](bollinger-band.md) shares this calculation.
 
 ## Python Usage
 
 ```python
-from monte.signals import Constant, EMA, Midpoint, TimeClock
+from monte.signals import EMA, Midpoint, TimeClock
 
 mid_ema = EMA(
     input=Midpoint("COINBASE.MONUSD"),
     clock=TimeClock(interval_seconds=0.5),
-    length=Constant(100),
+    length=100,
 )
 ```
 
@@ -70,6 +70,6 @@ fitting metadata and a stable feature name.
 - [`WeightedEMA`](weighted-ema.md): EMA with per-sample weights.
 - [`VolumeClockedEMA`](volume-clocked-ema.md): EMA whose decay advances by
   observed volume instead of a discrete clock.
-- [`BollingerBand`](bollinger-band.md): `output="middle"` matches `EMA` on the
+- [`BollingerBands`](bollinger-band.md): `output="middle"` matches `EMA` on the
   same `input`, `clock`, and `length`, plus tracks exponentially weighted
   standard deviation bands.

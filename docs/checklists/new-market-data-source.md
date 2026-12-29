@@ -145,7 +145,7 @@ but still report their trades, so an RPI trade must not change the visible book.
    RPI ones. Otherwise one order with both kinds of fill is split live but not
    in replay.
 5. **Test such a mixed order** through live and replay. Updates and venue times
-   should match, and `AggressorTradeImpulse` should see one order.
+   should match, and `AggressorTrade` should see one order.
 6. **On an existing venue**, deploy live stream readers, including LiveViewer,
    before the recorder if they predate `PublicTradeUpdate::Rpi`: they lose any
    message containing it.
@@ -399,14 +399,14 @@ at the same observation phase, allowing for tick and lot precision.
   `BookField` (`BP`, `BQ`, `AQ`, `AP`). Check quantities against the book.
   For a valid uncrossed book, verify `BP < AP`, midpoint `(BP + AP) / 2`
   and spread `AP - BP` using expressions. Verify the denominator for bps.
-- Compare `TradeAttrImpulse` signed quantity and price with quantity, side
+- Compare `Trade` signed quantity and price with quantity, side
   and raw trades. Check aggressor sign, repeated trades, packet accumulation
   and reset timing for dropped or double-counted prints.
 - Sample bid and ask `PriceForNotional` at several depths. For jointly valid
   samples using the same metric, increasing size cannot raise the bid
   execution price or lower the ask execution price. Verify invalidation or
   clamping on insufficient depth and check for stale outputs on missing data.
-- Check `MarketDataCounter` packet and update counts against replay, including
+- Check `MarketDataCounts` packet and update counts against replay, including
   resets and synthetic events.
 
 Follow [fixture review](../core-workflow/testing.md#reviewing-a-fixture-diff).
@@ -441,7 +441,7 @@ clock samples. Exclude warm-up and check counter baselines at hour boundaries.
   - top-of-book & imbalance: `Midpoint`, `Microprice`
     (`exclude_own_orders=True`), and `TopOfBookImbalanceFitSignal`;
   - depth walk: `PriceForNotionalFitSignal` (e.g. `max_depth_bps=25`);
-  - book-change order flow: `PassiveOFIImpulse`;
+  - book-change order flow: `OFINet`;
   - trade flow: `TradeFlowImbalanceFitSignal` and
     `EventWeightedEMATradePriceFitSignal` (or `CumulativeTradeVolumeFitSignal`),
   sampled on a lightweight `ClockSampler` (e.g. 1s) so CSV serialization does

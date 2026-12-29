@@ -1,4 +1,4 @@
-# AggressorTradeImpulse
+# AggressorTrade
 
 Running-mode [impulse](../concepts/signals.md#impulses) Signal that reconstructs
 multi-print aggressor trades by subscribing directly to raw
@@ -16,7 +16,7 @@ When a single aggressive market order sweeps through multiple resting orders—o
 across several price levels or even multiple network packets—venues emit one
 trade print per resting fill. Looking at prints one by one understates the size
 of the sweep, while buffering until the sweep ends would introduce unacceptable
-lookahead or latency in live trading. `AggressorTradeImpulse` solves this in
+lookahead or latency in live trading. `AggressorTrade` solves this in
 real-time streaming by maintaining running cumulative totals per sweep and
 tagging every print with a stable `aggressor_key` so downstream consumers can
 react immediately and still group prints from the same taker order together.
@@ -26,12 +26,11 @@ react immediately and still group prints from the same taker order together.
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID |
-| `attr` | `str` | required | `"count"`, `"quantity"`, `"signed_quantity"`, `"average_price"`, `"notional"`, `"buy_notional"`, `"sell_notional"`, `"min_price"`, `"max_price"`, `"side"`, or `"aggressor_key"` |
 
 The aggregate attributes (`count`, `quantity`, `signed_quantity`,
 `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`,
 `max_price`) match
-[`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md), except
+[`TradePacket`](trade-packet-accumulator-impulse.md), except
 totals accumulate across all prints of the current aggressor sweep rather than
 resetting at each packet boundary. Two additional attributes identify the sweep:
 
@@ -44,7 +43,7 @@ resetting at each packet boundary. Two additional attributes identify the sweep:
 ## Aggressor Grouping Key By Venue
 
 Where a venue exposes a native taker order ID or on-chain transaction hash,
-`AggressorTradeImpulse` groups prints using that exact identifier; on venues
+`AggressorTrade` groups prints using that exact identifier; on venues
 that do not, it falls back to grouping consecutive prints that share
 `(venue_timestamp_ns, side)`:
 
@@ -79,27 +78,30 @@ that do not, it falls back to grouping consecutive prints that share
     into the running totals (including across packet boundaries).
   - Otherwise, resets the running totals to the new trade.
 - Marks the Signal dirty on every trade print so `ImpulseSampler` captures every
-  step. When sampling multiple sibling `AggressorTradeImpulse` attributes
+  step. When sampling multiple sibling `AggressorTrade` attributes
   together (e.g. `notional` and `aggressor_key`), `signal_sampling` updates all
   subscribed Signals before writing the sampled row, so `aggressor_key` ties
   running rows from the same aggressor together cleanly.
 
 ## Python Usage
 
+`AggressorTradeImpulse(instrument, "notional")` selects `AggressorTrade(instrument).notional`.
+
 ```python
 from monte.signal_sampling import ImpulseSampler
-from monte.signals import AggressorTradeImpulse
+from monte.signals import AggressorTrade
 
-agg_notional = AggressorTradeImpulse("COINBASE.MONUSD", attr="notional")
-agg_key = AggressorTradeImpulse("COINBASE.MONUSD", attr="aggressor_key")
-agg_fills = AggressorTradeImpulse("COINBASE.MONUSD", attr="count")
+sweep = AggressorTrade("COINBASE.MONUSD")
+agg_notional = sweep.notional
+agg_key = sweep.aggressor_key
+agg_fills = sweep.count
 
 sampler = ImpulseSampler(agg_notional)
 ```
 
 ## Related Signals
 
-- [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md):
+- [`TradePacket`](trade-packet-accumulator-impulse.md):
   aggregates trades within a single market-data packet.
-- [`TradeAttrImpulse`](trade-attr-impulse.md): emits each individual trade
+- [`Trade`](trade-attr-impulse.md): emits each individual trade
   separately.

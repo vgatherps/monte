@@ -21,6 +21,7 @@ libm.workspace = true
 rustc-hash = "2.1"
 serde.workspace = true
 serde_json.workspace = true
+smallvec = "1"
 
 [dev-dependencies]
 proptest.workspace = true

@@ -1,157 +1,57 @@
-//! `TimeToExpiry` signal.
-//!
-//! Parameters:
-//! - `expiry_s`: positive integer UNIX expiry timestamp in seconds.
-//! - `unit`: optional string, `"years"` (default, 365-day year = `31_536_000` s)
-//!   or `"seconds"`.
-//!
-//! Behavior:
-//! - Subscribes to `now_ns` updates (`on_now_changed`), computing
-//!   `expiry_ns - now_ns` in exact integer nanoseconds before converting to
-//!   `f64` so no epoch-timestamp precision is lost.
-//! - Starts invalid until the first event sets `now_ns`.
-//! - Becomes invalid when `now_ns == 0` or `now_ns >= expiry_ns` (at or past
-//!   maturity), preventing division by zero in downstream rate calculations.
-
-use monte_config::SignalConfig;
-use monte_core::SignalId;
-use serde_json::Value;
-
-use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
-};
+use crate::prelude::*;
 
 pub(crate) const NS_PER_SECOND: u64 = 1_000_000_000;
 /// 365-day year in seconds, matching Pendle `MarketMathCore.IMPLIED_RATE_TIME`.
 pub(crate) const SECONDS_PER_YEAR: f64 = 31_536_000.0;
 pub(crate) const NS_PER_YEAR: f64 = SECONDS_PER_YEAR * (NS_PER_SECOND as f64);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ExpiryUnit {
-    Years,
-    Seconds,
-}
+#[derive(Clone, Copy, Choice)]
+enum ExpiryUnit { Years, Seconds }
 
-#[derive(Clone, Debug)]
-struct TimeToExpirySignal {
-    id: SignalId,
-    expiry_ns: u64,
+#[derive(Params)]
+struct ExpiryParams {
+    #[param(gt = 0, lt = (u64::MAX / NS_PER_SECOND + 1) as f64)]
+    expiry_s: u64,
+    #[param(default = ExpiryUnit::Years)]
     unit: ExpiryUnit,
-    value: SignalValue,
-    is_valid: bool,
 }
 
-impl Signal for TimeToExpirySignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
+pub(crate) struct TimeToExpirySignal {
+    expiry_ns: u64,
+    unit_ns: f64,
+}
 
-    fn dependencies(&self) -> &[SignalId] {
-        &[]
-    }
+#[derive(Io)]
+pub(crate) struct ExpiryIo<'a> {
+    now: Now<'a>,
+    remaining: Output<'a, f64>,
+}
 
-    fn now_subscribed(&self) -> bool {
-        true
-    }
-
-    fn on_now_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let now_ns = ctx.now_ns();
-        let next = if now_ns == 0 || now_ns >= self.expiry_ns {
-            None
-        } else {
-            let remaining_ns = (self.expiry_ns - now_ns) as f64;
-            let value = match self.unit {
-                ExpiryUnit::Years => remaining_ns / NS_PER_YEAR,
-                ExpiryUnit::Seconds => remaining_ns / (NS_PER_SECOND as f64),
-            };
-            Some(value).filter(|v| v.is_finite() && *v > 0.0)
+/// Remaining time until a fixed UNIX expiry, in years or seconds.
+#[signal(name = "TimeToExpiry")]
+impl TimeToExpirySignal {
+    #[init]
+    fn init(params: ExpiryParams) -> Result<Self, BuildError> {
+        let unit_ns = match params.unit {
+            ExpiryUnit::Years => NS_PER_YEAR,
+            ExpiryUnit::Seconds => NS_PER_SECOND as f64,
         };
-        self.set_number_and_validity(next)
+        Ok(Self { expiry_ns: params.expiry_s * NS_PER_SECOND, unit_ns })
     }
 
-    fn value(&self) -> SignalValue {
-        self.value.clone()
+    #[on(now)]
+    fn advance(&mut self, io: ExpiryIo<'_>) {
+        let now = io.now.ns();
+        io.remaining.write_or_invalidate((now != 0 && now < self.expiry_ns)
+            .then(|| (self.expiry_ns - now) as f64 / self.unit_ns));
     }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
-impl MutableSignalState for TimeToExpirySignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-/// Parse required positive integer `expiry_s` (UNIX seconds) and convert to `u64` nanoseconds.
-pub(crate) fn required_expiry_ns_param(config: &SignalConfig) -> Result<u64, BuildError> {
-    let expiry_s = match config.params.get("expiry_s") {
-        Some(value) => {
-            value
-                .as_u64()
-                .filter(|&v| v > 0)
-                .ok_or_else(|| BuildError::InvalidField {
-                    signal: config.id.clone(),
-                    field: "expiry_s".to_owned(),
-                    message: "must be a positive integer UNIX timestamp in seconds".to_owned(),
-                })?
-        }
-        None => {
-            return Err(BuildError::MissingField {
-                signal: config.id.clone(),
-                field: "expiry_s".to_owned(),
-            });
-        }
-    };
-    expiry_s
-        .checked_mul(NS_PER_SECOND)
-        .ok_or_else(|| BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "expiry_s".to_owned(),
-            message: "expiry_s overflows u64 nanoseconds".to_owned(),
-        })
-}
-
-fn optional_unit_param(config: &SignalConfig) -> Result<ExpiryUnit, BuildError> {
-    match config.params.get("unit") {
-        None | Some(Value::Null) => Ok(ExpiryUnit::Years),
-        Some(Value::String(s)) => match s.as_str() {
-            "years" => Ok(ExpiryUnit::Years),
-            "seconds" => Ok(ExpiryUnit::Seconds),
-            _ => Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "unit".to_owned(),
-                message: "must be \"years\" or \"seconds\"".to_owned(),
-            }),
-        },
-        Some(_) => Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "unit".to_owned(),
-            message: "must be \"years\" or \"seconds\"".to_owned(),
-        }),
-    }
-}
-
-pub(crate) fn build_time_to_expiry_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    Ok(Box::new(TimeToExpirySignal {
-        id: required_id(config)?,
-        expiry_ns: required_expiry_ns_param(config)?,
-        unit: optional_unit_param(config)?,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use monte_core::SignalId;
+    use serde_json::Value;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},

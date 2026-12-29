@@ -1,20 +1,9 @@
 //! Defer pure formula suffixes only when every reader accepts packet-final values.
 //! If the last result is invalid, its retained value may have come from inside
 //! this packet. Replay the input changes in that case, without replaying feeds.
-use super::{Engine, MutableSignalState, SignalContext, SignalGraph, SignalId, SignalNotification};
+use super::{Engine, ExpressionSignal, LinearCombinationSignal, SignalGraph, SignalId, SignalNotification};
 use crate::data::{Data, bit};
-/// A dependency-only formula whose entire state is its number and validity.
-/// Both dependency callbacks must recompute from the context's numeric cache
-/// alone. No clocks, direct subscriptions, history, cleanup or side effects.
-pub trait PacketFormula: MutableSignalState {
-    /// Reductions benefit from batching. Cheap transforms only join a
-    /// batch when needed to carry a reduction to an Actor.
-    fn starts_batch(&self) -> bool {
-        false
-    }
-
-    fn evaluate(&self, context: &SignalContext) -> Option<f64>;
-}
+use std::any::TypeId;
 
 type Number = (f64, bool);
 
@@ -56,12 +45,12 @@ impl SignalGraph {
             selected[i] = excluded.selected[first[i] / 64] & bit(first[i]) == 0
                 && (targets.selected[first[i] / 64] & bit(first[i]) != 0 || !outgoing[i].is_empty())
                 && outgoing[i].iter().all(|&child| selected[child])
-                && self.formulas[i].is_some();
+                && [TypeId::of::<LinearCombinationSignal>(), TypeId::of::<ExpressionSignal>()].contains(&self.node_types[i]);
         }
         let mut reached = vec![false; selected.len()];
         for i in 0..selected.len() {
             if !selected[i] { continue; }
-            selected[i] = reached[i] || self.formulas[i] == Some(true);
+            selected[i] = reached[i] || self.node_types[i] == TypeId::of::<LinearCombinationSignal>();
             if selected[i] {
                 for &child in &outgoing[i] { reached[child] = true; }
             }

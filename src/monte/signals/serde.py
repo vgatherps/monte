@@ -7,7 +7,7 @@ import os
 import subprocess
 from typing import Any, Callable, TypeVar, overload
 
-from . import book, component, generated, market_update, rates, trade
+from . import component, generated
 from .signal import Integer, Number, Signal, Text, _Node, require
 from monte._hashing import canonical_json_digest
 
@@ -17,44 +17,7 @@ _ConstructorT = TypeVar("_ConstructorT", bound=_Constructor)
 _BUILTINS: dict[str, _Constructor] = {
     name: getattr(component, name, getattr(generated, name)) for name in generated._SIGNALS
 }
-_BUILTINS.update({
-    "Accumulator": component.Accumulator,
-    "Aggregate": component.Aggregate,
-    "Hold": component.Hold,
-    "PreviousPacket": component.PreviousPacket,
-    "Constant": component.Constant,
-    "Invalid": component.Invalid,
-    "TimeClock": component.TimeClock,
-    "Cond": component.Cond,
-    "Expression": component.Expression,
-    "EMA": component.EMA,
-    "WeightedEMA": component.WeightedEMA,
-    "EWCovariance": component.EWCovariance,
-    "RollingRank": component.RollingRank,
-    "BollingerBand": component.BollingerBand,
-    "VolumeClockedEMA": component.VolumeClockedEMA,
-    "LinearCombination": component.LinearCombination,
-    "TreeEnsemble": component.TreeEnsemble,
-    "TimeLag": component.TimeLag,
-    "TimeToExpiry": rates.TimeToExpiry,
-    "ImpliedApy": rates.ImpliedApy,
-    "RealizedApy": rates.RealizedApy,
-    "CandleField": market_update.CandleField,
-    "MarketDataCounter": market_update.MarketDataCounter,
-    "ExternalScalar": market_update.ExternalScalar,
-    "TradeAttrImpulse": trade.TradeAttrImpulse,
-    "TradePacketAccumulatorImpulse": trade.TradePacketAccumulatorImpulse,
-    "AggressorTradeImpulse": trade.AggressorTradeImpulse,
-    "TradeImpactImpulse": trade.TradeImpactImpulse,
-    "Midpoint": book.Midpoint,
-    "Microprice": book.Microprice,
-    "BookField": book.BookField,
-    "PriceForSize": book.PriceForSize,
-    "PriceForNotional": book.PriceForNotional,
-    "PriceForRestingQuantity": book.PriceForRestingQuantity,
-    "BookActivityImpulse": book.BookActivityImpulse,
-    "PassiveOFIImpulse": book.PassiveOFIImpulse,
-})
+_BUILTINS.update(generated._VARIANTS)
 _CUSTOM_SIGNAL_TYPES: dict[str, _Constructor] = {}
 _IMPORTED_SIGNAL_MODULES: set[str] = set()
 
@@ -137,12 +100,22 @@ def deserialize_signal_closure(
 
 
 def _needs_upgrade(specs: Iterable[Mapping[str, Any]]) -> bool:
-    return any(
-        spec.get("type") in (
-            "BlockchainAttr",
-        )
-        for spec in specs
-    )
+    now_ids = set()
+    copied_ids = set()
+    for spec in specs:
+        kind = spec.get("type")
+        if kind in (
+            "RollingRank", "EWCovariance", "BookActivityImpulse", "BollingerBand",
+            "TradeAttrImpulse", "TradePacketAccumulatorImpulse", "AggressorTradeImpulse",
+            "PassiveOFIImpulse", "CandleField", "BlockchainAttr", "MarketDataCounter", "TradeImpactImpulse", "Aggregate",
+            "BookField", "PriceForSize", "PriceForNotional", "PriceForRestingQuantity",
+        ):
+            return True
+        if kind == "Now":
+            now_ids.add(spec["id"])
+        elif kind in ("Hold", "PreviousPacket") and isinstance(spec.get("input_signal"), str):
+            copied_ids.add(spec["input_signal"])
+    return not now_ids.isdisjoint(copied_ids)
 
 
 def _upgrade_signals(specs: list[Mapping[str, Any]]) -> dict[str, Any]:

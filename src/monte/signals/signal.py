@@ -120,43 +120,9 @@ class _Node(_Frozen):
         return list(nodes.values())
 
     def readable_str(self, expand: bool = False) -> str:
-        label = self._readable_str()
-        if not expand:
-            return label
-        expanded_dependencies = [
-            (dependency_label, dependency.readable_str(expand=expand).splitlines())
-            for dependency_label, dependency in _labeled_signal_dependencies(self)
-        ]
-        if self.name == "Expression" and len(expanded_dependencies) == 1:
-            dependency_label, dependency_lines = expanded_dependencies[0]
-            if len(dependency_lines) == 1 and label.endswith(")"):
-                return f"{label[:-1]}, {dependency_label}={dependency_lines[0]})"
-        expanded_label = self._expanded_readable_str(label, expanded_dependencies)
-        if expanded_label is not None:
-            return expanded_label
-        lines = [label]
-        for dependency_label, dependency_lines in expanded_dependencies:
-            lines.append(f"  {dependency_label}: {dependency_lines[0]}")
-            lines.extend(f"  {line}" for line in dependency_lines[1:])
-        return "\n".join(lines)
+        from ._labels import readable_str
 
-    def _readable_str(self) -> str:
-        if not self.params:
-            return self.name
-        params = ", ".join(
-            f"{key}={_readable_value(value)}" for key, value in self.params.items()
-        )
-        return f"{self.name}({params})"
-
-    def _expanded_readable_str(
-        self,
-        label: str,
-        expanded_dependencies: list[tuple[str, list[str]]],
-    ) -> str | None:
-        return None
-
-    def _compact_readable_str(self) -> str:
-        return self._readable_str()
+        return readable_str(self, expand)
 
     def _compute_instruments(self, memo: dict[int, set[str]]) -> set[str]:
         sources = self.params
@@ -204,85 +170,67 @@ class Signal(_Node):
 class Number(Signal):
     """Signal with a numeric output. Operators build Expression nodes."""
 
-    def __add__(self, other: object) -> object:
-        return self._binary_expression("s0+s1", other)
+    def __add__(self, other: Number | float) -> Number:
+        return _binary("s0+s1", self, other)
 
-    def __radd__(self, other: object) -> object:
-        return self._reverse_binary_expression("s0+s1", other)
+    def __radd__(self, other: Number | float) -> Number:
+        return _binary("s0+s1", other, self)
 
-    def __sub__(self, other: object) -> object:
-        return self._binary_expression("s0-s1", other)
+    def __sub__(self, other: Number | float) -> Number:
+        return _binary("s0-s1", self, other)
 
-    def __rsub__(self, other: object) -> object:
-        return self._reverse_binary_expression("s0-s1", other)
+    def __rsub__(self, other: Number | float) -> Number:
+        return _binary("s0-s1", other, self)
 
-    def __mul__(self, other: object) -> object:
-        return self._binary_expression("s0*s1", other)
+    def __mul__(self, other: Number | float) -> Number:
+        return _binary("s0*s1", self, other)
 
-    def __rmul__(self, other: object) -> object:
-        return self._reverse_binary_expression("s0*s1", other)
+    def __rmul__(self, other: Number | float) -> Number:
+        return _binary("s0*s1", other, self)
 
-    def __truediv__(self, other: object) -> object:
-        return self._binary_expression("s0/s1", other)
+    def __truediv__(self, other: Number | float) -> Number:
+        return _binary("s0/s1", self, other)
 
-    def __rtruediv__(self, other: object) -> object:
-        return self._reverse_binary_expression("s0/s1", other)
+    def __rtruediv__(self, other: Number | float) -> Number:
+        return _binary("s0/s1", other, self)
 
-    def __pow__(self, other: object, modulo: object | None = None) -> object:
+    def __pow__(self, other: Number | float, modulo: object | None = None) -> Number:
         if modulo is not None:
             return NotImplemented
-        return self._binary_expression("pow(s0,s1)", other)
+        return _binary("pow(s0,s1)", self, other)
 
-    def __rpow__(self, other: object) -> object:
-        return self._reverse_binary_expression("pow(s0,s1)", other)
+    def __rpow__(self, other: Number | float) -> Number:
+        return _binary("pow(s0,s1)", other, self)
 
-    def __neg__(self) -> "Signal":
-        from .component import Expression
+    def __lt__(self, other: Number | float) -> Number:
+        return _binary("s0<s1", self, other)
+
+    def __le__(self, other: Number | float) -> Number:
+        return _binary("s0<=s1", self, other)
+
+    def __gt__(self, other: Number | float) -> Number:
+        return _binary("s0>s1", self, other)
+
+    def __ge__(self, other: Number | float) -> Number:
+        return _binary("s0>=s1", self, other)
+
+    def __neg__(self) -> Number:
+        from .generated import Expression
 
         return Expression("-s0", [self])
 
-    def __abs__(self) -> "Signal":
-        from .component import Expression
+    def __abs__(self) -> Number:
+        from .generated import Expression
 
         return Expression("abs(s0)", [self])
 
-    def __lt__(self, other: object) -> object:
-        return self._binary_expression("s0<s1", other)
 
-    def __le__(self, other: object) -> object:
-        return self._binary_expression("s0<=s1", other)
+def _binary(expression: str, left: Number | float, right: Number | float) -> Number:
+    from .generated import Expression
 
-    def __gt__(self, other: object) -> object:
-        return self._binary_expression("s0>s1", other)
-
-    def __ge__(self, other: object) -> object:
-        return self._binary_expression("s0>=s1", other)
-
-    def _binary_expression(self, expression: str, other: object) -> object:
-        other_signal = self._coerce_operand(other)
-        if other_signal is None:
-            return NotImplemented
-        from .component import Expression
-
-        return Expression(expression, [self, other_signal])
-
-    def _reverse_binary_expression(self, expression: str, other: object) -> object:
-        other_signal = self._coerce_operand(other)
-        if other_signal is None:
-            return NotImplemented
-        from .component import Expression
-
-        return Expression(expression, [other_signal, self])
-
-    @staticmethod
-    def _coerce_operand(value: object) -> "Signal | None":
-        if isinstance(value, Signal):
-            return value
-        if isinstance(value, int | float) and not isinstance(value, bool):
-            from .component import Constant
-
-            return Constant(value)
-        return None
+    if not isinstance(left, (_Node, int, float)) or not isinstance(right, (_Node, int, float)):
+        return NotImplemented
+    return Expression(expression, [left, right])
 
 
 class Integer(Number):
@@ -344,106 +292,26 @@ def require(field: str, value: object, expected: type[_T] | tuple[type[_T], ...]
     raise TypeError(f"{field} must be a {want}, got {actual}")
 
 
-def _input(field: str, value: object, expected: type[_T]) -> _T:
+def _column(field: str, value: object, expected: type[_T]) -> _T:
     if expected is Number and isinstance(value, int | float) and not isinstance(value, bool):
-        from .component import Constant
+        from .generated import Constant
 
         value = Constant(value)
     return require(field, value, expected)
+
+
+def _input(field: str, value: object, expected: type[_T]) -> _T:
+    if expected is Number and isinstance(value, Integer):
+        from .generated import ToNumber
+
+        value = ToNumber(value)
+    return _column(field, value, expected)
 
 
 def _signal_list(field: str, values: Sequence[object], expected: type[_T]) -> tuple[_T, ...]:
     if isinstance(values, Mapping | str | bytes | bytearray):
         raise TypeError(f"{field} must be a sequence of Signals")
     return tuple(_input(f"{field}[{i}]", value, expected) for i, value in enumerate(values))
-
-
-def _require_signal(field: str, value: object) -> None:
-    if not isinstance(value, Signal):
-        raise TypeError(f"{field} must be a Signal, got {type(value).__name__}")
-
-
-def _require_optional_signal(field: str, value: object) -> None:
-    if value is not None and not isinstance(value, Signal):
-        raise TypeError(f"{field} must be a Signal or None, got {type(value).__name__}")
-
-
-def _readable_value(value: Any) -> str:
-    if isinstance(value, Signal):
-        return value.readable_str()
-    if isinstance(value, Mapping):
-        items = ", ".join(
-            f"{key}: {_readable_value(item)}" for key, item in value.items()
-        )
-        return f"{{{items}}}"
-    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
-        return "[" + ", ".join(_readable_value(item) for item in value) + "]"
-    if isinstance(value, str):
-        return value
-    return str(value)
-
-
-def _labeled_signal_dependencies(signal: Signal) -> list[tuple[str, Signal]]:
-    dependencies: list[tuple[str, Signal]] = []
-    for key, value in signal.params.items():
-        _collect_labeled_signal_dependencies(
-            signal.name,
-            str(key),
-            value,
-            dependencies,
-        )
-    return dependencies
-
-
-def _collect_labeled_signal_dependencies(
-    signal_name: str,
-    label: str,
-    value: Any,
-    dependencies: list[tuple[str, Signal]],
-) -> None:
-    if isinstance(value, Signal):
-        dependencies.append((_readable_dependency_label(label), value))
-        return
-    if isinstance(value, Mapping):
-        parent_label = _readable_dependency_label(label)
-        for key, item in value.items():
-            _collect_labeled_signal_dependencies(
-                signal_name,
-                f"{parent_label}.{_readable_dependency_label(str(key))}",
-                item,
-                dependencies,
-            )
-        return
-    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
-        parent_label = _readable_dependency_label(label)
-        for index, item in enumerate(value):
-            item_label = (
-                f"s{index}"
-                if signal_name == "Expression" and label == "signals"
-                else f"{parent_label}[{index}]"
-            )
-            _collect_labeled_signal_dependencies(
-                signal_name,
-                item_label,
-                item,
-                dependencies,
-            )
-
-
-def _readable_dependency_label(label: str) -> str:
-    label = {
-        "input_signal": "input",
-        "snap_signal": "snap",
-        "reset_signal": "reset",
-        "signal_if_true": "true",
-        "signal_if_false": "false",
-        "observation_signal": "observation",
-        "clock_signal": "clock",
-        "threshold_signal": "threshold",
-    }.get(label, label)
-    if label.endswith("_signal"):
-        return label[: -len("_signal")]
-    return label
 
 
 def _postorder(

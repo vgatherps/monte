@@ -3,14 +3,14 @@
 Uses synthetic Hyperliquid MON perpetual data (`BookSampler` + `TradeSampler`,
 238 rows) where trade packets do not emit synthetic book updates:
 
-1. A validity-toggling clock (`Cond(TradeAttrImpulse(signed_quantity) != 0,
+1. A validity-toggling clock (`Cond(Trade(signed_quantity) != 0,
    Constant(1.0), Invalid())`) driving `EMA`, `WeightedEMA`, and
-   `BollingerBand` on `Microprice` (in ticks). After the first trade, each
+   `BollingerBands` on `Microprice` (in ticks). After the first trade, each
    later trade flips the clock from invalid to valid with the same value
    (`1.0`), exercising validity-only clock ticks.
 2. A persistent clock (`Constant(1.0)`) with an impulse input
-   (`TradeAttrImpulse(signed_quantity)`) driving `EMA`, `WeightedEMA`,
-   `VolumeClockedEMA`, and `BollingerBand`, exercising after-packet impulse
+   (`Trade(signed_quantity)`) driving `EMA`, `WeightedEMA`,
+   `VolumeClockedEMA`, and `BollingerBands`, exercising after-packet impulse
    cleanup between trade rows and subsequent book rows.
 """
 import csv
@@ -22,8 +22,8 @@ from monte.signal_sampling import (
     BookSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
 from monte.signals import (
-    BollingerBand, BookField, Cond, Constant, EMA, Expression, Invalid,
-    Microprice, TradeAttrImpulse, VolumeClockedEMA, WeightedEMA,
+    BollingerBands, BookField, Cond, Constant, EMA, Expression, Invalid,
+    Microprice, Trade, VolumeClockedEMA, WeightedEMA,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
 
@@ -37,8 +37,8 @@ BID = BookField(INSTRUMENT, "bid", "price", 0)
 BID_QUANTITY = BookField(INSTRUMENT, "bid", "quantity", 0)
 ASK_QUANTITY = BookField(INSTRUMENT, "ask", "quantity", 0)
 ASK = BookField(INSTRUMENT, "ask", "price", 0)
-TRADE_SIGNED_QTY = TradeAttrImpulse(INSTRUMENT, "signed_quantity")
-TRADE_PRICE = TradeAttrImpulse(INSTRUMENT, "price")
+TRADE_SIGNED_QTY = Trade(INSTRUMENT).signed_quantity
+TRADE_PRICE = Trade(INSTRUMENT).price
 
 MICROPRICE_TICKS = Expression(f"s0 * {TICKS}", [Microprice(INSTRUMENT)])
 ONE = Constant(1.0)
@@ -53,13 +53,13 @@ VALIDITY_CLOCK = Cond(
 
 CLOCKED_EMA = EMA(MICROPRICE_TICKS, VALIDITY_CLOCK, LENGTH)
 CLOCKED_WEMA = WeightedEMA(MICROPRICE_TICKS, ONE, VALIDITY_CLOCK, LENGTH)
-CLOCKED_BB_MIDDLE = BollingerBand(MICROPRICE_TICKS, VALIDITY_CLOCK, LENGTH, NUM_STD, "middle")
-CLOCKED_BB_UPPER = BollingerBand(MICROPRICE_TICKS, VALIDITY_CLOCK, LENGTH, NUM_STD, "upper")
+CLOCKED_BB_MIDDLE = BollingerBands(MICROPRICE_TICKS, VALIDITY_CLOCK, LENGTH, NUM_STD).middle
+CLOCKED_BB_UPPER = BollingerBands(MICROPRICE_TICKS, VALIDITY_CLOCK, LENGTH, NUM_STD).upper
 
 IMPULSE_EMA = EMA(TRADE_SIGNED_QTY, ONE, LENGTH)
 IMPULSE_WEMA = WeightedEMA(TRADE_SIGNED_QTY, ONE, ONE, LENGTH)
 IMPULSE_VCEMA = VolumeClockedEMA(TRADE_SIGNED_QTY, ONE, LENGTH)
-IMPULSE_BB_MIDDLE = BollingerBand(TRADE_SIGNED_QTY, ONE, LENGTH, NUM_STD, "middle")
+IMPULSE_BB_MIDDLE = BollingerBands(TRADE_SIGNED_QTY, ONE, LENGTH, NUM_STD).middle
 
 
 def sampling_spec(output_path):

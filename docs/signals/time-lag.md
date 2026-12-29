@@ -105,9 +105,9 @@ The gap alone cannot establish which venue leads.
 - An invalid or non-finite observation produces an invalid result when the
   target reaches it. The lookup never skips back to an older valid value.
 - If several updates share a timestamp, the last one wins, including
-  after-packet cleanup. For example, a [`TradeImpactImpulse`](trade-impact-impulse.md)
+  after-packet cleanup. For example, a [`SignedPowerNotionalImpulse`](trade-impact-impulse.md)
   that resets from 40 to zero leaves zero in history. To retain trade flow,
   accumulate it with [`Accumulator`](accumulator.md) before applying the lag.
-- The graph records changes in a queue. As time advances it discards older
+- `TimeLag` records input changes in a queue. At each `now` event it discards older
   entries, keeping the last observation at or before the target and all
   newer observations.

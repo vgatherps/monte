@@ -2,7 +2,7 @@
 use crate::author::{Io, PortType, Ports, Spec, Subscriptions};
 use crate::data::{Arena, Builder, Span};
 use crate::*;
-use crate::context::SignalContext;
+use std::any::TypeId;
 use std::cell::Cell;
 
 pub type Handler = unsafe fn(*mut u8, &Frame<'_>) -> u64;
@@ -185,7 +185,7 @@ pub(crate) struct Definition {
     pub inputs: Vec<(&'static Spec, Vec<SignalId>)>,
     pub subs: Subscriptions,
     pub handlers: &'static Handlers,
-    pub ty: Option<bool>,
+    pub ty: TypeId,
     pub install: Box<dyn FnOnce(&mut Wiring<'_>) -> u32>,
 }
 
@@ -196,7 +196,7 @@ impl Definition {
             inputs,
             subs,
             handlers: C::HANDLERS,
-            ty: None,
+            ty: TypeId::of::<C>(),
             install: Box::new(move |wiring| {
                 let ports = Ports::<C>::layout(wiring);
                 wiring.arena.push(Node { signal, index: wiring.index as u32, ports })

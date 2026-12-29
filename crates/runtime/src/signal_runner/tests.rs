@@ -194,6 +194,19 @@ fn runner_rejects_unknown_output_during_graph_build() {
 }
 
 #[test]
+fn runner_loads_saved_text_and_integer_copies() {
+    let config = parse_config(json!({
+        "group":"copies", "signals":crate::saved_copies("BINANCE.BTCUSDT"),
+        "outputs":[{"name":"hash","signal_id":"PreviousPacket:hash"},
+                   {"name":"time","signal_id":"PreviousPacket:time"}],
+        "sink":{"type":"stdout"}
+    }));
+    SignalRunner::new(&config, &SignalRegistry::with_builtins()).unwrap();
+    assert_eq!(config.outputs[0].signal_id.as_str(), "PreviousPacketText:hash");
+    assert_eq!(config.outputs[1].signal_id.as_str(), "PreviousPacketInteger:time");
+}
+
+#[test]
 fn validate_only_validates_config_and_signal_graph_without_nats() {
     let dir = std::env::temp_dir().join(format!(
         "monte-signal-runner-validate-{}-{}",
@@ -709,15 +722,14 @@ fn time_clock_and_impulse_signals_emit_at_eop_and_clock_boundaries() {
                 "snap_signal": "TimeClock:c100"
             },
             {
-                "id": "TradeAttrImpulse:px",
-                "type": "TradeAttrImpulse",
-                "instrument": "BINANCE.BTCUSDT",
-                "attr": "price"
+                "id": "Trade:px",
+                "type": "Trade",
+                "instrument": "BINANCE.BTCUSDT"
             }
         ],
         "outputs": [
             {"name": "clock_count", "signal_id": "Accumulator:ticks"},
-            {"name": "trade_px", "signal_id": "TradeAttrImpulse:px"}
+            {"name": "trade_px", "signal_id": "Trade:px.price"}
         ],
         "sink": {"type": "stdout"}
     }));
@@ -726,7 +738,7 @@ fn time_clock_and_impulse_signals_emit_at_eop_and_clock_boundaries() {
     let mut sink = RecordingSink::default();
 
     // Seed the book to start the live clock grid. Both Accumulator (0.0) and
-    // TradeAttrImpulse (starts valid at 0.0) emit their initial valid values on
+    // Trade (starts valid at 0.0) emit their initial valid values on
     // first EOP once the feed seeds.
     runner.on_envelope(
         snapshot_envelope("BINANCE.BTCUSDT", base_ns, 0, 100.0, 102.0),
@@ -745,7 +757,7 @@ fn time_clock_and_impulse_signals_emit_at_eop_and_clock_boundaries() {
         Some(SignalOutputValue::Number(0.0))
     );
 
-    // Trade packet arrives -> TradeAttrImpulse emits 101.5 at EOP before
+    // Trade packet arrives -> Trade emits 101.5 at EOP before
     // after_packet cleanup resets it back to 0.0!
     let t_trade = base_ns + 50_000_000;
     clock.advance_to(t_trade);
@@ -2834,10 +2846,10 @@ fn raw_market_data_subscriptions_are_inferred_and_gate_dependents() {
     let config = parse_config(json!({
         "group": "raw",
         "signals": [
-            {"id":"AggressorTradeImpulse:q","type":"AggressorTradeImpulse",
-             "attr":"quantity","instrument":"COINBASE.BTCUSD"},
+            {"id":"AggressorTrade:q","type":"AggressorTrade",
+             "instrument":"COINBASE.BTCUSD"},
             {"id":"TimeClock:c","type":"TimeClock","interval_seconds":0.1},
-            {"id":"Accumulator:a","type":"Accumulator","input_signal":"AggressorTradeImpulse:q",
+            {"id":"Accumulator:a","type":"Accumulator","input_signal":"AggressorTrade:q.quantity",
              "snap_signal":"TimeClock:c"}
         ],
         "outputs":[{"name":"total","signal_id":"Accumulator:a"}],
@@ -2846,7 +2858,7 @@ fn raw_market_data_subscriptions_are_inferred_and_gate_dependents() {
     let runner = SignalRunner::new(&config, &SignalRegistry::with_builtins()).unwrap();
     let instrument = InstrumentId::from("COINBASE.BTCUSD");
     assert_eq!(runner.feed_instruments(), std::slice::from_ref(&instrument));
-    for id in ["AggressorTradeImpulse:q", "Accumulator:a"] {
+    for id in ["AggressorTrade:q.quantity", "Accumulator:a"] {
         let required = runner
             .market_data()
             .signal_graph
@@ -2861,9 +2873,9 @@ fn throttled_impulses_keep_their_value_and_event_time_after_packet_cleanup() {
     let clock = SimulatedClock::install(base);
     let config = parse_config(json!({
         "group":"impulses",
-        "signals":[{"id":"TradeAttrImpulse:px","type":"TradeAttrImpulse",
-                    "instrument":"BINANCE.BTCUSDT","attr":"price"}],
-        "outputs":[{"name":"trade_px","signal_id":"TradeAttrImpulse:px","min_publish_interval_ms":100}],
+        "signals":[{"id":"Trade:px","type":"Trade",
+                    "instrument":"BINANCE.BTCUSDT"}],
+        "outputs":[{"name":"trade_px","signal_id": "Trade:px.price","min_publish_interval_ms":100}],
         "sink":{"type":"stdout"}
     }));
     let mut runner = SignalRunner::new(&config, &SignalRegistry::with_builtins()).unwrap();

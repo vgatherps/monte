@@ -18,145 +18,84 @@
 //!   the sum. Before the first addition it recovers when dependencies seed.
 //!   After that it requires a reset. Overflow requires a reset in either mode.
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
+use crate::prelude::*;
 
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    optional_bool_param, optional_signal_id_param, required_id, required_signal_id_param,
-};
+#[derive(Io)]
+pub(crate) struct AccumulatorIo<'a> {
+    input_signal: Input<'a, f64>,
+    snap_signal: Input<'a, f64>,
+    reset_signal: Option<Input<'a, f64>>,
+    sum: Output<'a, f64>,
+}
 
-#[derive(Clone, Debug)]
-struct AccumulatorSignal {
-    id: SignalId,
-    input_signal: Dependency,
-    snap_signal: Dependency,
-    reset_signal: Option<Dependency>,
-    dependencies: Vec<SignalId>,
-    value: SignalValue,
-    is_valid: bool,
+#[derive(Params)]
+struct AccumulatorParams {
+    #[param(default = true)]
+    invalid_as_zero: bool,
+}
+
+pub(crate) struct AccumulatorSignal {
+    total: f64,
     invalid_as_zero: bool,
     has_accumulated: bool,
     corrupted: bool,
 }
 
-impl Signal for AccumulatorSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
+/// Accumulate values on a snap signal and optionally reset the sum.
+#[signal(name = "Accumulator")]
+impl AccumulatorSignal {
+    #[init]
+    fn init(params: AccumulatorParams) -> Result<Self, BuildError> {
+        Ok(Self {
+            invalid_as_zero: params.invalid_as_zero,
+            total: 0.0,
+            has_accumulated: false,
+            corrupted: false,
+        })
     }
 
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
+    #[on(startup)]
+    fn start(&mut self, io: AccumulatorIo<'_>) { io.sum.write(0.0); }
+
+    fn invalidate(&mut self, sum: Output<'_, f64>) {
+        self.corrupted |= self.has_accumulated;
+        sum.invalidate();
     }
 
-    fn before_end_of_packet_subscribed(&self) -> bool {
-        true
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.input_signal.resolve(ctx);
-        self.snap_signal.resolve(ctx);
-        if let Some(reset_signal) = &mut self.reset_signal {
-            reset_signal.resolve(ctx);
-        }
-    }
-
-    fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let reset = match &self.reset_signal {
-            Some(signal) => match self.number(ctx, signal) {
-                Some(value) => value != 0.0,
-                None => return self.invalidate(),
-            },
-            None => false,
-        };
-        if reset {
-            self.has_accumulated = false;
-            self.corrupted = false;
-            return self.set_number_and_validity(Some(0.0));
+    #[on(before_end_of_packet)]
+    fn add(&mut self, io: AccumulatorIo<'_>) {
+        let read = |input: Input<'_, f64>| input.get().or(self.invalid_as_zero.then_some(0.0));
+        if let Some(reset) = io.reset_signal {
+            let Some(reset) = read(reset) else { return self.invalidate(io.sum) };
+            if reset != 0.0 {
+                self.total = 0.0;
+                self.has_accumulated = false;
+                self.corrupted = false;
+                return io.sum.write(0.0);
+            }
         }
         if self.corrupted {
-            return SignalUpdate::none();
+            return;
         }
-
-        let Some(snap) = self.number(ctx, &self.snap_signal) else {
-            return self.invalidate();
-        };
-        let mut next = self.value.as_f64().unwrap_or(0.0);
+        let Some(snap) = read(io.snap_signal) else { return self.invalidate(io.sum) };
         if snap != 0.0 {
-            let Some(input) = self.number(ctx, &self.input_signal) else {
-                return self.invalidate();
-            };
-            next += input;
-            if !next.is_finite() {
+            let Some(input) = read(io.input_signal) else { return self.invalidate(io.sum) };
+            self.total += input;
+            if !self.total.is_finite() {
                 self.corrupted = true;
-                return self.set_number_and_validity(None);
+                return io.sum.invalidate();
             }
             self.has_accumulated = true;
         }
-        self.set_number_and_validity(Some(next))
+        io.sum.write(self.total);
     }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
-impl AccumulatorSignal {
-    fn number(&self, ctx: &SignalContext, dependency: &Dependency) -> Option<f64> {
-        ctx.valid_finite_number(dependency)
-            .or(self.invalid_as_zero.then_some(0.0))
-    }
-
-    fn invalidate(&mut self) -> SignalUpdate {
-        if self.has_accumulated {
-            self.corrupted = true;
-        }
-        self.set_number_and_validity(None)
-    }
-}
-
-impl MutableSignalState for AccumulatorSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_accumulator_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let input_signal = required_signal_id_param(config, "input_signal")?;
-    let snap_signal = required_signal_id_param(config, "snap_signal")?;
-    let reset_signal = optional_signal_id_param(config, "reset_signal")?;
-    let mut dependencies = vec![input_signal.clone(), snap_signal.clone()];
-    if let Some(reset_signal) = &reset_signal {
-        dependencies.push(reset_signal.clone());
-    }
-
-    Ok(Box::new(AccumulatorSignal {
-        id: required_id(config)?,
-        input_signal: Dependency::new(input_signal),
-        snap_signal: Dependency::new(snap_signal),
-        reset_signal: reset_signal.map(Dependency::new),
-        dependencies,
-        value: SignalValue::default(),
-        is_valid: true,
-        invalid_as_zero: optional_bool_param(config, "invalid_as_zero", true)?,
-        has_accumulated: false,
-        corrupted: false,
-    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use monte_config::SignalConfig;
+    use monte_core::SignalId;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},
@@ -197,14 +136,7 @@ mod tests {
             &[
                 constant("Constant:input", 7.0),
                 constant("Constant:snap", 1.0),
-                signal_config(
-                    "TradeAttrImpulse:reset",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("signed_quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Accumulator:x",
                     "Accumulator",
@@ -213,7 +145,7 @@ mod tests {
                         ("snap_signal", Value::String("Constant:snap".to_owned())),
                         (
                             "reset_signal",
-                            Value::String("TradeAttrImpulse:reset".to_owned()),
+                            Value::String("trade.signed_quantity".to_owned()),
                         ),
                     ],
                 ),
@@ -329,25 +261,24 @@ mod tests {
         let impulse = |id, instrument: &str| {
             signal_config(
                 id,
-                "TradeAttrImpulse",
+                "Trade",
                 vec![
                     ("instrument", Value::from(instrument)),
-                    ("attr", Value::from("quantity")),
                 ],
             )
         };
         let mut runtime = SignalGraph::from_configs(
             &[
                 constant("Constant:input", 1e308),
-                impulse("TradeAttrImpulse:snap", "EX.A"),
-                impulse("TradeAttrImpulse:reset", "EX.R"),
+                impulse("Trade:snap", "EX.A"),
+                impulse("Trade:reset", "EX.R"),
                 signal_config(
                     "Accumulator:x",
                     "Accumulator",
                     vec![
                         ("input_signal", Value::from("Constant:input")),
-                        ("snap_signal", Value::from("TradeAttrImpulse:snap")),
-                        ("reset_signal", Value::from("TradeAttrImpulse:reset")),
+                        ("snap_signal", Value::from("Trade:snap.quantity")),
+                        ("reset_signal", Value::from("Trade:reset.quantity")),
                     ],
                 ),
             ],
@@ -387,37 +318,17 @@ mod tests {
 
     #[test]
     fn nan_snap_or_reset_invalidates_strict_accumulator() {
-        #[derive(Clone, Debug)]
-        struct FixedSignal {
-            id: SignalId,
-            value: f64,
+        #[derive(Default)]
+        struct TestNan;
+        #[derive(Io)]
+        struct NanIo<'a> { value: Output<'a, f64> }
+        #[signal(name = "TestNaN")]
+        impl TestNan {
+            #[on(startup)]
+            fn start(&mut self, io: NanIo<'_>) { io.value.write(f64::NAN); }
         }
-
-        impl Signal for FixedSignal {
-            fn id(&self) -> &SignalId {
-                &self.id
-            }
-
-            fn dependencies(&self) -> &[SignalId] {
-                &[]
-            }
-
-            fn value(&self) -> SignalValue {
-                SignalValue::Number(self.value)
-            }
-
-            fn is_valid(&self) -> bool {
-                true
-            }
-        }
-
         let mut registry = SignalRegistry::with_builtins();
-        registry.register("TestNaN", |config| {
-            Ok(Box::new(FixedSignal {
-                id: required_id(config)?,
-                value: f64::NAN,
-            }))
-        });
+        registry.register_signal::<TestNan>();
 
         let mut runtime = SignalGraph::from_configs(
             &[
@@ -485,22 +396,8 @@ mod tests {
                     "Midpoint",
                     vec![("instrument", Value::String("EX.A".to_owned()))],
                 ),
-                signal_config(
-                    "TradeAttrImpulse:snap",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "TradeAttrImpulse:reset",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.R".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
+                signal_config("reset", "Trade", vec![("instrument", "EX.R".into())]),
                 signal_config(
                     "Accumulator:no_reset",
                     "Accumulator",
@@ -509,7 +406,7 @@ mod tests {
                         ("input_signal", Value::String("Midpoint:m".to_owned())),
                         (
                             "snap_signal",
-                            Value::String("TradeAttrImpulse:snap".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                     ],
                 ),
@@ -521,11 +418,11 @@ mod tests {
                         ("input_signal", Value::String("Midpoint:m".to_owned())),
                         (
                             "snap_signal",
-                            Value::String("TradeAttrImpulse:snap".to_owned()),
+                            Value::String("trade.quantity".to_owned()),
                         ),
                         (
                             "reset_signal",
-                            Value::String("TradeAttrImpulse:reset".to_owned()),
+                            Value::String("reset.quantity".to_owned()),
                         ),
                     ],
                 ),
@@ -612,14 +509,15 @@ mod tests {
         let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
-                    "PassiveOFIImpulse:ofi",
-                    "PassiveOFIImpulse",
+                    "BookDiff:diff",
+                    "BookDiff",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("band_bps", Value::from(0.0)),
                         ("unit", Value::String("base".to_owned())),
                     ],
                 ),
+                signal_config("OFINet:ofi", "OFINet", vec![("diff", Value::from("BookDiff:diff"))]),
                 signal_config(
                     "Accumulator:ofi_sum",
                     "Accumulator",
@@ -627,11 +525,11 @@ mod tests {
                         ("invalid_as_zero", Value::Bool(false)),
                         (
                             "input_signal",
-                            Value::String("PassiveOFIImpulse:ofi".to_owned()),
+                            Value::String("OFINet:ofi".to_owned()),
                         ),
                         (
                             "snap_signal",
-                            Value::String("PassiveOFIImpulse:ofi".to_owned()),
+                            Value::String("OFINet:ofi".to_owned()),
                         ),
                     ],
                 ),
@@ -642,12 +540,12 @@ mod tests {
 
         let acc = SignalId::from("Accumulator:ofi_sum");
 
-        // Packet 0: PassiveOFIImpulse is unseeded (invalid) before first book snapshot.
+        // Packet 0: OFINet is unseeded (invalid) before first book snapshot.
         runtime.on_before_end_of_packet();
         runtime.on_after_packet();
         assert!(!runtime.is_valid(&acc));
 
-        // Packet 1: snapshot seeds PassiveOFIImpulse to valid 0.0 -> accumulator recovers cleanly.
+        // Packet 1: snapshot seeds OFINet to valid 0.0 -> accumulator recovers cleanly.
         let mut feed = Feed::from_levels(
             "EX.A",
             vec![monte_feed::FeedBookLevel::aggregate(100.0, 10.0)],
@@ -669,7 +567,7 @@ mod tests {
         runtime.on_after_packet();
         assert_signal_number_close(&runtime, "Accumulator:ofi_sum", 5.0);
 
-        // Packet 3: book disconnects mid-run -> PassiveOFIImpulse invalid -> latches corrupted.
+        // Packet 3: book disconnects mid-run -> OFINet invalid -> latches corrupted.
         let mut empty = Feed::new("EX.A");
         runtime.apply_feed_subscriptions(&mut empty);
         let upd_clear = monte_feed::BookUpdate::new(3, monte_core::Side::Buy, 100.0, 15.0, 0.0);

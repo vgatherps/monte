@@ -1,7 +1,7 @@
-//! Directional projection of same-packet matches. Both arrival orders
-//! publish immediately and revise only the affected transitions on a match.
+//! Trades and book reductions can arrive in either order in one packet.
+//! On a match, revise just the affected contributions.
 use super::super::passive_flow::PendingLevels;
-use super::{Level, OfiComponent, OfiDelta, apply_power};
+use super::{Level, apply_power};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Removal {
@@ -13,17 +13,20 @@ pub(super) struct Removal {
 }
 
 impl Removal {
-    pub(super) fn selected(self, component: OfiComponent) -> f64 {
-        match component {
-            OfiComponent::Net | OfiComponent::Cancel => self.signed,
-            OfiComponent::QueueCancel if !self.wipe => self.signed,
-            OfiComponent::RepriceCancel if self.wipe => self.signed,
-            _ => 0.,
+    pub(super) fn cancels(self) -> [f64; 3] {
+        if self.wipe {
+            [self.signed, 0., self.signed]
+        } else {
+            [self.signed, self.signed, 0.]
         }
     }
 }
 
-#[derive(Clone, Debug)]
+pub(super) fn add<const N: usize>(a: [f64; N], b: [f64; N]) -> [f64; N] {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+
+#[derive(Clone, Copy, Debug)]
 struct Transition {
     // Includes additions for net. Keep the original denominator even if
     // subsequent callbacks change the depth or the rank of this price.
@@ -42,95 +45,107 @@ impl Transition {
     }
 }
 
-#[derive(Clone, Debug, Default)]
-pub(super) struct Packet {
-    transitions: Vec<Transition>,
-    books: PendingLevels<Contribution>,
-    trades: PendingLevels<Contribution>,
-}
-
-#[derive(Clone, Debug, Default)]
-struct Contribution {
+#[derive(Clone, Debug)]
+struct Contribution<const N: usize> {
     transition: usize,
-    signed: f64,
+    signed: [f64; N],
 }
 
-fn match_levels(
-    pending: &mut PendingLevels<Contribution>,
+#[derive(Clone, Debug, Default)]
+pub(super) struct Packet<const N: usize> {
+    // Match the quantity once. Each output keeps its own weighted residual.
+    transitions: Vec<[Transition; N]>,
+    books: PendingLevels<Contribution<N>>,
+    trades: PendingLevels<Contribution<N>>,
+}
+
+fn match_levels<const N: usize>(
+    pending: &mut PendingLevels<Contribution<N>>,
     level: Level,
-    transitions: &mut [Transition],
+    transitions: &mut [[Transition; N]],
     qty: &mut f64,
     before_qty: f64,
     power: f64,
-) -> f64 {
-    let mut correction = 0.;
+) -> [f64; N] {
+    let mut correction = [0.; N];
     pending.consume(level, qty, before_qty, |part, original, remaining| {
-        let event = &mut transitions[part.transition];
-        let before = event.value(power);
-        let amount = part.signed * ((original - remaining) / original);
-        event.raw -= amount;
-        part.signed -= amount;
-        if remaining == 0. && amount != 0. {
-            event.outstanding -= 1;
-            if event.outstanding == 0 {
-                // Even a rounding residue counts as an event at power=0.
-                event.raw = event.fixed;
+        let fraction = (original - remaining) / original;
+        let events = &mut transitions[part.transition];
+        for ((event, signed), change) in
+            events.iter_mut().zip(&mut part.signed).zip(&mut correction)
+        {
+            let before = event.value(power);
+            let amount = *signed * fraction;
+            event.raw -= amount;
+            *signed -= amount;
+            if remaining == 0. && amount != 0. {
+                event.outstanding -= 1;
+                if event.outstanding == 0 {
+                    // Even a rounding residue counts as an event at power=0.
+                    event.raw = event.fixed;
+                }
             }
+            *change += event.value(power) - before;
         }
-        correction += event.value(power) - before;
     });
     correction
 }
 
-impl Packet {
+impl<const N: usize> Packet<N> {
     pub(super) fn clear(&mut self) {
         self.transitions.clear();
         self.books.clear();
         self.trades.clear();
     }
 
+    // Inline to specialize the selection function for each removal.
+    #[inline(always)]
     pub(super) fn book(
         &mut self,
         removals: &[Removal],
-        component: OfiComponent,
-        delta: OfiDelta,
+        select: fn(Removal) -> [f64; N],
+        raw: [f64; N],
+        fixed: f64,
         denom: f64,
         power: f64,
         paired: Option<Level>,
-    ) -> f64 {
-        let fixed = if component == OfiComponent::Net {
-            delta.add()
-        } else {
-            0.
-        };
-        let mut event = Transition {
-            raw: delta.raw(component),
+    ) -> [f64; N] {
+        let mut events = raw.map(|raw| Transition {
+            raw,
             fixed,
             denom,
             outstanding: 0,
-        };
-        let mut correction = 0.;
+        });
+        let mut correction = [0.; N];
         for &removal in removals {
             let mut qty = removal.qty;
             let linked = Some(removal.level) == paired;
-            let mut signed = removal.selected(component);
+            let mut signed = select(removal);
             if !linked && !self.trades.is_empty() {
-                correction += match_levels(
-                    &mut self.trades,
-                    removal.level,
-                    &mut self.transitions,
-                    &mut qty,
-                    removal.before,
-                    power,
+                correction = add(
+                    correction,
+                    match_levels(
+                        &mut self.trades,
+                        removal.level,
+                        &mut self.transitions,
+                        &mut qty,
+                        removal.before,
+                        power,
+                    ),
                 );
-                let residual = signed * (qty / removal.qty);
-                event.raw -= signed - residual;
-                signed = residual;
+                let fraction = qty / removal.qty;
+                for (event, amount) in events.iter_mut().zip(&mut signed) {
+                    let residual = *amount * fraction;
+                    event.raw -= *amount - residual;
+                    *amount = residual;
+                }
             }
             if qty == 0. {
                 continue;
             }
-            event.outstanding += usize::from(signed != 0.);
+            for (event, amount) in events.iter_mut().zip(signed) {
+                event.outstanding += usize::from(amount != 0.);
+            }
             self.books.push(
                 removal.level,
                 linked,
@@ -142,15 +157,16 @@ impl Packet {
                 },
             );
         }
-        if event.outstanding == 0 {
-            event.raw = fixed;
+        for event in &mut events {
+            if event.outstanding == 0 {
+                event.raw = fixed;
+            }
         }
-        let value = event.value(power);
-        self.transitions.push(event);
-        correction + value
+        self.transitions.push(events);
+        add(correction, Self::values(events, power))
     }
 
-    pub(super) fn match_book(&mut self, level: Level, qty: &mut f64, power: f64) -> f64 {
+    pub(super) fn match_book(&mut self, level: Level, qty: &mut f64, power: f64) -> [f64; N] {
         match_levels(
             &mut self.books,
             level,
@@ -165,17 +181,16 @@ impl Packet {
         &mut self,
         level: Level,
         qty: f64,
-        signed: f64,
+        signed: [f64; N],
         denom: f64,
         power: f64,
-    ) -> f64 {
-        let event = Transition {
-            raw: signed,
+    ) -> [f64; N] {
+        let events = signed.map(|raw| Transition {
+            raw,
             fixed: 0.,
             denom,
-            outstanding: usize::from(signed != 0.),
-        };
-        let value = event.value(power);
+            outstanding: usize::from(raw != 0.),
+        });
         self.trades.push(
             level,
             false,
@@ -186,8 +201,20 @@ impl Packet {
                 signed,
             },
         );
-        self.transitions.push(event);
-        value
+        self.transitions.push(events);
+        Self::values(events, power)
+    }
+
+    fn values(events: [Transition; N], power: f64) -> [f64; N] {
+        // Equal amounts share the same denominator and power, so compute them once.
+        let total = events[0].value(power);
+        events.map(|e| {
+            if e.raw == events[0].raw {
+                total
+            } else {
+                e.value(power)
+            }
+        })
     }
 }
 
@@ -198,7 +225,6 @@ mod tests {
     use proptest::prelude::*;
     use rustc_hash::FxHashMap;
     use std::collections::VecDeque;
-
     proptest! {
         // Compare lazy indexing and direct paired fills against eager per-price
         // queues, including partial matches, new entries after a drain and resets.
@@ -227,8 +253,8 @@ mod tests {
                     }
                     // A distinct weight makes the order of consumption observable.
                     let signed = qty * (index + 1) as f64;
-                    events.push(Transition { raw: signed, fixed: 0., denom: 1., outstanding: 1 });
-                    pending.push(level, linked, qty, qty, Contribution { transition: index, signed });
+                    events.push([Transition { raw: signed, fixed: 0., denom: 1., outstanding: 1 }]);
+                    pending.push(level, linked, qty, qty, Contribution { transition: index, signed: [signed] });
                 } else {
                     let mut remaining = qty;
                     let mut correction = 0.;
@@ -241,7 +267,7 @@ mod tests {
                         *available -= matched;
                         if *available == 0. { queue.pop_front(); }
                     }
-                    let actual = match_levels(&mut pending, level, &mut events, &mut qty, 0., 1.);
+                    let [actual] = match_levels(&mut pending, level, &mut events, &mut qty, 0., 1.);
                     prop_assert_eq!(qty, remaining);
                     prop_assert!((actual - correction).abs() < 1e-9);
                 }

@@ -1584,7 +1584,7 @@ impl MarketDataEngine {
             .on_before_end_of_packet_into(notifications, |instrument| self.feeds.get(instrument));
     }
 
-    /// Timestamp of the event being applied. See `SignalContext::now_ns`.
+    /// Timestamp of the event being applied, as seen by `Now` signal fields.
     pub fn now_ns(&self) -> Timestamp {
         self.signal_graph.now_ns()
     }
@@ -1997,14 +1997,12 @@ mod aggregate_books_for_tests {
 
     fn activity_engine(instrument: &str) -> MarketDataEngine {
         let signals: Vec<SignalConfig> = serde_json::from_value(json!([
-            {"id":"cancel", "type":"BookActivityImpulse", "instrument":instrument,
-             "levels":1, "unit":"base"},
-            {"id":"add", "type":"BookActivityImpulse", "instrument":instrument,
-             "metric":"gross_add", "levels":1, "unit":"base"},
-            {"id":"normalized", "type":"BookActivityImpulse", "instrument":instrument,
-             "levels":1, "unit":"normalized"},
-            {"id":"ofi", "type":"PassiveOFIImpulse", "instrument":instrument,
-             "levels":1, "unit":"base"}
+            {"id":"activity", "type":"BookActivity", "instrument":instrument, "levels":1},
+            {"id":"gross_cancel_base", "type":"AmountBase", "amounts":["activity.bid_cancel", "activity.ask_cancel"]},
+            {"id":"gross_cancel_normalized", "type":"AmountNormalized", "amounts":["activity.bid_cancel", "activity.ask_cancel"]},
+            {"id":"gross_add_base", "type":"AmountBase", "amounts":["activity.bid_add", "activity.ask_add"]},
+            {"id":"diff", "type":"BookDiff", "instrument":instrument, "levels":1, "unit":"base"},
+            {"id":"ofi", "type":"OFINet", "diff":"diff"}
         ]))
         .unwrap();
         let feeds: Vec<FeedConfig> =
@@ -2042,11 +2040,11 @@ mod aggregate_books_for_tests {
         let instrument = "COINBASE.ETHUSD";
         let mut engine = activity_engine(instrument);
         engine.on_book_update(instrument, BookUpdate::new(2, Side::Buy, 101.5, 0., 10.));
-        assert_eq!(activity(&engine, "cancel"), 10.);
-        assert!((activity(&engine, "normalized") - 1010. / 2035.).abs() < 1e-12);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 10.);
+        assert!((activity(&engine, "gross_cancel_normalized") - 1010. / 2035.).abs() < 1e-12);
         engine.on_after_packet();
         engine.on_book_update(instrument, BookUpdate::new(3, Side::Sell, 102., 10., 6.));
-        assert_eq!(activity(&engine, "cancel"), 4.);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 4.);
     }
 
     #[test]
@@ -2064,10 +2062,10 @@ mod aggregate_books_for_tests {
             OrderBookUpdate::new(BookUpdate::new(3, Side::Buy, 98., 0., 5.), "id", 5.)
                 .with_previous_order_location(Side::Buy, 100.5),
         );
-        assert_eq!(activity(&engine, "cancel"), 5.);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 5.);
         engine.on_after_packet();
         engine.on_book_update(instrument, BookUpdate::new(4, Side::Buy, 100., 10., 8.));
-        assert_eq!(activity(&engine, "cancel"), 2.);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 2.);
     }
 
     #[test]
@@ -2102,8 +2100,8 @@ mod aggregate_books_for_tests {
                 )
                 .with_previous_order_location(Side::Buy, 100.5),
             );
-            assert_eq!(activity(&engine, "cancel"), 5., "{price} {left}");
-            assert_eq!(activity(&engine, "add"), 5., "{price} {left}");
+            assert_eq!(activity(&engine, "gross_cancel_base"), 5., "{price} {left}");
+            assert_eq!(activity(&engine, "gross_add_base"), 5., "{price} {left}");
         }
     }
 
@@ -2114,9 +2112,9 @@ mod aggregate_books_for_tests {
         let mut engine = activity_engine(instrument);
         // Clears 10 at 101 and takes 3 of the 10 at 102, outside the window.
         engine.on_trade_update(instrument, TradeUpdate::new(2, Side::Buy, 102., 3.));
-        assert_eq!(activity(&engine, "cancel"), 10.);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 10.);
         engine.on_book_update(instrument, BookUpdate::new(2, Side::Sell, 102., 7., 5.));
-        assert_eq!(activity(&engine, "cancel"), 12.);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 12.);
     }
 
     #[test]
@@ -2191,14 +2189,14 @@ mod aggregate_books_for_tests {
                     if print_first {
                         engine.on_update(print);
                         assert_eq!(activity(&engine, "ofi"), 0., "{instrument} {price}");
-                        assert_eq!(activity(&engine, "cancel"), 0., "{instrument} {price}");
+                        assert_eq!(activity(&engine, "gross_cancel_base"), 0., "{instrument} {price}");
                         engine.on_book_update(instrument, cancel);
                     } else {
                         engine.on_book_update(instrument, cancel);
                         engine.on_update(print);
                     }
                     assert_eq!(activity(&engine, "ofi"), 5., "{instrument} {price}");
-                    assert_eq!(activity(&engine, "cancel"), 5., "{instrument} {price}");
+                    assert_eq!(activity(&engine, "gross_cancel_base"), 5., "{instrument} {price}");
                 }
             }
         }
@@ -2209,7 +2207,7 @@ mod aggregate_books_for_tests {
             okx(101., Some(false)),
         ));
         assert_eq!(activity(&engine, "ofi"), 0.);
-        assert_eq!(activity(&engine, "cancel"), 0.);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 0.);
     }
 
     /// Only the named instruments with book data, each once, matching what
@@ -2581,12 +2579,14 @@ mod packet_signal_notifications_tests {
 
     fn engine() -> MarketDataEngine {
         let signals: Vec<SignalConfig> = serde_json::from_value(json!([
-            {"id": "Bid", "type": "BookField", "instrument": BYBIT,
-             "side": "bid", "field": "price", "level": 0},
-            {"id": "AskQty", "type": "BookField", "instrument": BYBIT,
-             "side": "ask", "field": "quantity", "level": 0},
-            {"id": "Pfn", "type": "PriceForNotional", "instrument": BYBIT,
-             "target_notional": 50, "metric": "mean", "invalid_if_out_of_size": false},
+            {"id": "Top", "type": "BookLevelPrice", "side": "bid", "instrument": BYBIT},
+            {"id": "AskQuantity", "type": "BookLevelQuantity", "side": "ask", "instrument": BYBIT},
+            {"id": "Bid", "type": "SidePriceForNotional", "side": "bid", "instrument": BYBIT,
+             "target_notional": 50, "invalid_if_out_of_size": false},
+            {"id": "Ask", "type": "SidePriceForNotional", "side": "ask", "instrument": BYBIT,
+             "target_notional": 50, "invalid_if_out_of_size": false},
+            {"id": "Pfn", "type": "MeanPriceForNotional", "instrument": BYBIT,
+             "target_notional": 50, "invalid_if_out_of_size": false},
         ]))
         .expect("signals");
         let feeds: Vec<FeedConfig> =
@@ -2661,6 +2661,23 @@ mod scalar_feed_tests {
     use monte_feed::{FeedBookLevel, ScalarUpdate};
     use monte_signals::SignalValue;
     use serde_json::json;
+
+    #[test]
+    fn tick_feeds_must_supply_the_subscribed_events() {
+        for (signal, reason) in [
+            (json!({"id":"close", "type":"Candle", "instrument":"EX.A"}),
+             "historical candle replay"),
+            (json!({"id":"price", "type":"ExternalScalar", "instrument":"EX.B", "key":"price"}),
+             "missing feed for EX.B"),
+        ] {
+            let config: SignalConfig = serde_json::from_value(signal).unwrap();
+            let id = config.id.as_ref().unwrap().as_str();
+            let error = MarketDataEngine::from_signal_configs(
+                std::slice::from_ref(&config), ["EX.A".into()], &SignalRegistry::with_builtins(),
+            ).err().unwrap().to_string();
+            assert!(error.contains(id) && error.contains(reason), "{error}");
+        }
+    }
 
     #[test]
     fn scalar_only_feed_seeds_on_finite_value_and_feed_health_gates_feed_is_valid() {
@@ -2782,10 +2799,9 @@ mod scalar_feed_tests {
             }))
             .unwrap(),
             serde_json::from_value(json!({
-                "id": "TradeAttrImpulse:t",
-                "type": "TradeAttrImpulse",
-                "instrument": "EXT_TRADE.MONUSDC",
-                "attr": "price"
+                "id": "Trade:t",
+                "type": "Trade",
+                "instrument": "EXT_TRADE.MONUSDC"
             }))
             .unwrap(),
             serde_json::from_value(json!({
@@ -2887,12 +2903,10 @@ mod scalar_feed_tests {
 #[cfg(test)]
 mod market_data_update_dispatch_tests {
     use super::*;
-    use monte_config::SignalConfig;
-    use monte_core::{InstrumentId, Side, SignalId};
-    use monte_feed::{MarketDataUpdatePayload, PublicTradeUpdate, TradeUpdate};
-    use monte_signals::{
-        Dependency, Signal, SignalContext, SignalRegistry, SignalUpdate, SignalValue,
-    };
+    use monte_core::Side;
+    use monte_feed::{MarketDataUpdatePayload, PublicTradeUpdate};
+    use monte_signals::prelude::*;
+    use serde_json::json;
     use std::cell::RefCell;
 
     thread_local! {
@@ -2901,111 +2915,86 @@ mod market_data_update_dispatch_tests {
 
     const INST: &str = "BINANCE.MONUSDT";
 
-    struct RawTradeSignal {
-        id: SignalId,
-        deps: Vec<SignalId>,
-        dep: Option<Dependency>,
-        subs: Vec<InstrumentId>,
-        value: f64,
+    #[derive(Params)]
+    struct TradeParams {
+        instrument: InstrumentId,
     }
 
-    impl Signal for RawTradeSignal {
-        fn id(&self) -> &SignalId {
-            &self.id
+    struct RawTradeSignal {
+        id: SignalId,
+        instrument: InstrumentId,
+    }
+
+    #[derive(Io)]
+    struct RawTradeIo<'a> {
+        upstream: Option<Input<'a, f64>>,
+        size: Output<'a, f64>,
+    }
+
+    #[signal(name = "RawTrade")]
+    impl RawTradeSignal {
+        #[init]
+        fn init(params: TradeParams, config: &SignalConfig) -> Result<Self, BuildError> {
+            Ok(Self {
+                id: config.id.clone().unwrap(),
+                instrument: params.instrument,
+            })
         }
 
-        fn dependencies(&self) -> &[SignalId] {
-            &self.deps
+        #[on(startup)]
+        fn start(&mut self, io: RawTradeIo<'_>) {
+            io.size.write(0.0);
         }
 
-        fn market_data_update_subscriptions(&self) -> &[InstrumentId] {
-            &self.subs
-        }
-
-        fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-            if let Some(dep_id) = self.deps.first() {
-                let mut dep = Dependency::new(dep_id.clone());
-                dep.resolve(ctx);
-                self.dep = Some(dep);
-            }
-        }
-
-        fn on_market_data_update(
-            &mut self,
-            ctx: &SignalContext,
-            event: &MarketDataUpdate,
-        ) -> SignalUpdate {
+        #[on(market_data(instrument, MarketDataUpdateFilter::TRADES))]
+        fn trade(&mut self, io: RawTradeIo<'_>, event: &MarketDataUpdate) {
             let MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(t)) =
                 &event.payload
             else {
-                return SignalUpdate::none();
+                return;
             };
-            let upstream = self
-                .dep
-                .as_ref()
-                .and_then(|d| ctx.valid_number(d))
-                .unwrap_or(0.0);
-            self.value = upstream + t.size;
+            let size = io.upstream.and_then(Input::get).unwrap_or(0.0) + t.size;
             CALL_LOG.with(|log| {
                 log.borrow_mut()
-                    .push(format!("{}:raw={}", self.id.as_str(), self.value));
+                    .push(format!("{}:raw={size}", self.id.as_str()));
             });
-            SignalUpdate {
-                value_dirty: true,
-                validity_changed: false,
-            }
-        }
-
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(self.value)
-        }
-
-        fn is_valid(&self) -> bool {
-            true
+            io.size.write_noeq(size);
         }
     }
 
     struct NormalizedTradeSignal {
         id: SignalId,
-        subs: Vec<InstrumentId>,
-        value: f64,
+        instrument: InstrumentId,
     }
 
-    impl Signal for NormalizedTradeSignal {
-        fn id(&self) -> &SignalId {
-            &self.id
+    #[derive(Io)]
+    struct FeedTradeIo<'a> {
+        size: Output<'a, f64>,
+    }
+
+    #[signal(name = "FeedTrade")]
+    impl NormalizedTradeSignal {
+        #[init]
+        fn init(params: TradeParams, config: &SignalConfig) -> Result<Self, BuildError> {
+            Ok(Self {
+                id: config.id.clone().unwrap(),
+                instrument: params.instrument,
+            })
         }
 
-        fn dependencies(&self) -> &[SignalId] {
-            &[]
+        #[on(startup)]
+        fn start(&mut self, io: FeedTradeIo<'_>) {
+            io.size.write(0.0);
         }
 
-        fn trade_update_subscriptions(&self) -> &[InstrumentId] {
-            &self.subs
-        }
-
-        fn on_trade_update(
-            &mut self,
-            _ctx: &SignalContext,
-            event: &FeedTradeUpdate,
-        ) -> SignalUpdate {
-            self.value = event.update.size;
+        #[on(trade(instrument))]
+        fn trade(&mut self, io: FeedTradeIo<'_>, event: &FeedTradeUpdate<'_>) {
+            let size = event.update.size;
             CALL_LOG.with(|log| {
                 log.borrow_mut()
-                    .push(format!("{}:feed={}", self.id.as_str(), self.value));
+                    .push(format!("{}:feed={size}", self.id.as_str()));
             });
-            SignalUpdate {
-                value_dirty: true,
-                validity_changed: false,
-            }
-        }
-
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(self.value)
-        }
-
-        fn is_valid(&self) -> bool {
-            true
+            io.size.write_noeq(size);
         }
     }
 
@@ -3015,50 +3004,16 @@ mod market_data_update_dispatch_tests {
         let inst = InstrumentId::from(INST);
         let mut registry = SignalRegistry::new();
 
-        registry.register("RawA", |cfg| {
-            Ok(Box::new(RawTradeSignal {
-                id: cfg.id.clone().unwrap(),
-                deps: Vec::new(),
-                dep: None,
-                subs: vec![InstrumentId::from(INST)],
-                value: 0.0,
-            }))
-        });
-        registry.register("RawB", |cfg| {
-            Ok(Box::new(RawTradeSignal {
-                id: cfg.id.clone().unwrap(),
-                deps: vec![SignalId::from("raw_a")],
-                dep: None,
-                subs: vec![InstrumentId::from(INST)],
-                value: 0.0,
-            }))
-        });
-        registry.register("FeedTrade", |cfg| {
-            Ok(Box::new(NormalizedTradeSignal {
-                id: cfg.id.clone().unwrap(),
-                subs: vec![InstrumentId::from(INST)],
-                value: 0.0,
-            }))
-        });
+        registry.register_signal::<RawTradeSignal>();
+        registry.register_signal::<NormalizedTradeSignal>();
 
-        // Deliberately register RawB before RawA to verify topological sort.
-        let configs = vec![
-            SignalConfig {
-                id: Some(SignalId::from("raw_b")),
-                signal_type: Some("RawB".to_owned()),
-                params: Default::default(),
-            },
-            SignalConfig {
-                id: Some(SignalId::from("feed_trade")),
-                signal_type: Some("FeedTrade".to_owned()),
-                params: Default::default(),
-            },
-            SignalConfig {
-                id: Some(SignalId::from("raw_a")),
-                signal_type: Some("RawA".to_owned()),
-                params: Default::default(),
-            },
-        ];
+        // List the dependent first to verify topological sort.
+        let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+            {"id": "raw_b", "type": "RawTrade", "instrument": INST, "upstream": "raw_a"},
+            {"id": "feed_trade", "type": "FeedTrade", "instrument": INST},
+            {"id": "raw_a", "type": "RawTrade", "instrument": INST}
+        ]))
+        .unwrap();
         let graph = SignalGraph::from_configs(&configs, &registry).expect("graph");
         let mut engine = MarketDataEngine::new(graph, [inst.clone()]);
 
@@ -3068,8 +3023,7 @@ mod market_data_update_dispatch_tests {
         );
         let cycles = engine.on_packet(MarketDataPacket::new(vec![update]));
 
-        // 1. RawA runs before RawB (topological order), and RawB sees RawA's updated value (5 + 5 = 10).
-        // 2. Both run before Feed's normalized on_trade_update.
+        // raw_b sees raw_a's new size (5 + 5 = 10) before the normalized trade.
         CALL_LOG.with(|log| {
             assert_eq!(
                 *log.borrow(),

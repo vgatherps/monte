@@ -278,11 +278,11 @@ fn event_handlers_read_the_current_event_through_a_computed_input() {
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<ReadTrade>();
     let mut signals: Vec<SignalConfig> = serde_json::from_value(json!([
-        {"id":"trade", "type":"TradeAttrImpulse", "attr":"quantity", "instrument":"EX.A"},
-        {"id":"double", "type":"LinearCombination", "signals":["trade"], "weights":[2.0]},
+        {"id":"trade", "type":"Trade", "instrument":"EX.A"},
+        {"id":"double", "type":"LinearCombination", "signals":["trade.quantity"], "weights":[2.0]},
         {"id":"seen", "type":"ReadTrade", "instrument":"EX.A", "doubled":"double"},
         {"id":"tail", "type":"Expression", "signals":["double"], "expression":"s0 + 1"},
-        {"id":"z", "type":"TradeAttrImpulse", "attr":"quantity", "instrument":"EX.A"}
+        {"id":"z", "type":"Trade", "instrument":"EX.A"}
     ])).unwrap();
     // A foreign feed starts in the second block, then goes back to the first.
     for i in 0..64 {
@@ -535,6 +535,36 @@ impl Spread {
 }
 
 #[test]
+fn generic_signals_capture_a_custom_value_only_when_registered() {
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Quotes>();
+    registry.register_signal::<Spread>();
+    registry.register_signal::<monte_signals::Hold<Touch>>();
+    registry.register_signal::<monte_signals::PreviousPacket<Touch>>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"q", "type":"Quotes"},
+        {"id":"h", "type":"HoldTouch", "input_signal":"q.touch", "update_signal":"q.mid"},
+        {"id":"prev", "type":"PreviousPacketTouch", "input_signal":"h"},
+        {"id":"spread", "type":"Spread", "touch":"prev", "others":["prev"], "mid":"q.mid"}
+    ])).unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let mut feed = Feed::from_levels(
+        "EX.A",
+        vec![FeedBookLevel::aggregate(99.0, 1.0)],
+        vec![FeedBookLevel::aggregate(101.0, 1.0)],
+    );
+    graph.apply_feed_subscriptions(&mut feed);
+    graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
+    graph.on_before_end_of_packet();
+    assert!(graph.is_valid(&"h".into()));
+    let held = graph.signal_index(&"h".into()).unwrap();
+    assert_eq!(graph.signal_by_index(held), None);
+    assert!(!graph.is_valid(&"spread".into()));
+    graph.on_after_packet();
+    assert_eq!(graph.signal_value(&"spread".into()), Some(2.0.into()));
+}
+
+#[test]
 fn validation_and_equality_apply_before_waking_custom_readers() {
     #[derive(PartialEq)]
     struct Sample(u64);
@@ -584,6 +614,33 @@ fn validation_and_equality_apply_before_waking_custom_readers() {
     assert!(!notes[0].update.value_dirty);
     assert!(notes[0].update.validity_changed);
     assert_eq!(graph.signal_value(&"seen".into()), Some(SignalValue::Integer(7)));
+}
+
+#[test]
+fn mixed_lists_read_integer_conversions_without_rounding_the_integer_column() {
+    let mut configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"time","type":"Now"},
+        {"id":"n","type":"Constant","value":2},
+        {"id":"sum","type":"LinearCombination","signals":["time","n","time"],"weights":[2,1,-1]}
+    ])).unwrap();
+    let registry = SignalRegistry::with_builtins();
+    let error = SignalGraph::from_configs(&configs, &registry).unwrap_err().to_string();
+    for part in ["sum", "signals", "number", "time", "integer", "ToNumber"] {
+        assert!(error.contains(part), "{error}");
+    }
+    monte_config::upgrade_signals(&mut configs).unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let converter = configs.iter().find(|s| s.signal_type.as_deref() == Some("ToNumber")).unwrap();
+    assert!(graph.event_sensitive_nodes().any(|(id, mut inputs)| {
+        Some(id) == converter.id.as_ref() && inputs.any(|source| source.as_str() == "time")
+    }));
+    let timestamp = (1u64 << 53) + 1;
+    graph.set_now_ns(timestamp);
+    let slot = graph.signal_index(&"time".into()).unwrap();
+    assert_eq!(graph.signal_by_index(slot).unwrap().value, monte_signals::ValueRef::Integer(timestamp.into()));
+    assert_eq!(graph.signal_value(&"sum".into()), Some((timestamp as f64).into()));
+    graph.set_now_ns(7);
+    assert_eq!(graph.signal_value(&"sum".into()), Some(9.0.into()));
 }
 
 #[test]
@@ -689,6 +746,68 @@ fn custom_values_flow_between_signals() {
 }
 
 #[test]
+fn fired_ignores_stale_inputs_even_when_notifications_are_filtered() {
+    #[derive(Default)]
+    struct Tape;
+    #[derive(Io)]
+    struct TapeIo<'a> {
+        seed: Input<'a, f64>,
+        clock: Input<'a, f64>,
+        touch: Input<'a, Touch>,
+        last: Output<'a, f64>,
+    }
+    #[signal(name = "Tape")]
+    impl Tape {
+        #[on(change, ignore_cleanup)]
+        fn record(&mut self, io: TapeIo<'_>) {
+            let price = io.touch.fired().map(|t| t.0)
+                .or_else(|| io.clock.fired())
+                .or_else(|| io.seed.fired());
+            io.last.write_or_invalidate_noeq(price);
+        }
+    }
+
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Quotes>();
+    registry.register_signal::<Tape>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"start", "type":"Constant", "value":5.0},
+        {"id":"now", "type":"Now"},
+        {"id":"ns", "type":"ToNumber", "input":"now"},
+        {"id":"quotes", "type":"Quotes"},
+        {"id":"last", "type":"Tape", "seed":"start", "clock":"ns", "touch":"quotes.touch"}
+    ])).unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let last = SignalId::from("last");
+    assert_eq!(graph.signal_value(&last), Some(5.0.into()));
+    let mut filter = Some(graph.notification_filter(std::iter::once(&last)));
+    graph.swap_notification_filter(&mut filter);
+    let mut feed = Feed::from_levels(
+        "EX.A", vec![FeedBookLevel::aggregate(99., 1.)], vec![FeedBookLevel::aggregate(101., 1.)],
+    );
+    graph.apply_feed_subscriptions(&mut feed);
+    graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
+    assert_eq!(graph.signal_value(&last), Some(99.0.into()));
+    let print = FeedTradeUpdate::new(&feed, TradeUpdate::new(2, Side::Buy, 101., 1.));
+    assert_eq!(graph.on_trade_update(&print)[0].id, last);
+    graph.set_now_ns(10);
+    assert_eq!(graph.signal_value(&last), Some(10.0.into()));
+    let mut empty = Feed::new("EX.A");
+    graph.apply_feed_subscriptions(&mut empty);
+    graph.on_book_update(&FeedBookUpdate::synthetic(&empty, 2));
+    assert!(!graph.is_valid(&last));
+}
+
+#[test]
+fn unknown_settings_are_refused() {
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"type":"Constant", "id":"flow", "value":1, "powr":3}
+    ])).unwrap();
+    let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
+    assert_eq!(error.to_string(), "signal flow invalid field powr: unknown setting");
+}
+
+#[test]
 #[should_panic(expected = "scale: default must be greater than 0")]
 fn a_default_must_satisfy_its_own_limits() {
     #[derive(Params)]
@@ -733,16 +852,21 @@ fn value_types_are_checked_when_the_graph_is_built() {
     let quote = json!({"type":"Quotes", "id":"src"});
     let spread = |reference: &str| json!({"type":"Spread", "id":"dst", "touch":reference, "others":[], "mid":"src.mid"});
     let total = |reference: &str| json!({"type":"Total", "id":"dst", "terms":[reference]});
+    let previous = json!({"type":"PreviousPacket", "id":"dst", "input_signal":"src.touch"});
     for (reference, reader, key, expected, actual) in [
         ("src.touch", total("src.touch"), "terms", "number", Touch::NAME),
         ("src.mid", spread("src.mid"), "touch", Touch::NAME, "number"),
         ("src.price", spread("src.price"), "touch", Touch::NAME, Print::NAME),
+        ("src.touch", previous, "input_signal", "number", Touch::NAME),
     ] {
         let err = build(quote.clone(), reader).unwrap_err();
         assert_eq!(err.to_string(), format!(
             "signal dst invalid field {key}: needs {expected}, but {reference} outputs {actual}"
         ));
     }
+    let text = json!({"type":"AggressorTrade", "id":"src", "instrument":"EX.A"});
+    let err = build(text, total("src.aggressor_key")).unwrap_err();
+    assert_eq!(err.to_string(), "signal dst invalid field terms: needs number, but src.aggressor_key outputs text");
 }
 
 #[test]

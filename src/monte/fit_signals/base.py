@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import fields, is_dataclass
 from typing import ClassVar
 
-from monte.signals import Signal
+from monte.signals import Number
 
 
 class FitSignal:
@@ -28,6 +28,6 @@ class FitSignal:
             return {}
         return {field.name: getattr(self, field.name) for field in fields(self)}
 
-    def get_signal(self) -> Signal:
+    def get_signal(self) -> Number:
         """Build the concrete Signal object used by signal sampling and simulation specs."""
         raise NotImplementedError

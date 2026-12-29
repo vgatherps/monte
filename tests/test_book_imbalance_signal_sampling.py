@@ -21,7 +21,7 @@ from monte.fit_signals import (
 from monte.signal_sampling import (
     EOPSignalSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
-from monte.signals import BookField, Expression, Midpoint, TradeAttrImpulse
+from monte.signals import BookField, Expression, Midpoint, Trade
 from tests.signal_sampling_fixture import assert_matches_fixture, trades_lead
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,8 +47,8 @@ def sampling_spec(output_path):
         BID_QUANTITY,
         ASK_QUANTITY,
         ASK,
-        TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
-        TradeAttrImpulse(INSTRUMENT, "price"),
+        Trade(INSTRUMENT).signed_quantity,
+        Trade(INSTRUMENT).price,
         TOP_IMBALANCE,
         MIDPOINT_TICKS,
         MICROPRICE_TICKS,

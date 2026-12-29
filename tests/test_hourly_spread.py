@@ -59,16 +59,11 @@ class HourlySpreadTests(unittest.TestCase):
             self.assertEqual(spec["feeds"], [{"instrument": "COINBASE.MONUSD"}])
             self.assertEqual(
                 [signal["type"] for signal in spec["signals"]],
-                ["PriceForSize", "PriceForSize", "Expression"],
+                ["SidePriceForSize", "SidePriceForSize", "Expression"],
             )
-            price_signals = [
-                signal for signal in spec["signals"] if signal["type"] == "PriceForSize"
-            ]
-            self.assertEqual([signal["metric"] for signal in price_signals], ["bid", "ask"])
-            self.assertEqual(price_signals[0]["target_qty"], 10000)
-            expression = next(
-                signal for signal in spec["signals"] if signal["type"] == "Expression"
-            )
+            bid, ask, expression = spec["signals"]
+            self.assertEqual([(p["side"], p["target_qty"]) for p in (bid, ask)], [("bid", 10000), ("ask", 10000)])
+            self.assertEqual(expression["signals"], [bid["id"], ask["id"]])
             self.assertEqual(expression["expression"], SPREAD_EXPRESSION)
             self.assertEqual(spec["samplers"][0]["type"], "ClockSampler")
             self.assertEqual(spec["samplers"][0]["interval_ms"], 60000)

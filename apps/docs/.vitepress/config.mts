@@ -341,15 +341,15 @@ const config = withMermaid({
             items: [
               { text: "Midpoint", link: "/signals/midpoint" },
               { text: "Microprice", link: "/signals/microprice" },
-              { text: "PriceForSize", link: "/signals/price-for-size" },
-              { text: "PriceForNotional", link: "/signals/price-for-notional" },
+              { text: "PricesForSize", link: "/signals/price-for-size" },
+              { text: "PricesForNotional", link: "/signals/price-for-notional" },
               {
-                text: "PriceForRestingQuantity",
+                text: "PricesForRestingQuantity",
                 link: "/signals/price-for-resting-quantity",
               },
-              { text: "BookField", link: "/signals/book-field" },
+              { text: "BookLevel and BookCurve", link: "/signals/book-field" },
+              { text: "Order Flow Imbalance", link: "/signals/ofi" },
               { text: "BookActivityImpulse", link: "/signals/book-activity-impulse" },
-              { text: "PassiveOFIImpulse", link: "/signals/passive-ofi-impulse" },
             ],
           },
           {
@@ -365,11 +365,11 @@ const config = withMermaid({
                 text: "AggressorTradeImpulse",
                 link: "/signals/aggressor-trade-impulse",
               },
-              { text: "TradeImpactImpulse", link: "/signals/trade-impact-impulse" },
-              { text: "CandleField", link: "/signals/candle-field" },
-              { text: "BlockchainAttr", link: "/signals/blockchain-attr" },
+              { text: "Signed flow and trade impact", link: "/signals/trade-impact-impulse" },
+              { text: "Candle", link: "/signals/candle-field" },
+              { text: "Blockchain", link: "/signals/blockchain-attr" },
               { text: "ExternalScalar", link: "/signals/external-scalar" },
-              { text: "MarketDataCounter", link: "/signals/market-data-counter" },
+              { text: "MarketDataCounts", link: "/signals/market-data-counter" },
             ],
           },
           {
@@ -383,7 +383,7 @@ const config = withMermaid({
               { text: "PreviousPacket", link: "/signals/previous-packet" },
               { text: "TimeLag", link: "/signals/time-lag" },
               { text: "Accumulator", link: "/signals/accumulator" },
-              { text: "Aggregate", link: "/signals/aggregate" },
+              { text: "RunningStats", link: "/signals/aggregate" },
             ],
           },
           {
@@ -421,7 +421,7 @@ const config = withMermaid({
         items: [
           { text: "All Recipes", link: "/recipes/" },
           {
-            text: "Developing a New Signal: PassiveOFIImpulse",
+            text: "Developing a New Signal: Order Flow Imbalance",
             link: "/recipes/developing-a-new-signal",
           },
         ],

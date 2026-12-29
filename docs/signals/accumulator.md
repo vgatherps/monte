@@ -20,7 +20,7 @@ instead.
 
 The total starts valid at `0.0`. The Accumulator checks for a reset first,
 then a snap, before impulse Signals such as
-[`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md) reset.
+[`TradePacket`](trade-packet-accumulator-impulse.md) reset.
 It only reads `input_signal` when a snap calls for an addition.
 
 ### Choosing a mode
@@ -55,9 +55,9 @@ For example, if the same Signal supplies both input and snap, the sequence
 Sum available trade quantities across the run.
 
 ```python
-from monte.signals import Accumulator, TradePacketAccumulatorImpulse
+from monte.signals import Accumulator, TradePacket
 
-packet_qty = TradePacketAccumulatorImpulse("COINBASE.MONUSD", attr="quantity")
+packet_qty = TradePacket("COINBASE.MONUSD").quantity
 cumulative_qty = Accumulator(input_signal=packet_qty, snap_signal=packet_qty)
 ```
 
@@ -66,9 +66,9 @@ For a strict total that starts fresh every minute, use a
 total, the next minute tick clears it to zero.
 
 ```python
-from monte.signals import Accumulator, TimeClock, TradePacketAccumulatorImpulse
+from monte.signals import Accumulator, TimeClock, TradePacket
 
-packet_qty = TradePacketAccumulatorImpulse("COINBASE.MONUSD", attr="quantity")
+packet_qty = TradePacket("COINBASE.MONUSD").quantity
 minute_qty = Accumulator(
     input_signal=packet_qty,
     snap_signal=packet_qty,
@@ -83,12 +83,12 @@ See [Fit Signals](fit-signals.md) for what a `FitSignal` is and how it adds
 fitting metadata and a stable feature name.
 
 - [`CumulativeTradeVolumeFitSignal`](fit-signals.md#cumulativetradevolumefitsignal):
-  `zero_centered` recipe composing `TradePacketAccumulatorImpulse` with
+  `zero_centered` recipe composing `TradePacket` with
   `Accumulator`.
 
 ## Related Signals
 
-- [`Aggregate`](aggregate.md): run-wide `sum`, `delta`, `min`, `max`, `mean`,
-  `first`, `last`, or `count` from an optional `start_ns` (never resets).
-- [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md):
+- [`RunningStats`](aggregate.md): run-wide `sum`, `delta`, `min`, `max`, `mean`,
+  `first`, `last` and `count` from an optional `start_ns` (never resets).
+- [`TradePacket`](trade-packet-accumulator-impulse.md):
   packet-local trade totals commonly fed into `Accumulator`.

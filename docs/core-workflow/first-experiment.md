@@ -158,6 +158,6 @@ and see which files answer which debugging questions, see
   `Strategy(actors=[...])`.
 - **Browse more Signals:** see the [Signal Library](../signals/README.md) and
   [Fit Signals](../signals/fit-signals.md) for `TradeFlowImbalance`,
-  `TopOfBookImbalance`, `VolumeClockedEMA`, and `BollingerBand`.
+  `TopOfBookImbalance`, `VolumeClockedEMA`, and `BollingerBands`.
 - **Scale up to real recorded data:** set up a cloud host with
   [Production Setup](../operations/production-setup.md).

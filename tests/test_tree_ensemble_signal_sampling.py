@@ -34,7 +34,7 @@ from monte.signals import (
     Expression,
     Invalid,
     Midpoint,
-    TradeAttrImpulse,
+    Trade,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
 
@@ -111,8 +111,8 @@ def sampling_spec(output_path: Path) -> SignalSamplingSpec:
     bid_qty = BookField(INSTRUMENT, "bid", "quantity", 0)
     ask_qty = BookField(INSTRUMENT, "ask", "quantity", 0)
     ask_px = BookField(INSTRUMENT, "ask", "price", 0)
-    trade_sq = TradeAttrImpulse(INSTRUMENT, "signed_quantity")
-    trade_px = TradeAttrImpulse(INSTRUMENT, "price")
+    trade_sq = Trade(INSTRUMENT).signed_quantity
+    trade_px = Trade(INSTRUMENT).price
 
     mid = Midpoint(INSTRUMENT)
     imbalance = Expression("(s0 - s1) / (s0 + s1)", [bid_qty, ask_qty])

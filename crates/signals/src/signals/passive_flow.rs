@@ -1,43 +1,20 @@
 //! Common operations for passive book flow. Projections choose their window,
 //! weighting, and how to revise an earlier contribution after a partial fill.
-use crate::BuildError;
-use monte_config::SignalConfig;
+use crate::prelude::Choice;
 use monte_core::Side;
 use monte_feed::{Feed, TradeUpdate};
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Choice, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Unit {
+    #[default]
     Notional,
     Base,
     Normalized,
 }
 
 impl Unit {
-    pub(super) fn parse(config: &SignalConfig, default: Self) -> Result<Self, BuildError> {
-        let Some(raw) = config.params.get("unit") else {
-            return Ok(default);
-        };
-        let Some(s) = raw.as_str() else {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "unit".to_owned(),
-                message: "must be a string".to_owned(),
-            });
-        };
-        match s {
-            "notional" => Ok(Self::Notional),
-            "base" => Ok(Self::Base),
-            "normalized" => Ok(Self::Normalized),
-            other => Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "unit".to_owned(),
-                message: format!("must be notional, base, or normalized, got {other}"),
-            }),
-        }
-    }
-
     pub(super) fn price_weight(self, price: f64) -> f64 {
         match self {
             Self::Base => 1.0,
@@ -169,7 +146,7 @@ struct Pending<T> {
 // Append in callback order. Most packets have only one kind of update, so
 // build price queues only when an opposite update actually needs a match.
 // Indices into one reusable buffer avoid allocating a deque per price.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(super) struct PendingLevels<T> {
     parts: Vec<Pending<T>>,
     indexed: usize,
@@ -183,6 +160,12 @@ struct Queue {
 }
 
 const END: usize = usize::MAX;
+
+impl<T> Default for PendingLevels<T> {
+    fn default() -> Self {
+        Self::with_capacity(0)
+    }
+}
 
 impl<T> PendingLevels<T> {
     pub(super) fn with_capacity(capacity: usize) -> Self {

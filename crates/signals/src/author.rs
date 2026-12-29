@@ -1,5 +1,4 @@
-use crate::{BuildError, Calculation};
-use crate::context::SignalContext;
+use crate::{BuildError, Calculation, SignalContext};
 use crate::data::{Builder, Span};
 use crate::nodes::{Definition, Out};
 pub use crate::nodes::{Frame, Handlers, Node, Wiring};
@@ -62,7 +61,7 @@ pub struct Spec {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Kind {
+enum Kind {
     #[serde(rename = "one")]
     Required,
     Optional,
@@ -72,7 +71,7 @@ pub(crate) enum Kind {
 }
 
 impl Spec {
-    pub(crate) const fn new(kind: Kind, value: PortType) -> Self {
+    const fn new(kind: Kind, value: PortType) -> Self {
         Self { key: "", value, kind }
     }
     pub const fn named(self, key: &'static str) -> Self {
@@ -328,6 +327,10 @@ impl<'a> OwnOrders<'a> {
         self.0.own_resting_orders(instrument)
     }
 
+    pub(crate) fn best(self, instrument: &InstrumentId) -> (Option<crate::AdjustedLevel>, Option<crate::AdjustedLevel>) {
+        self.0.adjusted_books[instrument].best()
+    }
+
     /// The level after removing our resting orders, best first on each side.
     pub fn level(self, instrument: &InstrumentId, side: monte_core::Side, index: usize) -> Option<&'a crate::AdjustedLevel> {
         self.0.adjusted_books.get(instrument)?.reader_level(self.1, side, index)
@@ -486,11 +489,11 @@ macro_rules! copy_port {
 copy_port!(Input);
 copy_port!(Inputs);
 
-pub struct Output<'a, T> {
-    pub(crate) out: &'a Out,
-    pub(crate) frame: &'a Frame<'a>,
-    pub(crate) local: &'a Cell<u64>,
-    pub(crate) value: PhantomData<&'a mut T>,
+pub struct Output<'a, T: ValueKind> {
+    out: &'a Out,
+    frame: &'a Frame<'a>,
+    local: &'a Cell<u64>,
+    value: PhantomData<&'a mut T>,
 }
 
 impl<T: ValueKind> sealed::Port for Output<'_, T> {}
@@ -504,7 +507,7 @@ impl<'a, T: ValueKind> Port<'a> for Output<'a, T> {
     }
 }
 
-impl<T> Output<'_, T> {
+impl<T: ValueKind> Output<'_, T> {
     #[inline(always)]
     fn valid(&self) -> bool {
         // SAFETY: this port owns an output slot in the same frame.
@@ -512,7 +515,7 @@ impl<T> Output<'_, T> {
     }
 
     #[inline(always)]
-    pub(crate) fn publish(&self, changed: bool) {
+    fn publish(&self, changed: bool) {
         let word = self.out.slot as usize / 64;
         let mask = 1 << (self.out.slot % 64);
         // SAFETY: the non-copyable port owns this slot; callbacks run sequentially.
@@ -541,9 +544,6 @@ impl<T> Output<'_, T> {
         self.out.wake(self.frame, self.local);
     }
 
-}
-
-impl<T: ValueKind> Output<'_, T> {
     #[inline(always)]
     pub fn write(self, value: T) where T: ValueEq { value.store(self, Some(T::check_eq)); }
     #[inline(always)]

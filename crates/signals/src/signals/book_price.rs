@@ -1,204 +1,128 @@
-//! Shared shape of the signals that price a side of the book
-//! (`PriceForSize`, `PriceForNotional`, `PriceForRestingQuantity`): they
-//! subscribe to one instrument's book and emit the bid price, the ask price,
-//! or their mean, differing only in how one side is priced.
-//!
-//! `exclude_own_orders` (default `false`) prices the book without this
-//! strategy's own resting orders, as in `Microprice`.
+use crate::prelude::*;
+use monte_core::Side;
 
-use monte_config::SignalConfig;
-use monte_core::{InstrumentId, Side, SignalId};
-use monte_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate};
+#[derive(Clone, Copy, Choice)]
+pub(super) enum BookSide { Bid, Ask }
 
-use crate::book_pricing::{BookPricingCache, PricedBook};
-use crate::own_orders::raw_depth;
-use crate::{
-    BookReach, BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    optional_bool_param, required_id, required_string_param,
-};
-
-/// Prices one side of the book for a [`BookPriceSignal`].
-pub(super) trait BookSidePricer {
-    /// The price on `side`: [`Side::Buy`] for the bid metric, [`Side::Sell`]
-    /// for the ask metric.
-    fn price(
-        &self,
-        cache: &mut BookPricingCache,
-        book: &impl PricedBook,
-        side: Side,
-    ) -> Option<f64>;
-
-    /// See [`Signal::book_reach`].
-    fn reach(&self) -> BookReach;
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum BookPriceMetric {
-    Bid,
-    Ask,
-    Mean,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct BookPriceSignal<P> {
-    id: SignalId,
-    book_update_subscriptions: Vec<InstrumentId>,
-    exclude_own_orders: bool,
-    metric: BookPriceMetric,
-    pricer: P,
-    value: SignalValue,
-    is_valid: bool,
-    dependencies: Vec<SignalId>,
-}
-
-impl<P: BookSidePricer> BookPriceSignal<P> {
-    /// Builds the signal from `config`'s `id` and `instrument`.
-    pub(super) fn build(
-        config: &SignalConfig,
-        metric: BookPriceMetric,
-        pricer: P,
-    ) -> Result<Self, BuildError> {
-        Ok(Self {
-            id: required_id(config)?,
-            book_update_subscriptions: vec![required_string_param(config, "instrument")?.into()],
-            exclude_own_orders: optional_bool_param(config, "exclude_own_orders", false)?,
-            metric,
-            pricer,
-            value: SignalValue::default(),
-            is_valid: false,
-            dependencies: Vec::new(),
-        })
+impl BookSide {
+    pub(super) fn side(self) -> Side {
+        match self { Self::Bid => Side::Buy, Self::Ask => Side::Sell }
     }
 
-    fn update_from_book(&mut self, ctx: &SignalContext, feed: &Feed) -> SignalUpdate {
-        // With none of our orders in it, the book is priced as for any signal.
-        let own = self
-            .exclude_own_orders
-            .then(|| ctx.own_resting_orders(feed.instrument()))
-            .flatten();
-        let next = match own {
-            Some(own) => ctx.price_adjusted_book(feed, own, |cache, book| self.price(cache, book)),
-            None => ctx.price_book(feed, |cache, book| self.price(cache, book)),
-        };
-        self.set_number_and_validity(next)
+    pub(super) fn opposite(self) -> Side {
+        match self { Self::Bid => Side::Sell, Self::Ask => Side::Buy }
     }
+}
 
-    fn price(&self, cache: &mut BookPricingCache, book: &impl PricedBook) -> Option<f64> {
-        let mut price = |side| self.pricer.price(cache, book, side);
-        match self.metric {
-            BookPriceMetric::Bid => price(Side::Buy),
-            BookPriceMetric::Ask => price(Side::Sell),
-            BookPriceMetric::Mean => match (price(Side::Buy), price(Side::Sell)) {
-                (Some(bid), Some(ask)) => Some((bid + ask) / 2.0),
-                _ => None,
-            },
+#[derive(Io)]
+pub(crate) struct DepthIo<'a> {
+    pub(super) pricing: BookPricing<'a>,
+    pub(super) price: Output<'a, f64>,
+}
+
+// The mean has no side setting and publishes one result per book event.
+macro_rules! depth_price {
+    ($node:ident, $name:literal, $description:literal, $settings:ty $(, $side:ident)?) => {
+        #[derive(Params)]
+        pub(crate) struct $node {
+            instrument: InstrumentId,
+            $($side: BookSide,)?
+            #[param(flatten)]
+            settings: $settings,
         }
-    }
-}
 
-impl<P: BookSidePricer> Signal for BookPriceSignal<P> {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn book_update_subscriptions(&self) -> &[InstrumentId] {
-        &self.book_update_subscriptions
-    }
-
-    fn own_resting_order_subscriptions(&self) -> &[InstrumentId] {
-        if self.exclude_own_orders {
-            &self.book_update_subscriptions
-        } else {
-            &[]
-        }
-    }
-
-    fn book_reach(&self) -> BookReach {
-        let reach = self.pricer.reach();
-        if self.exclude_own_orders {
-            BookReach {
-                levels: raw_depth(reach.levels),
-                own_levels: raw_depth(reach.levels) - reach.levels,
-                ..reach
+        #[doc = $description]
+        #[signal(name = $name, params = Self)]
+        impl $node {
+            #[on(book(instrument, self.settings.reach()))]
+            fn update(&mut self, io: DepthIo<'_>, event: &FeedBookUpdate<'_>) {
+                self.update_price(io, event.feed);
             }
-        } else {
-            reach
+
+            #[on(own_orders(instrument, self.settings.exclude_own_orders.then_some([0, 0])))]
+            fn orders(&mut self, io: DepthIo<'_>, event: &OwnOrdersUpdate<'_>) {
+                if let Some(feed) = event.feed { self.update_price(io, feed); }
+            }
+
+            fn update_price(&self, io: DepthIo<'_>, feed: &monte_feed::Feed) {
+                let pricing = io.pricing.excluding_own_orders(self.settings.exclude_own_orders);
+                let price = |side| self.settings.price(pricing, feed, side);
+                io.price.write_or_invalidate(depth_price!(@read price $(, self.$side)?));
+            }
         }
-    }
+    };
+    (@read $price:ident, $side:expr) => { $price($side) };
+    (@read $price:ident) => {
+        match ($price(BookSide::Bid), $price(BookSide::Ask)) {
+            (Some(bid), Some(ask)) => Some((bid + ask) / 2.0),
+            _ => None,
+        }
+    };
+}
+pub(super) use depth_price;
 
-    fn on_book_update(&mut self, ctx: &SignalContext, event: &FeedBookUpdate) -> SignalUpdate {
-        self.update_from_book(ctx, event.feed)
-    }
+#[cfg(test)]
+pub(super) fn side_prices(
+    id: &str, kind: &str, params: Vec<(&str, serde_json::Value)>,
+) -> [monte_config::SignalConfig; 3] {
+    use crate::test_support::signal_config;
+    use serde_json::json;
 
-    fn on_multi_level_book_update(
-        &mut self,
-        ctx: &SignalContext,
-        event: &FeedMultiLevelBookUpdate,
-    ) -> SignalUpdate {
-        self.update_from_book(ctx, event.feed)
-    }
-
-    fn on_own_resting_orders_update_with_feed(
-        &mut self,
-        ctx: &SignalContext,
-        _instrument: &InstrumentId,
-        feed: Option<&Feed>,
-    ) -> SignalUpdate {
-        // No feed yet: nothing to price, and the first book will.
-        feed.map_or_else(SignalUpdate::none, |feed| self.update_from_book(ctx, feed))
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
+    let side = |name: &str| {
+        let mut settings = params.clone();
+        settings.push(("side", json!(name)));
+        signal_config(&format!("{id}_{name}"), kind, settings)
+    };
+    let mean = kind.replacen("Side", "Mean", 1);
+    [side("bid"), side("ask"), signal_config(&format!("{id}_mean"), &mean, params)]
 }
 
-impl<P> MutableSignalState for BookPriceSignal<P> {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
+#[test]
+fn packet_mean_matches_eager_prices_bit_for_bit_and_retains_the_last_valid_pair() {
+    use crate::{SignalGraph, test_support::{apply_book, apply_book_from_levels}};
+    use serde_json::json;
+
+    use crate::test_support::signal_config;
+    use monte_core::SignalId;
+
+    // More than 64 means must not exhaust the packet formula budget.
+    let mut configs: Vec<_> = (1..=65).map(|i| signal_config(
+        &format!("quote{i}"), "MeanPriceForSize",
+        vec![("instrument", json!("EX.A")), ("target_qty", json!(i as f64 / 65.))],
+    )).collect();
+    configs.push(signal_config("fair", "LinearCombination", vec![
+        ("signals", json!(["quote65"])), ("weights", json!([2.])),
+    ]));
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let mean = SignalId::from("quote65");
+    let fair = SignalId::from("fair");
+    graph.configure_packet_valuations(configs.iter().map(|c| c.id.as_ref().unwrap()), std::iter::empty());
+    let bits = |g: &SignalGraph| g.signal_value(&mean).unwrap().as_f64().unwrap().to_bits();
+    for (bid, ask) in [(0.0137, 0.0138), (99.99, 100.02), (61234.5, 61235.25)] {
+        graph.begin_packet_valuations();
+        let mut notes = apply_book(&mut graph, "EX.A", 1., 2.);
+        notes.extend(apply_book(&mut graph, "EX.A", bid, ask));
+        assert_eq!(notes.iter().filter(|n| n.id == mean).count(), 2);
+        assert!(!notes.iter().any(|n| n.id == fair));
+        graph.finish_packet_valuations(&mut notes);
+        assert!(notes.iter().any(|n| n.id == fair));
+        assert!(graph.is_valid(&mean));
+        assert_eq!(bits(&graph), ((bid + ask) / 2.).to_bits());
     }
 
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-/// Parses `metric`: `bid`, `ask`, or `mean`, defaulting to `mean`.
-pub(super) fn book_price_metric(config: &SignalConfig) -> Result<BookPriceMetric, BuildError> {
-    let Some(value) = config.params.get("metric") else {
-        return Ok(BookPriceMetric::Mean);
-    };
-    let Some(metric) = value.as_str() else {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "metric".to_owned(),
-            message: "must be a string".to_owned(),
-        });
-    };
-    match metric {
-        "bid" => Ok(BookPriceMetric::Bid),
-        "ask" => Ok(BookPriceMetric::Ask),
-        "mean" => Ok(BookPriceMetric::Mean),
-        _ => Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "metric".to_owned(),
-            message: "must be 'bid', 'ask', or 'mean'".to_owned(),
-        }),
-    }
+    // The last valid pair occurred inside the packet, before the ask disappeared.
+    graph.begin_packet_valuations();
+    let mut notes = apply_book(&mut graph, "EX.A", 9., 10.);
+    notes.extend(apply_book_from_levels(&mut graph, "EX.A", vec![(8., 1.)], vec![]));
+    graph.finish_packet_valuations(&mut notes);
+    assert!(!graph.is_valid(&mean));
+    assert_eq!(bits(&graph), 9.5_f64.to_bits());
 }
 
 #[cfg(test)]
 mod tests {
     use crate::test_support::{assert_notification, signal_config};
-    use crate::{OwnRestingOrders, SignalGraph, SignalId, SignalRegistry, SignalValue};
+    use crate::{OwnRestingOrders, SignalGraph, SignalId, SignalRegistry};
     use monte_core::{InstrumentId, Side};
     use monte_feed::{
         BookCurves, BookUpdate, CurveRange, Feed, FeedBookLevel, FeedBookUpdate, LevelCurve,
@@ -221,7 +145,14 @@ mod tests {
                     .collect();
                 params.push(("instrument", json!(INSTRUMENT)));
                 params.push(("exclude_own_orders", json!(exclude)));
-                configs.push(signal_config(&format!("{name}:{suffix}"), kind, params));
+                let id = format!("{name}:{suffix}");
+                let kind = if let Some((key, _)) = params.iter_mut().find(|(key, _)| *key == "metric") {
+                    *key = "side";
+                    format!("Side{kind}")
+                } else {
+                    format!("Mean{kind}")
+                };
+                configs.push(signal_config(&id, &kind, params));
             }
         }
         SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
@@ -289,10 +220,7 @@ mod tests {
 
     fn value(graph: &SignalGraph, id: &str) -> Option<f64> {
         let id = SignalId::from(id);
-        graph.is_valid(&id).then(|| match graph.signal_value(&id) {
-            Some(SignalValue::Number(value)) => value,
-            other => panic!("expected a number, got {other:?}"),
-        })
+        graph.is_valid(&id).then(|| graph.signal_value(&id).unwrap().as_f64().unwrap())
     }
 
     /// Pricing a book without our orders is pricing the book they were never

@@ -224,6 +224,14 @@ def random_valuation(
         "mixed": s.LinearCombination([0.5, 0.5], [price, own]),
         "lag": lag,
         "previous_packet": s.PreviousPacket(price),
+        # A value captured at startup belongs to this case's first packet.
+        # Counting valid samples makes an early publication visible in later quotes.
+        "previous_constant_count": near(
+            price, 1e-7, s.RunningStats(s.PreviousPacket(s.Constant(1.0))).count
+        ),
+        "previous_trade_count": near(
+            price, 1e-7, s.RunningStats(s.PreviousPacket(s.TradePacket(traded).quantity)).count
+        ),
         "lagged_previous_packet": s.TimeLag(s.PreviousPacket(price), 0.4),
         "ema": s.EMA(price, clock, s.Constant(5)),
         "mean": s.Aggregate(price, "mean"),
