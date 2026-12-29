@@ -1,8 +1,7 @@
-use crate::context::SignalContext;
 use crate::data::{Builder, Span};
 pub use crate::nodes::{Callback, Event, Frame, Local, Node, Route, Wiring};
 use crate::nodes::{Definition, Out};
-use crate::{BuildError, Calculation};
+use crate::{BuildError, Calculation, SignalContext};
 pub use monte_config::SignalConfig;
 use monte_core::{InstrumentId, Side, SignalId};
 use monte_feed::Feed;
@@ -74,7 +73,7 @@ pub struct Spec {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Kind {
+enum Kind {
     #[serde(rename = "one")]
     Required,
     Optional,
@@ -85,7 +84,7 @@ pub(crate) enum Kind {
 }
 
 impl Spec {
-    pub(crate) const fn new(kind: Kind, value: PortType) -> Self {
+    const fn new(kind: Kind, value: PortType) -> Self {
         Self {
             key: "",
             value,
@@ -312,8 +311,14 @@ pub fn schema<C: Calculation, P: crate::params::Params>(doc: &'static str) -> Si
 
 pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<Definition, BuildError> {
     let signal = C::build(config)?;
-    let mut subscriptions = signal.subscriptions();
-    subscriptions.declared = C::CALLBACKS.into();
+    let subscriptions = signal.subscriptions();
+    if subscriptions.clock == Some(0) {
+        return Err(BuildError::invalid(
+            config,
+            "clock",
+            "interval must be positive",
+        ));
+    }
     if let Some(gate) = subscriptions.gate
         && !Ports::<C>::inputs().any(|p| {
             p.key == gate
@@ -518,8 +523,7 @@ pub struct Subscriptions {
     pub scalar: Vec<InstrumentId>,
     pub market_data: Option<(Vec<InstrumentId>, crate::MarketDataUpdateFilter)>,
     pub own_orders: Option<OrderDepth>,
-    pub declared: Cow<'static, [Callback]>,
-    pub callbacks: Vec<(usize, Callback)>,
+    pub callbacks: Vec<(usize, &'static Callback)>,
     pub candle: Vec<InstrumentId>,
     pub clock: Option<u64>,
     pub gate: Option<&'static str>,
@@ -782,10 +786,10 @@ copy_port!(Input);
 copy_port!(Inputs);
 
 pub struct Output<'a, T: ValueKind> {
-    pub(crate) out: &'a Out,
-    pub(crate) frame: &'a Frame<'a>,
-    pub(crate) local: &'a Local,
-    pub(crate) value: PhantomData<&'a mut T>,
+    out: &'a Out,
+    frame: &'a Frame<'a>,
+    local: &'a Local,
+    value: PhantomData<&'a mut T>,
 }
 
 impl<T: ValueKind> sealed::Port for Output<'_, T> {}
@@ -811,6 +815,7 @@ impl<T: ValueKind> Output<'_, T> {
     fn valid(&self) -> bool {
         self.frame.valid(self.out.slot)
     }
+
     pub(crate) fn matches(&self, input: Input<'_, T>) -> bool
     where
         T: ValueEq,

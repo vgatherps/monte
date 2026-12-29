@@ -1,4 +1,3 @@
-use crate::context::SignalContext;
 use crate::data::{Data, bit};
 use crate::event_scope::EventScopes;
 use crate::nodes::{ColdFrame, Frame, Nodes};

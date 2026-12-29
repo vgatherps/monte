@@ -182,7 +182,7 @@ A `SignalRunnerConfig` JSON document rejects unknown fields
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `group` | string | Yes | Non-empty ASCII subject token (`[A-Za-z0-9_-]+`) naming this runner's output namespace. |
-| `feeds` | array of `{instrument}` | No | Market-data Feeds to construct and subscribe to. When omitted or empty, inferred from the instruments subscribed by `signals`. When provided, must cover every instrument subscribed by `signals`. |
+| `feeds` | array of `{instrument}` | No | Market-data Feeds to construct and subscribe to. When omitted or empty, inferred from the instruments subscribed by `signals`. When provided, must cover every instrument subscribed by `signals`. At least one feed is required: the first packet starts the clock. |
 | `feed_settings` | map keyed by instrument | No | [Per-instrument Feed settings](../concepts/strategies/config.md#feed-settings) control seeding, whether trades lead the book, depth caps, and the silence limit (`max_feed_silence_seconds`, which the top-level map and `feed_overrides` replace). Per-instrument `max_book_depth_bps` takes precedence over the top-level value. |
 | `feed_overrides` | map `<instrument> -> {channel?, subject?, stale_age_seconds?, max_feed_silence_seconds?}` | No | Per-instrument stream, staleness, and silence overrides. `channel` (lowercase `[a-z0-9_]` without leading/trailing `_`) and `subject` (concrete NATS subject with no wildcards or whitespace) are mutually exclusive; `stale_age_seconds` (`> 0`, `<= 86400`) overrides top-level `stale_feed_age_seconds` (and default silence limit when no silence override is set for that Feed); `max_feed_silence_seconds` (`> 0`, `<= 86400`) overrides the Feed's silence timeout and cannot be combined with a top-level `max_feed_silence_seconds` entry for the same instrument. |
 | `signals` | array of `SignalConfig` | No | Signal definitions forming the `SignalGraph`. Validated for known types, dependency existence, and acyclicity. |
@@ -211,12 +211,12 @@ Use `monte.signal_runner` to build deterministic configs directly from Python
 
 ```python
 from monte.signal_runner import NatsSink, SignalOutput, SignalRunnerConfig
-from monte.signals import Constant, EMA, LinearCombination, Midpoint, TimeClock
+from monte.signals import EMA, LinearCombination, Midpoint, TimeClock
 
 btc_mid = Midpoint("BINANCE.BTCUSDT")
 okx_mid = Midpoint("OKX.BTCUSDTP")
 clock = TimeClock(0.5)
-btc_ema = EMA(btc_mid, clock, Constant(10.0))
+btc_ema = EMA(btc_mid, clock, 10.0)
 fair_value = LinearCombination(weights=[0.6, 0.4], signals=[btc_ema, okx_mid])
 
 config = SignalRunnerConfig(
@@ -430,8 +430,9 @@ reconnect resyncs cleanly while still blocking duplicate replays.
    both gap-hold releases and silence holds before evaluating outputs once.
    `TimeClock` callbacks prefer draining buffered packets first (up to a bounded
    batch cap so bursts cannot starve clocks), then run `on_time_clock`,
-   `on_before_end_of_packet`, output evaluation, `on_time_clock_cleanup`, and
-   `on_after_packet`.
+   `on_before_end_of_packet`, output evaluation, then `on_after_packet`.
+   The clock falls to zero and its readers run before other impulses reset.
+   The runner does not publish another row on the falling edge.
 3. **Per-output transitive Feed validity:** Each output tracks the exact set of
    Feed instruments subscribed by its Signal and transitive Signal dependencies.
    While any of those Feeds is unseeded, stale (late data or silent), gapped

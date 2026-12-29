@@ -14,6 +14,10 @@ path = "src/lib.rs"
 name = "signal_sampling"
 path = "src/main.rs"
 
+[[example]]
+name = "extension_repo"
+test = true
+
 [features]
 profiling = [
     "monte-engine/profiling",

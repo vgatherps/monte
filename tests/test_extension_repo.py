@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -28,8 +30,10 @@ from monte.signals import (
     registered_signal_types,
     unregister_signal_type,
 )
+from monte.signals._codegen import generate
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE = ROOT / "examples" / "extension-repo"
 SERVICES = {
     "repo_path": "/srv/monte",
     "colo": "fal",
@@ -99,8 +103,18 @@ class CustomSignalRegistrationTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             register_signal_type(object)  # type: ignore[arg-type]
 
+    def test_example_signal_module_is_current(self) -> None:
+        binary = prebuilt_binary_override("MONTE_EXTENSION_REPO_BINARY")
+        command = [binary] if binary else [
+            "cargo", "run", "-q", "--locked", "-p", "monte-signal-sampling",
+            "--example", "extension_repo", "--",
+        ]
+        dump = subprocess.check_output([*command, "--describe-signals"], cwd=ROOT, text=True)
+        expected = generate(json.loads(dump), module="my_signals")
+        self.assertEqual((EXAMPLE / "python" / "my_signals.py").read_text(), expected)
+
     def test_env_signal_module_lazy_discovery(self) -> None:
-        example_python = str(REPO_ROOT / "examples" / "extension-repo" / "python")
+        example_python = str(EXAMPLE / "python")
         sys.path.insert(0, example_python)
         try:
             sys.modules.pop("my_signals", None)
@@ -122,7 +136,7 @@ class CustomSignalRegistrationTests(unittest.TestCase):
 
 class CargoAndDeploymentOverrideTests(unittest.TestCase):
     def test_cargo_manifest_and_binary_overrides(self) -> None:
-        manifest = REPO_ROOT / "examples" / "extension-repo" / "Cargo.toml"
+        manifest = EXAMPLE / "Cargo.toml"
         env = {CARGO_MANIFEST_PATH_ENV: str(manifest)}
         self.assertEqual(cargo_manifest_path(env), manifest.resolve())
         self.assertEqual(

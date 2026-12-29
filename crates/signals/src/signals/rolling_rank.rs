@@ -364,18 +364,14 @@ mod tests {
     #[test]
     fn rejects_invalid_parameters_and_separates_windows() {
         let registry = SignalRegistry::with_builtins();
-        assert!(
-            registry
-                .build(&config("rank", 1), &mut Default::default())
-                .is_err()
-        );
+        assert!(registry.build(&config("rank", 1)).is_err());
         for invalid in [json!(1), json!(2.5), json!(true)] {
             let cfg = signal_config(
                 "rank",
                 "WindowRank",
                 vec![("window", json!("w")), ("min_periods", invalid)],
             );
-            assert!(registry.build(&cfg, &mut Default::default()).is_err());
+            assert!(registry.build(&cfg).is_err());
         }
         let mut graph = graph([config("short", 2), config("long", 5)], 1.0, &["median"]);
         for price in [10., 11., 12.] {
