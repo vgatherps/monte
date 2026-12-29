@@ -52,6 +52,15 @@ An unmatched trade counts as the opposite flow immediately. If the buy
 arrives alone, it contributes −6 now. If the ask falls by 6 in a later
 packet, that packet records +6.
 
+When a trade arrives first and sweeps several tracked levels, only the removal
+at the execution price can match it. The other levels count as passive
+cancellations, even if the execution price lies outside the tracked window.
+
+Off-book trades, such as fills of Retail Price Improvement (RPI) orders,
+remove no visible depth and never change the signal. This depends on the
+venue flagging the trade. Recordings made before the flag was archived treat
+these fills as ordinary trades.
+
 The three numeric signals reset to zero after each packet while the book is
 valid. `BookDiff` holds the latest `BookChange`. It can trigger an
 `ImpulseSampler`, but it is not a numeric column.
