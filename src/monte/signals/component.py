@@ -1,6 +1,6 @@
 from graphlib import CycleError, TopologicalSorter
 
-from . import generated
+from . import _params, generated
 from .signal import Number
 
 
@@ -74,10 +74,18 @@ def EWCovariance(
     min_w_sum: float = 0.0,
 ) -> Number:
     """Select one regression or covariance statistic."""
-    if not isinstance(output, str) or output not in generated.EWCovarianceStats._outputs:
-        raise ValueError("output must be one of " + ", ".join(generated.EWCovarianceStats._outputs))
-    stats = generated.EWCovarianceStats(x, y, clock, half_life_s, min_samples, min_var, demean, min_w_sum)
-    return getattr(stats, output)
+    if output not in ("beta", "corr", "cov", "residual", "r2"):
+        raise ValueError("output must be one of beta, corr, cov, residual, r2")
+    moments = generated.EWMoments(x, y, clock, half_life_s, demean)
+    if output == "cov":
+        _params.number("min_var", min_var, min=0)
+        return generated.EWCov(moments, min_samples, min_w_sum)
+    if output == "beta":
+        return generated.EWBeta(moments, min_samples, min_var, min_w_sum)
+    if output == "residual":
+        return generated.EWResidual(moments, min_samples, min_var, min_w_sum)
+    corr = generated.EWCorr(moments, min_samples, min_var, min_w_sum)
+    return generated.Expression("s0 * s0", [corr]) if output == "r2" else corr
 
 
 class RollingRankStats(generated.RollingRankStats):

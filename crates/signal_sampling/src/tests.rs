@@ -99,7 +99,12 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
         ("EWCovariance", json!([
             {"id":"mid", "type":"Midpoint", "instrument":INSTRUMENT},
             {"id":"clock", "type":"TimeClock", "interval_seconds":1},
-            {"id":"node", "type":"EWCovarianceStats", "x":"mid", "y":"mid", "clock":"clock", "min_samples":2}
+            {"id":"moments", "type":"EWMoments", "x":"mid", "y":"mid", "clock":"clock"},
+            {"id":"cov", "type":"EWCov", "moments":"moments", "min_samples":2},
+            {"id":"beta", "type":"EWBeta", "moments":"moments", "min_samples":2},
+            {"id":"corr", "type":"EWCorr", "moments":"moments", "min_samples":2},
+            {"id":"residual", "type":"EWResidual", "moments":"moments", "min_samples":2},
+            {"id":"r2", "type":"Expression", "signals":["corr"], "expression":"s0 * s0"}
         ]), vec!["beta", "corr", "cov", "residual", "r2"]),
         ("PassiveOFIImpulse", json!([
             {"id":"diff","type":"BookDiff","instrument":INSTRUMENT,"band_bps":20,"unit":"base",
@@ -113,9 +118,9 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
         let saved = SignalSamplingConfig::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
         let prefix = match name {
             "BollingerBand" => "band.",
-            "RollingRank" | "EWCovariance" => "node.",
+            "RollingRank" => "node.",
             "MarketDataCounter" => "counts.",
-            "PassiveOFIImpulse" | "TradeImpactImpulse" | "Aggregate" | "BookActivityImpulse" => "",
+            "PassiveOFIImpulse" | "TradeImpactImpulse" | "Aggregate" | "BookActivityImpulse" | "EWCovariance" => "",
             _ => "trade.",
         };
         let current: SignalSamplingConfig = serde_json::from_value(json!({

@@ -118,13 +118,12 @@ fn configs() -> Vec<SignalConfig> {
                 });
                 add(name, "RollingRankStats", params);
             }
-            for (name, min_samples) in [("cov", 2), ("res", 3)] {
-                let params = json!({
-                    "x": input, "y": "b", "clock": clock,
-                    "half_life_s": 2.0, "min_samples": min_samples,
-                });
-                add(name, "EWCovarianceStats", params);
-            }
+            add("moments", "EWMoments", json!({
+                "x": input, "y": "b", "clock": clock, "half_life_s": 2.0,
+            }));
+            let moments = format!("moments_{clock}_{input}");
+            add("cov", "EWCov", json!({"moments": moments, "min_samples": 2}));
+            add("res", "EWResidual", json!({"moments": moments, "min_samples": 3}));
             add(
                 "tree",
                 "TreeEnsemble",

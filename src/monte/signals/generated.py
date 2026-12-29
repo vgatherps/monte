@@ -15,6 +15,10 @@ class BookChange(Signal):
     pass
 
 
+class CovarianceMoments(Signal):
+    pass
+
+
 class Accumulator(Number):
     'Accumulate values on a snap signal and optionally reset the sum.'
     _defaults = {'reset_signal': None, 'invalid_as_zero': True}
@@ -336,24 +340,85 @@ class EMA(Number):
         })
 
 
-class EWCovarianceStats(_Node):
-    'Clocked exponentially weighted covariance and linear regression of y on x.'
-    _defaults = {'half_life_s': 300, 'min_samples': 10, 'min_var': 1e-12, 'demean': True, 'min_w_sum': 0}
+class EWBeta(Number):
+    _defaults = {'min_samples': 10, 'min_var': 1e-12, 'min_w_sum': 0}
+    _inputs = ('moments',)
+
+    moments = Param[CovarianceMoments]()
+    min_samples = Param[int]()
+    min_var = Param[int | float]()
+    min_w_sum = Param[int | float]()
+
+    def __init__(
+        self,
+        moments: CovarianceMoments,
+        min_samples: int = 10,
+        min_var: int | float = 1e-12,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWBeta', {
+            'moments': _input('moments', moments, CovarianceMoments),
+            'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
+            'min_var': _params.number('min_var', min_var, min=0.0),
+            'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
+        })
+
+
+class EWCorr(Number):
+    _defaults = {'min_samples': 10, 'min_var': 1e-12, 'min_w_sum': 0}
+    _inputs = ('moments',)
+
+    moments = Param[CovarianceMoments]()
+    min_samples = Param[int]()
+    min_var = Param[int | float]()
+    min_w_sum = Param[int | float]()
+
+    def __init__(
+        self,
+        moments: CovarianceMoments,
+        min_samples: int = 10,
+        min_var: int | float = 1e-12,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWCorr', {
+            'moments': _input('moments', moments, CovarianceMoments),
+            'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
+            'min_var': _params.number('min_var', min_var, min=0.0),
+            'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
+        })
+
+
+class EWCov(Number):
+    _defaults = {'min_samples': 10, 'min_w_sum': 0}
+    _inputs = ('moments',)
+
+    moments = Param[CovarianceMoments]()
+    min_samples = Param[int]()
+    min_w_sum = Param[int | float]()
+
+    def __init__(
+        self,
+        moments: CovarianceMoments,
+        min_samples: int = 10,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWCov', {
+            'moments': _input('moments', moments, CovarianceMoments),
+            'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
+            'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
+        })
+
+
+class EWMoments(CovarianceMoments):
+    'Clocked exponentially weighted moments for a pair of signals.'
+    _defaults = {'half_life_s': 300, 'demean': True}
     _inputs = ('x', 'y', 'clock')
 
     x = Param[Number]()
     y = Param[Number]()
     clock = Param[Number]()
     half_life_s = Param[int | float]()
-    min_samples = Param[int]()
-    min_var = Param[int | float]()
     demean = Param[bool]()
-    min_w_sum = Param[int | float]()
-    beta = Output(Number)
-    corr = Output(Number)
-    cov = Output(Number)
-    residual = Output(Number)
-    r2 = Output(Number)
 
     def __init__(
         self,
@@ -361,19 +426,37 @@ class EWCovarianceStats(_Node):
         y: Number | float,
         clock: Number | float,
         half_life_s: int | float = 300,
-        min_samples: int = 10,
-        min_var: int | float = 1e-12,
         demean: bool = True,
-        min_w_sum: int | float = 0,
     ) -> None:
-        super().__init__('EWCovarianceStats', {
+        super().__init__('EWMoments', {
             'x': _input('x', x, Number),
             'y': _input('y', y, Number),
             'clock': _input('clock', clock, Number),
             'half_life_s': _params.number('half_life_s', half_life_s, gt=0.0),
+            'demean': _params.boolean('demean', demean),
+        })
+
+
+class EWResidual(Number):
+    _defaults = {'min_samples': 10, 'min_var': 1e-12, 'min_w_sum': 0}
+    _inputs = ('moments',)
+
+    moments = Param[CovarianceMoments]()
+    min_samples = Param[int]()
+    min_var = Param[int | float]()
+    min_w_sum = Param[int | float]()
+
+    def __init__(
+        self,
+        moments: CovarianceMoments,
+        min_samples: int = 10,
+        min_var: int | float = 1e-12,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWResidual', {
+            'moments': _input('moments', moments, CovarianceMoments),
             'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
             'min_var': _params.number('min_var', min_var, min=0.0),
-            'demean': _params.boolean('demean', demean),
             'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
         })
 
@@ -1111,7 +1194,11 @@ _SIGNALS = [
     'Cond',
     'Constant',
     'EMA',
-    'EWCovarianceStats',
+    'EWBeta',
+    'EWCorr',
+    'EWCov',
+    'EWMoments',
+    'EWResidual',
     'Expression',
     'ExternalScalar',
     'Hold',
@@ -1144,4 +1231,4 @@ _SIGNALS = [
     'WeightedEMA',
 ]
 
-__all__ = [*_SIGNALS, 'BookAmount', 'BookChange']
+__all__ = [*_SIGNALS, 'BookAmount', 'BookChange', 'CovarianceMoments']

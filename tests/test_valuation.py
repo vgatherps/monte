@@ -190,19 +190,18 @@ class SignalSerializationTests(unittest.TestCase):
     def test_saved_outputs_match_the_current_constructors(self) -> None:
         instrument = "COINBASE.MONUSD"
         trade = Trade(instrument)
-        from monte.signals import EWCovarianceStats, RollingRankStats
+        from monte.signals import EWCovariance, RollingRankStats
 
         mid = Midpoint(instrument)
         nodes = {
             "RollingRank": RollingRankStats(mid, TimeClock(1), 2),
-            "EWCovariance": EWCovarianceStats(mid, mid, TimeClock(1), min_samples=2),
             "TradeAttrImpulse": trade,
             "MarketDataCounter": MarketDataCounts(instrument),
             "TradePacketAccumulatorImpulse": TradePacket(instrument),
             "AggressorTradeImpulse": AggressorTrade(instrument),
             "BollingerBand": BollingerBands(trade.price, TimeClock(1), 20, 2.0),
         }
-        split = {fn.__name__: fn for fn in (PriceForSize, PriceForNotional, PriceForRestingQuantity, BookField, BookActivityImpulse)}
+        split = {fn.__name__: fn for fn in (PriceForSize, PriceForNotional, PriceForRestingQuantity, BookField, BookActivityImpulse, EWCovariance)}
         root = Path(__file__).parent / "fixtures/signal_configs"
         for name in [*nodes, *split, "PassiveOFIImpulse", "BlockchainAttr", "TradeImpactImpulse", "Aggregate"]:
             with self.subTest(name=name):
@@ -226,7 +225,11 @@ class SignalSerializationTests(unittest.TestCase):
                 for ref in saved["output_signals"]:
                     spec = specs[ref]
                     if name in split:
-                        expected = split[name](**{k: v for k, v in spec.items() if k not in ("id", "type")})
+                        params = {k: v for k, v in spec.items() if k not in ("id", "type")}
+                        for key in ("x", "y", "input", "clock"):
+                            if key in params:
+                                params[key] = loaded[params[key]]
+                        expected = split[name](**params)
                         self.assertEqual(converted["aliases"][ref], expected.id)
                         expected_nodes.update((n.id, n.to_json()) for n in expected.closure())
                     elif name in ("PassiveOFIImpulse", "TradeImpactImpulse"):

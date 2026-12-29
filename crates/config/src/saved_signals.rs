@@ -116,7 +116,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 "BollingerBands" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" |
                 "SidePriceForSize" | "SidePriceForNotional" | "SidePriceForRestingQuantity" | "Expression" |
                 "BookDiff" | "OFIAdd" | "OFICancel" | "BookActivity" | "AmountBase" | "AmountNotional" | "AmountNormalized" |
-                "RollingRankStats" | "EWCovarianceStats" |
+                "RollingRankStats" | "EWMoments" | "EWCov" | "EWBeta" | "EWCorr" | "EWResidual" |
                 "OFINet" | "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse" | "RunningStats")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
@@ -236,6 +236,38 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             } else {
                 value(metric.as_str().ok_or_else(|| invalid("metric"))?)?.to_string()
             }
+        } else if name == "EWCovariance" {
+            let output = params.remove("output").unwrap_or_else(|| "beta".into());
+            let kind = match output.as_str() {
+                Some("cov") => "EWCov",
+                Some("beta") => "EWBeta",
+                Some("corr" | "r2") => "EWCorr",
+                Some("residual") => "EWResidual",
+                _ => return Err(invalid("output")),
+            };
+            let mut thresholds = Map::new();
+            if let Some(n) = params.remove("min_samples") && n.as_u64() != Some(10) {
+                thresholds.insert("min_samples".into(), n);
+            }
+            for (key, default) in [("min_var", 1e-12), ("min_w_sum", 0.)] {
+                if let Some(value) = params.remove(key) {
+                    let Some(n) = value.as_f64().filter(|n| *n >= 0.) else { return Err(invalid(key)) };
+                    if n != default && !(key == "min_var" && kind == "EWCov") {
+                        thresholds.insert(key.into(), value);
+                    }
+                }
+            }
+            if params.get("half_life_s").and_then(Value::as_f64) == Some(300.) { params.remove("half_life_s"); }
+            if params.get("demean") == Some(&Value::Bool(true)) { params.remove("demean"); }
+            aliases.inputs(&mut params, &["x", "y", "clock"]);
+            let moments = share("EWMoments", params)?;
+            thresholds.insert("moments".into(), moments.to_string().into());
+            let estimate = share(kind, thresholds)?;
+            if output == "r2" {
+                share("Expression", expression("s0 * s0", [estimate]))?.to_string()
+            } else {
+                estimate.to_string()
+            }
         } else if name == "TradeImpactImpulse" {
             let metric = params.remove("metric").unwrap_or_else(|| "signed_power_notional".into());
             let ty = match metric.as_str() {
@@ -246,20 +278,15 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             share(ty, params)?.to_string()
         } else {
             let key = match name {
-                "BollingerBand" | "EWCovariance" | "RollingRank" => "output",
+                "BollingerBand" | "RollingRank" => "output",
                 "CandleField" => "field",
                 "MarketDataCounter" | "Aggregate" => "mode",
                 _ => "attr",
             };
-            let output = match (name, params.remove(key)) {
-                ("EWCovariance", None) => "beta".to_owned(),
-                (_, Some(Value::String(value))) => value,
-                _ => return Err(invalid(key)),
-            };
+            let Some(Value::String(output)) = params.remove(key) else { return Err(invalid(key)) };
             let output = output.as_str();
             let (ty, output) = match (name, output) {
                 ("RollingRank", "rank" | "q25" | "median" | "q75" | "iqr" | "scaled") => ("RollingRankStats", output),
-                ("EWCovariance", "beta" | "corr" | "cov" | "residual" | "r2") => ("EWCovarianceStats", output),
                 ("CandleField", "open" | "high" | "low" | "close" | "volume") => ("Candle", output),
                 ("MarketDataCounter", "packets" | "updates") => ("MarketDataCounts", output),
                 ("Aggregate", "sum" | "delta" | "min" | "max" | "mean" | "first" | "last" | "count") =>

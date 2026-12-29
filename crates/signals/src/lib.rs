@@ -153,7 +153,7 @@ pub use profile::{
 };
 pub use signals::{Hold, PreviousPacket};
 use signals::{
-    BookActivitySignal, AmountBaseSignal, AmountNotionalSignal, AmountNormalizedSignal, RollingRankSignal, EwCovarianceSignal, RealizedApySignal,
+    BookActivitySignal, AmountBaseSignal, AmountNotionalSignal, AmountNormalizedSignal, RollingRankSignal, EwMomentsSignal, EwCovSignal, EwBetaSignal, EwCorrSignal, EwResidualSignal, RealizedApySignal,
     AggressorTradeSignal, BollingerBandsSignal, BookDiffSignal, OfiAddSignal,
     OfiCancelSignal, OfiNetSignal, TradePacketSignal,
     AccumulatorSignal, TradeSignal, RunningStatsSignal, BlockchainSignal,
@@ -311,7 +311,11 @@ impl SignalRegistry {
         registry.register_signal::<AmountNotionalSignal>();
         registry.register_signal::<AmountNormalizedSignal>();
         registry.register_signal::<RollingRankSignal>();
-        registry.register_signal::<EwCovarianceSignal>();
+        registry.register_signal::<EwMomentsSignal>();
+        registry.register_signal::<EwCovSignal>();
+        registry.register_signal::<EwBetaSignal>();
+        registry.register_signal::<EwCorrSignal>();
+        registry.register_signal::<EwResidualSignal>();
         registry.register_signal::<RealizedApySignal>();
         registry.register_signal::<MidpointSignal>();
         registry.register_signal::<MicropriceSignal>();

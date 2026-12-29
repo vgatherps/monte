@@ -41,7 +41,7 @@ mod weighted_ema;
 
 pub(crate) use book_activity_impulse::{BookActivitySignal, AmountBaseSignal, AmountNotionalSignal, AmountNormalizedSignal};
 pub(crate) use rolling_rank::RollingRankSignal;
-pub(crate) use ew_covariance::EwCovarianceSignal;
+pub(crate) use ew_covariance::{EwMomentsSignal, EwCovSignal, EwBetaSignal, EwCorrSignal, EwResidualSignal};
 pub(crate) use realized_apy::RealizedApySignal;
 pub(crate) use accumulator::AccumulatorSignal;
 pub(crate) use aggregate::RunningStatsSignal;

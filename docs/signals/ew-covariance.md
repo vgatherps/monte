@@ -12,7 +12,7 @@ and covariance has units of `x` times `y`. Correlation and R² are dimensionless
 
 ## Sampling and state
 
-`EWCovarianceStats` reads `x`, `y` and `clock`. A change in value or validity
+`EWMoments` reads `x`, `y` and `clock`. A change in value or validity
 on any input can trigger a sample while `clock` is valid, finite and nonzero.
 After a valid sample, the next timestamp must be later than the previous one.
 
@@ -20,9 +20,11 @@ Use a pulse such as `TimeClock` for one sample per tick. The output holds
 when the pulse returns to zero and between ticks. If the clock stays nonzero,
 changes to `x` or `y` can trigger more samples.
 
-All outputs of one `EWCovarianceStats` use the same running moments. Changing
-`min_samples`, `min_var` or `min_w_sum` creates a separate node with its own
-state.
+`EWCovariance` builds one `EWMoments` node for each combination of `x`,
+`y`, `clock`, `half_life_s` and `demean`. `EWCov`, `EWBeta`, `EWCorr` and
+`EWResidual` read those same moments, even when their thresholds differ.
+`min_samples` and `min_w_sum` apply to each reader. `min_var` applies to all
+except `EWCov`. The `r2` output squares `EWCorr` with an `Expression`.
 
 ## Parameters
 
