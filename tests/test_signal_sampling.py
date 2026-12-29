@@ -1122,6 +1122,23 @@ class SignalSamplingSpecTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "does not hold one sampling run"):
                 load_npy_samples(npy_path)
 
+    def test_saved_copies_of_now_load_as_integers(self) -> None:
+        from monte.signals import deserialize_signal
+
+        for copy in (Hold(Now(), 1), PreviousPacket(Now())):
+            specs = [node.to_json() for node in copy.closure()]
+            saved = specs[-1]
+            saved["type"] = saved["type"].removesuffix("Integer")
+            saved["id"] = saved["id"].replace("Integer:", ":")
+            restored = deserialize_signal(saved["id"], list(reversed(specs)))
+            self.assertEqual(restored.to_json(), copy.to_json())
+
+        # A timestamp used only as the trigger does not change the held type.
+        number = Hold(Constant(2), Now())
+        with patch.dict(os.environ, {"MONTE_SIGNAL_SAMPLING_BINARY": "/missing/signal_sampling"}):
+            specs = [node.to_json() for node in number.closure()]
+            self.assertEqual(deserialize_signal(number.id, specs), number)
+
     def test_copying_a_column_preserves_its_type(self) -> None:
         from monte.signals import Integer, Number, Text, deserialize_signal
 

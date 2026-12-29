@@ -100,15 +100,22 @@ def deserialize_signal_closure(
 
 
 def _needs_upgrade(specs: Iterable[Mapping[str, Any]]) -> bool:
-    return any(
-        spec.get("type") in (
+    now_ids = set()
+    copied_ids = set()
+    for spec in specs:
+        kind = spec.get("type")
+        if kind in (
             "RollingRank", "EWCovariance", "BookActivityImpulse", "BollingerBand",
             "TradeAttrImpulse", "TradePacketAccumulatorImpulse", "AggressorTradeImpulse",
             "PassiveOFIImpulse", "CandleField", "BlockchainAttr", "MarketDataCounter", "TradeImpactImpulse", "Aggregate",
             "BookField", "PriceForSize", "PriceForNotional", "PriceForRestingQuantity",
-        )
-        for spec in specs
-    )
+        ):
+            return True
+        if kind == "Now":
+            now_ids.add(spec["id"])
+        elif kind in ("Hold", "PreviousPacket") and isinstance(spec.get("input_signal"), str):
+            copied_ids.add(spec["input_signal"])
+    return not now_ids.isdisjoint(copied_ids)
 
 
 def _upgrade_signals(specs: list[Mapping[str, Any]]) -> dict[str, Any]:
