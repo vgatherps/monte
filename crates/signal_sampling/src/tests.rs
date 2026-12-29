@@ -94,7 +94,14 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
         ("RollingRank", json!([
             {"id":"mid", "type":"Midpoint", "instrument":INSTRUMENT},
             {"id":"clock", "type":"TimeClock", "interval_seconds":1},
-            {"id":"node", "type":"RollingRankStats", "input":"mid", "clock":"clock", "window":2}
+            {"id":"node", "type":"RollingWindow", "input":"mid", "clock":"clock", "window":2},
+            {"id":"rank", "type":"WindowRank", "window":"node"},
+            {"id":"q25", "type":"WindowQ25", "window":"node"},
+            {"id":"median", "type":"WindowMedian", "window":"node"},
+            {"id":"q75", "type":"WindowQ75", "window":"node"},
+            {"id":"latest", "type":"WindowLatest", "window":"node"},
+            {"id":"iqr", "type":"Expression", "signals":["q75", "q25"], "expression":"s0 - s1"},
+            {"id":"scaled", "type":"Expression", "signals":["latest", "median", "iqr"], "expression":"(s0 - s1) / s2"}
         ]), vec!["rank", "q25", "median", "q75", "iqr", "scaled"]),
         ("EWCovariance", json!([
             {"id":"mid", "type":"Midpoint", "instrument":INSTRUMENT},
@@ -118,9 +125,8 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
         let saved = SignalSamplingConfig::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
         let prefix = match name {
             "BollingerBand" => "band.",
-            "RollingRank" => "node.",
             "MarketDataCounter" => "counts.",
-            "PassiveOFIImpulse" | "TradeImpactImpulse" | "Aggregate" | "BookActivityImpulse" | "EWCovariance" => "",
+            "PassiveOFIImpulse" | "TradeImpactImpulse" | "Aggregate" | "BookActivityImpulse" | "EWCovariance" | "RollingRank" => "",
             _ => "trade.",
         };
         let current: SignalSamplingConfig = serde_json::from_value(json!({

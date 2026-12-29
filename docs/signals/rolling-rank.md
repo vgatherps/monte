@@ -83,10 +83,14 @@ are invalid. Always check [Signal validity](../concepts/signals.md).
 
 ## Window size and performance
 
-All outputs of one `RollingRankStats` use the same window. A different
-`min_periods` creates a separate node with its own history. Each node computes
-the quartiles once per sample after warmup. The window size determines which
-implementation the node uses:
+`RollingWindow` keeps one history for a given input, clock, window size and
+`min_periods`. Different minimums use separate windows. `WindowRank`,
+`WindowQ25`, `WindowMedian`, `WindowQ75` and `WindowLatest` read the window
+without copying it. `RollingRank` uses expressions for the IQR and scaled
+score. The latter reads the last **sampled** value so a change between
+clock ticks cannot change the result.
+
+The window size determines how the observations are stored:
 
 - Below 8,192 observations, a sorted array gives constant-time access to
   quartiles. Inserting and evicting samples can move up to the entire array.

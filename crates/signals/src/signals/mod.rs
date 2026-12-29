@@ -40,7 +40,7 @@ mod volume_clocked_ema;
 mod weighted_ema;
 
 pub(crate) use book_activity_impulse::{BookActivitySignal, AmountBaseSignal, AmountNotionalSignal, AmountNormalizedSignal};
-pub(crate) use rolling_rank::RollingRankSignal;
+pub(crate) use rolling_rank::{RollingWindowSignal, WindowRankSignal, WindowQ25Signal, WindowMedianSignal, WindowQ75Signal, WindowLatestSignal};
 pub(crate) use ew_covariance::{EwMomentsSignal, EwCovSignal, EwBetaSignal, EwCorrSignal, EwResidualSignal};
 pub(crate) use realized_apy::RealizedApySignal;
 pub(crate) use accumulator::AccumulatorSignal;

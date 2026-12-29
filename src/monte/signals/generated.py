@@ -19,6 +19,10 @@ class CovarianceMoments(Signal):
     pass
 
 
+class WindowSamples(Signal):
+    pass
+
+
 class Accumulator(Number):
     'Accumulate values on a snap signal and optionally reset the sum.'
     _defaults = {'reset_signal': None, 'invalid_as_zero': True}
@@ -819,8 +823,8 @@ class RealizedApy(Number):
         })
 
 
-class RollingRankStats(_Node):
-    'Exact rank, quartiles, interquartile range and scaled distance on a clock.'
+class RollingWindow(WindowSamples):
+    'Last N clocked observations, valid once the window is warm.'
     _defaults = {'min_periods': None}
     _inputs = ('input', 'clock')
 
@@ -828,12 +832,6 @@ class RollingRankStats(_Node):
     clock = Param[Number]()
     window = Param[int]()
     min_periods = Param[int | None]()
-    rank = Output(Number)
-    q25 = Output(Number)
-    median = Output(Number)
-    q75 = Output(Number)
-    iqr = Output(Number)
-    scaled = Output(Number)
 
     def __init__(
         self,
@@ -842,7 +840,7 @@ class RollingRankStats(_Node):
         window: int,
         min_periods: int | None = None,
     ) -> None:
-        super().__init__('RollingRankStats', {
+        super().__init__('RollingWindow', {
             'input': _input('input', input, Number),
             'clock': _input('clock', clock, Number),
             'window': _params.number('window', window, integer=True, min=2),
@@ -1168,6 +1166,76 @@ class WeightedEMA(Number):
         })
 
 
+class WindowLatest(Number):
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+    ) -> None:
+        super().__init__('WindowLatest', {
+            'window': _input('window', window, WindowSamples),
+        })
+
+
+class WindowMedian(Number):
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+    ) -> None:
+        super().__init__('WindowMedian', {
+            'window': _input('window', window, WindowSamples),
+        })
+
+
+class WindowQ25(Number):
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+    ) -> None:
+        super().__init__('WindowQ25', {
+            'window': _input('window', window, WindowSamples),
+        })
+
+
+class WindowQ75(Number):
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+    ) -> None:
+        super().__init__('WindowQ75', {
+            'window': _input('window', window, WindowSamples),
+        })
+
+
+class WindowRank(Number):
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+    ) -> None:
+        super().__init__('WindowRank', {
+            'window': _input('window', window, WindowSamples),
+        })
+
+
 _VARIANTS = {
     'Hold': _HoldNumber,
     'HoldInteger': _HoldInteger,
@@ -1214,7 +1282,7 @@ _SIGNALS = [
     'OFINet',
     'PreviousPacket',
     'RealizedApy',
-    'RollingRankStats',
+    'RollingWindow',
     'RunningStats',
     'SidePriceForNotional',
     'SidePriceForRestingQuantity',
@@ -1229,6 +1297,11 @@ _SIGNALS = [
     'TreeEnsemble',
     'VolumeClockedEMA',
     'WeightedEMA',
+    'WindowLatest',
+    'WindowMedian',
+    'WindowQ25',
+    'WindowQ75',
+    'WindowRank',
 ]
 
-__all__ = [*_SIGNALS, 'BookAmount', 'BookChange', 'CovarianceMoments']
+__all__ = [*_SIGNALS, 'BookAmount', 'BookChange', 'CovarianceMoments', 'WindowSamples']

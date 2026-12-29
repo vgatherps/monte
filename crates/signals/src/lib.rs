@@ -153,7 +153,7 @@ pub use profile::{
 };
 pub use signals::{Hold, PreviousPacket};
 use signals::{
-    BookActivitySignal, AmountBaseSignal, AmountNotionalSignal, AmountNormalizedSignal, RollingRankSignal, EwMomentsSignal, EwCovSignal, EwBetaSignal, EwCorrSignal, EwResidualSignal, RealizedApySignal,
+    BookActivitySignal, AmountBaseSignal, AmountNotionalSignal, AmountNormalizedSignal, RollingWindowSignal, WindowRankSignal, WindowQ25Signal, WindowMedianSignal, WindowQ75Signal, WindowLatestSignal, EwMomentsSignal, EwCovSignal, EwBetaSignal, EwCorrSignal, EwResidualSignal, RealizedApySignal,
     AggressorTradeSignal, BollingerBandsSignal, BookDiffSignal, OfiAddSignal,
     OfiCancelSignal, OfiNetSignal, TradePacketSignal,
     AccumulatorSignal, TradeSignal, RunningStatsSignal, BlockchainSignal,
@@ -310,7 +310,12 @@ impl SignalRegistry {
         registry.register_signal::<AmountBaseSignal>();
         registry.register_signal::<AmountNotionalSignal>();
         registry.register_signal::<AmountNormalizedSignal>();
-        registry.register_signal::<RollingRankSignal>();
+        registry.register_signal::<RollingWindowSignal>();
+        registry.register_signal::<WindowRankSignal>();
+        registry.register_signal::<WindowQ25Signal>();
+        registry.register_signal::<WindowMedianSignal>();
+        registry.register_signal::<WindowQ75Signal>();
+        registry.register_signal::<WindowLatestSignal>();
         registry.register_signal::<EwMomentsSignal>();
         registry.register_signal::<EwCovSignal>();
         registry.register_signal::<EwBetaSignal>();

@@ -116,7 +116,8 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 "BollingerBands" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" |
                 "SidePriceForSize" | "SidePriceForNotional" | "SidePriceForRestingQuantity" | "Expression" |
                 "BookDiff" | "OFIAdd" | "OFICancel" | "BookActivity" | "AmountBase" | "AmountNotional" | "AmountNormalized" |
-                "RollingRankStats" | "EWMoments" | "EWCov" | "EWBeta" | "EWCorr" | "EWResidual" |
+                "RollingWindow" | "WindowRank" | "WindowQ25" | "WindowMedian" | "WindowQ75" | "WindowLatest" |
+                "EWMoments" | "EWCov" | "EWBeta" | "EWCorr" | "EWResidual" |
                 "OFINet" | "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse" | "RunningStats")
         {
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
@@ -236,6 +237,32 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             } else {
                 value(metric.as_str().ok_or_else(|| invalid("metric"))?)?.to_string()
             }
+        } else if name == "RollingRank" {
+            let Some(Value::String(output)) = params.remove("output") else { return Err(invalid("output")) };
+            if params.get("min_periods").is_some_and(|v| v.is_null() || Some(v) == params.get("window")) {
+                params.remove("min_periods");
+            }
+            aliases.inputs(&mut params, &["input", "clock"]);
+            let window = share("RollingWindow", params)?;
+            let mut read = |kind| share(kind, Map::from_iter([("window".into(), window.to_string().into())]));
+            let value = match output.as_str() {
+                "rank" => read("WindowRank")?,
+                "q25" => read("WindowQ25")?,
+                "median" => read("WindowMedian")?,
+                "q75" => read("WindowQ75")?,
+                "iqr" | "scaled" => {
+                    let center = if output == "scaled" { Some([read("WindowLatest")?, read("WindowMedian")?]) } else { None };
+                    let bounds = [read("WindowQ75")?, read("WindowQ25")?];
+                    let width = share("Expression", expression("s0 - s1", bounds))?;
+                    if let Some([latest, median]) = center {
+                        share("Expression", expression("(s0 - s1) / s2", [latest, median, width]))?
+                    } else {
+                        width
+                    }
+                }
+                _ => return Err(invalid("output")),
+            };
+            value.to_string()
         } else if name == "EWCovariance" {
             let output = params.remove("output").unwrap_or_else(|| "beta".into());
             let kind = match output.as_str() {
@@ -278,7 +305,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             share(ty, params)?.to_string()
         } else {
             let key = match name {
-                "BollingerBand" | "RollingRank" => "output",
+                "BollingerBand" => "output",
                 "CandleField" => "field",
                 "MarketDataCounter" | "Aggregate" => "mode",
                 _ => "attr",
@@ -286,7 +313,6 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             let Some(Value::String(output)) = params.remove(key) else { return Err(invalid(key)) };
             let output = output.as_str();
             let (ty, output) = match (name, output) {
-                ("RollingRank", "rank" | "q25" | "median" | "q75" | "iqr" | "scaled") => ("RollingRankStats", output),
                 ("CandleField", "open" | "high" | "low" | "close" | "volume") => ("Candle", output),
                 ("MarketDataCounter", "packets" | "updates") => ("MarketDataCounts", output),
                 ("Aggregate", "sum" | "delta" | "min" | "max" | "mean" | "first" | "last" | "count") =>

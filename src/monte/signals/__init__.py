@@ -11,7 +11,7 @@ from .book import (
 from .market_update import BlockchainAttr, CandleField, MarketDataCounter
 from .generated import *
 from .component import (
-    Aggregate, BollingerBand, EWCovariance, LinearCombination, RealizedApy, RollingRank, RollingRankStats, TreeEnsemble,
+    Aggregate, BollingerBand, EWCovariance, LinearCombination, RealizedApy, RollingRank, RollingWindow, TreeEnsemble,
 )
 from .serde import (
     SIGNAL_MODULES_ENV,
@@ -78,7 +78,7 @@ __all__ = [
     "PreviousPacket",
     "RealizedApy",
     "RollingRank",
-    "RollingRankStats",
+    "RollingWindow",
     "RunningStats",
     "SIGNAL_MODULES_ENV",
     "Signal",
@@ -101,6 +101,12 @@ __all__ = [
     "TreeEnsemble",
     "VolumeClockedEMA",
     "WeightedEMA",
+    "WindowLatest",
+    "WindowMedian",
+    "WindowQ25",
+    "WindowQ75",
+    "WindowRank",
+    "WindowSamples",
     "deserialize_signal",
     "deserialize_signal_closure",
     "register_signal_type",

@@ -190,18 +190,16 @@ class SignalSerializationTests(unittest.TestCase):
     def test_saved_outputs_match_the_current_constructors(self) -> None:
         instrument = "COINBASE.MONUSD"
         trade = Trade(instrument)
-        from monte.signals import EWCovariance, RollingRankStats
+        from monte.signals import EWCovariance, RollingRank
 
-        mid = Midpoint(instrument)
         nodes = {
-            "RollingRank": RollingRankStats(mid, TimeClock(1), 2),
             "TradeAttrImpulse": trade,
             "MarketDataCounter": MarketDataCounts(instrument),
             "TradePacketAccumulatorImpulse": TradePacket(instrument),
             "AggressorTradeImpulse": AggressorTrade(instrument),
             "BollingerBand": BollingerBands(trade.price, TimeClock(1), 20, 2.0),
         }
-        split = {fn.__name__: fn for fn in (PriceForSize, PriceForNotional, PriceForRestingQuantity, BookField, BookActivityImpulse, EWCovariance)}
+        split = {fn.__name__: fn for fn in (PriceForSize, PriceForNotional, PriceForRestingQuantity, BookField, BookActivityImpulse, EWCovariance, RollingRank)}
         root = Path(__file__).parent / "fixtures/signal_configs"
         for name in [*nodes, *split, "PassiveOFIImpulse", "BlockchainAttr", "TradeImpactImpulse", "Aggregate"]:
             with self.subTest(name=name):

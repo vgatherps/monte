@@ -110,13 +110,13 @@ fn configs() -> Vec<SignalConfig> {
                 "WeightedEMA",
                 json!({"input": input, "weight": "b", "clock": clock, "length": "length"}),
             );
-            // Siblings that share one window or covariance and publish apart.
-            for (name, min_periods) in [("med", 2), ("iqr", 4)] {
-                let params = json!({
-                    "input": input, "clock": clock, "window": 4,
-                    "min_periods": min_periods,
-                });
-                add(name, "RollingRankStats", params);
+            for (name, min_periods) in [("early", 2), ("full", 4)] {
+                add(name, "RollingWindow", json!({
+                    "input": input, "clock": clock, "window": 4, "min_periods": min_periods,
+                }));
+                let window = format!("{name}_{clock}_{input}");
+                add(&format!("med_{name}"), "WindowMedian", json!({"window": window}));
+                add(&format!("rank_{name}"), "WindowRank", json!({"window": window}));
             }
             add("moments", "EWMoments", json!({
                 "x": input, "y": "b", "clock": clock, "half_life_s": 2.0,

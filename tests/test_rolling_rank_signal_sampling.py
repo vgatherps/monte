@@ -36,14 +36,14 @@ class RollingRankTests(unittest.TestCase):
 
     def test_min_periods_config(self):
         rank = OUTPUTS["rank"]
-        self.assertNotIn("min_periods", rank.params)
-        self.assertEqual(rank.params["window"], WINDOW)
+        self.assertNotIn("min_periods", rank.window.params)
+        self.assertEqual(rank.window.window, WINDOW)
         for threshold in (None, WINDOW):
             self.assertEqual(RollingRank(SIZE, PRICE, WINDOW, min_periods=threshold).id, rank.id)
         early = RollingRank(SIZE, PRICE, WINDOW, min_periods=2)
         self.assertNotEqual(early.id, rank.id)
         restored = deserialize_signal(early.id, [s.to_json() for s in early.closure()])
-        self.assertEqual(restored.params["min_periods"], 2)
+        self.assertEqual(restored.window.min_periods, 2)
         for invalid in (0, 1, WINDOW + 1, 2.5, True, "2"):
             with self.assertRaisesRegex(ValueError, "min_periods"):
                 RollingRank(SIZE, PRICE, WINDOW, min_periods=invalid)

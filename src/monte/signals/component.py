@@ -88,7 +88,7 @@ def EWCovariance(
     return generated.Expression("s0 * s0", [corr]) if output == "r2" else corr
 
 
-class RollingRankStats(generated.RollingRankStats):
+class RollingWindow(generated.RollingWindow):
     def __post_init__(self) -> None:
         super().__post_init__()
         if self.min_periods is not None and not 2 <= self.min_periods <= self.window:
@@ -100,11 +100,23 @@ def RollingRank(
     *, min_periods: int | None = None,
 ) -> Number:
     """Select one order statistic from the clocked window."""
-    if not isinstance(output, str) or output not in RollingRankStats._outputs:
-        raise ValueError("output must be one of " + ", ".join(RollingRankStats._outputs))
+    if output not in ("rank", "q25", "median", "q75", "iqr", "scaled"):
+        raise ValueError("output must be one of rank, q25, median, q75, iqr, scaled")
     if isinstance(min_periods, int) and min_periods == window:
         min_periods = None
-    return getattr(RollingRankStats(input, clock, window, min_periods), output)
+    samples = RollingWindow(input, clock, window, min_periods)
+    if output == "rank":
+        return generated.WindowRank(samples)
+    if output == "q25":
+        return generated.WindowQ25(samples)
+    if output == "median":
+        return generated.WindowMedian(samples)
+    if output == "q75":
+        return generated.WindowQ75(samples)
+    width = generated.Expression("s0 - s1", [generated.WindowQ75(samples), generated.WindowQ25(samples)])
+    if output == "iqr":
+        return width
+    return generated.Expression("(s0 - s1) / s2", [generated.WindowLatest(samples), generated.WindowMedian(samples), width])
 
 
 class RealizedApy(generated.RealizedApy):
