@@ -1,9 +1,11 @@
 use crate::{BuildError, Calculation};
+use crate::context::SignalContext;
 use crate::data::Span;
 use crate::nodes::{Definition, Out};
 pub use crate::nodes::{Frame, Handlers, Node, Wiring};
 pub use monte_config::SignalConfig;
-use monte_core::{InstrumentId, SignalId};
+use monte_core::{InstrumentId, Side, SignalId};
+use monte_feed::Feed;
 use serde::Serialize;
 use std::cell::Cell;
 use std::marker::PhantomData;
@@ -46,6 +48,7 @@ pub(crate) enum Kind {
     Required,
     Optional,
     List,
+    Context,
     Output,
 }
 
@@ -67,7 +70,7 @@ impl Spec {
             count += ports[i].is_output() as usize;
             i += 1;
         }
-        assert!(count == 1, "Io needs exactly one output");
+        assert!(count != 0, "Io needs at least one output");
         count
     }
     pub const fn outputs<const N: usize>(mut ports: &[Self]) -> [Self; N] {
@@ -99,7 +102,7 @@ pub unsafe trait Io<'a>: Sized {
     const PORTS: &'static [Spec];
     const OUTPUTS: &'static [Spec];
     fn inputs() -> impl Iterator<Item = &'static Spec> + Clone {
-        Self::PORTS.iter().filter(|p| !matches!(p.kind, Kind::Output))
+        Self::PORTS.iter().filter(|p| !matches!(p.kind, Kind::Context | Kind::Output))
     }
     fn layout(wiring: &mut Wiring<'_>) -> Self::Layout;
     /// # Safety
@@ -190,6 +193,12 @@ pub fn schema<C: Calculation, P: crate::params::Params>(doc: &'static str) -> Si
 pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<Definition, BuildError> {
     let signal = C::build(config)?;
     let subscriptions = signal.subscriptions();
+    if let Some(gate) = subscriptions.gate
+        && !Ports::<C>::inputs().any(|p| p.key == gate && matches!(p.kind, Kind::Required | Kind::Optional)
+            && matches!(p.value, PortType::Number))
+    {
+        return Err(BuildError::invalid(config, gate, "gating clock must be a numeric input"));
+    }
     let parse = |spec: &Spec| -> Result<Vec<SignalId>, BuildError> {
         let key = spec.key;
         if matches!(spec.kind, Kind::List) {
@@ -212,6 +221,92 @@ pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<Definition,
     Ok(Definition::new(signal, inputs, subscriptions))
 }
 
+/// Shared depth calculations for the current book update.
+#[derive(Clone, Copy)]
+pub struct BookPricing<'a> {
+    context: &'a SignalContext,
+    exclude_own_orders: bool,
+}
+impl sealed::Port for BookPricing<'_> {}
+impl<'a> Port<'a> for BookPricing<'a> {
+    type Layout = ();
+    const SPEC: Spec = Spec::new(Kind::Context, PortType::Number);
+    fn layout(_: &mut Wiring<'_>, _: &'static str) {}
+    unsafe fn view(_: &'a (), frame: &'a Frame<'a>, _: &'a Cell<u64>, _: u32) -> Self {
+        Self { context: frame.ctx, exclude_own_orders: false }
+    }
+}
+
+// Static dispatch keeps the cursor walk specialized for each book view.
+macro_rules! pricing_method {
+    ($name:ident, $($arg:ident: $ty:ty),+) => {
+        pub fn $name(self, feed: &Feed, $($arg: $ty),+) -> Option<f64> {
+            if self.exclude_own_orders && let Some(own) = self.context.own_resting_orders(feed.instrument()) {
+                let book = crate::book_pricing::BookWithoutOwn { feed, own };
+                self.context.adjusted_pricing_cache.borrow_mut().$name(&book, $($arg),+)
+            } else {
+                self.context.book_pricing_cache.borrow_mut().$name(feed, $($arg),+)
+            }
+        }
+    };
+}
+
+impl BookPricing<'_> {
+    pub fn excluding_own_orders(self, exclude_own_orders: bool) -> Self {
+        Self { exclude_own_orders, ..self }
+    }
+
+    pricing_method!(price_for_size, side: Side, target_qty: f64,
+        invalid_if_out_of_size: bool, max_depth_bps: Option<f64>);
+    pricing_method!(price_for_notional, side: Side, target_notional: f64,
+        invalid_if_out_of_size: bool, max_depth_bps: Option<f64>);
+    pricing_method!(price_for_resting_quantity, resting_side: Side, levels: usize,
+        max_size: Option<f64>, max_depth_bps: f64);
+}
+
+#[derive(Clone, Copy)]
+pub struct OwnOrders<'a>(&'a SignalContext, u32);
+impl sealed::Port for OwnOrders<'_> {}
+impl<'a> Port<'a> for OwnOrders<'a> {
+    type Layout = ();
+    const SPEC: Spec = Spec::new(Kind::Context, PortType::Number);
+    fn layout(_: &mut Wiring<'_>, _: &'static str) {}
+    unsafe fn view(_: &'a (), frame: &'a Frame<'a>, _: &'a Cell<u64>, index: u32) -> Self { Self(frame.ctx, index) }
+}
+impl<'a> OwnOrders<'a> {
+    pub fn get(self, instrument: &InstrumentId) -> Option<&'a crate::OwnRestingOrders> {
+        self.0.own_resting_orders(instrument)
+    }
+
+    /// The level after removing our resting orders, best first on each side.
+    pub fn level(self, instrument: &InstrumentId, side: monte_core::Side, index: usize) -> Option<&'a crate::AdjustedLevel> {
+        self.0.adjusted_books.get(instrument)?.reader_level(self.1, side, index)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Now<'a>(&'a SignalContext);
+impl sealed::Port for Now<'_> {}
+impl<'a> Port<'a> for Now<'a> {
+    type Layout = ();
+    const SPEC: Spec = Spec::new(Kind::Context, PortType::Number);
+    fn layout(_: &mut Wiring<'_>, _: &'static str) {}
+    unsafe fn view(_: &'a (), frame: &'a Frame<'a>, _: &'a Cell<u64>, _: u32) -> Self { Self(frame.ctx) }
+}
+impl Now<'_> {
+    pub fn ns(self) -> u64 { self.0.now_ns() }
+}
+
+#[doc(hidden)]
+pub trait Instruments {
+    fn instruments(&self) -> &[InstrumentId];
+}
+impl Instruments for InstrumentId {
+    fn instruments(&self) -> &[InstrumentId] { std::slice::from_ref(self) }
+}
+impl Instruments for Option<InstrumentId> {
+    fn instruments(&self) -> &[InstrumentId] { self.as_slice() }
+}
 #[doc(hidden)]
 #[derive(Default)]
 pub struct Subscriptions {

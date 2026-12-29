@@ -160,12 +160,12 @@ pub(crate) fn same_price(a: f64, b: f64) -> bool {
 
 /// One aggregate book level, kept by a signal that takes our orders off it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct KeptLevel {
-    pub(crate) price: f64,
-    pub(crate) quantity: f64,
+pub struct AdjustedLevel {
+    pub price: f64,
+    pub quantity: f64,
 }
 
-impl From<&FeedBookLevel> for KeptLevel {
+impl From<&FeedBookLevel> for AdjustedLevel {
     fn from(level: &FeedBookLevel) -> Self {
         Self {
             price: level.price,
@@ -176,12 +176,12 @@ impl From<&FeedBookLevel> for KeptLevel {
 
 /// Replaces `kept` with the best `count` of a side's `levels`.
 fn keep_levels<'a>(
-    kept: &mut Vec<KeptLevel>,
+    kept: &mut Vec<AdjustedLevel>,
     levels: impl IntoIterator<Item = &'a FeedBookLevel>,
     count: usize,
 ) {
     kept.clear();
-    kept.extend(levels.into_iter().take(count).map(KeptLevel::from));
+    kept.extend(levels.into_iter().take(count).map(AdjustedLevel::from));
 }
 
 /// Retain enough raw levels to handle an order-only update, but compute
@@ -189,8 +189,8 @@ fn keep_levels<'a>(
 #[derive(Clone, Debug, Default)]
 struct CachedSide {
     depth: usize,
-    raw: Vec<KeptLevel>,
-    adjusted: Vec<KeptLevel>,
+    raw: Vec<AdjustedLevel>,
+    adjusted: Vec<AdjustedLevel>,
     has_own: bool,
 }
 
@@ -206,7 +206,7 @@ impl CachedSide {
         for level in &self.raw {
             let others = own.others_quantity(side, level.price, level.quantity, &mut next_own);
             if let Some(quantity) = others {
-                self.adjusted.push(KeptLevel {
+                self.adjusted.push(AdjustedLevel {
                     price: level.price,
                     quantity,
                 });
@@ -222,11 +222,11 @@ impl CachedSide {
         }
     }
 
-    fn get(&self, index: usize) -> Option<KeptLevel> {
+    fn get(&self, index: usize) -> Option<&AdjustedLevel> {
         if self.has_own {
-            self.adjusted.get(index).copied()
+            self.adjusted.get(index)
         } else {
-            self.raw.get(index).copied()
+            self.raw.get(index)
         }
     }
 }
@@ -235,12 +235,22 @@ impl CachedSide {
 pub(crate) struct AdjustedBook {
     bid: CachedSide,
     ask: CachedSide,
+    readers: std::collections::BTreeMap<u32, [usize; 2]>,
 }
 
 impl AdjustedBook {
-    pub(crate) fn request(&mut self, [bids, asks]: [usize; 2]) {
+    // A reader's node index identifies it, even when several readers
+    // share the same cached levels or one names the instrument twice.
+    pub(crate) fn request(&mut self, node: u32, [bids, asks]: [usize; 2]) {
         self.bid.depth = self.bid.depth.max(bids);
         self.ask.depth = self.ask.depth.max(asks);
+        self.readers.insert(node, [bids, asks]);
+    }
+
+    pub(crate) fn reader_level(&self, node: u32, side: Side, index: usize) -> Option<&AdjustedLevel> {
+        let depth = self.readers.get(&node)?[usize::from(side == Side::Sell)];
+        if index >= depth { return None; }
+        self.level(side, index)
     }
 
     pub(crate) fn capture(&mut self, feed: &monte_feed::Feed, own: Option<&OwnRestingOrders>) {
@@ -266,15 +276,15 @@ impl AdjustedBook {
         self.ask.refresh(Side::Sell, own);
     }
 
-    pub(crate) fn level(&self, side: Side, index: usize) -> Option<KeptLevel> {
+    pub(crate) fn level(&self, side: Side, index: usize) -> Option<&AdjustedLevel> {
         match side {
             Side::Buy => self.bid.get(index),
             Side::Sell => self.ask.get(index),
         }
     }
 
-    pub(crate) fn best(&self) -> (Option<KeptLevel>, Option<KeptLevel>) {
-        (self.bid.get(0), self.ask.get(0))
+    pub(crate) fn best(&self) -> (Option<AdjustedLevel>, Option<AdjustedLevel>) {
+        (self.bid.get(0).copied(), self.ask.get(0).copied())
     }
 }
 

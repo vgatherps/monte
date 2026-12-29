@@ -86,9 +86,10 @@ pub mod params;
 /// }
 /// ```
 pub mod prelude {
-    pub use crate::author::{Input, Inputs, Output, SignalConfig, ValueEq};
-    pub use crate::{BuildError, SignalRegistry, SignalValue};
-    pub use monte_core::InstrumentId;
+    pub use crate::author::{BookPricing, Input, Inputs, Now, Output, OwnOrders, SignalConfig, ValueEq};
+    pub use crate::{BookReach, BuildError, MarketDataUpdateFilter, OwnOrdersUpdate, SignalRegistry, SignalValue};
+    pub use monte_core::{Candle, InstrumentId};
+    pub use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate, MarketDataUpdate};
     pub use monte_signals_macros::{Choice, Io, Params, signal};
 }
 
@@ -114,7 +115,7 @@ use context::SignalIndices;
 pub use adapter::{Dependency, SignalContext};
 pub use context::{SignalRef, SignalSnapshot, SignalUpdate, SignalValue, ValueRef, ValueType};
 pub use packet::PacketFormula;
-pub use own_orders::{OwnLevel, OwnOrdersUpdate, OwnRestingOrders};
+pub use own_orders::{AdjustedLevel, OwnLevel, OwnOrdersUpdate, OwnRestingOrders};
 #[cfg(feature = "profiling")]
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
@@ -137,7 +138,7 @@ use signals::{
     build_trade_attr_impulse_signal, build_trade_impact_impulse_signal,
     build_tree_ensemble_signal, build_volume_clocked_ema_signal, build_weighted_ema_signal,
 };
-pub use signals::{PropagationGate, time_clock_interval_ns};
+pub use signals::PropagationGate;
 
 /// Bitmask of [`monte_feed::MarketDataUpdatePayload`] kinds a signal wants
 /// delivered via [`Signal::on_market_data_update`].
@@ -649,6 +650,7 @@ pub struct SignalGraph {
     id: u64,
     node_indices: SignalIndices,
     producers: Vec<usize>,
+    output_names: Vec<Option<&'static str>>,
     subscriptions: Vec<author::Subscriptions>,
     formulas: Vec<Option<bool>>,
     dependencies: Vec<Vec<usize>>,
@@ -760,10 +762,12 @@ impl SignalGraph {
         let mut sources = definitions;
         let mut definitions = BTreeMap::new();
         let mut value_types = Vec::with_capacity(outputs.len());
+        let mut output_names = Vec::with_capacity(outputs.len());
         let mut producers = Vec::with_capacity(outputs.len());
         for (index, id) in order.iter().enumerate() {
             let definition = sources.remove(id).unwrap().resolve(id, &context, &value_types)?;
             for port in definition.outputs {
+                output_names.push((definition.outputs.len() > 1).then_some(port.key));
                 value_types.push(port.value);
                 producers.push(index);
             }
@@ -815,7 +819,7 @@ impl SignalGraph {
             if let Some((instruments, depth)) = &subs.own_orders {
                 for instrument in instruments {
                     if *depth != [0, 0] {
-                        context.adjusted_books.entry(instrument.clone()).or_default().request(*depth);
+                        context.adjusted_books.entry(instrument.clone()).or_default().request(index as u32, *depth);
                     }
                     own_resting_order_subscribers.entry(instrument.clone())
                         .or_insert_with(own_orders::Subscribers::default)
@@ -842,6 +846,7 @@ impl SignalGraph {
             id: graph_id,
             event_scopes: None,
             engine,
+            output_names,
             subscriptions,
             formulas,
             dependencies,
@@ -875,6 +880,11 @@ impl SignalGraph {
         let enabled = self.engine.profile.enabled();
         self.engine.profile = SignalGraphProfile::default();
         self.engine.profile.set_enabled(enabled);
+    }
+
+    pub fn output_source(&self, slot: usize) -> (&SignalId, Option<&'static str>) {
+        let node = self.producers[slot];
+        (&self.engine.order[node], self.output_names[slot])
     }
 
     pub fn signal_value_type_by_index(&self, index: usize) -> Option<ValueType> {
@@ -1317,6 +1327,10 @@ impl SignalGraph {
             let subs = &self.subscriptions[i];
             (!subs.book.is_empty()).then_some((id, subs.book.as_slice(), subs.book_reach))
         })
+    }
+
+    pub fn clock_intervals_ns(&self) -> impl Iterator<Item = u64> + '_ {
+        self.time_clock_subscribers.iter().map(|&(_, ns)| ns)
     }
 
     /// A time-clock tick at `now_ns` on which the clocks with

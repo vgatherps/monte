@@ -141,7 +141,7 @@ fn run_single_simulation(
     let mut event_loop = VenueEventLoop::new(
         init_ns,
         spec.end_ns,
-        EventLoopClockConfig::from_signal_configs(&strategy.signals)?,
+        EventLoopClockConfig::from_graph(&runner.engine.market_data.signal_graph),
     )?;
     let mut handler =
         SimulationReplayHandler::new(runner, spec.start_ns, profile_enabled, markouts);
@@ -471,7 +471,7 @@ fn run_multi_simulation(
     let mut event_loop = VenueEventLoop::new(
         init_ns,
         spec.end_ns,
-        EventLoopClockConfig::from_signal_configs(&signal_configs)?,
+        EventLoopClockConfig::from_graph(&market_data.signal_graph),
     )?;
     let mut handler = MultiSimulationReplayHandler::new(
         market_data,

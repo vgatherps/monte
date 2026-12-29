@@ -111,7 +111,7 @@ impl SignalRunner {
             .map_err(|error| SignalRunnerError::Usage(error.to_string()))?;
         market_data.record_stale_order_removals();
 
-        let clock_config = EventLoopClockConfig::from_signal_configs(&config.signals)?;
+        let clock_config = EventLoopClockConfig::from_graph(&market_data.signal_graph);
         let event_loop = VenueEventLoop::live(clock_config);
 
         let mut outputs = Vec::with_capacity(config.outputs.len());
