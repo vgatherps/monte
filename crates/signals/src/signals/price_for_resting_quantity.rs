@@ -11,15 +11,26 @@ pub(crate) struct SidePriceForRestingQuantitySignal {
     levels: usize,
     #[param(gt = 0)]
     max_size: Option<f64>,
+    #[param(default = false)]
+    exclude_own_orders: bool,
 }
 
 /// Execution price on one side for the quantity resting on the opposite side.
 #[signal(name = "SidePriceForRestingQuantity", params = Self)]
 impl SidePriceForRestingQuantitySignal {
-    #[on(book(instrument, BookReach { levels: self.levels, ..BookReach::bps(Some(self.max_depth_bps)) }))]
+    #[on(book(instrument, BookReach::depth_price(self.levels, Some(self.max_depth_bps), self.exclude_own_orders)))]
     fn update(&mut self, io: DepthIo<'_>, event: &FeedBookUpdate<'_>) {
-        let price = io.pricing.price_for_resting_quantity(
-            event.feed, self.side.opposite(), self.levels, self.max_size, self.max_depth_bps,
+        self.price(io, event.feed);
+    }
+
+    #[on(own_orders(instrument, self.exclude_own_orders.then_some([0, 0])))]
+    fn orders(&mut self, io: DepthIo<'_>, event: &OwnOrdersUpdate<'_>) {
+        if let Some(feed) = event.feed { self.price(io, feed); }
+    }
+
+    fn price(&self, io: DepthIo<'_>, feed: &monte_feed::Feed) {
+        let price = io.pricing.excluding_own_orders(self.exclude_own_orders).price_for_resting_quantity(
+            feed, self.side.opposite(), self.levels, self.max_size, self.max_depth_bps,
         );
         io.price.write_or_invalidate(price);
     }

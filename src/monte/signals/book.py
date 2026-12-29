@@ -60,8 +60,9 @@ def PriceForSize(
     metric: str = "mean",
     invalid_if_out_of_size: bool = True,
     max_depth_bps: int | float | None = None,
+    exclude_own_orders: bool = False,
 ) -> Number:
-    return _price(SidePriceForSize, metric, instrument, target_qty, invalid_if_out_of_size, max_depth_bps)
+    return _price(SidePriceForSize, metric, instrument, target_qty, invalid_if_out_of_size, max_depth_bps, exclude_own_orders)
 
 
 def PriceForNotional(
@@ -70,8 +71,9 @@ def PriceForNotional(
     metric: str = "mean",
     invalid_if_out_of_size: bool = True,
     max_depth_bps: int | float | None = None,
+    exclude_own_orders: bool = False,
 ) -> Number:
-    return _price(SidePriceForNotional, metric, instrument, target_notional, invalid_if_out_of_size, max_depth_bps)
+    return _price(SidePriceForNotional, metric, instrument, target_notional, invalid_if_out_of_size, max_depth_bps, exclude_own_orders)
 
 
 def PriceForRestingQuantity(
@@ -80,8 +82,9 @@ def PriceForRestingQuantity(
     metric: str = "mean",
     levels: int = 1,
     max_size: int | float | None = None,
+    exclude_own_orders: bool = False,
 ) -> Number:
-    return _price(SidePriceForRestingQuantity, metric, instrument, max_depth_bps, levels, max_size)
+    return _price(SidePriceForRestingQuantity, metric, instrument, max_depth_bps, levels, max_size, exclude_own_orders)
 
 
 _OFI_COMPONENTS = {

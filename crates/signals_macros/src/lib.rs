@@ -198,7 +198,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                         "multi_book" => Some(quote!(FeedMultiLevelBookUpdate<'_>)),
                         "trade" => Some(quote!(FeedTradeUpdate<'_>)),
                         "scalar" => Some(quote!(FeedScalarUpdate<'_>)),
-                        "own_orders" => Some(quote!(InstrumentId)),
+                        "own_orders" => Some(quote!(OwnOrdersUpdate<'_>)),
                         "candle" => Some(quote!(Candle)),
                         "market_data" => Some(quote!(MarketDataUpdate)),
                         _ => return Err(meta.error("unknown handler kind")),

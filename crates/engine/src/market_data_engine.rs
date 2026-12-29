@@ -1581,7 +1581,7 @@ impl MarketDataEngine {
 
     pub fn on_before_end_of_packet_into(&mut self, notifications: &mut Vec<SignalNotification>) {
         self.signal_graph
-            .on_before_end_of_packet_into(notifications);
+            .on_before_end_of_packet_into(notifications, |instrument| self.feeds.get(instrument));
     }
 
     /// Timestamp of the event being applied, as seen by `Now` signal fields.
@@ -1626,7 +1626,9 @@ impl MarketDataEngine {
         instrument: &InstrumentId,
         orders: OwnRestingOrders,
     ) -> Vec<SignalNotification> {
-        self.signal_graph.set_own_resting_orders(instrument, orders)
+        let feed = self.feeds.get(instrument);
+        self.signal_graph
+            .set_own_resting_orders(instrument, orders, feed)
     }
 
     /// Updates this strategy's orders the venue's book shows on `instrument`

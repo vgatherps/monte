@@ -170,6 +170,10 @@ commit messages. Use these terms; do not introduce synonyms.
   `accountingAsset`, as in `PENDLE.143.PT_SUSDE_28JAN2027_9BF15C` and
   `PENDLE.143.YT_SUSDE_28JAN2027_9BF15C`; see
   [Pendle market data](venues/market-data/pendle.md).
+- **PENDLELOB**: off-chain Pendle limit order books on Pendle V2 markets,
+  pairing `PT` and `YT` books quoted in the SY's `accountingAsset`, as in
+  `PENDLELOB.143.PT_SUSDE_28JAN2027_9BF15C`; see
+  [Pendle LOB market data](venues/market-data/pendle-lob.md).
 - **Instrument**: one tradable book on one venue. Its **instrument ID** is
   `VENUE.SYMBOL`, for example `KURU2.MONUSDC`.
   - Replaces: market (as a synonym), pair, product.
@@ -360,8 +364,11 @@ A live strategy has three independent properties. Never collapse them into
     strategy's trading hours, left when they open. They override the
     `*Paused` variants.
   - `Stopped`: cancels orders and sends no new ones until an operator sets a
-    mode. Entered on startup by default, by operator command, on shutdown, by
-    the submit-reject policy, by drawdown, or from `ReducePosition` once flat. Say "in `Stopped` mode", never just "stopped".
+    mode, or until a venue voids a trade after the strategy stopped for being
+    flat, which returns it to `ReducePosition`. Entered on startup by default,
+    by operator command, on shutdown, by the submit-reject policy, by drawdown,
+    or from `ReducePosition` once flat. Say "in `Stopped` mode", never just
+    "stopped".
 - **Trading hours**: the daily window, in a named IANA time zone, in which a
   strategy may place orders (`trading_hours` in the strategy config). Outside
   it, `Normal` and `ReducePosition` become their `*OutsideTradingHours`

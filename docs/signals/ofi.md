@@ -43,7 +43,8 @@ not give the same result as powering the total.
 
 The first valid book seeds the comparison and gives zero imbalance. A crossed
 or empty book invalidates the signals. A snapshot replaces the reference book
-and clears pending matches without adding flow.
+and clears pending matches without adding flow. On `PENDLELOB` every image
+is a full snapshot, so changes between images contribute no passive flow.
 
 For example, if the best ask drops from 20 to 14 units, cancellations in base
 units rise by 6. A buy of 6 at that price in the same packet cancels that

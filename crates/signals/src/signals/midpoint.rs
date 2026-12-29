@@ -46,7 +46,11 @@ impl MidpointSignal {
     }
 
     #[on(own_orders(instrument, self.exclude_own_orders.then_some([1, 1])))]
-    fn adjusted(&mut self, io: MidpointIo<'_>, instrument: &InstrumentId) {
+    fn orders(&mut self, io: MidpointIo<'_>, event: &OwnOrdersUpdate<'_>) {
+        self.adjusted(io, event.instrument);
+    }
+
+    fn adjusted(&self, io: MidpointIo<'_>, instrument: &InstrumentId) {
         let (bid, ask) = io.orders.best(instrument);
         io.price.write_or_invalidate(midpoint(bid.map(|x| x.price), ask.map(|x| x.price)));
     }
@@ -102,7 +106,7 @@ mod tests {
 
         // We join above the best bid, alone.
         let ours = || OwnRestingOrders::from_orders([(Side::Buy, 100.0, 4.0)]);
-        graph.set_own_resting_orders(&instrument, ours());
+        graph.set_own_resting_orders(&instrument, ours(), None);
         apply_book_from_levels(
             &mut graph,
             "EX.A",
@@ -130,6 +134,7 @@ mod tests {
         let notifications = graph.set_own_resting_orders(
             &instrument,
             OwnRestingOrders::from_orders([(Side::Buy, 100.0, 4.0)]),
+            None,
         );
         assert_notification(&notifications, EXCLUDING, true, false);
         assert_eq!(value(&graph, EXCLUDING), Some(100.5));
@@ -139,6 +144,7 @@ mod tests {
         graph.set_own_resting_orders(
             &instrument,
             OwnRestingOrders::from_orders([(Side::Sell, 102.0, 2.0)]),
+            None,
         );
         assert_eq!(value(&graph, EXCLUDING), None);
     }

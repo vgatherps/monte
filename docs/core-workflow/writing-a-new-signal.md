@@ -156,7 +156,7 @@ one method when they call for the same work, as in `Double`.
 | `change, while_active(clock)` | Skip the handler while the clock is invalid or zero | [EMA](../../crates/signals/src/signals/ema.rs) |
 | `book(instrument)` | After the feed applies a book update; takes `&FeedBookUpdate<'_>` | Read the best bid and ask |
 | `multi_book(instrument)` | Takes `&FeedMultiLevelBookUpdate<'_>` on batches and snapshots. Alone it ignores single levels; without it `book` gets a summary. | Use the same field as `book` |
-| `own_orders(instrument, [bids, asks])` | This strategy's resting orders change; takes `&InstrumentId` | [Microprice](../../crates/signals/src/signals/microprice.rs) |
+| `own_orders(instrument, [bids, asks])` | This strategy's resting orders change; takes `&OwnOrdersUpdate` | [Microprice](../../crates/signals/src/signals/microprice.rs) |
 | `scalar(instrument)` | A keyed value or invalidation; takes `&FeedScalarUpdate<'_>` | [ExternalScalar](../../crates/signals/src/signals/external_scalar.rs) |
 | `candle(instrument)` | At candle close in historical replay; takes `&Candle` | [Candle](../../crates/signals/src/signals/candle_field.rs) |
 | `clock(interval_ns)` | Each tick of this positive `u64` nanosecond interval; `Option<u64>` skips ticks when `None` | [TimeClock](../../crates/signals/src/signals/time_clock.rs) |
@@ -255,7 +255,9 @@ Use `orders: OwnOrders<'a>` to read this strategy's resting orders with
 how many bid and ask levels to keep after removing those orders. Read them
 with `io.orders.level(instrument, side, index)`, best first. An index outside
 the declared depth returns `None`. A depth expression of `None` skips the
-subscription. When a packet changes the book too, book handlers see the new
+subscription. Use `[0, 0]` to subscribe without retaining book levels. The
+handler gets `event.instrument` and, when available, `event.feed` for a fresh
+walk of the book. When a packet changes the book too, book handlers see the new
 orders. Other subscribers receive one order change after all the packet's
 book updates and before `before_end_of_packet`.
 

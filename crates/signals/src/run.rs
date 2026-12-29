@@ -398,10 +398,14 @@ impl SignalGraph {
         self.engine.deliver(indices, invoke!(scalar, event), #[cfg(feature = "profiling")] Callback::Feed(SignalEventKind::Scalar), notes);
     }
 
-    pub(super) fn orders_event(&mut self, instrument: &InstrumentId, delivery: own_orders::Delivery, notes: &mut Vec<SignalNotification>) {
+    pub(super) fn orders_event(
+        &mut self, instrument: &InstrumentId, feed: Option<&Feed>,
+        delivery: own_orders::Delivery, notes: &mut Vec<SignalNotification>,
+    ) {
         let Some(subscribers) = self.own_resting_order_subscribers.get(instrument) else { return };
         let indices = subscribers.targets(delivery).iter().copied().filter(|&i| self.event_scopes.as_ref().is_none_or(|s| s.reaches(i, false)));
-        self.engine.deliver(indices, invoke!(own_orders, instrument), #[cfg(feature = "profiling")] Callback::Other, notes);
+        let event = OwnOrdersUpdate { instrument, feed };
+        self.engine.deliver(indices, invoke!(own_orders, &event), #[cfg(feature = "profiling")] Callback::Other, notes);
     }
 
     pub(super) fn now_event(&mut self, notes: &mut Vec<SignalNotification>) {

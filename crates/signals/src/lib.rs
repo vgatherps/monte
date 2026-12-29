@@ -114,7 +114,7 @@ pub mod params;
 /// ```
 pub mod prelude {
     pub use crate::author::{BookPricing, Input, Inputs, Now, Output, OwnOrders, PortValue, SignalConfig, Value, ValueEq};
-    pub use crate::{BookReach, BuildError, MarketDataUpdateFilter, SignalRegistry, SignalValue};
+    pub use crate::{BookReach, BuildError, MarketDataUpdateFilter, OwnOrdersUpdate, SignalRegistry, SignalValue};
     pub use monte_core::{Candle, InstrumentId};
     pub use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate, MarketDataUpdate};
     pub use monte_signals_macros::{Choice, Io, Params, signal};
@@ -140,7 +140,7 @@ use author::PortType;
 use author::{Io, Ports};
 use context::{SignalContext, SignalIndices};
 pub use context::{SignalRef, SignalSnapshot, SignalUpdate, SignalValue, ValueRef};
-pub use own_orders::{AdjustedLevel, OwnLevel, OwnRestingOrders};
+pub use own_orders::{AdjustedLevel, OwnLevel, OwnOrdersUpdate, OwnRestingOrders};
 #[cfg(feature = "profiling")]
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
@@ -197,6 +197,10 @@ impl BookReach {
     pub fn adjusted(levels: usize, exclude_own: bool) -> Self {
         let raw = if exclude_own { own_orders::raw_depth(levels) } else { levels };
         Self { own_levels: raw - levels, ..Self::levels(raw) }
+    }
+
+    fn depth_price(levels: usize, limit: Option<f64>, exclude_own: bool) -> Self {
+        Self { bps: limit.unwrap_or(f64::INFINITY), ..Self::adjusted(levels, exclude_own) }
     }
 
     /// `None` is no limit.
@@ -592,8 +596,9 @@ impl SignalGraph {
             }
             if let Some((instruments, depth)) = &subs.own_orders {
                 for instrument in instruments {
-                    let book = context.adjusted_books.entry(instrument.clone()).or_default();
-                    if !book.request(index as u32, *depth) { continue; }
+                    if *depth != [0, 0] {
+                        context.adjusted_books.entry(instrument.clone()).or_default().request(index as u32, *depth);
+                    }
                     own_resting_order_subscribers.entry(instrument.clone())
                         .or_insert_with(own_orders::Subscribers::default)
                         .add(index, subs.book.contains(instrument), subs.single_book);
@@ -1046,14 +1051,16 @@ impl SignalGraph {
 
     pub fn on_before_end_of_packet(&mut self) -> Vec<SignalNotification> {
         let mut notifications = Vec::new();
-        self.on_before_end_of_packet_into(&mut notifications);
+        self.on_before_end_of_packet_into(&mut notifications, |_| None);
         notifications
     }
 
-    pub fn on_before_end_of_packet_into(&mut self, notifications: &mut Vec<SignalNotification>) {
+    pub fn on_before_end_of_packet_into<'f>(
+        &mut self, notifications: &mut Vec<SignalNotification>, feed: impl Fn(&InstrumentId) -> Option<&'f Feed>,
+    ) {
         while let Some((instrument, delivery)) = self.staged_orders.pop() {
             if self.own_resting_order_subscribers.get(&instrument).is_some_and(|s| !s.targets(delivery).is_empty()) {
-                self.orders_event(&instrument, delivery, notifications);
+                self.orders_event(&instrument, feed(&instrument), delivery, notifications);
             }
         }
         if self.before_end_of_packet_subscribers.is_empty() {
@@ -1132,16 +1139,18 @@ impl SignalGraph {
     /// and when they changed, calls the signals that read them. Only a live
     /// strategy calls this: the books signal sampling and simulation replay
     /// were recorded without its orders, so there is nothing to take off.
+    /// `feed` is `instrument`'s, if it has one yet: a depth price walks it.
     pub fn set_own_resting_orders(
         &mut self,
         instrument: &InstrumentId,
         orders: OwnRestingOrders,
+        feed: Option<&Feed>,
     ) -> Vec<SignalNotification> {
         if !self.engine.context.set_own_resting_orders(instrument, orders) {
             return Vec::new();
         }
         let mut notifications = Vec::new();
-        self.orders_event(instrument, own_orders::Delivery::All, &mut notifications);
+        self.orders_event(instrument, feed, own_orders::Delivery::All, &mut notifications);
         notifications
     }
 

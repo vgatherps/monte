@@ -325,6 +325,19 @@ cancel risk came from the busiest hour, 14:00 UTC.
   or delay, and does not document its same-price queue priority rule. The
   simulator assumes FIFO and does not model maker priority separately; see
   [Bullet Market Data](../../venues/market-data/bullet.md#simulation).
+- **Most of a Quoter's fills are book crosses.** We quoted one level a side,
+  0.6 bps from the midpoint with 50 ms delays, on Bullet's public archive for
+  2026-12-15 and 2026-12-23. In BTC, ETH and SOL, 94–96% of the fills came from
+  [the book crossing a quote](level-venues.md#book-messages-that-cross-our-orders)
+  with no trade printed. On SOL on 2026-12-15 the Quoter filled $11.5M in a
+  market that traded $4.4M. With `fill_on_book_cross=False` it filled $0.36M.
+  - **What real orders did:** over the same days we took every level the other
+    side had reached or passed by the end of a 100 ms update. A trade had
+    printed at 1–4% of them. Their owners may have canceled in time where a
+    slower Quoter would not, so this does not say how often ours would fill.
+  - **Lighter's rule would not help much.** Sparing orders with a cancel in
+    flight removed 1–2% of the fills on 2026-12-15, because updates 100 ms
+    apart usually cross a quote before the strategy tries to move it.
 
 ### Bitget (spot and perpetual)
 
@@ -465,6 +478,15 @@ without the per-block BBO updates.
 Pendle's Socket.IO stream pushes full pure limit-order snapshots (`includeAmm = false`) every ~5 s, while limit-order fills settle on chain through `PendleLimitRouter.OrderFilledV2` and are observed over RPC (`PENDLE_LOB_FILLS_POLL_MS`, default 1 s). Across the checked-in 5-minute Monad recording (`2026-12-16`, `sUSDe` 18 decimals and `USDat` 6 decimals) and a 6-minute multi-chain live capture across 11 Ethereum markets plus Monad `sUSDe` (`2026-12-21`, 3,400 snapshots across 24 instruments, 0 on-chain fills in the 6-minute window; 23 fills observed over the preceding 8 hours on Ethereum), Pendle's Socket.IO server refreshes its cached clock roughly every 3 minutes, shifting every `PT` level upward and every `YT` level downward at fixed implied APY.
 
 The simulator uses `QueueModel::PendleLob` (full images keyed by `0.001%` quantized implied-APY buckets) with `book_lead_ns = 0` (provisional) and `trades_lead_the_book = false` pending a longer multi-hour live capture with matched on-chain fills and Socket.IO depth drops.
+
+We also replayed real limit orders created between June and December 2026 on Ethereum, Monad and Arbitrum One, against books rebuilt from Pendle's order history and the on-chain fills. The simulator predicted the exact filled quantity for most of them, wherever it placed the order [among those at its rate](level-venues.md#pendle-lob-apy-keyed-levels):
+
+| `level_queue_model` | Place at one rate | Filled orders with the exact quantity | Never-filled orders wrongly filled |
+| --- | --- | --- | --- |
+| `PowerQueue` (default) | Behind | 545 of 580 (94%) | 24 of 2,642 (0.9%) |
+| `PendleFrontQueue` | In front | 555 of 580 (96%) | 29 of 2,642 (1.1%) |
+
+Part of the remaining gap comes from how takers pick makers, which [the book does not show](../../venues/market-data/pendle-lob.md#what-the-book-does-not-show), and part from gaps in the rebuilt books.
 
 ### Polymarket
 

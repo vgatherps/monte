@@ -11,15 +11,26 @@ pub(crate) struct SidePriceForNotionalSignal {
     invalid_if_out_of_size: bool,
     #[param(min = 0)]
     max_depth_bps: Option<f64>,
+    #[param(default = false)]
+    exclude_own_orders: bool,
 }
 
 /// Execution price on one side for a quote notional.
 #[signal(name = "SidePriceForNotional", params = Self)]
 impl SidePriceForNotionalSignal {
-    #[on(book(instrument, BookReach::bps(self.max_depth_bps)))]
+    #[on(book(instrument, BookReach::depth_price(1, self.max_depth_bps, self.exclude_own_orders)))]
     fn update(&mut self, io: DepthIo<'_>, event: &FeedBookUpdate<'_>) {
-        let price = io.pricing.price_for_notional(
-            event.feed, self.side.side(), self.target_notional, self.invalid_if_out_of_size, self.max_depth_bps,
+        self.price(io, event.feed);
+    }
+
+    #[on(own_orders(instrument, self.exclude_own_orders.then_some([0, 0])))]
+    fn orders(&mut self, io: DepthIo<'_>, event: &OwnOrdersUpdate<'_>) {
+        if let Some(feed) = event.feed { self.price(io, feed); }
+    }
+
+    fn price(&self, io: DepthIo<'_>, feed: &monte_feed::Feed) {
+        let price = io.pricing.excluding_own_orders(self.exclude_own_orders).price_for_notional(
+            feed, self.side.side(), self.target_notional, self.invalid_if_out_of_size, self.max_depth_bps,
         );
         io.price.write_or_invalidate(price);
     }

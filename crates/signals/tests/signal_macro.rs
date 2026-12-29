@@ -69,7 +69,8 @@ fn staged_orders_reach_each_reader_once_with_the_packet_final_book() {
             Ok(Self { instrument: params.instrument, depth: params.depth })
         }
         #[on(own_orders(instrument, [self.depth, 0]))]
-        fn read(&mut self, io: Read<'_>, instrument: &InstrumentId) {
+        fn read(&mut self, io: Read<'_>, event: &OwnOrdersUpdate<'_>) {
+            let instrument = event.instrument;
             let qty = io.orders.get(instrument).map_or(0., |orders| orders.quantity_at(Side::Buy, 101.));
             let price = |i| io.orders.level(instrument, Side::Buy, i).map(|x| x.price);
             io.own.write_noeq(qty);

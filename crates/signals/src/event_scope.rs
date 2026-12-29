@@ -145,7 +145,7 @@ mod tests {
         apply_book_from_levels(&mut graph, "EX.A", vec![(9., 1.), (8., 1.)], vec![(10., 1.)]);
         graph.on_time_clock(1_000_000_000, &[1_000_000_000]);
         graph.activate_event_scopes(|scope| scope == 0);
-        graph.set_own_resting_orders(&id, ours());
+        graph.set_own_resting_orders(&id, ours(), None);
         graph.on_before_end_of_packet();
         graph.on_after_packet();
         assert_eq!(value(&graph, "bid"), Some(9.));
@@ -153,8 +153,8 @@ mod tests {
         assert_eq!(value(&graph, "clock"), Some(1.));
 
         graph.activate_event_scopes(|scope| scope == 1);
-        graph.set_own_resting_orders(&id, Default::default());
-        graph.set_own_resting_orders(&id, ours());
+        graph.set_own_resting_orders(&id, Default::default(), None);
+        graph.set_own_resting_orders(&id, ours(), None);
         graph.on_time_clock(2_000_000_000, &[1_000_000_000]);
         graph.on_before_end_of_packet();
         graph.on_after_packet();

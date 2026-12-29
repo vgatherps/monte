@@ -328,9 +328,9 @@ every run. To stage funding alongside book quality checks, use
 Fill markouts are off by default so existing configs and run times stay
 unchanged. Set `include_markouts=True` on `StrategySimulation` or
 `StrategySimulationBatch` to score every fill against the Strategy's PnL mark
-at `0`, `1`, `2`, `4`, `8`, and `16` seconds after fill receipt. The PnL mark
-is `pnl_mark_signal`, or when unset, each traded instrument's own `Microprice`
-with `exclude_own_orders: true`:
+at `0`, `1`, `2`, `4`, `8`, `16`, `32`, `64`, `128`, and `256` seconds after
+fill receipt. The PnL mark is `pnl_mark_signal`, or when unset, each traded
+instrument's own `Microprice` with `exclude_own_orders: true`:
 
 ```python
 simulation = StrategySimulation(
@@ -352,6 +352,12 @@ fees), `fee_quote` (covering only the fills scored at that horizon), and
 omitted when `num_fills == 0`). Both `max_drawdown` and `markouts` are before
 gas, like `pnl` and unlike `pnl_after_gas`. Enabling `include_markouts` never
 changes strategy decisions, fills, or CSV outputs.
+
+A fill too close to the end of the simulation to reach a horizon is counted in
+that horizon's `num_unmarked` instead. For example, a fill 100 seconds before
+the end is scored through `64` seconds but not at `128` or `256`. Check
+`num_unmarked` before comparing horizons: in a short simulation, the long ones
+can cover far fewer fills than the short ones.
 
 `instr_stats.<instrument>.pnl_mark_signal` names the Signal the fills were
 marked to. When comparing Strategies by markout, check that it matches: a
@@ -491,6 +497,9 @@ On venues that send price levels (L2), `level_queue_model` can also be varied
 as a scenario: for example `RiskAverseQueue()` alongside the default
 `PowerQueue()`. For Pendle limit orders, also compare
 `PendleFrontQueue()`, which joins ahead of the quantity shown at the same rate.
+When many fills come from the book crossing a quote before any trade reaches it
+(`num_book_cross_fills`), add a scenario with
+[`fill_on_book_cross=False`](../concepts/simulator-fill-model/level-venues.md#turning-book-cross-fills-off).
 
 The report prints each Strategy's PnL in the `base` scenario, its lowest and
 highest PnL across scenarios, whether the sign flips, how many scenarios it

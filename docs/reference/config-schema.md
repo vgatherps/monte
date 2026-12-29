@@ -445,7 +445,7 @@ mixed.
 | `yield_fee_rate` | no | The share of `YT` (Yield Token) interest Pendle keeps, from 0 to below 1. Default `0.05`. |
 | `maker_rewards` | no | Map of `PENDLELOB` instrument, one per market, to what Pendle pays its makers: `long_per_day` and `short_per_day` in quote (default 0), and `long_range` and `short_range` (default `0.035` and `0.07`). Adds `maker_rewards_quote` to the summary. Fails when the market's `PENDLE` pool was not recorded. See [Maker rewards](../venues/market-data/pendle-lob.md#maker-rewards). Default: none. |
 | `holder_rewards` | no | Map of Pendle `PT` or `YT` to the [rewards paid for holding it](../venues/market-data/pendle.md#rewards-for-holding-pt-or-yt), such as `{"PENDLELOB.143.YT_USDAT_14JAN2027_88C5D8": [{"apr": 0.04}]}`. Each has an `apr` from 0 to 1 (`0.04` is 4% a year) and optional `start_ns` and `end_ns`. Adds `holder_rewards_quote` to the summary. Default: none. |
-| `include_markouts` | no | Add **markouts** to the summary: how far the price moved after each fill, a measure of fill quality. They use each traded instrument's PnL mark (`pnl_mark_signal` or its default), at `0`, `1`, `2`, `4`, `8` and `16` seconds after the fill is received. Default `false`. |
+| `include_markouts` | no | Add **markouts** to the summary: how far the price moved after each fill, a measure of fill quality. They use each traded instrument's PnL mark (`pnl_mark_signal` or its default), at `0`, `1`, `2`, `4`, `8`, `16`, `32`, `64`, `128` and `256` seconds after the fill is received. Default `false`. |
 | `ignore_drawdown_limits` | no | Turn `drawdown_reduce` and `drawdown_shutdown` off in every case, to [compare Strategies over the whole replay](../core-workflow/build-a-strategy.md#compare-strategies-without-drawdown-limits). The strategy files keep them, and the summary still reports `max_drawdown`. Default `false`. |
 
 `include_funding` and `include_yield` also cover instruments that only have a
@@ -498,8 +498,8 @@ Recorded ticks are read from:
 Venues without a single fixed recorded tick here fall back to
 `default_tick_size` with a warning when `tick_sizes` is unset: Hyperliquid and
 Upbit (price-level-dependent grid), Polymarket (tick can change mid-recording),
-Kalshi (multiple price-range steps), and Uniswap and other AMMs, Crystal, Kuru
-v1 (no fixed tick in recorded definitions).
+Kalshi (multiple price-range steps), and Uniswap, `PENDLE` and other AMMs,
+`PENDLELOB`, Crystal, Kuru v1 (no fixed tick in recorded definitions).
 
 ### Gas
 
@@ -530,6 +530,7 @@ Each simulator stands in for the venue of one instrument:
 | `instrument` | required | The instrument whose orders it fills. |
 | `latency_model` | required | How long requests and responses take. See [Simulator Timing](#simulator-timing). |
 | `level_queue_model` | `{"type": "power"}` | Level venues only. How much of a price level is assumed to be ahead of your order: see below. |
+| `fill_on_book_cross` | `true` | Level venues only. Whether your resting order fills when the book shows the other side at or through its price, before any trade reaches it. See [Turning book cross fills off](../concepts/simulator-fill-model/level-venues.md#turning-book-cross-fills-off). |
 | `account_type` | `"premium"` | Lighter only: `"premium"`, `"standard"` or `"plus"`. Sets the default fees, not the latency. |
 | `order_entry_mode` | `"single_key"` | `"split_maker_taker"` simulates separate maker and taker keys, on Lighter Premium only. |
 
@@ -651,7 +652,11 @@ Each instrument in `instr_stats` has:
   `ending_mark_price`. Positions are never added across instruments, which can
   trade in different units.
 - **Fills:** `num_fills`, and `volume` in base units, split into `pass_volume`
-  (as maker) and `aggr_volume` (as taker).
+  (as maker) and `aggr_volume` (as taker). On a level venue,
+  `num_book_cross_fills` and `book_cross_volume` are the part that came from
+  [the book crossing an order](../concepts/simulator-fill-model/level-venues.md#turning-book-cross-fills-off)
+  before any trade reached it. Where the book leads its trades, they are an
+  upper bound on the fills no trade explains.
 - **Requests:** `num_submit_attempts`, `num_submit_successes` and
   `num_submit_rejects`, and the same three for cancels. A modify counts as one
   submit attempt and one cancel attempt.

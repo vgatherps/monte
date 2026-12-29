@@ -272,61 +272,45 @@ pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<Definition,
 
 /// Shared depth calculations for the current book update.
 #[derive(Clone, Copy)]
-pub struct BookPricing<'a>(&'a SignalContext);
+pub struct BookPricing<'a> {
+    context: &'a SignalContext,
+    exclude_own_orders: bool,
+}
 impl sealed::Port for BookPricing<'_> {}
 impl<'a> Port<'a> for BookPricing<'a> {
     type Layout = ();
     const SPEC: Spec = Spec::new(Kind::Context, PortType::Number);
     fn layout(_: &mut Wiring<'_>, _: &'static str) {}
-    unsafe fn view(_: &'a (), frame: &'a Frame<'a>, _: &'a Cell<u64>, _: u32) -> Self { Self(frame.ctx) }
+    unsafe fn view(_: &'a (), frame: &'a Frame<'a>, _: &'a Cell<u64>, _: u32) -> Self {
+        Self { context: frame.ctx, exclude_own_orders: false }
+    }
 }
+
+// Static dispatch keeps the cursor walk specialized for each book view.
+macro_rules! pricing_method {
+    ($name:ident, $($arg:ident: $ty:ty),+) => {
+        pub fn $name(self, feed: &Feed, $($arg: $ty),+) -> Option<f64> {
+            if self.exclude_own_orders && let Some(own) = self.context.own_resting_orders(feed.instrument()) {
+                let book = crate::book_pricing::BookWithoutOwn { feed, own };
+                self.context.adjusted_pricing_cache.borrow_mut().$name(&book, $($arg),+)
+            } else {
+                self.context.book_pricing_cache.borrow_mut().$name(feed, $($arg),+)
+            }
+        }
+    };
+}
+
 impl BookPricing<'_> {
-    pub fn price_for_size(
-        &self,
-        feed: &Feed,
-        side: Side,
-        target_qty: f64,
-        invalid_if_out_of_size: bool,
-        max_depth_bps: Option<f64>,
-    ) -> Option<f64> {
-        self.0.book_pricing_cache.borrow_mut().price_for_size(
-            feed,
-            side,
-            target_qty,
-            invalid_if_out_of_size,
-            max_depth_bps,
-        )
+    pub fn excluding_own_orders(self, exclude_own_orders: bool) -> Self {
+        Self { exclude_own_orders, ..self }
     }
 
-    pub fn price_for_notional(
-        &self,
-        feed: &Feed,
-        side: Side,
-        target_notional: f64,
-        invalid_if_out_of_size: bool,
-        max_depth_bps: Option<f64>,
-    ) -> Option<f64> {
-        self.0.book_pricing_cache.borrow_mut().price_for_notional(
-            feed,
-            side,
-            target_notional,
-            invalid_if_out_of_size,
-            max_depth_bps,
-        )
-    }
-
-    pub fn price_for_resting_quantity(
-        &self,
-        feed: &Feed,
-        resting_side: Side,
-        levels: usize,
-        max_size: Option<f64>,
-        max_depth_bps: f64,
-    ) -> Option<f64> {
-        self.0.book_pricing_cache
-            .borrow_mut()
-            .price_for_resting_quantity(feed, resting_side, levels, max_size, max_depth_bps)
-    }
+    pricing_method!(price_for_size, side: Side, target_qty: f64,
+        invalid_if_out_of_size: bool, max_depth_bps: Option<f64>);
+    pricing_method!(price_for_notional, side: Side, target_notional: f64,
+        invalid_if_out_of_size: bool, max_depth_bps: Option<f64>);
+    pricing_method!(price_for_resting_quantity, resting_side: Side, levels: usize,
+        max_size: Option<f64>, max_depth_bps: f64);
 }
 
 #[derive(Clone, Copy)]

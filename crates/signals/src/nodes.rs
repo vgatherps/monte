@@ -21,7 +21,7 @@ pub struct Handlers {
     pub trade: Option<unsafe fn(*mut u8, &Frame<'_>, &FeedTradeUpdate<'_>) -> u64>,
     pub scalar: Option<unsafe fn(*mut u8, &Frame<'_>, &FeedScalarUpdate<'_>) -> u64>,
     pub market_data: Option<unsafe fn(*mut u8, &Frame<'_>, &MarketDataUpdate) -> u64>,
-    pub own_orders: Option<unsafe fn(*mut u8, &Frame<'_>, &InstrumentId) -> u64>,
+    pub own_orders: Option<unsafe fn(*mut u8, &Frame<'_>, &OwnOrdersUpdate<'_>) -> u64>,
     pub candle: Option<unsafe fn(*mut u8, &Frame<'_>, &Candle) -> u64>,
 }
 

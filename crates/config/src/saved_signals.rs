@@ -314,6 +314,7 @@ fn upgrade_legacy(signals: &mut Vec<SignalConfig>, aliases: &mut SignalAliases) 
             };
             share(kind, params)?.to_string()
         } else if let Some(kind) = name.strip_prefix("PriceFor") {
+            if params.get("exclude_own_orders") == Some(&Value::Bool(false)) { params.remove("exclude_own_orders"); }
             normalize_numbers(&mut params, &["target_qty", "target_notional", "max_depth_bps", "max_size"]);
             if kind == "RestingQuantity" {
                 if params.get("levels").and_then(Value::as_u64) == Some(1) { params.remove("levels"); }

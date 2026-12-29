@@ -6,8 +6,15 @@
 //! sampling and simulation hand it none, since the recorded books they replay
 //! never show this strategy's orders.
 
-use monte_core::Side;
-use monte_feed::FeedBookLevel;
+use monte_core::{InstrumentId, Side};
+use monte_feed::{Feed, FeedBookLevel};
+
+/// Our changed resting orders are already in `OwnOrders`. A feed is available
+/// once the strategy has a book to reprice for this instrument.
+pub struct OwnOrdersUpdate<'a> {
+    pub instrument: &'a InstrumentId,
+    pub feed: Option<&'a Feed>,
+}
 
 /// Prices within this relative distance are one level: an order's price and
 /// the book's can differ in the last bits after tick rounding.
@@ -32,6 +39,7 @@ pub(super) struct Subscribers {
 
 impl Subscribers {
     pub fn add(&mut self, index: usize, book: bool, single: bool) {
+        if self.all.last() == Some(&index) { return; }
         self.all.push(index);
         if !book || !single { self.after_single.push(index); }
         if !book { self.after_multi.push(index); }
@@ -110,8 +118,42 @@ impl OwnRestingOrders {
             .find(|level| same_price(level.price, price))
             .map_or(0.0, |level| level.quantity)
     }
+
+    /// What other traders rest of a book level's `quantity` at `price`, or
+    /// `None` when the level is entirely ours.
+    ///
+    /// A walk down `side` reads both books in step: it starts `next_own` at 0
+    /// and passes it back for each worse price, so our orders are gone through
+    /// once per walk rather than once per level.
+    #[inline]
+    pub(crate) fn others_quantity(
+        &self,
+        side: Side,
+        price: f64,
+        quantity: f64,
+        next_own: &mut usize,
+    ) -> Option<f64> {
+        let own = self.levels(side);
+        while let Some(ours) = own.get(*next_own) {
+            if same_price(ours.price, price) {
+                let others = quantity - ours.quantity;
+                // Ignore rounding residue after removing our whole quantity.
+                return (others > quantity * 1e-9).then_some(others);
+            }
+            let ahead = match side {
+                Side::Buy => ours.price > price,
+                Side::Sell => ours.price < price,
+            };
+            if !ahead {
+                break;
+            }
+            *next_own += 1;
+        }
+        Some(quantity)
+    }
 }
 
+#[inline]
 pub(crate) fn same_price(a: f64, b: f64) -> bool {
     (a - b).abs() <= SAME_PRICE_RELATIVE_TOLERANCE * a.abs().max(b.abs())
 }
@@ -160,11 +202,10 @@ impl CachedSide {
         self.adjusted.clear();
         // Preserve the original per-reader cutoff, even when another
         // subscriber requests a much deeper level on this side.
-        let mut skipped = 0;
+        let (mut skipped, mut next_own) = (0, 0);
         for level in &self.raw {
-            let quantity = level.quantity - own.quantity_at(side, level.price);
-            // Ignore rounding residue after removing our whole quantity.
-            if quantity > level.quantity * 1e-9 {
+            let others = own.others_quantity(side, level.price, level.quantity, &mut next_own);
+            if let Some(quantity) = others {
                 self.adjusted.push(AdjustedLevel {
                     price: level.price,
                     quantity,
@@ -200,10 +241,10 @@ pub(crate) struct AdjustedBook {
 impl AdjustedBook {
     // A reader's node index identifies it, even when several readers
     // share the same cached levels or one names the instrument twice.
-    pub(crate) fn request(&mut self, node: u32, [bids, asks]: [usize; 2]) -> bool {
+    pub(crate) fn request(&mut self, node: u32, [bids, asks]: [usize; 2]) {
         self.bid.depth = self.bid.depth.max(bids);
         self.ask.depth = self.ask.depth.max(asks);
-        self.readers.insert(node, [bids, asks]).is_none()
+        self.readers.insert(node, [bids, asks]);
     }
 
     pub(crate) fn reader_level(&self, node: u32, side: Side, index: usize) -> Option<&AdjustedLevel> {

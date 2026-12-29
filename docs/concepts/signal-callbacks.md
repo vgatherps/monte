@@ -119,7 +119,7 @@ Every callback follows the same topological-order rule; they differ only in
 | Reflecting post-read cleanup resets | Input dependencies | `#[on(change, cleanup)]` | `Expression`, `Cond`, `LinearCombination` |
 | Synthetic periodic timer ticks | `#[on(clock(interval_ns))]` | Clock handler, then `clock_reset` after consumers read the pulse | `TimeClock` |
 | Event timestamp whenever it advances | `#[on(now)]` | Read `io.now.ns()` from `now: Now<'a>` | `ImpliedApy`, `Now` |
-| This strategy's resting orders (live strategies only) | `#[on(own_orders(instrument, [bids, asks]))]` | Read `io.orders.get(instrument)` or `io.orders.level(instrument, side, index)` on an `OwnOrders` field | `Microprice` and `Midpoint` with `exclude_own_orders` |
+| This strategy's resting orders (live strategies only) | `#[on(own_orders(instrument, [bids, asks]))]` | `&OwnOrdersUpdate` carries the instrument and the current feed if available. Read orders and retained levels from `OwnOrders`. | `Microprice`, `Midpoint`, book levels and depth prices with `exclude_own_orders` |
 
 ## Market-Data Callbacks
 

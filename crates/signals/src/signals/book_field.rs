@@ -45,7 +45,11 @@ macro_rules! level_signal {
             }
 
             #[on(own_orders(instrument, self.own_depth()))]
-            fn adjusted(&mut self, io: LevelIo<'_>, instrument: &InstrumentId) {
+            fn orders(&mut self, io: LevelIo<'_>, event: &OwnOrdersUpdate<'_>) {
+                self.adjusted(io, event.instrument);
+            }
+
+            fn adjusted(&self, io: LevelIo<'_>, instrument: &InstrumentId) {
                 let level = io.orders.level(instrument, self.side.side(), self.level);
                 io.value.write_or_invalidate(level.map(|x| x.$field));
             }
@@ -196,6 +200,7 @@ mod tests {
         graph.set_own_resting_orders(
             &instrument,
             OwnRestingOrders::from_orders([(Side::Buy, 100.0, 4.0)]),
+            None,
         );
         apply_book_from_levels(&mut graph, "EX.A", bids(4.0), vec![(102.0, 2.0)]);
         assert_eq!(read(&graph, "top_price"), Some(99.0));
@@ -208,7 +213,7 @@ mod tests {
         assert_eq!(read(&graph, "top_quantity"), Some(1.0));
 
         // Cancelled, the level counts whole again, with no book update.
-        graph.set_own_resting_orders(&instrument, OwnRestingOrders::default());
+        graph.set_own_resting_orders(&instrument, OwnRestingOrders::default(), None);
         assert_eq!(read(&graph, "top_quantity"), Some(5.0));
     }
 
@@ -233,12 +238,12 @@ mod tests {
         let orders = |n| {
             OwnRestingOrders::from_orders((1..=n).map(|i| (Side::Buy, 100.0 - f64::from(i), 1.0)))
         };
-        graph.set_own_resting_orders(&instrument, orders(15));
+        graph.set_own_resting_orders(&instrument, orders(15), None);
         assert!(graph.is_valid(&second));
         assert_eq!(graph.signal_value(&second), Some(SignalValue::Number(84.0)));
-        graph.set_own_resting_orders(&instrument, orders(16));
+        graph.set_own_resting_orders(&instrument, orders(16), None);
         assert!(!graph.is_valid(&second));
-        graph.set_own_resting_orders(&instrument, OwnRestingOrders::default());
+        graph.set_own_resting_orders(&instrument, OwnRestingOrders::default(), None);
         assert!(graph.is_valid(&second));
         assert_eq!(graph.signal_value(&second), Some(SignalValue::Number(99.0)));
     }
