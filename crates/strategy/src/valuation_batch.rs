@@ -97,7 +97,7 @@ impl ValuationBatch {
     }
 
     /// Call after the end-of-packet decision and before any cleanup,
-    /// including `on_time_clock_cleanup`.
+    /// including clock resets.
     pub fn capture_edges(&mut self, data: &MarketDataEngine) {
         Self::capture_values(&mut self.edges, data);
     }

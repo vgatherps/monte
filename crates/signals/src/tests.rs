@@ -548,14 +548,19 @@ fn trade_handlers_price_the_book_after_trade_impact() {
     use monte_feed::TradeUpdate;
 
     #[derive(Params)]
-    struct TradeAsk { instrument: InstrumentId }
+    struct TradeAsk {
+        instrument: InstrumentId,
+        #[param(default = false)]
+        exclude: bool,
+    }
     #[derive(Io)]
     struct TradeAskIo<'a> { pricing: BookPricing<'a>, ask: Output<'a, f64> }
     #[signal(name = "TradeAsk", params = Self)]
     impl TradeAsk {
         #[on(trade(instrument))]
         fn trade(&mut self, io: TradeAskIo<'_>, event: &FeedTradeUpdate<'_>) {
-            io.ask.write_or_invalidate(io.pricing.price_for_size(event.feed, Side::Sell, 1., true, None));
+            io.ask.write_or_invalidate(io.pricing.excluding_own_orders(self.exclude)
+                .price_for_size(event.feed, Side::Sell, 1., true, None));
         }
     }
 
@@ -564,6 +569,8 @@ fn trade_handlers_price_the_book_after_trade_impact() {
     let configs = [
         signal_config("prices", "SidePriceForSize", vec![("side", "ask".into()), ("instrument", "EX.A".into()), ("target_qty", 1.into())]),
         signal_config("trade", "TradeAsk", vec![("instrument", "EX.A".into())]),
+        signal_config("others", "SidePriceForSize", vec![("side", "ask".into()), ("instrument", "EX.A".into()), ("target_qty", 1.into()), ("exclude_own_orders", true.into())]),
+        signal_config("trade_others", "TradeAsk", vec![("instrument", "EX.A".into()), ("exclude", true.into())]),
     ];
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
     let mut feed = Feed::from_levels(
@@ -572,12 +579,13 @@ fn trade_handlers_price_the_book_after_trade_impact() {
         vec![FeedBookLevel::aggregate(10., 1.), FeedBookLevel::aggregate(11., 2.)],
     );
     graph.apply_feed_subscriptions(&mut feed);
+    graph.set_own_resting_orders(&"EX.A".into(), crate::OwnRestingOrders::from_orders([(Side::Buy, 9., 1.)]), Some(&feed));
     graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&feed, 1));
-    assert_eq!(graph.signal_value(&"prices".into()), Some(10.0.into()));
+    for id in ["prices", "others"] { assert_eq!(graph.signal_value(&id.into()), Some(10.0.into())); }
     let trade = TradeUpdate::new(2, Side::Buy, 10., 1.);
     assert!(feed.apply_trade_impact(&trade));
     graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
-    assert_eq!(graph.signal_value(&"trade".into()), Some(11.0.into()));
+    for id in ["trade", "trade_others"] { assert_eq!(graph.signal_value(&id.into()), Some(11.0.into())); }
 }
 
 #[test]

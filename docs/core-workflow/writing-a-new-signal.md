@@ -446,9 +446,9 @@ using your example event sequence. [Measure the baseline](#measuring-efficiency)
   - `TradeSampler(instrument, intra_packet=True)` to inspect individual
     trades, or `EOPSignalSampler` for packet-final behavior. An `Expression`
     such as `signal > X` can sample only meaningful changes.
-  - market context columns: `BookLevelPrice(instrument, "bid")` and `BookLevelPrice(instrument, "ask")`
-    each provide `price` and `quantity`. For trades use
-    `Trade(instrument).signed_quantity`, and
+  - market context columns: `BookLevelPrice(instrument, "bid")` and
+    `BookLevelQuantity(instrument, "bid")`, and the same for the ask. For
+    trades use `Trade(instrument).signed_quantity` and
     `Trade(instrument).price`.
 - Inspect new fixtures directly and review `git diff tests/fixtures` for
   existing ones. Account for every changed row, column, timestamp, and value.

@@ -231,7 +231,7 @@ impl SignalContext {
     }
 
     #[inline]
-    fn clear_book_pricing(&mut self) {
+    pub(crate) fn clear_book_pricing(&mut self) {
         self.book_pricing_cache.get_mut().clear();
         self.adjusted_pricing_cache.get_mut().clear();
     }

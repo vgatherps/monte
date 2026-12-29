@@ -161,9 +161,9 @@ class EOPSignalSampler(Sampler):
     ) -> None:
         if mode not in {"absolute", "relative"}:
             raise ValueError("mode must be 'absolute' or 'relative'")
-        threshold_signal = threshold if isinstance(threshold, Mapping) else _column("threshold", threshold, Number)
+        threshold_signal = threshold if isinstance(threshold, Mapping | str) else _column("threshold", threshold, Number)
         require_reference("input_signal", input_signal, Number)
-        if isinstance(threshold_signal, Mapping):
+        if isinstance(threshold_signal, Mapping | str):
             require_reference("threshold", threshold_signal, Number)
         super().__init__(
             type="EOPSignalSampler",

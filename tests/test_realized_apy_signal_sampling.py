@@ -137,7 +137,7 @@ class RealizedApySignalSamplingTests(unittest.TestCase):
         self.assertEqual(RealizedApy(INDEX, 600, min_window_s=600.0).id, FULL_10M.id)
         self.assertNotEqual(RealizedApy(INDEX, 600, min_window_s=60).id, FULL_10M.id)
         self.assertNotEqual(RealizedApy(INDEX, 601).id, FULL_10M.id)
-        self.assertNotIn("min_window_s", FULL_10M.params)
+        self.assertEqual(FULL_10M.min_window_s, 600.0)
         self.assertIn("window_s=1800, min_window_s=60", EARLY_30M.readable_str())
         self.assertIn(PT_INSTRUMENT, FULL_10M.readable_str())
 

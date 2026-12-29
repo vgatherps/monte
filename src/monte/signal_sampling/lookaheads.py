@@ -176,7 +176,7 @@ class SignalLookahead(Lookahead):
         clock_signal: Number | Mapping[str, Any],
         threshold_signal: Number | float | Mapping[str, Any],
     ) -> None:
-        if not isinstance(threshold_signal, Mapping):
+        if not isinstance(threshold_signal, Mapping | str):
             threshold_signal = _column("threshold_signal", threshold_signal, Number)
         super().__init__(
             type="SignalLookahead",

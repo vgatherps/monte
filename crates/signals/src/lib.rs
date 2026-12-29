@@ -896,7 +896,7 @@ impl SignalGraph {
         #[cfg(feature = "profiling")]
         let start = self.engine.profile.enabled().then(Instant::now);
         // Some feeds apply the trade to the book before the synthetic book callback.
-        self.engine.context.book_pricing_cache.get_mut().clear();
+        self.engine.context.clear_book_pricing();
         self.trade_event(event, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {

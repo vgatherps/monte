@@ -677,6 +677,9 @@ class SignalSamplingSpecTests(unittest.TestCase):
 
         self.assertEqual(sampler.threshold, threshold)
         lookahead = SignalLookahead(input_signal, input_signal, 0.01)
+        by_id = EOPSignalSampler(input_signal, input_signal.id, "absolute")
+        self.assertEqual(by_id.params["threshold"], input_signal.id)
+        self.assertEqual(SignalLookahead(input_signal, input_signal, input_signal.id).params["threshold_signal"], input_signal.id)
         self.assertEqual(lookahead.threshold_signal, threshold)
         with self.assertRaises(TypeError):
             SignalLookahead(0.01, input_signal, 1)

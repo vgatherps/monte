@@ -64,10 +64,11 @@ mod tests {
         );
         assert_eq!(runtime.now_ns(), 1_792_421_221_000_000_123);
         assert_eq!(runtime.signal_value(&"Expression:now_ms".into()), Some((1_792_421_221_000_000_123_u64 as f64 / 1e6).into()));
-        // Two different timestamps can have the same nearest f64.
+        // Two different timestamps can have the same nearest f64. A clock input still ticks.
         let updates = runtime.set_now_ns(1_792_421_221_000_000_124);
-        assert_eq!(updates.len(), 1);
         assert_notification(&updates, "Now", true, false);
+        assert_notification(&updates, "ns", true, false);
+        assert!(runtime.set_now_ns(1_792_421_221_000_000_124).is_empty());
     }
 
     #[test]

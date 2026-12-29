@@ -19,7 +19,8 @@ None.
 - Live, a packet's `now_ns` is the time the strategy process received it.
 - Sample `Now()` directly to keep every nanosecond. In arithmetic, Python
   inserts `ToNumber`, which rounds current epoch timestamps to the nearest
-  multiple of 256 ns.
+  multiple of 256 ns. Its readers run for every new timestamp, even when two
+  round to the same number.
 
 ## Python Usage
 

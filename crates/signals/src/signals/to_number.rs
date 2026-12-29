@@ -14,6 +14,7 @@ pub(crate) struct ToNumberIo<'a> {
 impl ToNumberSignal {
     #[on(change, cleanup)]
     fn convert(&mut self, io: ToNumberIo<'_>) {
-        io.value.write_or_invalidate(io.input.get().map(|n| n as f64));
+        // Different integers can round to the same f64. Readers still need to see each change.
+        io.value.write_or_invalidate_noeq(io.input.get().map(|n| n as f64));
     }
 }

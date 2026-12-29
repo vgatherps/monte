@@ -129,3 +129,7 @@ class RealizedApy(generated.RealizedApy):
         if min_window_s is not None and min_window_s > window_s:
             raise ValueError("min_window_s must be at most window_s")
         super().__init__(input, window_s, None if min_window_s == window_s else min_window_s)
+
+    @property
+    def min_window_s(self) -> float:
+        return float(self.params.get("min_window_s", self.window_s))
