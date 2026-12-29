@@ -588,6 +588,94 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
     );
 }
 
+#[test]
+fn book_activity_samples_linked_orders_with_excess_and_mismatched_prints() {
+    const INSTRUMENT: &str = "KURU1.MONUSDC";
+    let json = r#"{
+        "samplers": [
+            {"id":"BookSampler:b","type":"BookSampler","instrument":"KURU1.MONUSDC","intra_packet":true},
+            {"id":"TradeSampler:t","type":"TradeSampler","instrument":"KURU1.MONUSDC","intra_packet":true}
+        ],
+        "signals": [
+            {"id":"BookActivityImpulse:base","type":"BookActivityImpulse","instrument":"KURU1.MONUSDC",
+             "levels":2,"metric":"ask_cancel","unit":"base"},
+            {"id":"BookActivityImpulse:notional","type":"BookActivityImpulse","instrument":"KURU1.MONUSDC",
+             "levels":2,"metric":"ask_cancel","unit":"notional"},
+            {"id":"BookField:ask","type":"BookField","instrument":"KURU1.MONUSDC",
+             "side":"ask","field":"quantity","level":0}
+        ],
+        "output_signals":["BookField:ask","BookActivityImpulse:base","BookActivityImpulse:notional"],
+        "feeds":[{"instrument":"KURU1.MONUSDC"}],
+        "start_ts":0, "end_ts":1000, "output_format":"csv"
+    }"#;
+    let config = SignalSamplingConfig::from_json(json).unwrap();
+    let mut engine = sampling_engine(&config);
+    let mut sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
+
+    for (ts, price, size) in [(200, 101., 5.), (400, 102., 2.)] {
+        let level = |p, id: &str| FeedBookLevel::new(p, vec![BookOrder::new(id, 10.)]);
+        let seed = BookSnapshot::new(
+            ts - 100,
+            INSTRUMENT,
+            vec![level(100., "bid")],
+            vec![level(101., "1"), level(102., "2")],
+        );
+        apply_packet_to_sampling(MarketDataPacket::book_snapshot(seed), &mut engine, &mut sampling);
+        finish_packet_sampling(ts - 100, &mut engine, &mut sampling);
+
+        let reduce = |id: &str, p, before, after| {
+            OrderBookUpdate::new(BookUpdate::new(ts, Side::Sell, p, before, after), id, after)
+        };
+        let linked = MarketDataUpdate::kuru_trade_order(
+            INSTRUMENT,
+            KuruTradeOrderUpdate {
+                order_book_update: reduce("1", 101., 10., 7.),
+                trade_update: TradeUpdate::new(ts, Side::Buy, price, size),
+                order_id: 1,
+                maker: "maker".into(),
+                taker: "taker".into(),
+                maker_side: Side::Sell,
+                taker_side: Side::Buy,
+                price_raw: price.to_string(),
+                price,
+                filled_size_raw: size.to_string(),
+                filled_size: size,
+                remaining_size_raw: "7".into(),
+                remaining_size: 7.,
+                notional: price * size,
+            },
+        );
+        // A separate order update reduces the printed level by another two.
+        let next = if price == 101. {
+            reduce("1", price, 7., 5.)
+        } else {
+            reduce("2", price, 10., 8.)
+        };
+        let mut updates = vec![linked, MarketDataUpdate::order_changed(INSTRUMENT, next)];
+        if price != 101. {
+            updates.push(MarketDataUpdate::trade_update(
+                INSTRUMENT,
+                TradeUpdate::new(ts, Side::Buy, 101., 3.),
+            ));
+        }
+        apply_packet_to_sampling(MarketDataPacket::new(updates), &mut engine, &mut sampling);
+        finish_packet_sampling(ts, &mut engine, &mut sampling);
+    }
+    assert_eq!(
+        sampling.to_csv(),
+        "\
+timestamp,BookSampler:b,TradeSampler:t,best_ask_quantity_0,BookActivityImpulse:base,BookActivityImpulse:notional
+100,1,0,10,0,0
+200,1,1,7,0,0
+200,1,0,5,2,202
+300,1,0,10,0,0
+400,1,1,7,0,0
+400,1,0,7,2,204
+400,0,1,7,2,204
+"
+    );
+}
+
 /// A trade on an order-keyed venue proves the resting orders that cross its
 /// price stale. Their removal reaches the feed as a synthetic book cycle after
 /// the trade, which every book sampler counts as a book change.
