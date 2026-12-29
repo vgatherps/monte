@@ -276,16 +276,26 @@ fn event_handlers_read_the_current_event_through_a_computed_input() {
 
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<ReadTrade>();
-    let signals: Vec<SignalConfig> = serde_json::from_value(json!([
+    let mut signals: Vec<SignalConfig> = serde_json::from_value(json!([
         {"id":"trade", "type":"Trade", "instrument":"EX.A"},
         {"id":"double", "type":"LinearCombination", "signals":["trade.quantity"], "weights":[2.0]},
-        {"id":"seen", "type":"ReadTrade", "instrument":"EX.A", "doubled":"double"}
+        {"id":"seen", "type":"ReadTrade", "instrument":"EX.A", "doubled":"double"},
+        {"id":"tail", "type":"Expression", "signals":["double"], "expression":"s0 + 1"},
+        {"id":"z", "type":"Trade", "instrument":"EX.A"}
     ])).unwrap();
+    // A foreign feed starts in the second block, then goes back to the first.
+    for i in 0..64 {
+        signals.push(serde_json::from_value(json!({
+            "id": format!("y{i}"), "type":"Constant", "value":i
+        })).unwrap());
+    }
     let mut graph = SignalGraph::from_configs(&signals, &registry).unwrap();
     let mut feed = Feed::new("EX.A");
-    graph.apply_feed_subscriptions(&mut feed);
+    for id in ["z", "trade", "seen"] { feed.subscriptions_mut().subscribe_trade_updates(id); }
     graph.on_trade_update(&FeedTradeUpdate::new(&feed, TradeUpdate::new(1, Side::Buy, 101., 3.)));
     assert_eq!(graph.signal_value(&"seen".into()), Some(6.0.into()));
+    // Settling through "seen" must leave the higher "tail" wake for the final drain.
+    assert_eq!(graph.signal_value(&"tail".into()), Some(7.0.into()));
 }
 
 #[test]

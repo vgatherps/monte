@@ -278,6 +278,30 @@ mod tests {
     }
 
     #[test]
+    fn zero_preview_replays_each_move_from_the_opening_inputs() {
+        let configs = [
+            signal_config("a", "Midpoint", vec![("instrument", json!("EX.A"))]),
+            signal_config("b", "Midpoint", vec![("instrument", json!("EX.B"))]),
+            signal_config("spread", "LinearCombination", vec![
+                ("signals", json!(["a", "b"])), ("weights", json!([1, -1])),
+            ]),
+        ];
+        let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+        for feed in ["EX.A", "EX.B"] { apply_book(&mut graph, feed, 10., 12.); }
+        let spread = SignalId::from("spread");
+        graph.configure_packet_valuations([&spread].into_iter(), std::iter::empty());
+        graph.begin_packet_valuations();
+        for feed in ["EX.A", "EX.B"] { apply_book(&mut graph, feed, 11., 13.); }
+
+        // Replaying A against B's closing price would miss both moves, 0 -> 1 -> 0.
+        let mut replay = Vec::new();
+        graph.finish_packet_valuations(&mut replay);
+        assert_eq!(graph.signal_value(&spread), Some(0.0.into()));
+        assert_eq!(replay.len(), 2);
+        assert!(replay.iter().all(|n| n.id == spread && n.update.value_dirty && !n.update.validity_changed));
+    }
+
+    #[test]
     fn preserves_last_valid_price_and_callbacks_even_on_arithmetic_invalidation() {
         let mut eager = graph(None);
         let mut batched = graph(None);

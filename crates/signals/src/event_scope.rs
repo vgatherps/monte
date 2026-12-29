@@ -129,6 +129,41 @@ mod tests {
     }
 
     #[test]
+    fn orders_packet_samples_and_clock_resets_only_reach_active_scopes() {
+        use crate::{OwnRestingOrders, test_support::apply_book_from_levels};
+        use monte_core::Side;
+
+        let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+            {"id":"bid", "type":"BookLevelPrice", "instrument":"EX.A", "side":"bid", "exclude_own_orders":true},
+            {"id":"clock", "type":"TimeClock", "interval_seconds":1},
+            {"id":"samples", "type":"RunningStats", "input_signal":"bid"}
+        ])).unwrap();
+        let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+        graph.set_event_scopes(2, |_| Some(1));
+        let id = "EX.A".into();
+        let ours = || OwnRestingOrders::from_orders([(Side::Buy, 9., 1.)]);
+        apply_book_from_levels(&mut graph, "EX.A", vec![(9., 1.), (8., 1.)], vec![(10., 1.)]);
+        graph.on_time_clock(1_000_000_000, &[1_000_000_000]);
+        graph.activate_event_scopes(|scope| scope == 0);
+        graph.set_own_resting_orders(&id, ours());
+        graph.on_before_end_of_packet();
+        graph.on_after_packet();
+        assert_eq!(value(&graph, "bid"), Some(9.));
+        assert_eq!(value(&graph, "samples.count"), Some(0.));
+        assert_eq!(value(&graph, "clock"), Some(1.));
+
+        graph.activate_event_scopes(|scope| scope == 1);
+        graph.set_own_resting_orders(&id, Default::default());
+        graph.set_own_resting_orders(&id, ours());
+        graph.on_time_clock(2_000_000_000, &[1_000_000_000]);
+        graph.on_before_end_of_packet();
+        graph.on_after_packet();
+        assert_eq!(value(&graph, "bid"), Some(8.));
+        assert_eq!(value(&graph, "samples.count"), Some(1.));
+        assert_eq!(value(&graph, "clock"), Some(0.));
+    }
+
+    #[test]
     fn an_event_moves_only_its_own_scopes() {
         let mut graph = graph();
         graph.activate_event_scopes(|scope| scope == 0);
