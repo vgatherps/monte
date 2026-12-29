@@ -89,7 +89,7 @@ proptest! {
             graph.on_before_end_of_packet();
             graph.on_after_packet();
             graph.on_time_clock(ts, &[1_000_000_000]);
-            graph.on_time_clock_cleanup();
+            graph.on_after_packet();
 
             // Universal invariant: every valid numeric snapshot must be finite.
             for config in &configs {

@@ -5,6 +5,76 @@ use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
 use std::collections::BTreeSet;
 
 #[test]
+fn filtered_diamond_propagates_once_across_multiple_pending_words() {
+    use serde_json::json;
+
+    let mut configs = vec![signal_config(
+        "mid",
+        "Midpoint",
+        vec![("instrument", json!("EX.A"))],
+    )];
+    // Each layer fills another mask word. The last signal also reads the root.
+    for i in 0..=130 {
+        let inputs = match i {
+            0..64 => vec!["mid".to_owned()],
+            64 => vec!["node:000".to_owned(), "node:063".to_owned()],
+            65..130 => vec!["node:064".to_owned()],
+            _ => vec!["mid".to_owned(), "node:129".to_owned()],
+        };
+        let expression = if inputs.len() == 2 { "s0+s1" } else { "s0" };
+        configs.push(signal_config(
+            &format!("node:{i:03}"),
+            "Expression",
+            vec![
+                ("signals", json!(inputs)),
+                ("expression", json!(expression)),
+            ],
+        ));
+    }
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let last = SignalId::from("node:130");
+    let mut filter = Some(graph.notification_filter(std::iter::once(&last)));
+    graph.swap_notification_filter(&mut filter);
+    let updates = apply_book(&mut graph, "EX.A", 10., 12.);
+    assert_eq!(notification_summary(&updates), ["node:130"]);
+    assert_eq!(graph.signal_value(&last), Some(33.0.into()));
+    let updates = apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]);
+    assert_eq!(notification_summary(&updates), ["node:130"]);
+}
+
+#[test]
+fn equal_zero_changes_sign_only_when_it_becomes_valid_again() {
+    use serde_json::json;
+
+    let configs = [
+        signal_config("mid", "Midpoint", vec![("instrument", json!("EX.A"))]),
+        signal_config(
+            "zero",
+            "Expression",
+            vec![
+                ("signals", json!(["mid"])),
+                ("expression", json!("(2 - s0) * 0")),
+            ],
+        ),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let zero = SignalId::from("zero");
+    apply_book(&mut graph, "EX.A", 0.5, 1.5);
+    let changes = apply_book(&mut graph, "EX.A", 2.5, 3.5);
+    assert!(changes.iter().all(|note| note.id != zero));
+    let published = graph.signal(&zero).unwrap();
+    assert_eq!(published.as_f64().unwrap().to_bits(), 0.0f64.to_bits());
+    apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]);
+    assert_eq!(graph.signal(&zero), None);
+    assert_eq!(graph.signal_value(&zero), None);
+    assert!(apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]).is_empty());
+    let changes = apply_book(&mut graph, "EX.A", 2.5, 3.5);
+    assert_notification(&changes, "zero");
+    let restored = graph.signal(&zero).unwrap();
+    assert_eq!(restored.as_f64().unwrap().to_bits(), (-0.0f64).to_bits());
+}
+
+#[test]
 fn builds_runtime_in_topological_order() {
     let runtime = sample_runtime();
 
@@ -90,7 +160,7 @@ fn propagates_value_and_validity_updates_to_dependent_signals() {
 }
 
 #[test]
-fn propagates_validity_changes_without_value_changes() {
+fn propagates_invalidation_and_clears_the_public_price() {
     let mut runtime = sample_runtime();
     apply_book(&mut runtime, "EX.A", 10.0, 12.0);
     apply_book(&mut runtime, "EX.B", 100.0, 104.0);
@@ -104,7 +174,6 @@ fn propagates_validity_changes_without_value_changes() {
         None
     );
 }
-
 #[test]
 fn propagates_value_changes_when_validity_is_unchanged() {
     let mut runtime = sample_runtime();
@@ -120,9 +189,8 @@ fn propagates_value_changes_when_validity_is_unchanged() {
         Some(SignalValue::Number(57.5))
     );
 }
-
 #[test]
-fn value_dirty_bits_set_during_signal_update_trigger_downstream_signals() {
+fn a_publication_wakes_readers_further_down_the_graph() {
     let configs = [
         signal_config(
             "Midpoint:a",
@@ -207,7 +275,6 @@ fn signal_value_callbacks_run_before_signal_validity_callbacks() {
         vec![
             "Midpoint:a",
             "PhaseProbe:probe",
-            "PhaseProbe:probe",
             "LinearCombination:downstream",
         ]
     );
@@ -242,10 +309,7 @@ fn after_packet_subscribers_run_in_topological_order() {
 
     assert_eq!(
         notification_summary(&updates),
-        vec![
-            "AfterPacketProbe:root",
-            "AfterPacketProbe:child",
-        ]
+        vec!["AfterPacketProbe:root", "AfterPacketProbe:child",]
     );
     assert_eq!(
         runtime.signal_value(&SignalId::from("AfterPacketProbe:root")),
@@ -307,11 +371,7 @@ fn before_end_of_packet_propagates_non_eop_dependents_before_downstream_eop_subs
     let first = runtime.on_before_end_of_packet();
     assert_eq!(
         notification_summary(&first),
-        vec![
-            "Accumulator:acc",
-            "Expression:doubled",
-            "Aggregate:last",
-        ]
+        vec!["Accumulator:acc", "Expression:doubled", "Aggregate:last",]
     );
     assert_eq!(
         runtime.signal_value(&SignalId::from("Aggregate:last")),
@@ -321,11 +381,7 @@ fn before_end_of_packet_propagates_non_eop_dependents_before_downstream_eop_subs
     let second = runtime.on_before_end_of_packet();
     assert_eq!(
         notification_summary(&second),
-        vec![
-            "Accumulator:acc",
-            "Expression:doubled",
-            "Aggregate:last",
-        ]
+        vec!["Accumulator:acc", "Expression:doubled", "Aggregate:last",]
     );
     assert_eq!(
         runtime.signal_value(&SignalId::from("Aggregate:last")),
@@ -491,7 +547,9 @@ fn rejects_signal_dependency_cycle() {
 
     let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
 
-    assert!(matches!(error, BuildError::DependencyCycle(_)));
+    let a = configs[0].id.clone().unwrap();
+    let b = configs[1].id.clone().unwrap();
+    assert_eq!(error, BuildError::DependencyCycle(vec![a.clone(), b, a]));
 }
 
 fn sample_runtime() -> SignalGraph {
@@ -1113,7 +1171,12 @@ fn profiling_records_time_clock_callbacks_without_inflating_called_packets() {
     // Non-matching interval must not record a callback.
     let _ = graph.on_time_clock(1_000_000_000, &[500_000_000]);
     assert_eq!(graph.profile().time_clock_callbacks.count, 0);
-    assert!(!graph.profile().signals.contains_key(&SignalId::from("clock_probe")));
+    assert!(
+        !graph
+            .profile()
+            .signals
+            .contains_key(&SignalId::from("clock_probe"))
+    );
 
     // Matching interval records time_clock_callbacks without incrementing called_packets.
     let _ = graph.on_time_clock(2_000_000_000, &[1_000_000_000]);
@@ -1145,8 +1208,7 @@ fn profiling_counts_candles_but_not_clock_ticks_for_a_clock_dependent() {
         ),
     ];
     let new_graph = || {
-        let mut graph =
-            SignalGraph::from_configs(&configs, &time_clock_probe_registry()).unwrap();
+        let mut graph = SignalGraph::from_configs(&configs, &time_clock_probe_registry()).unwrap();
         graph.set_profiling_enabled(true);
         graph
     };
@@ -1156,7 +1218,6 @@ fn profiling_counts_candles_but_not_clock_ticks_for_a_clock_dependent() {
     let mut graph = new_graph();
     for tick in 1..=3 {
         let _ = graph.on_time_clock(tick * INTERVAL_NS, &[INTERVAL_NS]);
-        let _ = graph.on_time_clock_cleanup();
         let _ = graph.on_after_packet();
     }
     assert_eq!(graph.profile().signals[&sum].signal_updates.count, 3);
@@ -1202,12 +1263,24 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
     };
     let graph = SignalGraph::from_configs(
         &[
-            signal_config("Constant:one", "Constant", vec![("value", Value::from(1.0))]),
+            signal_config(
+                "Constant:one",
+                "Constant",
+                vec![("value", Value::from(1.0))],
+            ),
             signal_config("Now:n", "Now", vec![]),
             attr("BlockchainAttr:block", "BlockchainAttr", "BlockNumber"),
             attr("BlockchainAttr:hash", "BlockchainAttr", "TransactionHash"),
-            attr("AggressorTradeImpulse:count", "AggressorTradeImpulse", "count"),
-            attr("AggressorTradeImpulse:key", "AggressorTradeImpulse", "aggressor_key"),
+            attr(
+                "AggressorTradeImpulse:count",
+                "AggressorTradeImpulse",
+                "count",
+            ),
+            attr(
+                "AggressorTradeImpulse:key",
+                "AggressorTradeImpulse",
+                "aggressor_key",
+            ),
             copy("PreviousPacket:number", "Constant:one"),
             copy("PreviousPacket:a", "Hold:hash"),
             signal_config(
@@ -1236,6 +1309,10 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
         ("PreviousPacket:now", ValueType::Integer),
     ] {
         let index = graph.signal_index(&SignalId::from(id)).unwrap();
-        assert_eq!(graph.signal_value_type_by_index(index), Some(expected), "{id}");
+        assert_eq!(
+            graph.signal_value_type_by_index(index),
+            Some(expected),
+            "{id}"
+        );
     }
 }

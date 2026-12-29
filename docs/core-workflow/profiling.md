@@ -111,13 +111,15 @@ Which large top-level total points where:
 | --- | --- |
 | `replay_load_total`, `historical_replay.avro_read`, `historical_replay.packet_normalize` | Data loading or normalization. |
 | `market_data_update`, `feed_apply`, `feed_mutate` | Book maintenance. |
-| `signal_graph_book`, `signal_graph_trade`, `feed_callbacks`, `signal_updates`, `signal_valid_updates` | Signal graph computation. |
+| `signal_graph_book`, `signal_graph_trade`, `feed_callbacks`, `signal_updates` | Signal graph computation. |
 | `sampling_update`, `sampler_cycle`, `sampler_end_of_packet`, `event_clock_lookaheads`, `signal_lookaheads`, `lookahead_instantiate` | Sampling or lookahead work. |
 | `append_rows`, `row_signal_snapshots`, `csv_total`, `csv_rows` | Row materialization or output writing. |
-
 The `signals:` block is usually the fastest way to find an expensive valuation:
-it attributes callback time by signal id, split into feed callbacks, dependency
-updates, validity updates, after-packet callbacks, and time-clock callbacks.
+it attributes callback time by Signal ID. Feed callbacks and the readers they
+wake run in one pass. The phase reports show `feed_callback` and
+`dependency_value_callback` separately, but there is no separate wall time
+for dependency propagation. Packet-end callbacks, cleanup and clocks have
+their own counters.
 
 ```text
   Midpoint:a: count=300 packets=100 total=45.000us avg=150ns

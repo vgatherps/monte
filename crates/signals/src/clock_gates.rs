@@ -218,7 +218,6 @@ fn apply(graph: &mut SignalGraph, now_ns: u64, event: &Event) -> Vec<Vec<SignalN
             graph.on_time_clock(now_ns, &[SECOND]),
             graph.on_before_end_of_packet(),
             graph.on_after_packet(),
-            graph.on_time_clock_cleanup(),
         ],
     }
 }
@@ -233,8 +232,7 @@ proptest! {
         let configs = configs();
         let registry = SignalRegistry::with_builtins();
         let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
-        let mut reference = SignalGraph::from_configs(&configs, &registry).unwrap();
-        reference.dependents_by_index.iter_mut().for_each(super::Dependents::ungate);
+        let mut reference = SignalGraph::build_graph::<false>(&configs, &registry).unwrap();
 
         for (i, event) in events.iter().enumerate() {
             let now_ns = (i as u64 + 1) * SECOND / 2;
@@ -243,7 +241,7 @@ proptest! {
                 apply(&mut reference, now_ns, event),
                 "event {}", i
             );
-            for (index, id) in reference.order.iter().enumerate() {
+            for (index, id) in reference.engine.outputs.iter().enumerate() {
                 prop_assert_eq!(
                     graph.signal_by_index(index),
                     reference.signal_by_index(index),
@@ -332,7 +330,7 @@ fn wakes_a_gated_signal_only_while_its_clock_is_active() {
     assert_eq!(calls(&graph), Some(SignalValue::Number(2.0)));
 
     // Turning the clock off does not.
-    graph.on_time_clock_cleanup();
+    graph.on_after_packet();
     apply_book(&mut graph, "EX.A", 12.0, 14.0);
     assert_eq!(calls(&graph), Some(SignalValue::Number(2.0)));
 }
