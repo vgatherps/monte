@@ -1520,7 +1520,7 @@ impl CaseGroup {
         };
         let value = |index: Option<usize>| {
             shared.market_data
-                .signal_snapshot_by_index(index?)
+                .signal_by_index(index?)
                 .filter(|snapshot| snapshot.is_valid)
                 .and_then(|snapshot| snapshot.value.as_f64())
         };
@@ -1546,7 +1546,7 @@ impl CaseGroup {
             return None;
         }
         shared.market_data
-            .signal_snapshot_by_index(self.shared_fair_index?)
+            .signal_by_index(self.shared_fair_index?)
             .filter(|s| s.is_valid)?
             .value
             .as_f64()

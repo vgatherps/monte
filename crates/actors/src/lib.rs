@@ -26,7 +26,7 @@ pub enum ActorOrderStatus {
 
 /// The edge an Actor can price from, in basis points: `None` while the Signal
 /// is invalid, not finite or negative.
-pub fn usable_edge_bps(snapshot: &SignalSnapshot) -> Option<f64> {
+pub fn usable_edge_bps(snapshot: monte_signals::SignalRef<'_>) -> Option<f64> {
     snapshot
         .value
         .as_f64()
@@ -180,9 +180,8 @@ impl ActorContext<'_> {
     /// negative, or if the Actor has none. A negative edge would bid above
     /// fair value and offer below it.
     pub fn edge_signal_number(&self) -> Option<f64> {
-        self.edge_signal.as_ref().and_then(usable_edge_bps)
+        self.edge_signal.as_ref().and_then(|s| usable_edge_bps(s.as_ref()))
     }
-
     /// The value one side is priced against: its own valuation where the
     /// Actor has one, else `fair_value`. `None` while `fair_value` or that
     /// side's valuation is invalid.

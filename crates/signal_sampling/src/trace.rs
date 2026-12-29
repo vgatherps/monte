@@ -12,7 +12,7 @@ use monte_engine::{
     MarketDataPacket, MarketDataUpdate, SourceExchange, VenueEventLoop,
 };
 use monte_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
-use monte_signals::{SignalNotification, SignalRegistry, SignalSnapshot, SignalValue};
+use monte_signals::{SignalNotification, SignalRegistry, SignalRef, ValueRef};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::{Value as JsonValue, json};
@@ -717,18 +717,18 @@ fn trace_signal_snapshots(
         .map(|TraceSignal { id, .. }| {
             (
                 id.to_string(),
-                trace_signal_snapshot(engine.signal_snapshot(id)),
+                trace_signal_snapshot(engine.signal_index(id).and_then(|i| engine.signal_by_index(i))),
             )
         })
         .collect()
 }
 
-fn trace_signal_snapshot(snapshot: Option<SignalSnapshot>) -> TraceSignalSnapshot {
+fn trace_signal_snapshot(snapshot: Option<SignalRef<'_>>) -> TraceSignalSnapshot {
     match snapshot {
         Some(snapshot) if snapshot.is_valid => TraceSignalSnapshot {
             is_valid: true,
-            formatted: format_signal_value(&snapshot.value),
-            value: signal_value_json(&snapshot.value),
+            formatted: format_signal_value(snapshot.value),
+            value: signal_value_json(snapshot.value),
         },
         Some(_) | None => TraceSignalSnapshot {
             is_valid: false,
@@ -738,11 +738,11 @@ fn trace_signal_snapshot(snapshot: Option<SignalSnapshot>) -> TraceSignalSnapsho
     }
 }
 
-fn signal_value_json(value: &SignalValue) -> JsonValue {
+fn signal_value_json(value: ValueRef<'_>) -> JsonValue {
     match value {
-        SignalValue::Number(value) => json!(value),
-        SignalValue::Integer(value) => json!(value.to_string()),
-        SignalValue::Text(value) => json!(value),
+        ValueRef::Number(value) => json!(value),
+        ValueRef::Integer(value) => json!(value.to_string()),
+        ValueRef::Text(value) => json!(value),
     }
 }
 

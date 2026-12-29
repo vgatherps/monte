@@ -503,7 +503,7 @@ impl SignalRunnerCore {
         for (idx, output) in self.outputs.iter_mut().enumerate() {
             let Some(snapshot) = self
                 .market_data
-                .signal_snapshot_by_index(output.signal_index)
+                .signal_by_index(output.signal_index)
             else {
                 output.pending_publish_at_ns = None;
                 output.pending_event_ts_ns = None;
@@ -516,7 +516,7 @@ impl SignalRunnerCore {
                 .required_feeds
                 .iter()
                 .all(|&feed_idx| self.market_data.feeds.is_valid_at(feed_idx));
-            let converted_value = SignalOutputValue::from_signal_value(&snapshot.value);
+            let converted_value = SignalOutputValue::from_signal_value(snapshot.value);
             let effective_valid = snapshot.is_valid && feeds_valid && converted_value.is_some();
             let signal_dirty = self.dirty_scratch[idx];
             // Impulses reset during after_packet. Until another notification

@@ -494,6 +494,8 @@ fn generic_signals_capture_a_custom_value_only_when_registered() {
     graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
     graph.on_before_end_of_packet();
     assert!(graph.is_valid(&"h".into()));
+    let held = graph.signal_index(&"h".into()).unwrap();
+    assert_eq!(graph.signal_by_index(held), None);
     assert!(!graph.is_valid(&"spread".into()));
     graph.on_after_packet();
     assert_eq!(graph.signal_value(&"spread".into()), Some(2.0.into()));

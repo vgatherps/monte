@@ -13,7 +13,7 @@ use monte_engine::{
     MarketDataPacket,
 };
 use monte_feed::Feed;
-use monte_signals::{SignalGraph, SignalNotification, SignalSnapshot, ValueType};
+use monte_signals::{SignalGraph, SignalNotification, SignalRef, ValueType};
 use anyhow::{Result, bail};
 #[cfg(feature = "profiling")]
 use std::time::Instant;
@@ -286,7 +286,7 @@ struct CsvCells {
 fn set_cell(
     cells: &mut TypedCells,
     slot: ColumnSlot,
-    snapshot: Option<&SignalSnapshot>,
+    snapshot: Option<SignalRef<'_>>,
     column: &str,
     error: &mut Option<String>,
 ) {
@@ -1074,7 +1074,7 @@ impl SignalSamplingProcess {
             .rows
             .get_mut(index)
             .expect("pending lookahead row exists");
-        let snapshot = engine.signal_snapshot_by_index(self.lookahead_signal_indices[lookahead_index]);
+        let snapshot = engine.signal_by_index(self.lookahead_signal_indices[lookahead_index]);
         match &mut row.cells {
             RowCells::Csv(cells) => {
                 let column = &mut cells.lookahead_values[lookahead_index];
@@ -1148,13 +1148,13 @@ impl SignalSamplingProcess {
             self.cached_numbers = false;
             for (index, cache) in signal_indices.iter().zip(&mut self.cell_caches) {
                 csv_prefix.push(',');
-                cache.write(&mut csv_prefix, engine.signal_snapshot_by_index(*index));
+                cache.write(&mut csv_prefix, engine.signal_by_index(*index));
             }
         } else if self.cached_numbers
             && signal_indices
                 .iter()
                 .zip(&self.cell_caches)
-                .all(|(index, cache)| cache.matches_number(engine.signal_snapshot_by_index(*index)))
+                .all(|(index, cache)| cache.matches_number(engine.signal_by_index(*index)))
         {
             csv_prefix.push_str(&self.cached_signals);
         } else {
@@ -1162,7 +1162,7 @@ impl SignalSamplingProcess {
             let start = csv_prefix.len();
             for (index, cache) in signal_indices.iter().zip(&mut self.cell_caches) {
                 csv_prefix.push(',');
-                let snapshot = engine.signal_snapshot_by_index(*index);
+                let snapshot = engine.signal_by_index(*index);
                 cache.write(&mut csv_prefix, snapshot);
                 self.cached_numbers &= cache.matches_number(snapshot);
             }
@@ -1206,7 +1206,7 @@ impl SignalSamplingProcess {
             set_cell(
                 &mut cells,
                 self.column_slots[column],
-                engine.signal_snapshot_by_index(*index),
+                engine.signal_by_index(*index),
                 &self.columns[column + 1],
                 &mut self.cell_error,
             );

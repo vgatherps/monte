@@ -10,7 +10,7 @@ use monte_feed::{
 };
 use monte_signals::{
     BuildError as SignalGraphBuildError, OwnRestingOrders, SignalGraph, SignalNotification,
-    SignalRegistry, SignalSnapshot,
+    SignalRef, SignalRegistry, SignalSnapshot,
 };
 #[cfg(feature = "profiling")]
 use monte_signals::{SignalEventPhaseProfile, SignalGraphProfile, TimedCounter};
@@ -1693,8 +1693,8 @@ impl MarketDataEngine {
         self.signal_graph.signal_index(id)
     }
 
-    pub fn signal_snapshot_by_index(&self, index: usize) -> Option<&SignalSnapshot> {
-        self.signal_graph.signal_snapshot_by_index(index)
+    pub fn signal_by_index(&self, index: usize) -> Option<SignalRef<'_>> {
+        self.signal_graph.signal_by_index(index)
     }
 
     pub fn signal_value_type_by_index(&self, index: usize) -> Option<monte_signals::ValueType> {

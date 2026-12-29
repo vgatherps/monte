@@ -139,7 +139,7 @@ fn assert_npy_holds_the_csv_cells(attr: &str) {
                 usize::try_from(index).ok().map(|index| strings[index].clone())
             } else {
                 let value = f64::from_le_bytes(values.next().unwrap());
-                let number = crate::formatting::format_signal_value(&SignalValue::Number(value));
+                let number = crate::formatting::format_signal_value(ValueRef::Number(value));
                 if *kind == "integer" {
                     let exact = i64::from_le_bytes(exact.next().unwrap());
                     if !value.is_nan() {
@@ -222,30 +222,30 @@ fn shared_replay_writes_each_spec_in_its_own_format() {
 fn cells_are_exact_or_refused() {
     let types = [ValueType::Number, ValueType::Text, ValueType::Integer];
     let slots = ColumnSlot::assign(&types);
-    let set = |column: usize, value: SignalValue, is_valid| {
+    let set = |column: usize, value: ValueRef, is_valid| {
         let mut cells = TypedCells::default();
         cells.reset(7, &slots);
-        let result = cells.set(slots[column], Some(&SignalSnapshot { value, is_valid }));
+        let result = cells.set(slots[column], Some(SignalRef { value, is_valid }));
         result.map(|()| cells)
     };
     let exact = 1_582.259_999_999_999_8;
-    let number = set(0, SignalValue::Number(exact), true).unwrap();
+    let number = set(0, ValueRef::Number(exact), true).unwrap();
     assert_eq!(number.values[0], exact);
     assert!(number.values[1].is_nan());
-    assert!(set(0, SignalValue::Number(exact), false).unwrap().values[0].is_nan());
+    assert!(set(0, ValueRef::Number(exact), false).unwrap().values[0].is_nan());
     // A nanosecond clock reading, as Now publishes, rounds only in the f64.
     let now = 1_792_421_221_000_000_123;
-    let integer = set(2, SignalValue::Integer(i128::from(now)), true).unwrap();
+    let integer = set(2, ValueRef::Integer(i128::from(now)), true).unwrap();
     assert_eq!((integer.values[1], integer.integers[0]), (now as f64, now));
-    let text = set(1, SignalValue::Text("0xab".to_owned()), true).unwrap();
+    let text = set(1, ValueRef::Text("0xab"), true).unwrap();
     assert_eq!(text.text, [Some("0xab".to_owned())]);
 
-    assert!(set(2, SignalValue::Integer(i128::MAX), true).is_err());
+    assert!(set(2, ValueRef::Integer(i128::MAX), true).is_err());
     for (column, value) in [
-        (0, SignalValue::Text("0xab".to_owned())),
-        (0, SignalValue::Integer(1)),
-        (1, SignalValue::Number(1.0)),
-        (2, SignalValue::Number(1.0)),
+        (0, ValueRef::Text("0xab")),
+        (0, ValueRef::Integer(1)),
+        (1, ValueRef::Number(1.0)),
+        (2, ValueRef::Number(1.0)),
     ] {
         let error = set(column, value, true).err().unwrap();
         assert!(error.contains("value_type"), "{error}");
