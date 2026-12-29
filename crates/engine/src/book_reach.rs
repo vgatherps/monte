@@ -77,15 +77,14 @@ impl MarketDataEngine {
     /// the feed settings and policy overrides are in place.
     pub fn check_book_reach(&self) -> Result<(), BookReachError> {
         let mut problems = Vec::new();
-        for signal in self.signal_graph.signals() {
-            let reach = signal.book_reach();
-            for instrument in signal.book_update_subscriptions() {
+        for (id, books, reach) in self.signal_graph.book_reads() {
+            for instrument in books {
                 let Some(kept_bps) = self.max_book_depth_bps_for(instrument) else {
                     continue;
                 };
                 if reach.bps > kept_bps || reach.levels > MIN_RETAINED_LEVELS {
                     problems.push(BookReachProblem {
-                        signal: signal.id().clone(),
+                        signal: id.clone(),
                         instrument: instrument.clone(),
                         reach,
                         kept_bps,

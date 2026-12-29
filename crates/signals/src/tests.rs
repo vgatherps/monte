@@ -5,6 +5,66 @@ use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
 use std::collections::BTreeSet;
 
 #[test]
+fn filtered_diamond_propagates_once_across_multiple_pending_words() {
+    use serde_json::json;
+
+    let mut configs = vec![signal_config("mid", "Midpoint", vec![("instrument", json!("EX.A"))])];
+    // Each layer fills another mask word. The last signal also reads the root.
+    for i in 0..=130 {
+        let inputs = match i {
+            0..64 => vec!["mid".to_owned()],
+            64 => vec!["node:000".to_owned(), "node:063".to_owned()],
+            65..130 => vec!["node:064".to_owned()],
+            _ => vec!["mid".to_owned(), "node:129".to_owned()],
+        };
+        let expression = if inputs.len() == 2 { "s0+s1" } else { "s0" };
+        configs.push(signal_config(&format!("node:{i:03}"), "Expression", vec![
+            ("signals", json!(inputs)), ("expression", json!(expression)),
+        ]));
+    }
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let last = SignalId::from("node:130");
+    let mut filter = Some(graph.notification_filter(std::iter::once(&last)));
+    graph.swap_notification_filter(&mut filter);
+    let updates = apply_book(&mut graph, "EX.A", 10., 12.);
+    assert_eq!(notification_summary(&updates), [("node:130".to_owned(), true, true)]);
+    assert_eq!(graph.signal_value(&last), Some(33.0.into()));
+    let updates = apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]);
+    assert_eq!(notification_summary(&updates), [("node:130".to_owned(), false, true)]);
+}
+
+#[test]
+fn equal_zero_changes_sign_only_when_it_becomes_valid_again() {
+    use serde_json::json;
+
+    let configs = [
+        signal_config("mid", "Midpoint", vec![("instrument", json!("EX.A"))]),
+        signal_config("zero", "Expression", vec![
+            ("signals", json!(["mid"])),
+            ("expression", json!("(2 - s0) * 0")),
+        ]),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let zero = SignalId::from("zero");
+    apply_book(&mut graph, "EX.A", 0.5, 1.5);
+    let changes = apply_book(&mut graph, "EX.A", 2.5, 3.5);
+    assert!(changes.iter().all(|note| note.id != zero));
+    let published = graph.signal_snapshot(&zero).unwrap();
+    assert!(published.is_valid);
+    assert_eq!(published.value.as_f64().unwrap().to_bits(), 0.0f64.to_bits());
+    apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]);
+    let invalid = graph.signal_snapshot(&zero).unwrap();
+    assert!(!invalid.is_valid);
+    assert_eq!(invalid.value.as_f64().unwrap().to_bits(), 0.0f64.to_bits());
+    assert!(apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]).is_empty());
+    let changes = apply_book(&mut graph, "EX.A", 2.5, 3.5);
+    assert_notification(&changes, "zero", false, true);
+    let restored = graph.signal_snapshot(&zero).unwrap();
+    assert!(restored.is_valid);
+    assert_eq!(restored.value.as_f64().unwrap().to_bits(), (-0.0f64).to_bits());
+}
+
+#[test]
 fn builds_runtime_in_topological_order() {
     let runtime = sample_runtime();
 
@@ -208,7 +268,6 @@ fn signal_value_callbacks_run_before_signal_validity_callbacks() {
         vec![
             ("Midpoint:a".to_owned(), true, true),
             ("PhaseProbe:probe".to_owned(), true, true),
-            ("PhaseProbe:probe".to_owned(), true, false),
             ("LinearCombination:downstream".to_owned(), true, true),
         ]
     );

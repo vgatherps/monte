@@ -795,6 +795,9 @@ fn custom_signal_with_integer_and_text_values_serializes_cleanly() {
     }
 
     impl Signal for LabelSignal {
+        fn value_type(&self, _ctx: &SignalContext) -> monte_signals::ValueType {
+            monte_signals::ValueType::Text
+        }
         fn id(&self) -> &SignalId {
             &self.id
         }

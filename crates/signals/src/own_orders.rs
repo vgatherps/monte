@@ -6,8 +6,15 @@
 //! sampling and simulation hand it none, since the recorded books they replay
 //! never show this strategy's orders.
 
-use monte_core::Side;
-use monte_feed::FeedBookLevel;
+use monte_core::{InstrumentId, Side};
+use monte_feed::{Feed, FeedBookLevel};
+
+/// Our changed resting orders are already in `OwnOrders`. A feed is available
+/// once the strategy has a book to reprice for this instrument.
+pub struct OwnOrdersUpdate<'a> {
+    pub instrument: &'a InstrumentId,
+    pub feed: Option<&'a Feed>,
+}
 
 /// Prices within this relative distance are one level: an order's price and
 /// the book's can differ in the last bits after tick rounding.
@@ -17,6 +24,35 @@ const SAME_PRICE_RELATIVE_TOLERANCE: f64 = 1e-9;
 /// Our orders rest on a handful of levels at most; a side whose kept levels
 /// are all ours is treated as empty.
 const KEPT_LEVELS: usize = 16;
+
+// A batch also reaches single-level readers; a single update does not reach
+// batch-only readers. Keep the strongest delivery seen in this packet.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Delivery { All, AfterSingle, AfterMulti }
+
+#[derive(Default)]
+pub(super) struct Subscribers {
+    all: Vec<usize>,
+    after_single: Vec<usize>,
+    after_multi: Vec<usize>,
+}
+
+impl Subscribers {
+    pub fn add(&mut self, index: usize, book: bool, single: bool) {
+        if self.all.last() == Some(&index) { return; }
+        self.all.push(index);
+        if !book || !single { self.after_single.push(index); }
+        if !book { self.after_multi.push(index); }
+    }
+
+    pub fn targets(&self, delivery: Delivery) -> &[usize] {
+        match delivery {
+            Delivery::All => &self.all,
+            Delivery::AfterSingle => &self.after_single,
+            Delivery::AfterMulti => &self.after_multi,
+        }
+    }
+}
 
 /// Raw levels a reader of `depth` levels without our orders may need: it
 /// passes over each level that is entirely ours.

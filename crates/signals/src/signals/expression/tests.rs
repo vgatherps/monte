@@ -466,7 +466,8 @@ fn nan_and_inf_invalidate_comparisons_not_sign_and_clamp() {
 
 #[test]
 fn math_functions_handle_extremes_and_invalid_intermediates() {
-    let ctx = SignalContext::new(Default::default(), vec![]);
+    let services = crate::context::SignalContext::new(Default::default());
+    let ctx = SignalContext::empty(&services);
     let eval = |formula| parse_expression(formula).unwrap().eval(&ctx, &[]);
 
     assert_eq!(eval("expm1(1e-20)"), Some(1e-20));

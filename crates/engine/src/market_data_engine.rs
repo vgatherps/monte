@@ -381,22 +381,6 @@ impl MarketDataEngineProfile {
         write_counter_line(&mut output, "signal_updates", &signal_graph.signal_updates);
         write_counter_line(
             &mut output,
-            "signal_valid_updates",
-            &signal_graph.signal_valid_updates,
-        );
-        write_counter_line(
-            &mut output,
-            "context_refresh",
-            &signal_graph.context_refresh,
-        );
-        writeln!(
-            &mut output,
-            "  context_refresh_skipped: {}",
-            signal_graph.context_refresh_skipped
-        )
-        .expect("write to string");
-        write_counter_line(
-            &mut output,
             "after_packet_callbacks",
             &signal_graph.after_packet_callbacks,
         );
@@ -432,13 +416,11 @@ impl MarketDataEngineProfile {
             .filter_map(|(id, profile)| {
                 let count = profile.feed_callbacks.count
                     + profile.signal_updates.count
-                    + profile.signal_valid_updates.count
                     + profile.after_packet_callbacks.count
                     + profile.after_packet_signal_changes.count
                     + profile.time_clock_callbacks.count;
                 let total = profile.feed_callbacks.total
                     + profile.signal_updates.total
-                    + profile.signal_valid_updates.total
                     + profile.after_packet_callbacks.total
                     + profile.after_packet_signal_changes.total
                     + profile.time_clock_callbacks.total;
@@ -478,12 +460,6 @@ impl MarketDataEngineProfile {
                 write_indented_profile_counter_line(
                     &mut output,
                     4,
-                    "signal_valid_updates",
-                    &profile.signal_valid_updates,
-                );
-                write_indented_profile_counter_line(
-                    &mut output,
-                    4,
                     "after_packet_callbacks",
                     &profile.after_packet_callbacks,
                 );
@@ -508,73 +484,12 @@ impl MarketDataEngineProfile {
 #[cfg(feature = "profiling")]
 fn write_event_phase_profile(output: &mut String, label: &str, profile: &SignalEventPhaseProfile) {
     writeln!(output, "{label}:").expect("write to string");
-    write_counter_line(output, "subscriber_clone", &profile.subscriber_clone);
-    write_counter_line(
-        output,
-        "subscriber_set_build",
-        &profile.subscriber_set_build,
-    );
-    write_counter_line(output, "order_clone", &profile.order_clone);
-    write_counter_line(output, "subscriber_scan", &profile.subscriber_scan);
-    write_counter_line(output, "context_build", &profile.context_build);
     write_counter_line(output, "feed_callback", &profile.feed_callback);
-    write_counter_line(
-        output,
-        "feed_context_refresh",
-        &profile.feed_context_refresh,
-    );
-    write_counter_line(output, "feed_record_update", &profile.feed_record_update);
     write_counter_line(output, "dependency_total", &profile.dependency_total);
-    write_counter_line(
-        output,
-        "dependency_order_clone",
-        &profile.dependency_order_clone,
-    );
-    write_counter_line(output, "dependency_clone", &profile.dependency_clone);
-    write_counter_line(
-        output,
-        "dependency_dirty_check",
-        &profile.dependency_dirty_check,
-    );
-    write_counter_line(
-        output,
-        "dependency_value_context_build",
-        &profile.dependency_value_context_build,
-    );
     write_counter_line(
         output,
         "dependency_value_callback",
         &profile.dependency_value_callback,
-    );
-    write_counter_line(
-        output,
-        "dependency_value_context_refresh",
-        &profile.dependency_value_context_refresh,
-    );
-    write_counter_line(
-        output,
-        "dependency_value_record_update",
-        &profile.dependency_value_record_update,
-    );
-    write_counter_line(
-        output,
-        "dependency_valid_context_build",
-        &profile.dependency_valid_context_build,
-    );
-    write_counter_line(
-        output,
-        "dependency_valid_callback",
-        &profile.dependency_valid_callback,
-    );
-    write_counter_line(
-        output,
-        "dependency_valid_context_refresh",
-        &profile.dependency_valid_context_refresh,
-    );
-    write_counter_line(
-        output,
-        "dependency_valid_record_update",
-        &profile.dependency_valid_record_update,
     );
 }
 
@@ -1665,7 +1580,7 @@ impl MarketDataEngine {
 
     pub fn on_before_end_of_packet_into(&mut self, notifications: &mut Vec<SignalNotification>) {
         self.signal_graph
-            .on_before_end_of_packet_into(notifications);
+            .on_before_end_of_packet_into(notifications, |instrument| self.feeds.get(instrument));
     }
 
     /// Timestamp of the event being applied. See `SignalContext::now_ns`.

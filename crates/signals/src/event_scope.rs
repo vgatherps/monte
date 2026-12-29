@@ -1,8 +1,8 @@
 //! Which events reach which signals, when strategies share one graph.
 //!
 //! Most signals change only with their inputs, so strategies can share them
-//! whatever else the graph is fed. A signal that [sees every
-//! event](crate::Signal::sees_every_event) cannot be shared that way: a
+//! whatever else the graph is fed. A signal that sees every
+//! event cannot be shared that way: a
 //! `TimeLag` samples its input whenever `now_ns` advances, so an event only
 //! one strategy takes would change what the others read. Each strategy, or
 //! group taking the same events, gets its own copy of such a signal, in an
@@ -43,9 +43,9 @@ impl SignalGraph {
         scope_of: impl Fn(&SignalId) -> Option<usize>,
     ) {
         self.event_scopes = Some(EventScopes {
-            of_signal: self.order.iter().map(scope_of).collect(),
+            of_signal: self.engine.order.iter().map(scope_of).collect(),
             active: vec![true; count],
-            now_ns: vec![self.context.now_ns(); count],
+            now_ns: vec![self.engine.context.now_ns(); count],
             advanced: vec![false; count],
         });
     }
@@ -60,21 +60,25 @@ impl SignalGraph {
         }
     }
 
-    #[inline]
-    pub(super) fn event_reaches(&self, index: usize) -> bool {
-        self.event_scopes
-            .as_ref()
-            .is_none_or(|scopes| scopes.of_signal[index].is_none_or(|scope| scopes.active[scope]))
-    }
-
-    #[inline]
-    pub(super) fn now_advances(&self, index: usize) -> bool {
-        self.event_scopes
-            .as_ref()
-            .is_none_or(|scopes| scopes.of_signal[index].is_none_or(|scope| scopes.advanced[scope]))
+    /// Return each event-sensitive node and its inputs. Only time and packet-end
+    /// observers see every event: after-packet cleanup runs only for dirty nodes.
+    pub fn event_sensitive_nodes(&self) -> impl Iterator<Item = (&SignalId, impl Iterator<Item = &SignalId>)> {
+        let mut local = vec![false; self.engine.order.len()];
+        self.engine.order.iter().enumerate().filter_map(move |(index, id)| {
+            let subs = &self.subscriptions[index];
+            let inputs = &self.dependencies[index];
+            local[index] = subs.now || subs.before || inputs.iter().any(|&slot| local[self.producers[slot]]);
+            local[index].then(|| (id, inputs.iter().map(|&slot| &self.engine.outputs[slot])))
+        })
     }
 }
 
+impl EventScopes {
+    #[inline]
+    pub(super) fn reaches(&self, index: usize, now: bool) -> bool {
+        self.of_signal[index].is_none_or(|scope| if now { self.advanced[scope] } else { self.active[scope] })
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,6 +102,30 @@ mod tests {
         graph
             .signal_value(&id.into())
             .and_then(|value| value.as_f64())
+    }
+
+    #[test]
+    fn startup_captures_wait_for_their_scopes_first_packet() {
+        let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+            {"id": "Constant:price", "type": "Constant", "value": 100.0},
+            {"id": "PreviousPacket:a", "type": "PreviousPacket", "input_signal": "Constant:price"},
+            {"id": "PreviousPacket:b", "type": "PreviousPacket", "input_signal": "Constant:price"},
+        ])).unwrap();
+        let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+        graph.set_event_scopes(2, |id| match id.as_str() {
+            "PreviousPacket:a" => Some(0),
+            "PreviousPacket:b" => Some(1),
+            _ => None,
+        });
+
+        graph.activate_event_scopes(|scope| scope == 0);
+        graph.on_after_packet();
+        assert_eq!(value(&graph, "PreviousPacket:a"), Some(100.));
+        assert!(!graph.is_valid(&"PreviousPacket:b".into()));
+
+        graph.activate_event_scopes(|scope| scope == 1);
+        graph.on_after_packet();
+        assert_eq!(value(&graph, "PreviousPacket:b"), Some(100.));
     }
 
     #[test]
