@@ -105,6 +105,30 @@ mod tests {
     }
 
     #[test]
+    fn startup_captures_wait_for_their_scopes_first_packet() {
+        let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+            {"id": "Constant:price", "type": "Constant", "value": 100.0},
+            {"id": "PreviousPacket:a", "type": "PreviousPacket", "input_signal": "Constant:price"},
+            {"id": "PreviousPacket:b", "type": "PreviousPacket", "input_signal": "Constant:price"},
+        ])).unwrap();
+        let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+        graph.set_event_scopes(2, |id| match id.as_str() {
+            "PreviousPacket:a" => Some(0),
+            "PreviousPacket:b" => Some(1),
+            _ => None,
+        });
+
+        graph.activate_event_scopes(|scope| scope == 0);
+        graph.on_after_packet();
+        assert_eq!(value(&graph, "PreviousPacket:a"), Some(100.));
+        assert!(!graph.is_valid(&"PreviousPacket:b".into()));
+
+        graph.activate_event_scopes(|scope| scope == 1);
+        graph.on_after_packet();
+        assert_eq!(value(&graph, "PreviousPacket:b"), Some(100.));
+    }
+
+    #[test]
     fn an_event_moves_only_its_own_scopes() {
         let mut graph = graph();
         graph.activate_event_scopes(|scope| scope == 0);

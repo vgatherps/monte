@@ -144,16 +144,29 @@ impl Dispatch<'_> {
             self.drain::<false, TIMED>(0, blocks, self.change);
         }
         // All packet handlers must see their inputs before cleanup propagates.
-        for block in 0..blocks {
-            // SAFETY: one after word per node block; only subscribed nodes set bits.
-            let mut word = unsafe { self.frame.after.add(block).replace(0) };
-            while word != 0 {
-                let i = pop(block, &mut word);
-                self.direct::<TIMED>(i, self.tables[i].after_packet.unwrap());
-            }
+        match scopes {
+            None => self.after_packet::<TIMED>(blocks, |_| true),
+            Some(scopes) => self.after_packet::<TIMED>(blocks, |i| scopes.reaches(i, false)),
         }
         if candle { reset(self); }
         self.drain::<false, TIMED>(0, blocks, self.cleanup);
+    }
+
+    fn after_packet<const TIMED: bool>(&mut self, blocks: usize, active: impl Fn(usize) -> bool) {
+        for block in 0..blocks {
+            // SAFETY: one after word per node block; only subscribed nodes set bits.
+            let slot = unsafe { self.frame.after.add(block) };
+            let mut word = unsafe { slot.replace(0) };
+            while word != 0 {
+                let i = pop(block, &mut word);
+                if active(i) {
+                    self.direct::<TIMED>(i, self.tables[i].after_packet.unwrap());
+                } else {
+                    // A startup capture can precede the first packet of its scope.
+                    unsafe { *slot |= bit(i); }
+                }
+            }
+        }
     }
 }
 
