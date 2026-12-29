@@ -5,6 +5,7 @@ import sys
 import unittest
 
 from monte.signals import (
+    BookDiff,
     Constant,
     Midpoint,
     LinearCombination,
@@ -92,6 +93,20 @@ class SignalCodegenTests(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "price"):
             require_reference("price", "Blockchain:x.price", Number)
 
+    def test_extension_shares_only_builtin_value_types(self):
+        source = generate({"custom_types": ["Midpoint", "BookChange"], "signals": [{
+            "name": "CustomOutputs", "outputs": [
+                {"name": "price", "type": "Midpoint"}, {"name": "change", "type": "BookChange"},
+            ],
+        }]}, module="prices")
+        self.addCleanup(unregister_signal_type, "CustomOutputs")
+        namespace = {"__name__": __name__}
+        exec(source, namespace)
+        outputs = namespace["CustomOutputs"]()
+        self.assertIsInstance(outputs.change, generated.BookChange)
+        self.assertNotIsInstance(outputs.price, Number)
+        self.assertIsInstance(outputs.price, namespace["Midpoint"])
+
     def test_wrapper_names_cannot_shadow_runtime_symbols(self):
         for name in ("Number", "Signal", "Param", "Any", "overload", "register_signal_type", "super"):
             for position in ("name", "generic", "custom_type"):
@@ -134,6 +149,31 @@ class SignalCodegenTests(unittest.TestCase):
         self.assertEqual(previous.to_json()["type"], "PreviousPacketTouch")
         specs = [node.to_json() for node in previous.closure()]
         self.assertEqual(deserialize_signal(previous.id, specs), previous)
+
+    def test_extension_cond_uses_both_branches_and_unregisters(self):
+        from monte.signals import Cond
+
+        version = {
+            "generic": "Cond", "name": "CondBookChange",
+            "inputs": [
+                {"name": "condition", "kind": "one", "type": "number"},
+                {"name": "signal_if_true", "kind": "one", "type": "BookChange"},
+                {"name": "signal_if_false", "kind": "one", "type": "BookChange"},
+            ],
+            "outputs": [{"name": "result", "type": "BookChange"}],
+        }
+        self.addCleanup(unregister_signal_type, "CondBookChange")
+        namespace = {"__name__": __name__}
+        exec(generate({"signals": [version], "custom_types": ["BookChange"]}, module="changes"), namespace)
+        changes = BookDiff("EX.A", levels=1)
+        selected = Cond(1, changes, changes)
+        self.assertIsInstance(selected, generated.BookChange)
+        self.assertEqual(selected.name, "CondBookChange")
+        with self.assertRaisesRegex(TypeError, "signal_if_false"):
+            Cond(1, changes, 0)
+        unregister_signal_type("CondBookChange")
+        with self.assertRaisesRegex(TypeError, "signal_if_true"):
+            Cond(1, changes, changes)
 
     def test_extension_families_round_trip_each_registered_type(self):
         from importlib.util import module_from_spec, spec_from_file_location
@@ -236,6 +276,10 @@ class SignalCodegenTests(unittest.TestCase):
                 generate({"custom_types": [], "signals": [{
                     "name": "Scale", "params": [{"type": "float", **field}], "outputs": [{"name": "out", "type": "number"}],
                 }]})
+
+    def test_integer_limits_are_reported_as_integers(self):
+        with self.assertRaisesRegex(ValueError, "^levels must be at least 1$"):
+            BookDiff("EX.A", levels=0)
 
     def test_constructor_arguments_cannot_hide_an_input_type(self):
         for kind, field in (("number", "Number"), ("text", "Text"), ("Changes", "Changes")):

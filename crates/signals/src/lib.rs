@@ -227,6 +227,7 @@ pub use profile::{
 pub use signals::PropagationGate;
 pub use signals::{Hold, PreviousPacket};
 use signals::{
+    BookDiffSignal, OfiAddSignal, OfiCancelSignal, OfiNetSignal,
     AggressorTradeSignal, TradePacketSignal, AccumulatorSignal, TradeSignal, BlockchainSignal,
     CondSignal, ConstantSignal, EmaSignal, ExpressionSignal, ExternalScalarSignal, InvalidSignal,
     LinearCombinationSignal, MarketDataCountsSignal, NowSignal, ToNumberSignal, TimeClockSignal,
@@ -234,7 +235,7 @@ use signals::{
     TradeImpactBpsImpulseSignal, TreeEnsembleSignal, VolumeClockedEmaSignal, WeightedEmaSignal,
     build_aggregate_signal, BollingerBandFactory, build_book_field_signal,
     build_candle_field_signal, build_implied_apy_signal, build_microprice_signal,
-    build_midpoint_signal, PassiveOfiFactory, build_price_for_notional_signal,
+    build_midpoint_signal, build_price_for_notional_signal,
     build_price_for_resting_quantity_signal, build_price_for_size_signal, build_realized_apy_signal,
 };
 
@@ -644,7 +645,12 @@ impl SignalRegistry {
         registry.register_signal::<PreviousPacket<f64>>();
         registry.register_signal::<PreviousPacket<i128>>();
         registry.register_signal::<PreviousPacket<String>>();
+        registry.register_signal::<BookDiffSignal>();
+        registry.register_signal::<OfiAddSignal>();
+        registry.register_signal::<OfiCancelSignal>();
+        registry.register_signal::<OfiNetSignal>();
         registry.register_signal::<BlockchainSignal>();
+
         registry.register_signal::<ExternalScalarSignal>();
         registry.register_signal::<TradeSignal>();
         registry.register_signal::<TradePacketSignal>();
@@ -672,7 +678,6 @@ impl SignalRegistry {
         registry.register("BookField", build_book_field_signal);
         registry.register("CandleField", build_candle_field_signal);
         registry.register_factory::<signals::BookActivityFactory>("BookActivityImpulse");
-        registry.register_factory::<PassiveOfiFactory>("PassiveOFIImpulse");
         registry.register("ImpliedApy", build_implied_apy_signal);
         registry.register("RealizedApy", build_realized_apy_signal);
         registry

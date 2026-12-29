@@ -33,7 +33,6 @@ _BUILTINS.update({
     "PriceForNotional": book.PriceForNotional,
     "PriceForRestingQuantity": book.PriceForRestingQuantity,
     "BookActivityImpulse": book.BookActivityImpulse,
-    "PassiveOFIImpulse": book.PassiveOFIImpulse,
 })
 _CUSTOM_SIGNAL_TYPES: dict[str, _Constructor] = {}
 _IMPORTED_SIGNAL_MODULES: set[str] = set()
