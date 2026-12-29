@@ -193,13 +193,18 @@ class SignalCodegenTests(unittest.TestCase):
                 self.assertIs(registered_signal_types()[model.name], type(model))
                 specs = [node.to_json() for node in model.closure()]
                 self.assertIsInstance(deserialize_signal(model.id, specs), type(model))
-                specs[-1]["signals"] = []
                 if isinstance(model, TreeEnsemble):
                     specs[-1]["trees"] = [{
                         "split_indices": [0], "split_conditions": [0], "default_left": [True],
                         "left_children": [0], "right_children": [0],
                     }]
-                with self.assertRaisesRegex(ValueError, "same length|split_index"):
+                    with self.assertRaisesRegex(ValueError, "contains a cycle"):
+                        deserialize_signal(model.id, specs)
+                    error = "split_index 0 out of range"
+                else:
+                    error = "same length"
+                specs[-1]["signals"] = []
+                with self.assertRaisesRegex(ValueError, error):
                     deserialize_signal(model.id, specs)
 
     def test_model_iterables_preserve_ids_without_accepting_mappings(self):
