@@ -253,6 +253,10 @@ fn define(
             PortType::Number => ValueType::Number,
             PortType::Text => ValueType::Text,
             PortType::Integer => ValueType::Integer,
+            PortType::Named(_) => return Err(BuildError::InvalidField {
+                signal: Some(signal.id().clone()), field: "signals".into(),
+                message: format!("{id} does not publish a column"),
+            }),
         };
         let port = if Some(id) == gate { &Spec::CLOCK } else { &Spec::INPUT };
         ports.push((port, vec![id.clone()]));

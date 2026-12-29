@@ -1,26 +1,44 @@
 use crate::{BuildError, Calculation};
 use crate::context::SignalContext;
-use crate::data::Span;
+use crate::data::{Builder, Span};
 use crate::nodes::{Definition, Out};
 pub use crate::nodes::{Frame, Handlers, Node, Wiring};
 pub use monte_config::SignalConfig;
 use monte_core::{InstrumentId, Side, SignalId};
 use monte_feed::Feed;
 use serde::Serialize;
+use std::any::TypeId;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::marker::PhantomData;
+
+/// A named value travels between signals, never to a sampled column.
+pub trait Value: 'static {
+    const NAME: &'static str;
+    fn validate(&self) -> bool { true }
+}
 
 /// Equality for ordinary writes. Impulses do not compare values.
 pub trait ValueEq: PartialEq {
     fn check_eq(&self, other: &Self) -> bool { self == other }
 }
 impl ValueEq for f64 {}
+impl ValueEq for i128 {}
+impl ValueEq for String {}
 
 #[derive(Clone, Copy)]
 pub enum PortType {
     Number,
     Integer,
     Text,
+    Named(&'static NamedType),
+}
+
+#[doc(hidden)]
+pub struct NamedType {
+    pub(crate) id: TypeId,
+    pub(crate) allocate: fn(&mut Builder) -> u32,
+    pub(crate) name: &'static str,
 }
 
 impl PortType {
@@ -29,6 +47,7 @@ impl PortType {
             Self::Number => "number",
             Self::Integer => "integer",
             Self::Text => "text",
+            Self::Named(ty) => ty.name,
         }
     }
 }
@@ -127,6 +146,27 @@ mod sealed {
 }
 use sealed::ValueKind;
 
+/// A signal value that can be captured by a generic calculation.
+pub trait PortValue: ValueKind + Clone {
+    #[doc(hidden)]
+    const PORT_TYPE: PortType = Self::TYPE;
+    #[doc(hidden)]
+    fn capture(read: Self::Read<'_>) -> Self;
+}
+
+impl PortValue for f64 {
+    fn capture(value: f64) -> Self { value }
+}
+impl PortValue for i128 {
+    fn capture(value: i128) -> Self { value }
+}
+impl PortValue for String {
+    fn capture(value: &str) -> Self { value.to_owned() }
+}
+impl<T: Value + Clone> PortValue for T {
+    fn capture(value: &T) -> Self { value.clone() }
+}
+
 #[derive(Clone, Serialize)]
 struct PortSchema {
     name: &'static str,
@@ -144,6 +184,8 @@ struct InputSchema {
 #[derive(Clone, Serialize)]
 pub struct SignalSchema {
     pub(crate) name: std::borrow::Cow<'static, str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generic: Option<&'static str>,
     doc: &'static str,
     inputs: Vec<InputSchema>,
     params: Vec<crate::params::ParamSchema>,
@@ -181,7 +223,15 @@ pub fn schema<C: Calculation, P: crate::params::Params>(doc: &'static str) -> Si
     let mut params = Vec::new();
     P::describe(&mut params);
     let outputs = Ports::<C>::OUTPUTS.iter().map(Spec::describe).collect();
-    let schema = SignalSchema { name: C::NAME.into(), doc, inputs, params, outputs };
+    let suffix = match C::VARIANT {
+        None | Some(PortType::Number) => "",
+        Some(PortType::Integer) => "Integer",
+        Some(PortType::Text) => "Text",
+        Some(PortType::Named(ty)) => ty.name,
+    };
+    let name = if suffix.is_empty() { C::NAME.into() } else { format!("{}{suffix}", C::NAME).into() };
+    let generic = C::VARIANT.map(|_| C::NAME);
+    let schema = SignalSchema { name, generic, doc, inputs, params, outputs };
     let mut seen = std::collections::BTreeSet::new();
     for key in schema.fields() {
         assert!(!matches!(key, "type" | "id"), "{}: reserved field {key:?}", C::NAME);
@@ -344,6 +394,7 @@ impl<'a, T: ValueKind> Input<'a, T> {
         // SAFETY: the builder checked the type and the source precedes this node.
         Some(unsafe { T::read(self.frame, self.address) })
     }
+    pub fn cloned(self) -> Option<T> where T: PortValue { self.get().map(T::capture) }
     #[inline(always)]
     pub fn is_valid(self) -> bool {
         // SAFETY: the input address was resolved against this graph's slots.
@@ -531,5 +582,104 @@ impl ValueKind for f64 {
             *old = self;
             out.publish(true);
         }
+    }
+}
+
+macro_rules! wide_address {
+    () => {
+        type Address = (u32, u32);
+        fn address(slot: u32, offset: u32) -> Self::Address { (slot, offset) }
+        fn slot(address: Self::Address) -> u32 { address.0 }
+    };
+}
+
+impl ValueKind for i128 {
+    wide_address!();
+    type Read<'a> = i128;
+    const TYPE: PortType = PortType::Integer;
+    unsafe fn read(frame: &Frame<'_>, (_, offset): Self::Address) -> i128 {
+        // SAFETY: this input accepts only an integer producer.
+        unsafe { *frame.data.add(offset as usize).cast::<i128>() }
+    }
+    fn store(self, out: Output<'_, Self>, eq: Option<fn(&Self, &Self) -> bool>) {
+        // SAFETY: this port owns the integer initialized by Data::new.
+        let old = unsafe { &mut *out.frame.data.add(out.out.offset as usize).cast::<i128>() };
+        let changed = !eq.is_some_and(|equal| equal(old, &self));
+        if changed { *old = self; } else if out.valid() { return; }
+        out.publish(changed);
+    }
+}
+
+impl ValueKind for String {
+    wide_address!();
+    type Read<'a> = &'a str;
+    const TYPE: PortType = PortType::Text;
+    unsafe fn read<'a>(frame: &'a Frame<'_>, (_, offset): Self::Address) -> &'a str {
+        // SAFETY: this input reads an earlier String, immutable during the callback.
+        unsafe { &*frame.data.add(offset as usize).cast::<String>() }
+    }
+    fn store(self, out: Output<'_, Self>, eq: Option<fn(&Self, &Self) -> bool>) {
+        out.store_text(Cow::Owned(self), eq.is_none());
+    }
+}
+
+impl Output<'_, String> {
+    pub fn write_str(self, value: &str) { self.store_text(Cow::Borrowed(value), false); }
+    pub fn write_str_noeq(self, value: &str) { self.store_text(Cow::Borrowed(value), true); }
+
+    #[inline]
+    fn store_text(self, value: Cow<'_, str>, noeq: bool) {
+        // SAFETY: the destination is this port's String, disjoint from every input.
+        let old = unsafe { &mut *self.frame.data.add(self.out.offset as usize).cast::<String>() };
+        let changed = noeq || old.as_str() != value.as_ref();
+        if changed {
+            match value {
+                Cow::Borrowed(text) => text.clone_into(old),
+                Cow::Owned(text) => *old = text,
+            }
+        } else if self.valid() {
+            return;
+        }
+        self.publish(changed);
+    }
+}
+
+impl<T: Value> ValueKind for T {
+    wide_address!();
+    type Read<'a> = &'a T;
+    const TYPE: PortType = PortType::Named(&NamedType {
+        id: TypeId::of::<T>(), name: T::NAME, allocate: |builder| builder.push(None::<T>),
+    });
+    unsafe fn read<'a>(frame: &'a Frame<'_>, (_, offset): Self::Address) -> &'a T {
+        // SAFETY: registration enforces distinct custom types, and only initialized
+        // values can become valid. Inputs precede the current writer.
+        unsafe { (&*frame.data.add(offset as usize).cast::<Option<T>>()).as_ref().unwrap_unchecked() }
+    }
+    fn store(self, mut out: Output<'_, Self>, eq: Option<fn(&Self, &Self) -> bool>) {
+        if !self.validate() { return out.invalidate(); }
+        let changed = !eq.is_some_and(|equal| out.cell().as_ref().is_some_and(|old| equal(old, &self)));
+        if !changed && out.valid() { return; }
+        *out.cell() = Some(self);
+        out.publish(changed);
+    }
+}
+
+impl<T: Value> Output<'_, T> {
+    fn cell(&mut self) -> &mut Option<T> {
+        // SAFETY: the borrow cannot outlive the unique port. The slot was
+        // initialized by this exact type's allocator, even before its first write.
+        unsafe { &mut *self.frame.data.add(self.out.offset as usize).cast::<Option<T>>() }
+    }
+    pub fn untriggered_mut(&mut self) -> &mut T where T: Default {
+        self.cell().get_or_insert_with(T::default)
+    }
+    pub fn triggered_mut(&mut self) -> &mut T where T: Default {
+        self.untriggered_mut();
+        self.publish(true);
+        self.cell().as_mut().unwrap()
+    }
+    pub fn trigger(mut self) {
+        assert!(self.cell().is_some(), "trigger requires an initialized value");
+        self.publish(true);
     }
 }

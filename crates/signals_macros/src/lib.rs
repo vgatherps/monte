@@ -5,7 +5,7 @@ use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
 use syn::ext::IdentExt;
 use syn::{
-    Error, Expr, FnArg, Ident, ImplItem, ItemImpl, ItemStruct, LitStr, Result, Type,
+    Error, Expr, FnArg, GenericParam, Ident, ImplItem, ItemImpl, ItemStruct, LitStr, Result, Type,
     parenthesized, parse::Parser, parse_macro_input,
 };
 
@@ -118,6 +118,17 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         } else { None }
     }).take_while(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
     let (impl_generics, _, where_clause) = block.generics.split_for_impl();
+    let (variant, io_type) = match block.generics.params.len() {
+        0 => (quote!(), quote!()),
+        1 if let GenericParam::Type(param) = &block.generics.params[0] => {
+            let t = &param.ident;
+            (quote! {
+                const VARIANT: Option<::monte_signals::author::PortType> =
+                    Some(<#t as ::monte_signals::author::PortValue>::PORT_TYPE);
+            }, quote!(, #t))
+        }
+        _ => return Err(Error::new_spanned(&block.generics, "expected a single value type")),
+    };
     let mut io = None;
     let mut params = options.params;
     let name = options.name.ok_or_else(|| Error::new_spanned(ty, "expected name = \"...\""))?;
@@ -322,12 +333,13 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         impl #impl_generics #ty #where_clause { #(#wrappers)* }
         // SAFETY: every wrapper opens exactly Node<Self> with the Io type below.
         unsafe impl #impl_generics ::monte_signals::Calculation for #ty #where_clause {
-            type Layout = <#io<'static> as ::monte_signals::author::Io<'static>>::Layout;
+            type Layout = <#io<'static #io_type> as ::monte_signals::author::Io<'static>>::Layout;
             const HANDLERS: &'static ::monte_signals::author::Handlers = &::monte_signals::author::Handlers {
                 #(#routes)*
                 ..::monte_signals::author::Handlers::EMPTY
             };
-            type Io<'a> = #io<'a>;
+            type Io<'a> = #io<'a #io_type>;
+            #variant
             const NAME: &'static str = #name;
             fn build(__config: &::monte_signals::author::SignalConfig) -> ::core::result::Result<Self, ::monte_signals::BuildError> {
                 #read

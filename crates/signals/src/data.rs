@@ -119,6 +119,7 @@ impl Data {
             PortType::Number => 0,
             PortType::Integer => builder.push(0i128),
             PortType::Text => builder.push(String::new()),
+            PortType::Named(ty) => (ty.allocate)(&mut builder),
         }).collect();
         let words = types.len().div_ceil(64);
         Self { arena: builder.finish(), offsets, types, valid: vec![0; words], changed: vec![0; words], flipped: vec![0; words] }
@@ -150,6 +151,7 @@ impl Data {
                 PortType::Number => ValueRef::Number(*ptr.cast::<f64>().add(i)),
                 PortType::Integer => ValueRef::Integer(*ptr.cast::<i128>()),
                 PortType::Text => ValueRef::Text(&*ptr.cast::<String>()),
+                PortType::Named(_) => return None,
             }
         };
         Some(SignalRef { value, is_valid: self.is_valid(i) })

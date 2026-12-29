@@ -60,6 +60,33 @@ pub mod params;
 /// use monte_signals::prelude::*;
 /// #[derive(Io)] struct BadIo<'a> { input: f64, out: Output<'a, f64> }
 /// ```
+/// ```
+/// use monte_signals::prelude::*;
+/// mod counter {
+///     use super::*;
+///     /// Counts updates.
+///     #[derive(Default)]
+///     pub struct Counter {
+///         #[cfg(any())]
+///         disabled: DisabledType,
+///         /// Current count.
+///         pub count: usize,
+///     }
+///     #[derive(Io)]
+///     pub struct CounterIo<'a> {
+///         #[cfg(any())]
+///         unused: Output<'a, DisabledType>,
+///         pub out: Output<'a, f64>,
+///     }
+///     #[signal(name = "Counter")]
+///     impl Counter {
+///         #[on(now)]
+///         fn publish(&mut self, io: CounterIo<'_>) { self.count += 1; super::publish(self, io); }
+///     }
+/// }
+/// fn publish(c: &counter::Counter, io: counter::CounterIo<'_>) { io.out.write(c.count as f64); }
+/// # fn main() {}
+/// ```
 /// ```compile_fail
 /// use monte_signals::author::ValueKind;
 /// ```
@@ -86,7 +113,7 @@ pub mod params;
 /// }
 /// ```
 pub mod prelude {
-    pub use crate::author::{BookPricing, Input, Inputs, Now, Output, OwnOrders, SignalConfig, ValueEq};
+    pub use crate::author::{BookPricing, Input, Inputs, Now, Output, OwnOrders, PortValue, SignalConfig, Value, ValueEq};
     pub use crate::{BookReach, BuildError, MarketDataUpdateFilter, OwnOrdersUpdate, SignalRegistry, SignalValue};
     pub use monte_core::{Candle, InstrumentId};
     pub use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate, MarketDataUpdate};
@@ -110,7 +137,7 @@ use nodes::{Definition, Edge, Readers};
 use run::Engine;
 
 use author::PortType;
-use author::Io;
+use author::{Io, Ports};
 use context::SignalIndices;
 pub use adapter::{Dependency, SignalContext};
 pub use context::{SignalRef, SignalSnapshot, SignalUpdate, SignalValue, ValueRef, ValueType};
@@ -227,6 +254,7 @@ pub unsafe trait Calculation: Sized + 'static {
     type Layout: 'static;
     type Io<'a>: Io<'a, Layout = Self::Layout>;
     const NAME: &'static str;
+    const VARIANT: Option<PortType> = None;
     const HANDLERS: &'static nodes::Handlers;
     fn build(config: &SignalConfig) -> Result<Self, BuildError>;
     fn schema() -> author::SignalSchema;
@@ -511,6 +539,7 @@ enum Constructor {
 #[derive(Clone, Default)]
 pub struct SignalRegistry {
     constructors: BTreeMap<String, Constructor>,
+    custom_types: BTreeMap<&'static str, std::any::TypeId>,
 }
 
 impl SignalRegistry {
@@ -581,6 +610,12 @@ impl SignalRegistry {
 
     pub fn register_signal<C: Calculation>(&mut self) {
         let schema = C::schema();
+        for port in Ports::<C>::PORTS {
+            let PortType::Named(ty) = port.value else { continue };
+            assert!(!matches!(ty.name, "number" | "integer" | "text"), "reserved value type {:?}", ty.name);
+            assert_eq!(*self.custom_types.entry(ty.name).or_insert(ty.id), ty.id,
+                "different custom types share the name {:?}", ty.name);
+        }
         self.constructors.insert(schema.name.to_string(), Constructor::Typed {
             build: author::build::<C>,
             schema,
@@ -887,11 +922,30 @@ impl SignalGraph {
         (&self.engine.order[node], self.output_names[slot])
     }
 
+    pub fn require_signal(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
+        self.signal_index(id).ok_or_else(|| BuildError::InvalidField {
+            signal: Some(id.clone()), field: field.into(),
+            message: unknown_reference(id, self.engine.order.iter(), self.engine.outputs.iter()),
+        })
+    }
+
+    pub fn require_column(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
+        let index = self.require_signal(id, field)?;
+        if let PortType::Named(ty) = self.engine.data.types[index] {
+            return Err(BuildError::InvalidField {
+                signal: Some(id.clone()), field: field.into(),
+                message: format!("{} has no column representation", ty.name),
+            });
+        }
+        Ok(index)
+    }
+
     pub fn signal_value_type_by_index(&self, index: usize) -> Option<ValueType> {
         match self.engine.data.types.get(index)? {
             PortType::Number => Some(ValueType::Number),
             PortType::Integer => Some(ValueType::Integer),
             PortType::Text => Some(ValueType::Text),
+            PortType::Named(_) => None,
         }
     }
     pub fn signal_snapshot(&self, id: &SignalId) -> Option<SignalSnapshot> {
