@@ -1,4 +1,4 @@
-timestamp,BookSampler:bbc695f7d24090f3,BookSampler:ec19b892cd4691b3,TradeSampler:84727cddb7bf45c0,best_bid_price_0,best_bid_quantity_0,best_ask_price_0,best_ask_quantity_0,Midpoint:28a51140ae0ab274,Expression:4e90046bf99f1828,trade_side,trade_price,trade_signed_quantity
+timestamp,BookSampler:bbc695f7d24090f3,BookSampler:ec19b892cd4691b3,TradeSampler:84727cddb7bf45c0,best_bid_price_0,best_bid_quantity_0,best_ask_price_0,best_ask_quantity_0,Midpoint:28a51140ae0ab274,LinearCombination:1b327855afc26238,trade_side,trade_price,trade_signed_quantity
 1780480188248453000,1,1,0,0.02101,10500,0.02103,43079,0.02102,0.0210165726564358,0,0,0
 1780480188257991000,0,1,0,0.02101,10500,0.02103,47073,0.02102,0.0210161528661703,0,0,0
 1780480188258144000,0,1,0,0.02101,10500,0.02103,10500,0.02102,0.0210199981317455,0,0,0
