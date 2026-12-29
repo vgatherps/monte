@@ -1,8 +1,73 @@
 use super::test_support::{apply_book, apply_book_from_levels, assert_notification, signal_config};
 use super::*;
+use crate::prelude::{Input, Output, signal};
 use monte_core::Side;
 use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
+use monte_signals_macros::Io;
 use std::collections::BTreeSet;
+
+#[test]
+fn a_caught_panic_does_not_retry_the_handler_on_an_unrelated_event() {
+    #[derive(Default)]
+    struct FailOnce(bool);
+    #[derive(Io)]
+    struct PassIo<'a> {
+        input: Input<'a, f64>,
+        value: Output<'a, f64>,
+    }
+    #[signal(name = "FailOnce")]
+    impl FailOnce {
+        #[on(change, ignore_cleanup)]
+        fn update(&mut self, io: PassIo<'_>) {
+            if !std::mem::replace(&mut self.0, true) {
+                panic!("first call");
+            }
+            io.value.write_or_invalidate(io.input.get());
+        }
+    }
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<FailOnce>();
+    let mut configs = vec![
+        signal_config("a", "Midpoint", vec![("instrument", "EX.A".into())]),
+        signal_config("b", "Midpoint", vec![("instrument", "EX.B".into())]),
+        signal_config(
+            "fair",
+            "LinearCombination",
+            vec![
+                ("signals", serde_json::json!(["a"])),
+                ("weights", serde_json::json!([2.])),
+            ],
+        ),
+        signal_config("reader", "FailOnce", vec![("input", "a".into())]),
+        signal_config("z", "Midpoint", vec![("instrument", "EX.A".into())]),
+    ];
+    for i in 0..64 {
+        configs.push(signal_config(
+            &format!("s{i}"),
+            "Constant",
+            vec![("value", i.into())],
+        ));
+    }
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let fair = SignalId::from("fair");
+    graph.configure_packet_valuations([&fair].into_iter(), std::iter::empty());
+    graph.begin_packet_valuations();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        apply_book(&mut graph, "EX.A", 10., 12.);
+    }));
+    assert!(caught.is_err());
+    assert!(graph.set_now_ns(1).is_empty());
+    let notes = apply_book(&mut graph, "EX.B", 20., 22.);
+    assert_eq!(
+        notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+        ["b"]
+    );
+    assert!(!graph.is_valid(&"z".into()));
+    assert!(!graph.is_valid(&"reader".into()));
+    apply_book(&mut graph, "EX.A", 11., 13.);
+    assert_eq!(graph.signal_value(&"reader".into()), Some(12.0.into()));
+    assert_eq!(graph.signal_value(&fair), Some(24.0.into()));
+}
 
 #[test]
 fn filtered_diamond_propagates_once_across_multiple_pending_words() {
@@ -510,11 +575,8 @@ fn rejects_unknown_signal_dependency() {
     .unwrap_err();
 
     assert_eq!(
-        error,
-        BuildError::UnknownDependency {
-            signal: SignalId::from("LinearCombination:fair"),
-            dependency: SignalId::from("Midpoint:missing")
-        }
+        error.to_string(),
+        "signal LinearCombination:fair invalid field signals: unknown signal Midpoint:missing"
     );
 }
 

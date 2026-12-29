@@ -1,5 +1,5 @@
 //! Only construction knows about signal IDs. A handler sees its own typed node and the dispatch frame.
-use crate::author::{PortType, Spec, Subscriptions};
+use crate::author::{Io, PortType, Ports, Spec, Subscriptions};
 use crate::context::SignalContext;
 use crate::data::{Arena, Builder, Span};
 use crate::*;
@@ -43,6 +43,13 @@ pub enum Event<'a> {
     Raw(&'a MarketDataUpdate),
     Orders(&'a OwnOrdersUpdate<'a>),
     Candle(&'a Candle),
+}
+
+pub struct Node<C: Calculation> {
+    pub signal: C,
+    pub ports: C::Layout,
+    pub after: u32,
+    pub reset: u32,
 }
 
 pub struct Frame<'a> {
@@ -197,15 +204,26 @@ impl Out {
 
 pub struct Wiring<'a> {
     pub(crate) arena: &'a mut Builder,
+    pub(crate) after: Option<usize>,
     pub(crate) own_orders: &'a Option<author::OrderDepth>,
     pub(crate) context: &'a mut SignalContext,
     pub(crate) offsets: &'a [u32],
+    pub(crate) inputs: &'a [(&'static Spec, Vec<SignalId>)],
     pub(crate) outputs: &'static [Spec],
     pub(crate) first: usize,
     pub(crate) readers: &'a [Readers],
 }
 
 impl Wiring<'_> {
+    pub(crate) fn input(&self, key: &str) -> &[SignalId] {
+        &self
+            .inputs
+            .iter()
+            .find(|(spec, _)| spec.key == key)
+            .unwrap()
+            .1
+    }
+
     pub(crate) fn output(&mut self, key: &str) -> Out {
         let pos = self
             .outputs
@@ -242,6 +260,28 @@ pub(crate) struct Definition {
 }
 
 impl Definition {
+    pub fn new<C: Calculation>(
+        signal: C,
+        inputs: Vec<(&'static Spec, Vec<SignalId>)>,
+        subs: Subscriptions,
+    ) -> Self {
+        Self {
+            outputs: Ports::<C>::OUTPUTS,
+            inputs,
+            subs,
+            ty: None,
+            install: Box::new(move |wiring, subs| {
+                let ports = Ports::<C>::layout(wiring);
+                wiring.arena.push(Node {
+                    signal,
+                    ports,
+                    after: subs.bit(Route::AfterPacket).map_or(u32::MAX, |i| i as u32),
+                    reset: subs.bit(Route::ClockReset).map_or(u32::MAX, |i| i as u32),
+                })
+            }),
+        }
+    }
+
     pub fn visit_inputs(&self, visit: &mut impl FnMut(&'static str, &SignalId, PortType)) {
         for (spec, ids) in &self.inputs {
             for id in ids {
