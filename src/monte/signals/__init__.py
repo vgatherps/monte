@@ -41,7 +41,7 @@ from .serde import (
     registered_signal_types,
     unregister_signal_type,
 )
-from .signal import JsonObject, Signal
+from .signal import Integer, JsonObject, Number, Signal, Text
 from .trade import (
     AggressorTradeImpulse,
     TradeAttrImpulse,
@@ -68,7 +68,10 @@ __all__ = [
     "ImpliedApy",
     "RealizedApy",
     "Invalid",
+    "Integer",
     "JsonObject",
+    "Number",
+    "Text",
     "LinearCombination",
     "MarketDataCounter",
     "Microprice",

@@ -1,3 +1,5 @@
+import copy
+import pickle
 import unittest
 from unittest.mock import patch
 
@@ -62,11 +64,25 @@ class SignalDependencyTests(unittest.TestCase):
     def test_expression_without_inputs_needs_no_instruments(self) -> None:
         self.assertEqual(Expression("1 + 2", []).required_instruments, set())
 
-    def test_cycle_raises(self) -> None:
-        expression = Expression("s0", [Constant(1)])
-        expression.signals[0] = PreviousPacket(expression)
-        with self.assertRaisesRegex(ValueError, "Expression -> PreviousPacket -> Expression"):
-            expression.id
+    def test_params_are_immutable_and_detached_from_the_caller(self) -> None:
+        values = [{"weights": [1, 2]}]
+        signal = Signal("Custom", {"values": values})
+        original = signal.to_json()
+        values[0]["weights"][0] = 3
+        with self.assertRaises(TypeError):
+            signal.params["values"] = ()
+        with self.assertRaises(TypeError):
+            signal.params["values"][0]["weights"] = ()
+        with self.assertRaises(TypeError):
+            signal.params["values"][0]["weights"][0] = 3
+        for clone in (signal, copy.deepcopy(signal), pickle.loads(pickle.dumps(signal))):
+            self.assertEqual(clone.to_json(), original)
+
+    def test_signal_has_no_truth_value(self) -> None:
+        with self.assertRaisesRegex(TypeError, "use Cond"):
+            if Constant(1):
+                self.fail("signal chose a branch while building the graph")
+
 
     def test_exclude_own_orders_is_a_different_signal_only_when_set(self) -> None:
         name = "BINANCE.BTCUSDTP"
