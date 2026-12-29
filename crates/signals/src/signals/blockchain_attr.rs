@@ -115,5 +115,9 @@ mod tests {
         assert_eq!(missing.len(), 2);
         assert_notification(&missing, "chain.transaction_hash", false, true);
         assert_notification(&missing, "chain.transaction_index", false, true);
+
+        let recovered = publish(BlockchainAttrs::new_optional(77_013_785, None, 35).with_transaction_hash("0xabcdef"));
+        assert_notification(&recovered, "chain.transaction_hash", false, true);
+        assert!(runtime.is_valid(&"chain.transaction_hash".into()));
     }
 }

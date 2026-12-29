@@ -7,6 +7,7 @@ use monte_core::{InstrumentId, Side, SignalId};
 use monte_feed::Feed;
 use serde::Serialize;
 use std::any::TypeId;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::marker::PhantomData;
 
@@ -646,23 +647,27 @@ impl ValueKind for String {
         unsafe { &*frame.data.add(offset as usize).cast::<String>() }
     }
     fn store(self, out: Output<'_, Self>, eq: Option<fn(&Self, &Self) -> bool>) {
-        // SAFETY: this port owns the String initialized by Data::new.
-        let old = unsafe { &mut *out.frame.data.add(out.out.offset as usize).cast::<String>() };
-        let changed = !eq.is_some_and(|equal| equal(old, &self));
-        if changed { *old = self; } else if out.valid() { return; }
-        out.publish(changed);
+        out.store_text(Cow::Owned(self), eq.is_none());
     }
 }
 
 impl Output<'_, String> {
-    pub fn write_str(self, value: &str) { self.store_str(value, false); }
-    pub fn write_str_noeq(self, value: &str) { self.store_str(value, true); }
+    pub fn write_str(self, value: &str) { self.store_text(Cow::Borrowed(value), false); }
+    pub fn write_str_noeq(self, value: &str) { self.store_text(Cow::Borrowed(value), true); }
 
-    fn store_str(self, value: &str, noeq: bool) {
+    #[inline]
+    fn store_text(self, value: Cow<'_, str>, noeq: bool) {
         // SAFETY: the destination is this port's String, disjoint from every input.
         let old = unsafe { &mut *self.frame.data.add(self.out.offset as usize).cast::<String>() };
-        let changed = noeq || old != value;
-        if changed { value.clone_into(old); } else if self.valid() { return; }
+        let changed = noeq || old.as_str() != value.as_ref();
+        if changed {
+            match value {
+                Cow::Borrowed(text) => text.clone_into(old),
+                Cow::Owned(text) => *old = text,
+            }
+        } else if self.valid() {
+            return;
+        }
         self.publish(changed);
     }
 }
