@@ -95,6 +95,12 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
     )).collect::<Vec<_>>();
     if saved.is_empty() && aliases.0.is_empty() { return Ok(aliases); }
     let mut ids: HashSet<_> = signals.iter().chain(&saved).filter_map(|s| s.id.clone()).collect();
+    // Only an upgraded copy can acquire an existing bare ID. Compare settings
+    // after rewriting inputs, since either copy may itself read a saved entry.
+    let mut overlaps = HashMap::new();
+    if ids.len() < signals.len() + saved.len() {
+        for id in aliases.0.values() { overlaps.insert(id.clone(), None); }
+    }
     let mut nodes = HashMap::new();
     for s in signals.iter() {
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
@@ -237,11 +243,28 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         aliases.0.insert(id.to_string(), reference.into());
     }
     // Extensions can choose their own names for scalar and list inputs.
-    for signal in signals {
+    for signal in signals.iter_mut() {
         if signal.signal_type.as_deref() == Some("ExternalScalar") { continue; }
         for value in signal.params.values_mut() {
             aliases.rewrite(value);
         }
+    }
+    if !overlaps.is_empty() {
+        let mut duplicates = Vec::new();
+        for (i, signal) in signals.iter().enumerate() {
+            let Some(id) = &signal.id else { continue };
+            if let Some(first) = overlaps.get_mut(id) {
+                let index = *first.get_or_insert(i);
+                if index == i { continue; }
+                if signals[index] != *signal {
+                    return Err(ConfigError::Validation(vec![ValidationError::new(
+                        "signals", format!("conflicting signal id {id}"),
+                    )]));
+                }
+                duplicates.push(i);
+            }
+        }
+        for index in duplicates.into_iter().rev() { signals.remove(index); }
     }
     Ok(aliases)
 }

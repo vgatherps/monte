@@ -189,6 +189,32 @@ fn saved_copy_ids_and_their_readers_survive_revalidation_without_selectors() {
 }
 
 #[test]
+fn saved_and_typed_copies_share_one_id_only_when_settings_match() {
+    let original = serde_json::json!([
+        {"id":"Now:n","type":"Now"},
+        {"id":"Hold:x","type":"Hold","input_signal":"Now:n","update_signal":"Now:n"},
+        {"id":"HoldInteger:x","type":"HoldInteger","input_signal":"Now:n","update_signal":"Now:n"},
+        {"id":"PreviousPacket:y","type":"PreviousPacket","input_signal":"Hold:x"},
+        {"id":"PreviousPacketInteger:y","type":"PreviousPacketInteger","input_signal":"HoldInteger:x"},
+        {"id":"Expression:z","type":"Expression","signals":["Hold:x","HoldInteger:x","PreviousPacket:y"]}
+    ]);
+    for reverse in [false, true] {
+        let mut signals: Vec<SignalConfig> = serde_json::from_value(original.clone()).unwrap();
+        if reverse { signals.reverse(); }
+        let aliases = upgrade_signals(&mut signals).unwrap();
+        assert_eq!(signals.len(), 4);
+        let reader = signals.iter().find(|s| s.signal_type.as_deref() == Some("Expression")).unwrap();
+        assert_eq!(reader.params["signals"], serde_json::json!(["HoldInteger:x", "HoldInteger:x", "PreviousPacketInteger:y"]));
+        let mut id = SignalId::from("PreviousPacket:y");
+        aliases.replace(&mut id);
+        assert_eq!(id.as_str(), "PreviousPacketInteger:y");
+    }
+    let mut signals: Vec<SignalConfig> = serde_json::from_value(original).unwrap();
+    signals[2].params.insert("update_signal".into(), "another".into());
+    assert_validation_message_contains(upgrade_signals(&mut signals), "conflicting signal id HoldInteger:x");
+}
+
+#[test]
 fn saved_signals_reject_unknown_outputs_even_when_unreferenced() {
     for (name, selector, value) in [
         ("MarketDataCounter", "mode", "count"),
