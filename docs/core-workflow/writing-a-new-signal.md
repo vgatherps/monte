@@ -297,25 +297,36 @@ rejects unknown settings, including misspelled input names.
 Two `#[signal]` Signals can share a value without copying it:
 
 ```rust
-#[derive(PartialEq)]
+use monte_signals::prelude::*;
+
+#[derive(Default, PartialEq)]
 struct Touch { bid: f64, ask: f64 }
 impl Value for Touch { const NAME: &'static str = "Touch"; }
 impl ValueEq for Touch {}
 
-// Producer field: touch: Output<'a, Touch>
-io.touch.write(Touch { bid, ask });
-// Reader field: touch: Input<'a, Touch>
-io.spread.write_or_invalidate(io.touch.get().map(|t| t.ask - t.bid));
+#[derive(Io)]
+struct QuoteIo<'a> { touch: Output<'a, Touch> }
+
+fn publish(io: QuoteIo<'_>, bid: f64, ask: f64) {
+    io.touch.write(Touch { bid, ask });
+}
+
+#[derive(Io)]
+struct SpreadIo<'a> { touch: Input<'a, Touch>, spread: Output<'a, f64> }
+
+fn calculate(io: SpreadIo<'_>) {
+    io.spread.write_or_invalidate(io.touch.get().map(|t| t.ask - t.bid));
+}
 ```
 
 `get()` returns `Option<&T>` for the duration of the call. The type must be
 `'static`. Choose a stable `NAME` for diagnostics and the generated Python type.
 `write` needs `ValueEq`, which uses `PartialEq` unless you override
 `check_eq`. `write_noeq` skips the comparison. Both methods invalidate the
-output if `Value::validate` returns false. The graph checks types at build time. Only `Input<'a, T>` and `Inputs<'a, T>` of the same type can
-read the value. To sample a field or show it in the runner, publish that
+output if `Value::validate` returns false. The graph checks types at build
+time. Only `Input<'a, T>` and `Inputs<'a, T>` of the same type can read the
+value. To sample a field or show it in the runner, publish that
 field as a separate `f64`, `i128` or `String` output.
-
 For a custom value with `Default`, `io.touch.triggered_mut()` returns `&mut T`
 and wakes readers. `untriggered_mut()` returns the same kind of borrow without
 changing validity or waking readers. After the borrow ends, call
