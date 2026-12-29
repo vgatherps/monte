@@ -41,9 +41,13 @@ impl SignalGraph {
                     if !run.pending.is_empty() { run.drain(nodes, usize::MAX); }
                 }
                 run.phase = AfterPacket;
-                while let Some(index) = run.dirty.first() {
-                    run.dirty.remove(index);
-                    run.run_node(nodes, index);
+                // Cleanup cannot schedule more cleanup. Drain in node order, one word at a time.
+                while let Some((word, mut mask)) = run.dirty.take_word(usize::MAX) {
+                    while mask != 0 {
+                        let index = word * 64 + mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        run.run_node(nodes, index);
+                    }
                 }
                 if matches!(phase, AfterCandle) {
                     run.reset_clocks(nodes);
