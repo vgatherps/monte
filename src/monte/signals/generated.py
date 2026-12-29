@@ -74,44 +74,44 @@ class AggressorTrade(_Node):
 
 
 class AmountBase(Number):
-    _inputs = ('amount',)
+    _inputs = ('amounts',)
 
-    amount = Param[BookAmount]()
+    amounts = Param[Sequence[BookAmount]]()
 
     def __init__(
         self,
-        amount: BookAmount,
+        amounts: Sequence[BookAmount],
     ) -> None:
         super().__init__('AmountBase', {
-            'amount': _input('amount', amount, BookAmount),
+            'amounts': _signal_list('amounts', amounts, BookAmount),
         })
 
 
 class AmountNormalized(Number):
-    _inputs = ('amount',)
+    _inputs = ('amounts',)
 
-    amount = Param[BookAmount]()
+    amounts = Param[Sequence[BookAmount]]()
 
     def __init__(
         self,
-        amount: BookAmount,
+        amounts: Sequence[BookAmount],
     ) -> None:
         super().__init__('AmountNormalized', {
-            'amount': _input('amount', amount, BookAmount),
+            'amounts': _signal_list('amounts', amounts, BookAmount),
         })
 
 
 class AmountNotional(Number):
-    _inputs = ('amount',)
+    _inputs = ('amounts',)
 
-    amount = Param[BookAmount]()
+    amounts = Param[Sequence[BookAmount]]()
 
     def __init__(
         self,
-        amount: BookAmount,
+        amounts: Sequence[BookAmount],
     ) -> None:
         super().__init__('AmountNotional', {
-            'amount': _input('amount', amount, BookAmount),
+            'amounts': _signal_list('amounts', amounts, BookAmount),
         })
 
 

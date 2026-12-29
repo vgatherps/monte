@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-from .component import LinearCombination
 from .generated import (
     AmountBase,
     AmountNormalized,
     AmountNotional,
     BookActivity,
-    BookAmount,
     BookCurveFarPrice,
     BookCurveNearPrice,
     BookDiff,
@@ -137,17 +135,15 @@ def BookActivityImpulse(
         raise ValueError("unit must be normalized, base, or notional")
     activity = BookActivity(instrument.strip(), levels, passive_only)
     if metric in activity._outputs:
-        return amount(getattr(activity, metric))
+        return amount([getattr(activity, metric)])
     if metric not in ("gross_add", "gross_cancel", "net_liquidity"):
         raise ValueError(f"unknown book activity metric {metric!r}")
 
-    def total(bid: BookAmount, ask: BookAmount) -> Number:
-        return LinearCombination([1, 1], [amount(bid), amount(ask)])
-
     if metric == "gross_add":
-        return total(activity.bid_add, activity.ask_add)
+        return amount([activity.bid_add, activity.ask_add])
     if metric == "gross_cancel":
-        return total(activity.bid_cancel, activity.ask_cancel)
+        return amount([activity.bid_cancel, activity.ask_cancel])
     return Expression("s0 - s1", [
-        total(activity.bid_add, activity.ask_add), total(activity.bid_cancel, activity.ask_cancel),
+        amount([activity.bid_add, activity.ask_add]),
+        amount([activity.bid_cancel, activity.ask_cancel]),
     ])

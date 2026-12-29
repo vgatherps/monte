@@ -1998,15 +1998,9 @@ mod aggregate_books_for_tests {
     fn activity_engine(instrument: &str) -> MarketDataEngine {
         let signals: Vec<SignalConfig> = serde_json::from_value(json!([
             {"id":"activity", "type":"BookActivity", "instrument":instrument, "levels":1},
-            {"id":"a", "type":"AmountBase", "amount":"activity.ask_cancel"},
-            {"id":"b", "type":"AmountBase", "amount":"activity.bid_cancel"},
-            {"id":"gross_cancel_base", "type":"Expression", "expression":"s0 + s1", "signals":["b", "a"]},
-            {"id":"an", "type":"AmountNormalized", "amount":"activity.ask_cancel"},
-            {"id":"bn", "type":"AmountNormalized", "amount":"activity.bid_cancel"},
-            {"id":"gross_cancel_normalized", "type":"Expression", "expression":"s0 + s1", "signals":["bn", "an"]},
-            {"id":"aa", "type":"AmountBase", "amount":"activity.ask_add"},
-            {"id":"ba", "type":"AmountBase", "amount":"activity.bid_add"},
-            {"id":"gross_add_base", "type":"Expression", "expression":"s0 + s1", "signals":["ba", "aa"]},
+            {"id":"gross_cancel_base", "type":"AmountBase", "amounts":["activity.bid_cancel", "activity.ask_cancel"]},
+            {"id":"gross_cancel_normalized", "type":"AmountNormalized", "amounts":["activity.bid_cancel", "activity.ask_cancel"]},
+            {"id":"gross_add_base", "type":"AmountBase", "amounts":["activity.bid_add", "activity.ask_add"]},
             {"id":"diff", "type":"BookDiff", "instrument":instrument, "levels":1, "unit":"base"},
             {"id":"ofi", "type":"OFINet", "diff":"diff"}
         ]))

@@ -39,43 +39,41 @@ impl Value for BookAmount {
 
 #[derive(Io)]
 pub(crate) struct AmountIo<'a> {
-    amount: Input<'a, BookAmount>,
+    amounts: Inputs<'a, BookAmount>,
     value: Output<'a, f64>,
 }
 
-// Matching a later trade can leave a small negative remainder in one unit.
-#[derive(Default)]
-pub(crate) struct AmountBaseSignal;
+macro_rules! amount_signal {
+    ($node:ident, $name:literal, $unit:ident) => {
+        pub(crate) struct $node;
 
-#[signal(name = "AmountBase")]
-impl AmountBaseSignal {
-    #[on(change, cleanup)]
-    fn read(&mut self, io: AmountIo<'_>) {
-        io.value.write_or_invalidate(io.amount.get().map(|amount| amount.base.max(0.)));
-    }
+        #[signal(name = $name)]
+        impl $node {
+            #[init]
+            fn init(_: (), config: &SignalConfig) -> Result<Self, BuildError> {
+                if crate::params::array(config, "amounts")?.is_empty() {
+                    return Err(BuildError::invalid(config, "amounts", "expected at least one book amount"));
+                }
+                Ok(Self)
+            }
+
+            #[on(change, cleanup)]
+            fn read(&mut self, io: AmountIo<'_>) {
+                let mut total = 0.;
+                for amount in io.amounts.iter() {
+                    let Some(amount) = amount else { return io.value.invalidate() };
+                    // Matching a later trade can leave a small negative remainder on one side.
+                    total += amount.$unit.max(0.);
+                }
+                io.value.write(total);
+            }
+        }
+    };
 }
 
-#[derive(Default)]
-pub(crate) struct AmountNotionalSignal;
-
-#[signal(name = "AmountNotional")]
-impl AmountNotionalSignal {
-    #[on(change, cleanup)]
-    fn read(&mut self, io: AmountIo<'_>) {
-        io.value.write_or_invalidate(io.amount.get().map(|amount| amount.notional.max(0.)));
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct AmountNormalizedSignal;
-
-#[signal(name = "AmountNormalized")]
-impl AmountNormalizedSignal {
-    #[on(change, cleanup)]
-    fn read(&mut self, io: AmountIo<'_>) {
-        io.value.write_or_invalidate(io.amount.get().map(|amount| amount.normalized.max(0.)));
-    }
-}
+amount_signal!(AmountBaseSignal, "AmountBase", base);
+amount_signal!(AmountNotionalSignal, "AmountNotional", notional);
+amount_signal!(AmountNormalizedSignal, "AmountNormalized", normalized);
 
 #[derive(Default)]
 struct Flow {
@@ -505,11 +503,12 @@ mod tests {
                 for action in ["add", "cancel"] {
                     let sides = ["bid", "ask"].map(|side| {
                         let name = format!("{id}_{side}_{action}_{unit}");
-                        configs.push(signal_config(&name, kind, vec![("amount", json!(format!("{id}.{side}_{action}")))]));
-                        name
+                        let amount = format!("{id}.{side}_{action}");
+                        configs.push(signal_config(&name, kind, vec![("amounts", json!([amount]))]));
+                        amount
                     });
-                    configs.push(signal_config(&format!("{id}_gross_{action}_{unit}"), "LinearCombination", vec![
-                        ("signals", json!(sides)), ("weights", json!([1, 1])),
+                    configs.push(signal_config(&format!("{id}_gross_{action}_{unit}"), kind, vec![
+                        ("amounts", json!(sides)),
                     ]));
                 }
             }
@@ -758,6 +757,30 @@ mod tests {
             MultiLevelBookUpdate::new(2, vec![bid, ask]),
         ));
         assert!((num(&g, "passive_gross_cancel_normalized") - 804. / 2010.).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_total_needs_at_least_one_amount_and_all_must_be_valid() {
+        use crate::test_support::apply_book;
+
+        let registry = SignalRegistry::with_builtins();
+        for kind in ["AmountBase", "AmountNotional", "AmountNormalized"] {
+            let empty = signal_config("total", kind, vec![("amounts", json!([]))]);
+            let err = SignalGraph::from_configs(&[empty], &registry).unwrap_err();
+            assert!(err.to_string().contains("at least one book amount"));
+        }
+        let configs = [
+            signal_config("a", "BookActivity", vec![("instrument", json!(INST))]),
+            signal_config("b", "BookActivity", vec![("instrument", json!("EX.B"))]),
+            signal_config("total", "AmountBase", vec![
+                ("amounts", json!(["a.ask_cancel", "a.bid_cancel", "b.bid_cancel"])),
+            ]),
+        ];
+        let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+        apply_book(&mut graph, INST, 100., 101.);
+        assert!(!graph.is_valid(&SignalId::from("total")));
+        apply_book(&mut graph, "EX.B", 100., 101.);
+        assert_eq!(num(&graph, "total"), 0.);
     }
 
     #[test]

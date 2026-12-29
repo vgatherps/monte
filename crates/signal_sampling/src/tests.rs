@@ -86,11 +86,9 @@ fn saved_signals_match_named_outputs_on_book_trade_clock_and_cleanup() {
         ]), vec!["middle","upper","lower","percent_b"]),
         ("BookActivityImpulse", json!([
             {"id":"node", "type":"BookActivity", "instrument":INSTRUMENT},
-            {"id":"bid", "type":"AmountNormalized", "amount":"node.bid_cancel"},
-            {"id":"ask", "type":"AmountNormalized", "amount":"node.ask_cancel"},
-            {"id":"gross_cancel_normalized", "type":"Expression", "expression":"s0 + s1", "signals":["bid","ask"]},
-            {"id":"bid_add_base", "type":"AmountBase", "amount":"node.bid_add"},
-            {"id":"ask_cancel_notional", "type":"AmountNotional", "amount":"node.ask_cancel"}
+            {"id":"gross_cancel_normalized", "type":"AmountNormalized", "amounts":["node.bid_cancel","node.ask_cancel"]},
+            {"id":"bid_add_base", "type":"AmountBase", "amounts":["node.bid_add"]},
+            {"id":"ask_cancel_notional", "type":"AmountNotional", "amounts":["node.ask_cancel"]}
         ]), vec!["gross_cancel_normalized", "bid_add_base", "ask_cancel_notional"]),
         ("RollingRank", json!([
             {"id":"mid", "type":"Midpoint", "instrument":INSTRUMENT},

@@ -262,7 +262,7 @@ fn upgrade_legacy(signals: &mut Vec<SignalConfig>, aliases: &mut SignalAliases) 
                 "BollingerBands" | "Candle" | "Blockchain" |
                 "BookLevelPrice" | "BookLevelQuantity" | "BookCurveNearPrice" | "BookCurveFarPrice" |
                 "SidePriceForSize" | "SidePriceForNotional" | "SidePriceForRestingQuantity" |
-                "MeanPriceForSize" | "MeanPriceForNotional" | "MeanPriceForRestingQuantity" | "Expression" | "LinearCombination" |
+                "MeanPriceForSize" | "MeanPriceForNotional" | "MeanPriceForRestingQuantity" | "Expression" |
                 "BookDiff" | "OFIAdd" | "OFICancel" | "BookActivity" | "AmountBase" | "AmountNotional" | "AmountNormalized" |
                 "RollingWindow" | "WindowRank" | "WindowQ25" | "WindowMedian" | "WindowQ75" | "WindowLatest" |
                 "EWMoments" | "EWCov" | "EWBeta" | "EWCorr" | "EWResidual" |
@@ -365,19 +365,14 @@ fn upgrade_legacy(signals: &mut Vec<SignalConfig>, aliases: &mut SignalAliases) 
             if params.get("passive_only") == Some(&Value::Bool(true)) { params.remove("passive_only"); }
             let activity = share("BookActivity", params)?;
             let mut value = |field: &str| {
-                let mut amount = |side: &str| share(kind, Map::from_iter([
-                    ("amount".into(), format!("{activity}.{side}").into()),
-                ]));
-                let inputs = match field {
-                    "gross_add" => [amount("bid_add")?, amount("ask_add")?],
-                    "gross_cancel" => [amount("bid_cancel")?, amount("ask_cancel")?],
-                    "bid_add" | "ask_add" | "bid_cancel" | "ask_cancel" => return amount(field),
+                let fields: &[&str] = match field {
+                    "gross_add" => &["bid_add", "ask_add"],
+                    "gross_cancel" => &["bid_cancel", "ask_cancel"],
+                    "bid_add" | "ask_add" | "bid_cancel" | "ask_cancel" => &[field],
                     _ => return Err(invalid("metric")),
                 };
-                share("LinearCombination", Map::from_iter([
-                    ("weights".into(), serde_json::json!([1, 1])),
-                    ("signals".into(), serde_json::json!(inputs)),
-                ]))
+                let amounts = fields.iter().map(|side| format!("{activity}.{side}").into()).collect();
+                share(kind, Map::from_iter([("amounts".into(), Value::Array(amounts))]))
             };
             if metric == "net_liquidity" {
                 let inputs = [value("gross_add")?, value("gross_cancel")?];
