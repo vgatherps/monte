@@ -4,7 +4,8 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, NamedTuple, Sequence
 
 from monte.market_data.venue_names import canonical_instrument_id
-from monte.signals import Signal
+from monte.signals import Number, Signal
+from monte.signals.signal import _Node, require
 
 from .projectors import GlobalPositionProjector
 from monte._hashing import canonical_json_digest
@@ -33,6 +34,12 @@ class _GlobalParams(NamedTuple):
 
 
 _NO_GLOBAL = _GlobalParams(None, None, None, None, None)
+
+
+def _check_valuation(field: str, value: Number | str) -> None:
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        raise TypeError(f"{field} needs a Number or signal id; use Constant({value!r}) for a fixed value")
+    require(field, value, (Number, str))
 
 
 def _check_iterations(
@@ -87,11 +94,11 @@ class Actor:
     """
 
     type: str
-    valuation: Signal | str
+    valuation: Number | str
     instrument: str
     quantity: int | float
     iterations_max: int | float
-    baseline_edge_bps: int | float | Signal | str
+    baseline_edge_bps: int | float | Number | str
     prop_skew_entry: int | float
     prop_skew_exit: int | float
     global_iterations_max: int | float | None = field(default=None, init=False)
@@ -104,6 +111,9 @@ class Actor:
         default=None, init=False
     )
 
+    def __post_init__(self) -> None:
+        _check_valuation("valuation", self.valuation)
+
     @property
     def id(self) -> str:
         digest = canonical_json_digest(self._params_for_hash(), 16)
@@ -112,7 +122,7 @@ class Actor:
     def to_json(self) -> JsonObject:
         return {"id": self.id, "type": self.type, **self._params_for_hash()}
 
-    def signal_closure(self) -> list[Signal]:
+    def signal_closure(self) -> list[_Node]:
         signals = []
         for signal in (self.valuation, self.baseline_edge_bps):
             if isinstance(signal, Signal):
@@ -150,33 +160,14 @@ class Actor:
             )
         return payload
 
-    def _set_common(
-        self,
-        *,
-        type: str,
-        valuation: Signal | str,
-        instrument: str,
-        quantity: int | float,
-        iterations_max: int | float,
-        baseline_edge_bps: int | float | Signal | str,
-        prop_skew_entry: int | float,
-        prop_skew_exit: int | float,
-        global_params: _GlobalParams,
-    ) -> None:
-        if not quantity > 0:
+    def _set_common(self, global_params: _GlobalParams) -> None:
+        if not self.quantity > 0:
             raise ValueError("quantity must be positive")
-        if isinstance(baseline_edge_bps, bool) or not isinstance(
-            baseline_edge_bps, Signal | str | int | float
+        object.__setattr__(self, "instrument", canonical_instrument_id(self.instrument))
+        if isinstance(self.baseline_edge_bps, bool) or not isinstance(
+            self.baseline_edge_bps, Number | str | int | float
         ):
             raise TypeError("baseline_edge_bps must be a number, a Signal or a Signal id")
-        object.__setattr__(self, "type", type)
-        object.__setattr__(self, "valuation", valuation)
-        object.__setattr__(self, "instrument", canonical_instrument_id(instrument))
-        object.__setattr__(self, "quantity", quantity)
-        object.__setattr__(self, "iterations_max", iterations_max)
-        object.__setattr__(self, "baseline_edge_bps", baseline_edge_bps)
-        object.__setattr__(self, "prop_skew_entry", prop_skew_entry)
-        object.__setattr__(self, "prop_skew_exit", prop_skew_exit)
         object.__setattr__(self, "global_iterations_max", global_params.iterations_max)
         object.__setattr__(self, "prop_skew_global_entry", global_params.prop_skew_entry)
         object.__setattr__(self, "prop_skew_global_exit", global_params.prop_skew_exit)
@@ -272,17 +263,17 @@ class Quoter(Actor):
     level_spacing: int | float | None
     global_iterations_widen: int | float | None
     prop_skew_global_entry_widen: int | float | None
-    bid_valuation: Signal | str | None
-    ask_valuation: Signal | str | None
+    bid_valuation: Number | str | None
+    ask_valuation: Number | str | None
 
     def __init__(
         self,
-        valuation: Signal | str,
+        valuation: Number | str,
         instrument: str,
         quantity: int | float,
         iterations_widen: int | float,
         iterations_max: int | float,
-        baseline_edge_bps: int | float | Signal | str,
+        baseline_edge_bps: int | float | Number | str,
         prop_skew_entry: int | float,
         prop_skew_exit: int | float,
         prop_maintain: int | float,
@@ -299,8 +290,8 @@ class Quoter(Actor):
         prop_improve: int | float = 0,
         num_levels: int = 1,
         level_spacing: int | float | None = None,
-        bid_valuation: Signal | str | None = None,
-        ask_valuation: Signal | str | None = None,
+        bid_valuation: Number | str | None = None,
+        ask_valuation: Number | str | None = None,
     ) -> None:
         if isinstance(num_levels, bool) or not isinstance(num_levels, int) or num_levels < 1:
             raise ValueError("num_levels must be a positive integer")
@@ -332,7 +323,7 @@ class Quoter(Actor):
                 global_params.iterations_max,
                 prop_skew_global_entry_widen,
             )
-        self._set_common(
+        super().__init__(
             type="Quoter",
             valuation=valuation,
             instrument=instrument,
@@ -341,8 +332,8 @@ class Quoter(Actor):
             baseline_edge_bps=baseline_edge_bps,
             prop_skew_entry=prop_skew_entry,
             prop_skew_exit=prop_skew_exit,
-            global_params=global_params,
         )
+        self._set_common(global_params)
         object.__setattr__(self, "iterations_widen", iterations_widen)
         object.__setattr__(self, "prop_skew_entry_widen", prop_skew_entry_widen)
         object.__setattr__(self, "global_iterations_widen", global_iterations_widen)
@@ -355,10 +346,14 @@ class Quoter(Actor):
         object.__setattr__(self, "post_only", post_only)
         object.__setattr__(self, "num_levels", num_levels)
         object.__setattr__(self, "level_spacing", level_spacing)
+        if bid_valuation is not None:
+            _check_valuation("bid_valuation", bid_valuation)
+        if ask_valuation is not None:
+            _check_valuation("ask_valuation", ask_valuation)
         object.__setattr__(self, "bid_valuation", bid_valuation)
         object.__setattr__(self, "ask_valuation", ask_valuation)
 
-    def signal_closure(self) -> list[Signal]:
+    def signal_closure(self) -> list[_Node]:
         signals = super().signal_closure()
         for side_valuation in (self.bid_valuation, self.ask_valuation):
             if isinstance(side_valuation, Signal):
@@ -411,11 +406,11 @@ class Aggressor(Actor):
 
     def __init__(
         self,
-        valuation: Signal | str,
+        valuation: Number | str,
         instrument: str,
         quantity: int | float,
         iterations_max: int | float,
-        baseline_edge_bps: int | float | Signal | str,
+        baseline_edge_bps: int | float | Number | str,
         prop_skew_entry: int | float,
         prop_skew_exit: int | float,
         global_iterations_max: int | float | None = None,
@@ -442,7 +437,7 @@ class Aggressor(Actor):
             _check_with_inflights(
                 "global_", global_params.iterations_max, global_iterations_max_with_inflights
             )
-        self._set_common(
+        super().__init__(
             type="Aggressor",
             valuation=valuation,
             instrument=instrument,
@@ -451,8 +446,8 @@ class Aggressor(Actor):
             baseline_edge_bps=baseline_edge_bps,
             prop_skew_entry=prop_skew_entry,
             prop_skew_exit=prop_skew_exit,
-            global_params=global_params,
         )
+        self._set_common(global_params)
         object.__setattr__(self, "iterations_max_with_inflights", iterations_max_with_inflights)
         object.__setattr__(
             self, "global_iterations_max_with_inflights", global_iterations_max_with_inflights
