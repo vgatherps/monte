@@ -96,6 +96,16 @@ const VALID_STRATEGY: &str = r#"
     "#;
 
 #[test]
+fn saved_signals_reject_unknown_outputs_even_when_unreferenced() {
+    let spec = sampling_json(serde_json::json!({
+        "signals": [{
+            "type":"BlockchainAttr", "id":"BlockchainAttr:bad", "instrument":"EX.A", "attr":"Hash"
+        }]
+    }));
+    assert_validation_message_contains(SignalSamplingConfig::from_json(&spec), "invalid attr");
+}
+
+#[test]
 fn parses_valid_strategy_json() {
     let config = StrategyConfig::from_json(VALID_STRATEGY).unwrap();
 

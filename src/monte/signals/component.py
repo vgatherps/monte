@@ -310,21 +310,6 @@ class TimeClock(Number):
 
 
 @dataclass(frozen=True)
-class Now(Number):
-    """Timestamp in integer nanoseconds of the packet or clock event being applied."""
-
-    def __init__(self) -> None:
-        super().__init__(name="Now")
-
-    def _readable_str(self) -> str:
-        return "Now()"
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return set()
-
-
-@dataclass(frozen=True)
 class Cond(Number):
     """Select between two signals based on a condition signal."""
 
@@ -1187,7 +1172,6 @@ __all__ = [
     "Hold",
     "Invalid",
     "LinearCombination",
-    "Now",
     "PreviousPacket",
     "TimeClock",
     "TimeLag",

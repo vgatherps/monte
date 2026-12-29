@@ -231,6 +231,7 @@ fn create_unique<T>(
 #[derive(Default)]
 pub(crate) struct Args {
     pub(crate) describe_signals: bool,
+    pub(crate) upgrade_signals: bool,
     pub(crate) spec_path: Option<PathBuf>,
     pub(crate) output_path: Option<PathBuf>,
     pub(crate) market_data_root: Option<PathBuf>,
@@ -253,6 +254,7 @@ impl Args {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--describe-signals" => parsed.describe_signals = true,
+                "--upgrade-signals" => parsed.upgrade_signals = true,
                 "--spec" => {
                     parsed.spec_path = Some(PathBuf::from(required_arg(&mut args, "--spec")?))
                 }
@@ -364,7 +366,7 @@ where
 
 fn print_usage() {
     eprintln!(
-        "usage: signal_sampling --describe-signals\n       signal_sampling [--spec <PATH>] [--output-path <PATH>] [--market-data-root <PATH>] [--format <csv|npy>] [--also-sample <SPEC> <OUTPUT>]... [--trace-json [--viewer-instrument <INSTRUMENT>]... [--book-depth <N>] [--viewer-instrument-depth <INSTRUMENT=DEPTH>]...]"
+        "usage: signal_sampling --describe-signals | --upgrade-signals\n       signal_sampling [--spec <PATH>] [--output-path <PATH>] [--market-data-root <PATH>] [--format <csv|npy>] [--also-sample <SPEC> <OUTPUT>]... [--trace-json [--viewer-instrument <INSTRUMENT>]... [--book-depth <N>] [--viewer-instrument-depth <INSTRUMENT=DEPTH>]...]"
     );
 }
 
