@@ -508,8 +508,8 @@ mod tests {
                         configs.push(signal_config(&name, kind, vec![("amount", json!(format!("{id}.{side}_{action}")))]));
                         name
                     });
-                    configs.push(signal_config(&format!("{id}_gross_{action}_{unit}"), "Expression", vec![
-                        ("signals", json!(sides)), ("expression", json!("s0 + s1")),
+                    configs.push(signal_config(&format!("{id}_gross_{action}_{unit}"), "LinearCombination", vec![
+                        ("signals", json!(sides)), ("weights", json!([1, 1])),
                     ]));
                 }
             }

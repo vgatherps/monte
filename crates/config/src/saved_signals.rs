@@ -105,8 +105,9 @@ fn upgrade_copies(signals: &mut [SignalConfig], aliases: &mut SignalAliases) {
     }
 }
 
-// The config crate sits below the registry. Only rewrite built-in number
-// ports: a string in an extension's settings need not even be a reference.
+// Files saved before ToNumber existed name an integer directly. This lists the
+// built-in number ports they can use, so signals added later don't belong here.
+// A string in an extension's settings need not even be a reference.
 fn number_inputs(ty: &str) -> &'static [&'static str] {
     match ty {
         "Accumulator" => &["input_signal", "snap_signal", "reset_signal"],
@@ -379,7 +380,10 @@ fn upgrade_legacy(signals: &mut Vec<SignalConfig>, aliases: &mut SignalAliases) 
                     "bid_add" | "ask_add" | "bid_cancel" | "ask_cancel" => return amount(field),
                     _ => return Err(invalid("metric")),
                 };
-                share("Expression", expression("s0 + s1", inputs))
+                share("LinearCombination", Map::from_iter([
+                    ("weights".into(), serde_json::json!([1, 1])),
+                    ("signals".into(), serde_json::json!(inputs)),
+                ]))
             };
             if metric == "net_liquidity" {
                 let inputs = [value("gross_add")?, value("gross_cancel")?];

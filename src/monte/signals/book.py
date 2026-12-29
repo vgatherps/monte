@@ -129,7 +129,7 @@ def BookActivityImpulse(
         raise ValueError(f"unknown book activity metric {metric!r}")
 
     def total(bid: BookAmount, ask: BookAmount) -> Number:
-        return Expression("s0 + s1", [amount(bid), amount(ask)])
+        return LinearCombination([1, 1], [amount(bid), amount(ask)])
 
     if metric == "gross_add":
         return total(activity.bid_add, activity.ask_add)

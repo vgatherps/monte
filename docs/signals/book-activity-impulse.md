@@ -104,7 +104,7 @@ holding 10 units. Total notional depth is 4,020.
   `bid_add`, `ask_add`, `bid_cancel` and `ask_cancel`. `AmountBase`,
   `AmountNotional` and `AmountNormalized` each read one unit and clamp
   negative rounding errors to zero. `BookActivityImpulse` adds the two sides
-  with an `Expression` for each gross total. Net liquidity subtracts gross
+  with a `LinearCombination` for each gross total. Net liquidity subtracts gross
   cancellations from gross additions.
 - Book callbacks supply displayed depth.
   A change strictly behind a full window can skip the comparison when it
