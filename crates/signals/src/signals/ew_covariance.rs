@@ -236,7 +236,7 @@ impl EwMomentsSignal {
     #[on(change, while_active(clock))]
     fn sample(&mut self, mut io: MomentsIo<'_>) {
         if !io.clock.active() { return; }
-        let mut state = io.moments.triggered_mut();
+        let state = io.moments.triggered_mut();
         if state.samples == 0 { *state = CovState::new(self.half_life_s, self.demean); }
         state.advance(io.now.ns(), io.x.get(), io.y.get());
     }

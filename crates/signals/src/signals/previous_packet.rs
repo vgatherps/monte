@@ -17,7 +17,7 @@ pub struct PreviousPacketIo<'a, T: PortValue> {
 
 /// Read the input's packet-final value one packet later.
 #[signal(name = "PreviousPacket")]
-impl<T: PortValue + PartialEq> PreviousPacket<T> {
+impl<T: PortValue + ValueEq> PreviousPacket<T> {
     #[on(change, ignore_cleanup, before_end_of_packet)]
     fn capture(&mut self, io: PreviousPacketIo<'_, T>) {
         self.pending = Some(io.input_signal.cloned());
@@ -102,7 +102,8 @@ mod tests {
         runtime.on_after_packet();
         // Exercise the handler itself a second time, without scheduling a capture.
         let id = SignalId::from("PreviousPacket:quantity");
-        runtime.dirty_after_packet.insert(runtime.node_indices[&id]);
+        let index = runtime.node_indices[&id];
+        runtime.engine.after[index / 64] |= crate::data::bit(index);
         assert!(runtime.on_after_packet().is_empty());
         assert_signal_number_close(&runtime, id.as_str(), 2.0);
     }

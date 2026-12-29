@@ -237,7 +237,7 @@ proptest! {
                 apply(&mut reference, now_ns, event),
                 "event {}", i
             );
-            for (index, id) in reference.outputs.iter().enumerate() {
+            for (index, id) in reference.engine.outputs.iter().enumerate() {
                 prop_assert_eq!(
                     graph.signal_by_index(index),
                     reference.signal_by_index(index),

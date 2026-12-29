@@ -115,13 +115,8 @@ pub(crate) enum SignalEventKind {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SignalEventPhaseProfile {
     pub feed_callback: TimedCounter,
-    pub feed_context_refresh: TimedCounter,
-    pub feed_record_update: TimedCounter,
     pub dependency_total: TimedCounter,
-    pub dependency_dirty_check: TimedCounter,
     pub dependency_value_callback: TimedCounter,
-    pub dependency_value_context_refresh: TimedCounter,
-    pub dependency_value_record_update: TimedCounter,
 }
 
 #[cfg(feature = "profiling")]
@@ -138,8 +133,6 @@ pub struct SignalGraphProfile {
     pub after_packet_callbacks: TimedCounter,
     pub after_packet_signal_changes: TimedCounter,
     pub time_clock_callbacks: TimedCounter,
-    pub context_refresh: TimedCounter,
-    pub context_refresh_skipped: u64,
     pub book_event: SignalEventPhaseProfile,
     pub trade_event: SignalEventPhaseProfile,
     pub scalar_event: SignalEventPhaseProfile,

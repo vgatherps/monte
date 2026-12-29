@@ -37,40 +37,45 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
         return Err(Error::new_spanned(name, "Io needs one lifetime"));
     };
     let lifetime = &lifetime.lifetime;
-    // Port widths and directions do not depend on the concrete value type.
-    // Stable Rust needs a concrete Io for array lengths in an impl.
+    let layout = format_ident!("{}Layout", name);
+    let vis = item.vis;
+    let static_args = item.generics.type_params().map(|ty| &ty.ident);
     let layout_types = item.generics.type_params().map(|_| quote!(f64));
     let syn::Fields::Named(fields) = item.fields else {
         return Err(Error::new_spanned(name, "expected named ports"));
     };
     let mut specs = Vec::new();
+    let mut members = Vec::new();
+    let mut bindings = Vec::new();
     let mut views = Vec::new();
-    let mut visits = Vec::new();
     for field in &fields.named {
         let id = field.ident.as_ref().unwrap();
         let ty = &field.ty;
         let key = id.unraw().to_string();
-        let port = quote!(<#ty as ::monte_signals::author::Port<#lifetime>>::SPEC);
-        specs.push(quote!(#port.named(#key)));
-        views.push(quote!(#id: call.port::<#ty>(&mut next)));
-        visits.push(quote!(if #port.is_output() { visit(ordinal.next().unwrap()); }));
+        let port = quote!(<#ty as ::monte_signals::author::Port<#lifetime>>);
+        specs.push(quote!(#port::SPEC.named(#key)));
+        members.push(quote!(#id: #port::Layout));
+        bindings.push(quote!(#id: #port::layout(wiring, #key)));
+        views.push(quote!(#id: unsafe { #port::view(&layout.#id, frame, local, index) }));
     }
     let ports = quote!(<#name<'static #(, #layout_types)*> as ::monte_signals::author::Io<'static>>::PORTS);
     Ok(quote! {
-        impl #impl_generics ::monte_signals::author::Io<#lifetime> for #name #ty_generics #where_clause {
+        #[doc(hidden)]
+        #vis struct #layout #impl_generics #where_clause { #(#members,)* }
+        // SAFETY: one immutable layout field per sealed port, used in the same order and type.
+        unsafe impl #impl_generics ::monte_signals::author::Io<#lifetime> for #name #ty_generics #where_clause {
+            type Layout = #layout<'static #(, #static_args)*>;
             const PORTS: &'static [::monte_signals::author::Spec] = &[#(#specs),*];
             const OUTPUTS: &'static [::monte_signals::author::Spec] =
-                &::monte_signals::author::Spec::outputs::<{::monte_signals::author::Spec::counts(#ports).0}>(Self::PORTS);
-            type Slots = [u32; ::monte_signals::author::Spec::counts(#ports).1];
-            #[inline(always)]
-            fn view(call: &#lifetime ::monte_signals::author::Call<#lifetime>) -> Self {
-                let mut next = [Self::OUTPUTS.len(), 0];
-                Self { #(#views,)* }
+                &::monte_signals::author::Spec::outputs::<{::monte_signals::author::Spec::output_count(#ports)}>(Self::PORTS);
+            fn layout(wiring: &mut ::monte_signals::author::Wiring<'_>) -> Self::Layout {
+                #layout { #(#bindings,)* }
             }
             #[inline(always)]
-            fn for_each_output(mut visit: impl FnMut(usize)) {
-                let mut ordinal = 0usize..;
-                #(#visits)*
+            unsafe fn view(layout: &#lifetime Self::Layout, frame: &#lifetime ::monte_signals::author::Frame<#lifetime>,
+                           local: &#lifetime ::core::cell::Cell<u64>, index: u32) -> Self {
+                // SAFETY: each output appears once; all fields belong to this frame's graph.
+                Self { #(#views,)* }
             }
         }
     })
@@ -199,7 +204,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                         let arg;
                         parenthesized!(arg in meta.input);
                         let key: Ident = arg.parse()?;
-                        let ids = quote!(::monte_signals::author::Instruments::instruments(&self.#key));
+                        let ids = quote!(::monte_signals::author::Instruments::instruments(&self.#key).to_vec());
                         if kind == "market_data" {
                             arg.parse::<syn::Token![,]>()?;
                             let filter: Expr = arg.parse()?;
@@ -237,7 +242,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 return Err(Error::new_spanned(id, "an initializer cannot be a handler"));
             }
             for (route, event) in routes {
-                let entry = format_ident!("on_{}", route);
+                let entry = format_ident!("__monte_{}", route);
                 if event.is_some() && !matches!(method.sig.inputs.last(), Some(FnArg::Typed(arg)) if matches!(*arg.ty, Type::Reference(_))) {
                     return Err(Error::new_spanned(id, "feed handlers take the event by reference as their last argument"));
                 }
@@ -253,19 +258,13 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                         };
                         path.path.segments.last_mut().unwrap().arguments = syn::PathArguments::None;
                         io.get_or_insert(path);
-                        Some(quote!(<Self::Io<'_> as ::monte_signals::author::Io<'_>>::view(call),))
+                        Some(quote!(unsafe { <<Self as ::monte_signals::Calculation>::Io<'_> as ::monte_signals::author::Io<'_>>::view(&node.ports, frame, &local, node.index) },))
                     }
                     _ => return Err(Error::new_spanned(id, "expected self, optional io, and the event if any")),
                 };
                 let arg = event.as_ref().map(|_| quote!(__event));
                 let event = event.map(|ty| quote!(, __event: &::monte_signals::prelude::#ty));
-                handlers.push(quote! {
-                    #[inline(always)]
-                    fn #entry(&mut self, call: &::monte_signals::author::Call<'_> #event) -> bool {
-                        let () = self.#id(#view #arg);
-                        true
-                    }
-                });
+                handlers.push((route, entry, id.clone(), event, view, arg));
             }
             if !method.attrs.iter().any(|a| a.path().is_ident("inline")) {
                 method.attrs.push(syn::parse_quote!(#[inline(always)]));
@@ -297,6 +296,35 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     if clock_reset && !declared.contains("clock") {
         return Err(Error::new_spanned(ty, "clock_reset requires clock"));
     }
+    let mut routes = Vec::new();
+    let mut wrappers = Vec::new();
+    for (route, entry, id, event, view, arg) in handlers {
+        let schedule = (after && !matches!(route.to_string().as_str(), "startup" | "cleanup" | "after_packet"))
+            .then(|| quote!(unsafe { frame.schedule_after(node.index) };));
+        let reset = (clock_reset && route == "clock").then(|| quote!(unsafe { frame.schedule_reset(node.index) };));
+        routes.push(quote!(#route: Some(Self::#entry),));
+        wrappers.push(quote! {
+            unsafe fn #entry(ptr: *mut u8, frame: &::monte_signals::author::Frame<'_> #event) -> u64 {
+                let local = ::core::cell::Cell::new(0u64);
+                // SAFETY: only the graph invokes this wrapper with its matching typed node.
+                let node = unsafe { &mut *ptr.cast::<::monte_signals::author::Node<Self>>() };
+                let () = node.signal.#id(#view #arg);
+                #schedule
+                #reset
+                local.get()
+            }
+        });
+    }
+    if single_book && !declared.contains("multi_book") {
+        routes.push(quote!(multi_book: Some(Self::__monte_multi_book),));
+        wrappers.push(quote! {
+            unsafe fn __monte_multi_book(ptr: *mut u8, frame: &::monte_signals::author::Frame<'_>,
+                                        event: &::monte_signals::prelude::FeedMultiLevelBookUpdate<'_>) -> u64 {
+                // SAFETY: the single and multi-book handlers use the same typed node.
+                unsafe { Self::__monte_book(ptr, frame, &event.as_book_update()) }
+            }
+        });
+    }
     let make = match init {
         Some((id, 0)) => quote!(Self::#id()),
         Some((id, 1)) => quote!(Self::#id(params)),
@@ -309,7 +337,14 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let params = params.unwrap_or_else(|| syn::parse_quote!(()));
     Ok(quote! {
         #block
-        impl #impl_generics ::monte_signals::Calculation for #ty #where_clause {
+        impl #impl_generics #ty #where_clause { #(#wrappers)* }
+        // SAFETY: every wrapper opens exactly Node<Self> with the Io type below.
+        unsafe impl #impl_generics ::monte_signals::Calculation for #ty #where_clause {
+            type Layout = <#io<'static #io_type> as ::monte_signals::author::Io<'static>>::Layout;
+            const HANDLERS: &'static ::monte_signals::author::Handlers = &::monte_signals::author::Handlers {
+                #(#routes)*
+                ..::monte_signals::author::Handlers::EMPTY
+            };
             type Io<'a> = #io<'a #io_type>;
             #variant
             const NAME: &'static str = #name;
@@ -320,9 +355,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             fn schema() -> ::monte_signals::author::SignalSchema {
                 ::monte_signals::author::schema::<Self, #params>(#doc)
             }
-            const AFTER: bool = #after;
-            const CLOCK_RESET: bool = #clock_reset;
-            fn subscriptions(&self) -> ::monte_signals::author::Subscriptions<'_> {
+            fn subscriptions(&self) -> ::monte_signals::author::Subscriptions {
                 ::monte_signals::author::Subscriptions {
                     #(#feed_fields)*
                     change: #change,
@@ -331,7 +364,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                     ..::core::default::Default::default()
                 }
             }
-            #(#handlers)*
         }
     })
 }

@@ -1,161 +1,223 @@
-use crate::run::Node;
-use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
-use std::ops::{Index, IndexMut};
-use std::ptr::NonNull;
+//! Only construction knows about signal IDs. A handler sees its own typed node and the dispatch frame.
+use crate::author::{Io, PortType, Ports, Spec, Subscriptions};
+use crate::data::{Arena, Builder, Span};
+use crate::*;
+use std::any::TypeId;
+use std::cell::Cell;
 
-// Entries drop before the allocation, even when a node's destructor panics.
-pub(super) struct Nodes {
-    entries: Vec<Entry>,
-    block: Block,
+pub type Handler = unsafe fn(*mut u8, &Frame<'_>) -> u64;
+
+pub struct Handlers {
+    pub startup: Option<Handler>,
+    pub change: Option<Handler>,
+    pub cleanup: Option<Handler>,
+    pub after_packet: Option<Handler>,
+    pub before_end_of_packet: Option<Handler>,
+    pub now: Option<Handler>,
+    pub clock: Option<Handler>,
+    pub clock_reset: Option<Handler>,
+    pub book: Option<unsafe fn(*mut u8, &Frame<'_>, &FeedBookUpdate<'_>) -> u64>,
+    pub multi_book: Option<unsafe fn(*mut u8, &Frame<'_>, &FeedMultiLevelBookUpdate<'_>) -> u64>,
+    pub trade: Option<unsafe fn(*mut u8, &Frame<'_>, &FeedTradeUpdate<'_>) -> u64>,
+    pub scalar: Option<unsafe fn(*mut u8, &Frame<'_>, &FeedScalarUpdate<'_>) -> u64>,
+    pub market_data: Option<unsafe fn(*mut u8, &Frame<'_>, &MarketDataUpdate) -> u64>,
+    pub own_orders: Option<unsafe fn(*mut u8, &Frame<'_>, &InstrumentId) -> u64>,
+    pub candle: Option<unsafe fn(*mut u8, &Frame<'_>, &Candle) -> u64>,
 }
 
-struct Entry(NonNull<dyn Node>);
-struct Block(NonNull<u8>, Layout);
-
-/// # Safety
-/// `place` must move the node into `dst` and return the sole pointer that owns it.
-pub(super) unsafe trait Place {
-    /// `dst` must be vacant and correctly aligned and sized for `Self`.
-    unsafe fn place(self: Box<Self>, dst: NonNull<u8>) -> NonNull<dyn Node>;
+impl Handlers {
+    pub const EMPTY: Self = Self {
+        startup: None, change: None, cleanup: None, after_packet: None, before_end_of_packet: None,
+        now: None, clock: None, clock_reset: None, book: None, multi_book: None, trade: None,
+        scalar: None, market_data: None, own_orders: None, candle: None,
+    };
+}
+pub struct Node<C: Calculation> {
+    pub signal: C,
+    pub index: u32,
+    pub ports: C::Layout,
 }
 
-// SAFETY: the typed write moves the whole node, and only the box storage is freed.
-unsafe impl<T: Node + 'static> Place for T {
-    unsafe fn place(self: Box<Self>, dst: NonNull<u8>) -> NonNull<dyn Node> {
-        let dst = dst.cast::<T>();
-        // SAFETY: the caller reserved this T's layout.
-        unsafe { dst.write(*self) };
-        dst
+pub struct Frame<'a> {
+    pub(crate) ctx: &'a SignalContext,
+    pub(crate) data: *mut u8,
+    pub(crate) valid: *mut u64,
+    pub(crate) changed: *mut u64,
+    pub(crate) flipped: *mut u64,
+    pub(crate) pending: *mut u64,
+    pub(crate) after: *mut u64,
+    pub(crate) resets: *mut u64,
+    pub(crate) nodes: *mut u8,
+}
+
+impl Frame<'_> {
+    /// # Safety
+    /// `index` is the index of the current node in this frame's graph.
+    #[inline(always)]
+    pub unsafe fn schedule_after(&self, index: u32) {
+        // SAFETY: one bit per installed node.
+        unsafe { *self.after.add(index as usize / 64) |= 1 << (index % 64) };
+    }
+
+    /// # Safety
+    /// `index` is the index of the current clock in this frame's graph.
+    #[inline(always)]
+    pub unsafe fn schedule_reset(&self, index: u32) {
+        // SAFETY: one bit per installed node.
+        unsafe { *self.resets.add(index as usize / 64) |= 1 << (index % 64) };
+    }
+
+    #[inline(always)]
+    pub(crate) fn test(&self, words: *mut u64, slot: u32) -> bool {
+        // SAFETY: callers use frame bit arrays and slots resolved against this graph.
+        unsafe { *words.add(slot as usize / 64) & (1 << (slot % 64)) != 0 }
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn slice<T>(&self, span: Span) -> &[T] {
+        // SAFETY: caller pairs the span with the same element type used by Builder::slice.
+        unsafe { std::slice::from_raw_parts(self.nodes.add(span.offset as usize).cast(), span.len as usize) }
     }
 }
 
-impl FromIterator<Box<dyn Node>> for Nodes {
-    fn from_iter<I: IntoIterator<Item = Box<dyn Node>>>(iter: I) -> Self {
-        let nodes: Vec<_> = iter.into_iter().collect();
-        let layout = nodes.iter().fold(Layout::new::<()>(), |layout, node| {
-            layout.extend(Layout::for_value(&**node)).unwrap().0
-        });
-        Self::pack(layout, nodes.into_iter())
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Edge { pub word: usize, pub mask: u64 }
+
+#[derive(Default)]
+pub(crate) struct Readers {
+    pub always: Vec<Edge>,
+    pub gated: BTreeMap<usize, Vec<Edge>>,
+}
+
+#[derive(Clone, Copy)]
+struct Gate { clock: u32, local: u64, remote: Span }
+struct Further { remote: Span, gates: Span }
+
+pub struct Out {
+    pub(crate) slot: u32,
+    pub(crate) offset: u32,
+    local: u64,
+    remote: u64,
+    word: u32,
+    further: u32,
+}
+
+impl Out {
+    #[inline(always)]
+    pub(crate) fn wake(&self, frame: &Frame<'_>, local: &Cell<u64>) {
+        local.set(local.get() | self.local);
+        if self.remote != 0 {
+            // SAFETY: the inline edge targets a later block in this graph.
+            unsafe { *frame.pending.add(self.word as usize) |= self.remote };
+        }
+        if self.further != u32::MAX { local.set(local.get() | self.wake_further(frame)); }
+    }
+
+    #[inline(never)]
+    fn wake_further(&self, frame: &Frame<'_>) -> u64 {
+        let mut local = 0;
+        // SAFETY: Wiring::output stored these typed lists in the node arena and
+        // resolved all clocks and remote masks against this graph.
+        unsafe {
+            let extra = &*frame.nodes.add(self.further as usize).cast::<Further>();
+            let remote = |span| {
+                for edge in frame.slice::<Edge>(span) {
+                    *frame.pending.add(edge.word) |= edge.mask;
+                }
+            };
+            remote(extra.remote);
+            for gate in frame.slice::<Gate>(extra.gates) {
+                if frame.test(frame.valid, gate.clock) && *frame.data.cast::<f64>().add(gate.clock as usize) != 0.0 {
+                    local |= gate.local;
+                    remote(gate.remote);
+                }
+            }
+        }
+        local
     }
 }
 
-impl Nodes {
-    fn pack(layout: Layout, nodes: impl ExactSizeIterator<Item = Box<dyn Node>>) -> Self {
-        let ptr = if layout.size() == 0 {
-            layout.dangling_ptr()
-        } else {
-            // SAFETY: layout has nonzero size and came from Layout::extend.
-            NonNull::new(unsafe { alloc(layout) }).unwrap_or_else(|| handle_alloc_error(layout))
+pub struct Wiring<'a> {
+    pub(crate) arena: &'a mut Builder,
+    pub(crate) index: usize,
+    pub(crate) indices: &'a SignalIndices,
+    pub(crate) offsets: &'a [u32],
+    pub(crate) inputs: &'a [(&'static Spec, Vec<SignalId>)],
+    pub(crate) outputs: &'static [Spec],
+    pub(crate) first: usize,
+    pub(crate) readers: &'a mut [Readers],
+}
+
+impl Wiring<'_> {
+    pub(crate) fn input(&self, key: &str) -> &[SignalId] {
+        &self.inputs.iter().find(|(spec, _)| spec.key == key).unwrap().1
+    }
+
+    pub(crate) fn output(&mut self, key: &str) -> Out {
+        let pos = self.outputs.iter().position(|spec| spec.key == key).unwrap();
+        let slot = self.first + pos;
+        let Readers { always, gated } = std::mem::take(&mut self.readers[pos]);
+        let split = |edges: Vec<Edge>| {
+            let mut edges = edges.into_iter().peekable();
+            let local = edges.next_if(|e| e.word == self.index / 64).map_or(0, |e| e.mask);
+            (local, edges)
         };
-        let block = Block(ptr, layout);
-        let mut packed = Self { entries: Vec::with_capacity(nodes.len()), block };
-        let mut used = Layout::new::<()>();
-        for node in nodes {
-            let (next, offset) = used.extend(Layout::for_value(&*node)).unwrap();
-            assert!(next.size() <= layout.size() && next.align() <= layout.align());
-            // SAFETY: extend puts this node beyond the previous ones, aligned and
-            // inside the block. Entry takes sole ownership until the graph drops.
-            let entry = unsafe { node.place(packed.block.0.add(offset)) };
-            packed.entries.push(Entry(entry));
-            used = next;
+        let (local, mut edges) = split(always);
+        let Edge { word, mask } = edges.next().unwrap_or_default();
+        let further = if edges.len() == 0 && gated.is_empty() {
+            u32::MAX
+        } else {
+            let remote = self.arena.slice(edges.collect());
+            let gates = gated.into_iter().map(|(clock, edges)| {
+                let (local, edges) = split(edges);
+                Gate { clock: clock as u32, local, remote: self.arena.slice(edges.collect()) }
+            }).collect();
+            let gates = self.arena.slice(gates);
+            self.arena.push(Further { remote, gates })
+        };
+        Out { slot: slot as u32, offset: self.offsets[slot], local, remote: mask, word: word as u32, further }
+    }
+}
+
+pub(crate) struct Definition {
+    pub outputs: &'static [Spec],
+    pub inputs: Vec<(&'static Spec, Vec<SignalId>)>,
+    pub subs: Subscriptions,
+    pub handlers: &'static Handlers,
+    pub ty: TypeId,
+    pub install: Box<dyn FnOnce(&mut Wiring<'_>) -> u32>,
+}
+
+impl Definition {
+    pub fn new<C: Calculation>(signal: C, inputs: Vec<(&'static Spec, Vec<SignalId>)>, subs: Subscriptions) -> Self {
+        Self {
+            outputs: Ports::<C>::OUTPUTS,
+            inputs,
+            subs,
+            handlers: C::HANDLERS,
+            ty: TypeId::of::<C>(),
+            install: Box::new(move |wiring| {
+                let ports = Ports::<C>::layout(wiring);
+                wiring.arena.push(Node { signal, index: wiring.index as u32, ports })
+            }),
         }
-        packed
     }
 
-    pub fn len(&self) -> usize { self.entries.len() }
-}
-
-impl Index<usize> for Nodes {
-    type Output = dyn Node;
-    #[inline(always)]
-    fn index(&self, index: usize) -> &Self::Output {
-        // SAFETY: the node is initialized and the block outlives this borrow.
-        unsafe { self.entries[index].0.as_ref() }
-    }
-}
-
-impl IndexMut<usize> for Nodes {
-    #[inline(always)]
-    fn index_mut(&mut self, index: usize) -> &mut Self::Output {
-        // SAFETY: the exclusive borrow covers the whole block and its entries.
-        unsafe { self.entries[index].0.as_mut() }
-    }
-}
-
-impl Drop for Entry {
-    fn drop(&mut self) {
-        // SAFETY: the node was placed once, and the block is still live.
-        unsafe { self.0.drop_in_place() }
-    }
-}
-
-impl Drop for Block {
-    fn drop(&mut self) {
-        if self.1.size() != 0 {
-            // SAFETY: this is the original allocation and its exact layout.
-            unsafe { dealloc(self.0.as_ptr(), self.1) }
+    pub fn visit_inputs(&self, visit: &mut impl FnMut(&'static str, &SignalId, PortType)) {
+        for (spec, ids) in &self.inputs {
+            for id in ids { visit(spec.key, id, spec.value); }
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::{cell::Cell, panic::AssertUnwindSafe, rc::Rc};
+#[derive(Clone, Copy)]
+pub(crate) struct Target { pub handler: Handler, pub offset: u32 }
 
-    #[repr(align(64))]
-    struct Count(Rc<Cell<u32>>);
-    impl Node for Count {
-        fn call(&mut self, _: &mut crate::run::Run<'_>) -> u64 { unreachable!() }
-    }
-    impl Drop for Count {
-        fn drop(&mut self) { self.0.set(self.0.get() + 1); }
-    }
-
-    impl Node for () {
-        fn call(&mut self, _: &mut crate::run::Run<'_>) -> u64 { unreachable!() }
-    }
-
-    struct Byte(bool);
-    impl Node for Byte {
-        fn call(&mut self, _: &mut crate::run::Run<'_>) -> u64 { unreachable!() }
-    }
-    impl Drop for Byte {
-        fn drop(&mut self) { assert!(!self.0, "drop interrupted"); }
-    }
-
-    #[test]
-    fn packed_and_unplaced_nodes_each_drop_once() {
-        for n in [0, 2] {
-            let nodes: Nodes = (0..n).map(|_| Box::new(()) as Box<dyn Node>).collect();
-            assert_eq!(nodes.len(), n);
-            assert_eq!(nodes.block.1.size(), 0);
-        }
-        let dropped = Rc::new(Cell::new(0));
-        let mixed: [Box<dyn Node>; 5] = [
-            Box::new(Byte(true)), Box::new(Count(dropped.clone())),
-            Box::new(Byte(false)), Box::new(()), Box::new(()),
-        ];
-        let mut nodes: Nodes = mixed.into_iter().collect();
-        assert_eq!(std::mem::align_of_val(&nodes[1]), 64);
-        let last = &mut nodes[4];
-        assert_eq!(std::mem::size_of_val(last), 0);
-        assert!(std::panic::catch_unwind(AssertUnwindSafe(|| drop(nodes))).is_err());
-        assert_eq!(dropped.get(), 1);
-        for fail in [false, true] {
-            let counts = [const { Cell::new(0) }; 3].map(Rc::new);
-            let nodes = counts.clone().map(|n| Box::new(Count(n)) as Box<dyn Node>);
-            let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                let iter = nodes.into_iter().enumerate().map(|(i, node)| {
-                    assert!(!fail || i != 1, "build interrupted");
-                    node
-                });
-                let packed = Nodes::pack(Layout::array::<Count>(3).unwrap(), iter);
-                assert_eq!(counts.each_ref().map(|n| n.get()), [0; 3]);
-                drop(packed);
-            }));
-            assert_eq!(result.is_err(), fail);
-            assert_eq!(counts.map(|n| n.get()), [1; 3]);
-        }
-    }
+pub(crate) struct Nodes {
+    pub arena: Arena,
+    pub handlers: Vec<&'static Handlers>,
+    pub change: Vec<Target>,
+    pub cleanup: Vec<Target>,
 }
+
+pub(crate) fn ignore(_: *mut u8, _: &Frame<'_>) -> u64 { 0 }

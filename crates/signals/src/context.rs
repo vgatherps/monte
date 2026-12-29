@@ -2,7 +2,7 @@ use crate::book_pricing::BookPricingCache;
 use crate::own_orders::{AdjustedBook, OwnRestingOrders};
 use monte_core::{InstrumentId, SignalId};
 use monte_feed::Feed;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 /// Each signal's index in the graph, looked up on every cycle by the
@@ -150,11 +150,6 @@ pub struct SignalSnapshot {
 #[derive(Debug)]
 pub struct SignalContext {
     pub(super) signal_indices: SignalIndices,
-    pub(crate) snapshots: Vec<SignalSnapshot>,
-    // Dense numeric view for repeated dependency reads. NaN represents
-    // invalid or nonnumeric values and never escapes to a valid output.
-    pub(crate) numeric: Vec<Cell<f64>>,
-    pub(crate) fired: Vec<u64>,
     /// Timestamp of the event the graph is responding to: a market data
     /// packet, a time-clock event, or a signal sampling clock tick; never the
     /// wall clock. It holds one value from a packet's first update through its
@@ -168,12 +163,9 @@ pub struct SignalContext {
 }
 
 impl SignalContext {
-    pub(crate) fn new(signal_indices: SignalIndices, snapshots: Vec<SignalSnapshot>) -> Self {
+    pub(crate) fn new(signal_indices: SignalIndices) -> Self {
         Self {
             signal_indices,
-            fired: vec![0; snapshots.len().div_ceil(64)],
-            numeric: Vec::new(), // Storage::finish sizes this once, including list slots.
-            snapshots,
             now_ns: 0,
             adjusted_books: BTreeMap::new(),
             own_resting_orders: BTreeMap::new(),
@@ -222,26 +214,8 @@ impl SignalContext {
         true
     }
 
-    pub(crate) fn numeric_value(snapshot: &SignalSnapshot) -> f64 {
-        if snapshot.is_valid {
-            snapshot.value.as_f64().unwrap_or(f64::NAN)
-        } else {
-            f64::NAN
-        }
-    }
-
-    pub fn snapshot(&self, id: &SignalId) -> Option<&SignalSnapshot> {
-        self.signal_indices
-            .get(id)
-            .and_then(|index| self.snapshots.get(*index))
-    }
-
     pub fn signal_index(&self, id: &SignalId) -> Option<usize> {
         self.signal_indices.get(id).copied()
-    }
-
-    pub fn snapshot_by_index(&self, index: usize) -> Option<&SignalSnapshot> {
-        self.snapshots.get(index)
     }
 
     #[inline]

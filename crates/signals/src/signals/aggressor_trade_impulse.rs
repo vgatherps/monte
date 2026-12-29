@@ -103,7 +103,7 @@ impl AggressorTradeSignal {
         io.max_price.emit(a.max_price);
         let hex = format_u64_hex(a.key);
         let text = std::str::from_utf8(&hex).expect("ascii hex");
-        io.aggressor_key.emit(text.into());
+        io.aggressor_key.emit_str(text);
     }
 
     #[on(startup, after_packet)]

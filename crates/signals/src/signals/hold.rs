@@ -31,7 +31,7 @@ pub struct HoldIo<'a, T: PortValue> {
 
 /// Keep the latest value seen while the update signal is active.
 #[signal(name = "Hold")]
-impl<T: PortValue + PartialEq> Hold<T> {
+impl<T: PortValue + ValueEq> Hold<T> {
     #[on(change, cleanup)]
     fn hold(&mut self, io: HoldIo<'_, T>) {
         if io.update_signal.active() {

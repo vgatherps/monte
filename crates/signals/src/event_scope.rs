@@ -43,9 +43,9 @@ impl SignalGraph {
         scope_of: impl Fn(&SignalId) -> Option<usize>,
     ) {
         self.event_scopes = Some(EventScopes {
-            of_signal: self.order.iter().map(scope_of).collect(),
+            of_signal: self.engine.order.iter().map(scope_of).collect(),
             active: vec![true; count],
-            now_ns: vec![self.context.now_ns(); count],
+            now_ns: vec![self.engine.context.now_ns(); count],
             advanced: vec![false; count],
         });
     }
@@ -63,12 +63,12 @@ impl SignalGraph {
     /// Return each event-sensitive node and its inputs. Only time and packet-end
     /// observers see every event: after-packet cleanup runs only for dirty nodes.
     pub fn event_sensitive_nodes(&self) -> impl Iterator<Item = (&SignalId, impl Iterator<Item = &SignalId>)> {
-        let mut local = vec![false; self.order.len()];
-        self.order.iter().enumerate().filter_map(move |(index, id)| {
-            let subs = self.nodes[index].subscriptions();
+        let mut local = vec![false; self.engine.order.len()];
+        self.engine.order.iter().enumerate().filter_map(move |(index, id)| {
+            let subs = &self.subscriptions[index];
             let inputs = &self.dependencies[index];
             local[index] = subs.now || subs.before || inputs.iter().any(|&slot| local[self.producers[slot]]);
-            local[index].then(|| (id, inputs.iter().map(|&slot| &self.outputs[slot])))
+            local[index].then(|| (id, inputs.iter().map(|&slot| &self.engine.outputs[slot])))
         })
     }
 }

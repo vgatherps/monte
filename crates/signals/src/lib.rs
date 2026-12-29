@@ -20,13 +20,11 @@ use monte_feed::{
     Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedSubscriptions,
     FeedTradeUpdate, MarketDataUpdate,
 };
-use pending::PendingSignals;
 use rustc_hash::FxHashMap;
 #[cfg(test)]
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(feature = "profiling")]
 use std::time::Instant;
@@ -115,7 +113,7 @@ pub mod params;
 /// }
 /// ```
 pub mod prelude {
-    pub use crate::author::{BookPricing, Input, Inputs, Now, Output, OwnOrders, PortValue, SignalConfig, Value};
+    pub use crate::author::{BookPricing, Input, Inputs, Now, Output, OwnOrders, PortValue, SignalConfig, Value, ValueEq};
     pub use crate::{BookReach, BuildError, MarketDataUpdateFilter, SignalRegistry, SignalValue};
     pub use monte_core::{Candle, InstrumentId};
     pub use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate, MarketDataUpdate};
@@ -129,12 +127,13 @@ mod event_scope;
 mod packet;
 mod nodes;
 mod own_orders;
-mod pending;
+mod data;
 mod profile;
 mod run;
 mod signals;
 
-use run::{Bind, Edge, Phase, Wakes};
+use nodes::{Definition, Edge, Readers};
+use run::Engine;
 
 pub use context::ValueType;
 use author::PortType;
@@ -257,39 +256,23 @@ impl MarketDataUpdateFilter {
     }
 }
 
+/// # Safety
+/// The macro pairs each handler with its exact node type and port layout.
 #[doc(hidden)]
-pub trait Calculation: Sized + 'static {
-    type Io<'a>: Io<'a>;
+pub unsafe trait Calculation: Sized + 'static {
+    type Layout: 'static;
+    type Io<'a>: Io<'a, Layout = Self::Layout>;
     const NAME: &'static str;
     const VARIANT: Option<PortType> = None;
+    const HANDLERS: &'static nodes::Handlers;
     fn build(config: &SignalConfig) -> Result<Self, BuildError>;
     fn schema() -> author::SignalSchema;
-    const AFTER: bool;
-    const CLOCK_RESET: bool;
-    fn subscriptions(&self) -> author::Subscriptions<'_>;
-
-    fn on_startup(&mut self, _: &author::Call<'_>) -> bool { false }
-    fn on_change(&mut self, _: &author::Call<'_>) -> bool { false }
-    fn on_cleanup(&mut self, _: &author::Call<'_>) -> bool { false }
-    fn on_before_end_of_packet(&mut self, _: &author::Call<'_>) -> bool { false }
-    fn on_after_packet(&mut self, _: &author::Call<'_>) -> bool { false }
-    fn on_book(&mut self, _: &author::Call<'_>, _: &FeedBookUpdate<'_>) -> bool { false }
-    fn on_multi_book(&mut self, call: &author::Call<'_>, event: &FeedMultiLevelBookUpdate<'_>) -> bool {
-        self.on_book(call, &event.as_book_update())
-    }
-    fn on_trade(&mut self, _: &author::Call<'_>, _: &FeedTradeUpdate<'_>) -> bool { false }
-    fn on_scalar(&mut self, _: &author::Call<'_>, _: &FeedScalarUpdate<'_>) -> bool { false }
-    fn on_candle(&mut self, _: &author::Call<'_>, _: &Candle) -> bool { false }
-    fn on_own_orders(&mut self, _: &author::Call<'_>, _: &InstrumentId) -> bool { false }
-    fn on_clock(&mut self, _: &author::Call<'_>) -> bool { false }
-    fn on_clock_reset(&mut self, _: &author::Call<'_>) -> bool { false }
-    fn on_market_data(&mut self, _: &author::Call<'_>, _: &MarketDataUpdate) -> bool { false }
-    fn on_now(&mut self, _: &author::Call<'_>) -> bool { false }
+    fn subscriptions(&self) -> author::Subscriptions;
 }
 
 #[derive(Clone)]
 struct Constructor {
-    build: fn(&SignalConfig) -> Result<Box<dyn Bind>, BuildError>,
+    build: fn(&SignalConfig) -> Result<Definition, BuildError>,
     schema: author::SignalSchema,
 }
 
@@ -377,7 +360,7 @@ impl SignalRegistry {
                 "different custom types share the name {:?}", ty.name);
         }
         self.constructors.insert(schema.name.to_string(), Constructor {
-            build: |config| Ok(Box::new(author::build::<C>(config)?)),
+            build: author::build::<C>,
             schema,
         });
     }
@@ -393,7 +376,7 @@ impl SignalRegistry {
         Dump { signals, custom_types: self.custom_types.keys().copied().collect() }
     }
 
-    fn build(&self, config: &SignalConfig) -> Result<Box<dyn Bind>, BuildError> {
+    fn build(&self, config: &SignalConfig) -> Result<Definition, BuildError> {
         let ty = config.signal_type.as_deref().ok_or_else(|| BuildError::missing(config, "type"))?;
         let constructor = self.constructors.get(ty).ok_or_else(|| BuildError::UnknownSignalType(ty.to_owned()))?;
         constructor.schema.check_keys(config)?;
@@ -413,7 +396,7 @@ pub struct SignalNotification {
 #[derive(Clone, Debug, Default)]
 struct MarketDataInstrumentSubscribers {
     mask: u8,
-    by_kind: [Arc<[usize]>; 8],
+    by_kind: [Vec<usize>; 8],
 }
 
 static NEXT_GRAPH_ID: AtomicU64 = AtomicU64::new(1);
@@ -422,31 +405,23 @@ static NEXT_GRAPH_ID: AtomicU64 = AtomicU64::new(1);
 /// dependents, even when their notifications are not requested.
 pub struct NotificationFilter {
     graph_id: u64,
-    selected: Vec<bool>,
+    selected: Vec<u64>,
 }
 
 pub struct SignalGraph {
-    notification_filter: Option<NotificationFilter>,
+    engine: Engine,
     event_scopes: Option<event_scope::EventScopes>,
-    packet_plan: Option<Box<packet::PacketPlan>>,
-    batching: bool,
     id: u64,
-    nodes: nodes::Nodes,
     node_indices: SignalIndices,
-    outputs: Vec<SignalId>,
     producers: Vec<usize>,
-    context: SignalContext,
-    storage: author::Storage,
-    value_types: Vec<PortType>,
-    order: Vec<SignalId>,
+    output_names: Vec<Option<&'static str>>,
+    subscriptions: Vec<author::Subscriptions>,
+    node_types: Vec<std::any::TypeId>,
     dependencies: Vec<Vec<usize>>,
-    /// Active handlers that need cleanup.
-    dirty_after_packet: PendingSignals,
-    clock_resets: PendingSignals,
     before_end_of_packet_subscribers: Vec<usize>,
     time_clock_subscribers: Vec<(usize, u64)>,
     now_subscribers: Vec<usize>,
-    candle_subscribers: Vec<usize>,
+    candle_subscribers: BTreeMap<InstrumentId, Vec<usize>>,
     own_resting_order_subscribers: BTreeMap<InstrumentId, own_orders::Subscribers>,
     staged_orders: Vec<(InstrumentId, own_orders::Delivery)>,
     feed_subscriptions: BTreeMap<InstrumentId, FeedSubscriptions>,
@@ -461,9 +436,6 @@ pub struct SignalGraph {
     /// populated via [`Self::register_feed_index`] so `MarketDataEngine` avoids
     /// hashing `InstrumentId` a second time on every update.
     market_data_update_subscribers_by_feed: Vec<MarketDataInstrumentSubscribers>,
-    pending: PendingSignals,
-    #[cfg(feature = "profiling")]
-    profile: SignalGraphProfile,
 }
 
 fn unknown_reference<'a>(
@@ -486,7 +458,7 @@ fn unknown_reference<'a>(
 impl fmt::Debug for SignalGraph {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SignalGraph")
-            .field("order", &self.order)
+            .field("order", &self.engine.order)
             .field("feed_subscriptions", &self.feed_subscriptions)
             .finish_non_exhaustive()
     }
@@ -515,7 +487,7 @@ impl SignalGraph {
         let mut references = BTreeMap::new();
         let mut ports = BTreeMap::new();
         for (id, definition) in &definitions {
-            let specs = definition.outputs();
+            let specs = definition.outputs;
             let mut outputs = Vec::with_capacity(specs.len());
             for port in specs {
                 let reference = if specs.len() == 1 { id.clone() } else { SignalId::from(format!("{id}.{}", port.key)) };
@@ -556,37 +528,32 @@ impl SignalGraph {
         let mut outputs = Vec::with_capacity(references.len());
         let mut producers = Vec::with_capacity(references.len());
         let mut value_types = Vec::with_capacity(references.len());
-        let mut snapshots = Vec::with_capacity(references.len());
+        let mut output_names = Vec::with_capacity(references.len());
         for (index, id) in order.iter().enumerate() {
-            for (reference, port) in ports.remove(id).unwrap().into_iter().zip(definitions[id].outputs()) {
+            for (reference, port) in ports.remove(id).unwrap().into_iter().zip(definitions[id].outputs) {
                 let ty = port.value;
-                let value = match ty {
-                    PortType::Integer => SignalValue::Integer(0),
-                    PortType::Text => SignalValue::Text(String::new()),
-                    _ => SignalValue::default(),
-                };
-                snapshots.push(SignalSnapshot { value, is_valid: false });
+                output_names.push((definitions[id].outputs.len() > 1).then_some(port.key));
                 outputs.push(reference);
                 producers.push(index);
                 value_types.push(ty);
             }
         }
-        let mut context = SignalContext::new(Self::build_signal_indices(&outputs), snapshots);
+        let mut context = SignalContext::new(Self::build_signal_indices(&outputs));
         let dependencies = order.iter().map(|id| {
             let mut slots = Vec::with_capacity(parents[id].len());
             definitions[id].visit_inputs(&mut |_, dep, _| slots.push(context.signal_indices[dep]));
             slots
         }).collect();
-        let mut storage = author::Storage::new(outputs.len());
+        let data = data::Data::new(value_types);
         let mut dependents = Self::build_dependents_by_index::<GATE>(&context.signal_indices, &order, &definitions);
-        let subscribers = |subscribed: fn(&dyn Bind) -> bool| {
-            order.iter().enumerate().filter_map(|(i, id)| subscribed(&*definitions[id]).then_some(i)).collect()
+        let subscribers = |subscribed: fn(&Definition) -> bool| {
+            order.iter().enumerate().filter_map(|(i, id)| subscribed(&definitions[id]).then_some(i)).collect()
         };
-        let before_end_of_packet_subscribers = subscribers(|d| d.subscriptions().before);
-        let now_subscribers = subscribers(|d| d.subscriptions().now);
+        let before_end_of_packet_subscribers = subscribers(|d| d.subs.before);
+        let now_subscribers = subscribers(|d| d.subs.now);
         let mut time_clock_subscribers = Vec::new();
         for (index, id) in order.iter().enumerate() {
-            if let Some(ns) = definitions[id].subscriptions().clock {
+            if let Some(ns) = definitions[id].subs.clock {
                 if ns == 0 {
                     return Err(BuildError::InvalidField {
                         signal: Some(id.clone()), field: "clock".into(),
@@ -596,47 +563,58 @@ impl SignalGraph {
                 time_clock_subscribers.push((index, ns));
             }
         }
-        let candle_subscribers = subscribers(|d| !d.subscriptions().candle.is_empty());
+        let mut candle_subscribers: BTreeMap<InstrumentId, Vec<usize>> = BTreeMap::new();
         let mut own_resting_order_subscribers = BTreeMap::new();
         let feed_subscriptions = Self::build_feed_subscriptions(graph_id, &definitions, &order);
         let (market_data_update_mask, market_data_update_subscribers) =
             Self::build_market_data_update_subscribers(&definitions, &order);
         let mut next_slot = 0;
-        let nodes = order
-            .iter()
-            .enumerate()
-            .map(|(index, id)| {
-                let definition = definitions.remove(id).unwrap();
-                let subs = definition.subscriptions();
-                if let Some((instruments, depth)) = subs.own_orders {
-                    for instrument in instruments {
-                        let book = context.adjusted_books.entry(instrument.clone()).or_default();
-                        if !book.request(next_slot as u32, depth) { continue; }
-                        own_resting_order_subscribers.entry(instrument.clone())
-                            .or_insert_with(own_orders::Subscribers::default)
-                            .add(index, subs.book.contains(instrument), subs.single_book);
-                    }
+        let mut arena = data::Builder::new();
+        let mut handlers = Vec::with_capacity(order.len());
+        let mut change = Vec::with_capacity(order.len());
+        let mut cleanup = Vec::with_capacity(order.len());
+        let mut subscriptions = Vec::with_capacity(order.len());
+        let mut node_types = Vec::with_capacity(order.len());
+        for (index, id) in order.iter().enumerate() {
+            let definition = definitions.remove(id).unwrap();
+            let subs = definition.subs;
+            for instrument in &subs.candle {
+                let targets = candle_subscribers.entry(instrument.clone()).or_default();
+                if targets.last() != Some(&index) { targets.push(index); }
+            }
+            if let Some((instruments, depth)) = &subs.own_orders {
+                for instrument in instruments {
+                    let book = context.adjusted_books.entry(instrument.clone()).or_default();
+                    if !book.request(index as u32, *depth) { continue; }
+                    own_resting_order_subscribers.entry(instrument.clone())
+                        .or_insert_with(own_orders::Subscribers::default)
+                        .add(index, subs.book.contains(instrument), subs.single_book);
                 }
-                let slot = next_slot;
-                next_slot += definition.outputs().len();
-                definition.bind(index, slot, &context, &mut storage, &mut dependents[slot..next_slot])
-            })
-            .collect();
-        storage.finish(&mut context);
-        let mut runtime = Self {
+            }
+            let first = next_slot;
+            next_slot += definition.outputs.len();
+            let offset = (definition.install)(&mut nodes::Wiring {
+                arena: &mut arena, index, indices: &context.signal_indices, offsets: &data.offsets,
+                inputs: &definition.inputs, outputs: definition.outputs, first, readers: &mut dependents[first..next_slot],
+            });
+            let table = definition.handlers;
+            change.push(nodes::Target { handler: table.change.unwrap_or(nodes::ignore), offset });
+            cleanup.push(nodes::Target { handler: table.cleanup.unwrap_or(nodes::ignore), offset });
+            handlers.push(table);
+            subscriptions.push(subs);
+            node_types.push(definition.ty);
+        }
+        let nodes = nodes::Nodes { arena: arena.finish(), handlers, change, cleanup };
+        let mut engine = Engine::new(nodes, data, context, order, outputs);
+        engine.start();
+        Ok(Self {
             id: graph_id,
-            notification_filter: None,
             event_scopes: None,
-            packet_plan: None,
-            batching: false,
-            nodes,
-            context,
-            storage,
-            value_types,
-            order,
+            engine,
+            output_names,
+            subscriptions,
+            node_types,
             dependencies,
-            dirty_after_packet: PendingSignals::default(),
-            clock_resets: PendingSignals::default(),
             before_end_of_packet_subscribers,
             time_clock_subscribers,
             now_subscribers,
@@ -647,32 +625,26 @@ impl SignalGraph {
             market_data_update_mask,
             market_data_update_subscribers,
             market_data_update_subscribers_by_feed: Vec::new(),
-            pending: PendingSignals::default(),
             node_indices,
-            outputs,
             producers,
-            #[cfg(feature = "profiling")]
-            profile: SignalGraphProfile::default(),
-        };
-        runtime.dispatch(Phase::Startup, &mut Vec::new());
-        Ok(runtime)
+        })
     }
 
     #[cfg(feature = "profiling")]
     pub fn set_profiling_enabled(&mut self, enabled: bool) {
-        self.profile.set_enabled(enabled);
+        self.engine.profile.set_enabled(enabled);
     }
 
     #[cfg(feature = "profiling")]
     pub fn profile(&self) -> &SignalGraphProfile {
-        &self.profile
+        &self.engine.profile
     }
 
     #[cfg(feature = "profiling")]
     pub fn reset_profile(&mut self) {
-        let enabled = self.profile.enabled();
-        self.profile = SignalGraphProfile::default();
-        self.profile.set_enabled(enabled);
+        let enabled = self.engine.profile.enabled();
+        self.engine.profile = SignalGraphProfile::default();
+        self.engine.profile.set_enabled(enabled);
     }
 
     pub fn check_strategy_references(&self, strategy: &monte_config::StrategyConfig) -> Result<(), BuildError> {
@@ -705,19 +677,19 @@ impl SignalGraph {
     /// The node and, for a multiple-output node, the name of the selected output.
     pub fn output_source(&self, slot: usize) -> (&SignalId, Option<&'static str>) {
         let node = self.producers[slot];
-        (&self.order[node], self.nodes[node].output_name(slot))
+        (&self.engine.order[node], self.output_names[slot])
     }
 
     pub fn require_signal(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
         self.signal_index(id).ok_or_else(|| BuildError::InvalidField {
             signal: Some(id.clone()), field: field.into(),
-            message: unknown_reference(id, self.order.iter(), self.outputs.iter()),
+            message: unknown_reference(id, self.engine.order.iter(), self.engine.outputs.iter()),
         })
     }
 
     pub fn require_column(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
         let index = self.require_signal(id, field)?;
-        if let PortType::Named(ty) = self.value_types[index] {
+        if let PortType::Named(ty) = self.engine.data.types[index] {
             return Err(BuildError::InvalidField {
                 signal: Some(id.clone()), field: field.into(),
                 message: format!("{} has no column representation", ty.name),
@@ -728,7 +700,7 @@ impl SignalGraph {
 
     pub fn require_number(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
         let index = self.require_column(id, field)?;
-        let ty = self.value_types[index];
+        let ty = self.engine.data.types[index];
         if !PortType::Number.accepts(ty) {
             return Err(BuildError::InvalidField {
                 signal: Some(id.clone()), field: field.into(),
@@ -739,7 +711,7 @@ impl SignalGraph {
     }
 
     pub fn signal_value_type_by_index(&self, index: usize) -> Option<ValueType> {
-        match self.value_types.get(index)? {
+        match self.engine.data.types.get(index)? {
             PortType::Number => Some(ValueType::Number),
             PortType::Integer => Some(ValueType::Integer),
             PortType::Text => Some(ValueType::Text),
@@ -751,12 +723,11 @@ impl SignalGraph {
     }
 
     pub fn signal_index(&self, id: &SignalId) -> Option<usize> {
-        self.context.signal_index(id)
+        self.engine.context.signal_index(id)
     }
 
     pub fn signal_by_index(&self, index: usize) -> Option<SignalRef<'_>> {
-        self.signal_value_type_by_index(index)?;
-        self.context.snapshot_by_index(index).map(SignalSnapshot::as_ref)
+        self.engine.data.column(index)
     }
 
     pub fn signal_value(&self, id: &SignalId) -> Option<SignalValue> {
@@ -764,17 +735,17 @@ impl SignalGraph {
     }
 
     pub fn is_valid(&self, id: &SignalId) -> bool {
-        self.context.snapshot(id).is_some_and(|snapshot| snapshot.is_valid)
+        self.signal_index(id).is_some_and(|i| self.engine.data.is_valid(i))
     }
 
     pub fn notification_filter<'a>(
         &self,
         ids: impl Iterator<Item = &'a SignalId>,
     ) -> NotificationFilter {
-        let mut selected = vec![false; self.outputs.len()];
+        let mut selected = vec![0; self.engine.outputs.len().div_ceil(64)];
         for id in ids {
             if let Some(index) = self.signal_index(id) {
-                selected[index] = true;
+                selected[index / 64] |= data::bit(index);
             }
         }
         NotificationFilter {
@@ -787,11 +758,11 @@ impl SignalGraph {
     /// processing the packet tail. None emits every notification.
     pub fn swap_notification_filter(&mut self, filter: &mut Option<NotificationFilter>) {
         assert!(filter.as_ref().is_none_or(|f| f.graph_id == self.id));
-        std::mem::swap(&mut self.notification_filter, filter);
+        std::mem::swap(&mut self.engine.notification_filter, filter);
     }
 
     pub fn topological_order(&self) -> &[SignalId] {
-        &self.outputs
+        &self.engine.outputs
     }
 
     pub fn feed_subscriptions(&self, instrument: &InstrumentId) -> FeedSubscriptions {
@@ -817,21 +788,21 @@ impl SignalGraph {
     pub fn required_instruments_for(&self, id: &SignalId) -> BTreeSet<InstrumentId> {
         let mut instruments = BTreeSet::new();
         self.visit_upstream(id, |index| {
-            instruments.extend(self.nodes[index].subscriptions().feeds().cloned());
+            instruments.extend(self.subscriptions[index].feeds().cloned());
         });
         instruments
     }
 
     pub fn upstream_nodes(&self, id: &SignalId) -> BTreeSet<SignalId> {
         let mut nodes = BTreeSet::new();
-        self.visit_upstream(id, |index| { nodes.insert(self.order[index].clone()); });
+        self.visit_upstream(id, |index| { nodes.insert(self.engine.order[index].clone()); });
         nodes
     }
 
     fn visit_upstream(&self, id: &SignalId, mut visit: impl FnMut(usize)) {
         let Some(slot) = self.signal_index(id) else { return };
         let root = self.producers[slot];
-        let mut visited = vec![false; self.nodes.len()];
+        let mut visited = vec![false; self.engine.order.len()];
         let mut stack = vec![root];
         visited[root] = true;
         while let Some(index) = stack.pop() {
@@ -863,13 +834,13 @@ impl SignalGraph {
         notifications: &mut Vec<SignalNotification>,
     ) {
         #[cfg(feature = "profiling")]
-        let start = self.profile.enabled().then(Instant::now);
-        self.context.prepare_book_update(event.feed);
-        self.dispatch(Phase::Book(event), notifications);
+        let start = self.engine.profile.enabled().then(Instant::now);
+        self.engine.context.prepare_book_update(event.feed);
+        self.book_event(event, notifications);
         self.record_book_delivery(event.feed.instrument(), own_orders::Delivery::AfterSingle);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
-            self.profile.record_book_update(start.elapsed());
+            self.engine.profile.record_book_update(start.elapsed());
         }
     }
 
@@ -888,13 +859,13 @@ impl SignalGraph {
         notifications: &mut Vec<SignalNotification>,
     ) {
         #[cfg(feature = "profiling")]
-        let start = self.profile.enabled().then(Instant::now);
-        self.context.prepare_book_update(event.feed);
-        self.dispatch(Phase::MultiBook(event), notifications);
+        let start = self.engine.profile.enabled().then(Instant::now);
+        self.engine.context.prepare_book_update(event.feed);
+        self.multi_book_event(event, notifications);
         self.record_book_delivery(event.feed.instrument(), own_orders::Delivery::AfterMulti);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
-            self.profile.record_book_update(start.elapsed());
+            self.engine.profile.record_book_update(start.elapsed());
         }
     }
 
@@ -910,13 +881,13 @@ impl SignalGraph {
         notifications: &mut Vec<SignalNotification>,
     ) {
         #[cfg(feature = "profiling")]
-        let start = self.profile.enabled().then(Instant::now);
+        let start = self.engine.profile.enabled().then(Instant::now);
         // Some feeds apply the trade to the book before the synthetic book callback.
-        self.context.book_pricing_cache.get_mut().clear();
-        self.dispatch(Phase::Trade(event), notifications);
+        self.engine.context.book_pricing_cache.get_mut().clear();
+        self.trade_event(event, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
-            self.profile.record_trade_update(start.elapsed());
+            self.engine.profile.record_trade_update(start.elapsed());
         }
     }
 
@@ -972,12 +943,12 @@ impl SignalGraph {
 
     pub fn on_scalar_update(&mut self, event: &FeedScalarUpdate) -> Vec<SignalNotification> {
         #[cfg(feature = "profiling")]
-        let start = self.profile.enabled().then(Instant::now);
+        let start = self.engine.profile.enabled().then(Instant::now);
         let mut notifications = Vec::new();
-        self.dispatch(Phase::Scalar(event), &mut notifications);
+        self.scalar_event(event, &mut notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
-            self.profile.record_scalar_update(start.elapsed());
+            self.engine.profile.record_scalar_update(start.elapsed());
         }
         notifications
     }
@@ -996,17 +967,17 @@ impl SignalGraph {
             .get(&event.header.instrument)
             .and_then(|subs| {
                 let slice = &subs.by_kind[kind];
-                (!slice.is_empty()).then(|| Arc::clone(slice))
+                (!slice.is_empty()).then_some(slice)
             })
         else {
             return;
         };
         #[cfg(feature = "profiling")]
-        let start = self.profile.enabled().then(Instant::now);
-        self.dispatch(Phase::MarketData { event, subscribers: &subscribers }, notifications);
+        let start = self.engine.profile.enabled().then(Instant::now);
+        self.engine.market_data_event(event, subscribers, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
-            self.profile.record_market_data_update(start.elapsed());
+            self.engine.profile.record_market_data_update(start.elapsed());
         }
     }
 
@@ -1025,17 +996,17 @@ impl SignalGraph {
             .get(feed_index)
             .and_then(|subs| {
                 let slice = &subs.by_kind[kind];
-                (!slice.is_empty()).then(|| Arc::clone(slice))
+                (!slice.is_empty()).then_some(slice)
             })
         else {
             return;
         };
         #[cfg(feature = "profiling")]
-        let start = self.profile.enabled().then(Instant::now);
-        self.dispatch(Phase::MarketData { event, subscribers: &subscribers }, notifications);
+        let start = self.engine.profile.enabled().then(Instant::now);
+        self.engine.market_data_event(event, subscribers, notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
-            self.profile.record_market_data_update(start.elapsed());
+            self.engine.profile.record_market_data_update(start.elapsed());
         }
     }
 
@@ -1046,22 +1017,22 @@ impl SignalGraph {
     }
 
     pub fn on_after_packet_into(&mut self, notifications: &mut Vec<SignalNotification>) {
-        self.finish_packet(Phase::AfterPacket, notifications);
+        self.finish_packet(false, notifications);
     }
 
-    fn finish_packet(&mut self, phase: Phase<'_>, notifications: &mut Vec<SignalNotification>) {
-        if self.dirty_after_packet.is_empty() && self.clock_resets.is_empty() {
+    fn finish_packet(&mut self, candle: bool, notifications: &mut Vec<SignalNotification>) {
+        if self.engine.tail_is_empty() {
             #[cfg(feature = "profiling")]
-            if self.profile.enabled() { self.profile.end_packet(); }
+            if self.engine.profile.enabled() { self.engine.profile.end_packet(); }
             return;
         }
         #[cfg(feature = "profiling")]
-        let start = self.profile.enabled().then(Instant::now);
-        self.dispatch(phase, notifications);
+        let start = self.engine.profile.enabled().then(Instant::now);
+        self.engine.finish(candle, self.event_scopes.as_ref(), notifications);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
-            self.profile.record_after_packet(start.elapsed());
-            self.profile.end_packet();
+            self.engine.profile.record_after_packet(start.elapsed());
+            self.engine.profile.end_packet();
         }
     }
 
@@ -1074,17 +1045,17 @@ impl SignalGraph {
     pub fn on_before_end_of_packet_into(&mut self, notifications: &mut Vec<SignalNotification>) {
         while let Some((instrument, delivery)) = self.staged_orders.pop() {
             if self.own_resting_order_subscribers.get(&instrument).is_some_and(|s| !s.targets(delivery).is_empty()) {
-                self.dispatch(Phase::OwnOrders(&instrument, delivery), notifications);
+                self.orders_event(&instrument, delivery, notifications);
             }
         }
         if self.before_end_of_packet_subscribers.is_empty() {
             return;
         }
-        self.dispatch(Phase::BeforeEndOfPacket, notifications);
+        self.before_event(notifications);
     }
 
     pub fn now_ns(&self) -> u64 {
-        self.context.now_ns()
+        self.engine.context.now_ns()
     }
 
     /// Advances `now_ns` to the timestamp of the event about to be applied.
@@ -1103,16 +1074,16 @@ impl SignalGraph {
     ) {
         let advances = match &mut self.event_scopes {
             Some(scopes) => scopes.advance(now_ns),
-            None => now_ns != self.context.now_ns(),
+            None => now_ns != self.engine.context.now_ns(),
         };
         if !advances {
             return;
         }
-        self.context.set_now_ns(now_ns);
+        self.engine.context.set_now_ns(now_ns);
         if self.now_subscribers.is_empty() {
             return;
         }
-        self.dispatch(Phase::Now, notifications);
+        self.now_event(notifications);
     }
 
     /// The instruments some signal reads our own resting orders on. A live
@@ -1134,7 +1105,7 @@ impl SignalGraph {
         instrument: &InstrumentId,
         orders: OwnRestingOrders,
     ) -> bool {
-        if !self.context.set_own_resting_orders(instrument, orders) { return false; }
+        if !self.engine.context.set_own_resting_orders(instrument, orders) { return false; }
         if let Some((_, delivery)) = self.staged_orders.iter_mut().find(|(id, _)| id == instrument) {
             *delivery = own_orders::Delivery::All;
         } else {
@@ -1158,18 +1129,18 @@ impl SignalGraph {
         instrument: &InstrumentId,
         orders: OwnRestingOrders,
     ) -> Vec<SignalNotification> {
-        if !self.context.set_own_resting_orders(instrument, orders) {
+        if !self.engine.context.set_own_resting_orders(instrument, orders) {
             return Vec::new();
         }
         let mut notifications = Vec::new();
-        self.dispatch(Phase::OwnOrders(instrument, own_orders::Delivery::All), &mut notifications);
+        self.orders_event(instrument, own_orders::Delivery::All, &mut notifications);
         notifications
     }
 
     pub fn book_reads(&self) -> impl Iterator<Item = (&SignalId, &[InstrumentId], BookReach)> {
-        self.order.iter().enumerate().filter_map(|(i, id)| {
-            let subs = self.nodes[i].subscriptions();
-            (!subs.book.is_empty()).then_some((id, subs.book, subs.book_reach))
+        self.engine.order.iter().enumerate().filter_map(|(i, id)| {
+            let subs = &self.subscriptions[i];
+            (!subs.book.is_empty()).then_some((id, subs.book.as_slice(), subs.book_reach))
         })
     }
 
@@ -1183,9 +1154,9 @@ impl SignalGraph {
     pub fn on_time_clock(&mut self, now_ns: u64, intervals_ns: &[u64]) -> Vec<SignalNotification> {
         let mut notifications = Vec::new();
         #[cfg(feature = "profiling")]
-        if self.profile.enabled() { self.profile.begin_time_clock(); }
+        if self.engine.profile.enabled() { self.engine.profile.begin_time_clock(); }
         self.set_now_ns_into(now_ns, &mut notifications);
-        self.dispatch(Phase::Clock(intervals_ns), &mut notifications);
+        self.clock_event(intervals_ns, &mut notifications);
         notifications
     }
 
@@ -1200,10 +1171,10 @@ impl SignalGraph {
     fn build_dependents_by_index<const GATE: bool>(
         signal_indices: &SignalIndices,
         order: &[SignalId],
-        definitions: &BTreeMap<SignalId, Box<dyn Bind>>,
-    ) -> Vec<Wakes> {
+        definitions: &BTreeMap<SignalId, Definition>,
+    ) -> Vec<Readers> {
         let mut by_source = (0..signal_indices.len())
-            .map(|_| Wakes::default())
+            .map(|_| Readers::default())
             .collect::<Vec<_>>();
         // Visiting dependents in order keeps each word together. Repeated edges
         // set the same bit, so they schedule just one callback.
@@ -1211,7 +1182,7 @@ impl SignalGraph {
             let word = index / 64;
             let bit = 1u64 << (index % 64);
             let definition = &definitions[id];
-            let subs = definition.subscriptions();
+            let subs = &definition.subs;
             if !subs.change { continue; }
             let mut clock = None;
             if GATE && let Some(gate) = subs.gate {
@@ -1239,25 +1210,25 @@ impl SignalGraph {
 
     fn build_feed_subscriptions(
         graph_id: u64,
-        definitions: &BTreeMap<SignalId, Box<dyn Bind>>,
+        definitions: &BTreeMap<SignalId, Definition>,
         order: &[SignalId],
     ) -> BTreeMap<InstrumentId, FeedSubscriptions> {
         let mut subscriptions = BTreeMap::new();
         for (index, id) in order.iter().enumerate() {
-            let subs = definitions[id].subscriptions();
-            for instrument in subs.book {
+            let subs = &definitions[id].subs;
+            for instrument in &subs.book {
                 subscriptions
                     .entry(instrument.clone())
                     .or_insert_with(FeedSubscriptions::new)
                     .subscribe_book_updates_with_index(graph_id, id.clone(), index);
             }
-            for instrument in subs.trade {
+            for instrument in &subs.trade {
                 subscriptions
                     .entry(instrument.clone())
                     .or_insert_with(FeedSubscriptions::new)
                     .subscribe_trade_updates_with_index(graph_id, id.clone(), index);
             }
-            for instrument in subs.scalar {
+            for instrument in &subs.scalar {
                 subscriptions
                     .entry(instrument.clone())
                     .or_insert_with(FeedSubscriptions::new)
@@ -1268,14 +1239,14 @@ impl SignalGraph {
     }
 
     fn build_market_data_update_subscribers(
-        definitions: &BTreeMap<SignalId, Box<dyn Bind>>,
+        definitions: &BTreeMap<SignalId, Definition>,
         order: &[SignalId],
     ) -> (u8, FxHashMap<InstrumentId, MarketDataInstrumentSubscribers>) {
         let mut global_mask = 0u8;
         let mut grouped: FxHashMap<InstrumentId, (u8, [Vec<usize>; 8])> = FxHashMap::default();
         for (index, id) in order.iter().enumerate() {
             let Some(definition) = definitions.get(id) else { continue };
-            let Some((subs, filter)) = definition.subscriptions().market_data else { continue };
+            let Some((subs, filter)) = &definition.subs.market_data else { continue };
             if subs.is_empty() || filter.bits() == 0 {
                 continue;
             }
@@ -1295,7 +1266,6 @@ impl SignalGraph {
         let map = grouped
             .into_iter()
             .map(|(instrument, (mask, by_kind))| {
-                let by_kind = by_kind.map(Arc::<[usize]>::from);
                 (instrument, MarketDataInstrumentSubscribers { mask, by_kind })
             })
             .collect();

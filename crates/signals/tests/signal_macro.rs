@@ -246,23 +246,29 @@ fn event_handlers_read_the_current_event_through_a_computed_input() {
 
 #[test]
 fn foreign_feed_runs_each_signal_in_subscription_order() {
-    let mut registry = SignalRegistry::with_builtins();
-    registry.register_signal::<Pulse>();
-    registry.register_signal::<Quotes>();
+    thread_local! { static ORDER: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) }; }
+    #[derive(Params)]
+    struct Record { instrument: InstrumentId, label: u64 }
+    #[signal(name = "Record", params = Self)]
+    impl Record {
+        #[on(trade(instrument))]
+        fn trade(&mut self, io: PulseIo<'_>, _: &FeedTradeUpdate<'_>) {
+            ORDER.with_borrow_mut(|order| order.push(self.label));
+            io.value.emit(self.label as f64);
+        }
+    }
+    let mut registry = SignalRegistry::new();
+    registry.register_signal::<Record>();
     let configs: Vec<SignalConfig> = serde_json::from_value(json!([
-        {"id":"a", "type":"Quotes"},
-        {"id":"z", "type":"Pulse", "instrument":"EX.A"}
+        {"id":"a", "type":"Record", "instrument":"EX.A", "label":1},
+        {"id":"z", "type":"Record", "instrument":"EX.A", "label":2}
     ])).unwrap();
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
-    let mut feed = Feed::from_levels(
-        "EX.A",
-        vec![FeedBookLevel::aggregate(99.0, 1.0)],
-        vec![FeedBookLevel::aggregate(101.0, 1.0)],
-    );
+    let mut feed = Feed::new("EX.A");
     for id in ["z", "a"] { feed.subscriptions_mut().subscribe_trade_updates(id); }
     let trade = TradeUpdate::new(1, Side::Buy, 101., 1.);
-    let notes = graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
-    assert_eq!(notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["z", "a.touch", "a.price"]);
+    graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
+    ORDER.with_borrow(|order| assert_eq!(order, &[2, 1]));
 }
 
 #[test]
@@ -397,12 +403,14 @@ fn cleanup_runs_even_when_the_handler_publishes_no_changes() {
 
 #[derive(Clone, PartialEq)]
 struct Touch(f64, f64);
+impl ValueEq for Touch {}
 impl Value for Touch {
     const NAME: &'static str = "Touch";
 }
 
 #[derive(PartialEq)]
 struct Print(f64);
+impl ValueEq for Print {}
 impl Value for Print { const NAME: &'static str = "Print"; }
 
 struct Quotes { instrument: InstrumentId }
@@ -499,6 +507,75 @@ fn generic_signals_capture_a_custom_value_only_when_registered() {
     assert!(!graph.is_valid(&"spread".into()));
     graph.on_after_packet();
     assert_eq!(graph.signal_value(&"spread".into()), Some(2.0.into()));
+}
+
+#[test]
+fn validation_and_equality_apply_before_waking_custom_readers() {
+    #[derive(PartialEq)]
+    struct Sample(u64);
+    impl Value for Sample {
+        const NAME: &'static str = "Sample";
+        fn validate(&self) -> bool { self.0 != 3 }
+    }
+    impl ValueEq for Sample {
+        fn check_eq(&self, other: &Self) -> bool { self.0 % 2 == other.0 % 2 }
+    }
+    #[derive(Default)]
+    struct Publish;
+    #[derive(Io)]
+    struct PublishIo<'a> { time: Now<'a>, out: Output<'a, Sample> }
+    #[signal(name = "Publish")]
+    impl Publish {
+        #[on(now)]
+        fn tick(&mut self, io: PublishIo<'_>) {
+            let sample = Sample(io.time.ns());
+            if io.time.ns() == 3 { io.out.emit(sample); } else { io.out.set(sample); }
+        }
+    }
+    #[derive(Default)]
+    struct Read;
+    #[derive(Io)]
+    struct ReadIo<'a> { sample: Input<'a, Sample>, out: Output<'a, i128> }
+    #[signal(name = "Read")]
+    impl Read {
+        #[on(change, ignore_cleanup)]
+        fn observe(&mut self, io: ReadIo<'_>) {
+            io.out.emit_or_invalidate(io.sample.fired().map(|s| i128::from(s.0)));
+        }
+    }
+    let mut registry = SignalRegistry::new();
+    registry.register_signal::<Publish>();
+    registry.register_signal::<Read>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"x","type":"Publish"}, {"id":"seen","type":"Read","sample":"x"}
+    ])).unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    graph.set_now_ns(1);
+    assert!(graph.set_now_ns(5).is_empty());
+    assert_eq!(graph.signal_value(&"seen".into()), Some(SignalValue::Integer(1)));
+    graph.set_now_ns(3);
+    assert!(!graph.is_valid(&"seen".into()));
+    let notes = graph.set_now_ns(7);
+    assert!(!notes[0].update.value_dirty);
+    assert!(notes[0].update.validity_changed);
+    assert_eq!(graph.signal_value(&"seen".into()), Some(SignalValue::Integer(7)));
+}
+
+#[test]
+fn mixed_lists_read_integer_conversions_without_rounding_the_integer_column() {
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"time","type":"Now"},
+        {"id":"n","type":"Constant","value":2},
+        {"id":"sum","type":"LinearCombination","signals":["time","n","time"],"weights":[2,1,-1]}
+    ])).unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let timestamp = (1u64 << 53) + 1;
+    graph.set_now_ns(timestamp);
+    let slot = graph.signal_index(&"time".into()).unwrap();
+    assert_eq!(graph.signal_by_index(slot).unwrap().value, monte_signals::ValueRef::Integer(timestamp.into()));
+    assert_eq!(graph.signal_value(&"sum".into()), Some((timestamp as f64).into()));
+    graph.set_now_ns(7);
+    assert_eq!(graph.signal_value(&"sum".into()), Some(9.0.into()));
 }
 
 #[test]

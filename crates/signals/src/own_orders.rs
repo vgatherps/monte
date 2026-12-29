@@ -198,16 +198,16 @@ pub(crate) struct AdjustedBook {
 }
 
 impl AdjustedBook {
-    // A reader's first output slot identifies it, even when several readers
+    // A reader's node index identifies it, even when several readers
     // share the same cached levels or one names the instrument twice.
-    pub(crate) fn request(&mut self, slot: u32, [bids, asks]: [usize; 2]) -> bool {
+    pub(crate) fn request(&mut self, node: u32, [bids, asks]: [usize; 2]) -> bool {
         self.bid.depth = self.bid.depth.max(bids);
         self.ask.depth = self.ask.depth.max(asks);
-        self.readers.insert(slot, [bids, asks]).is_none()
+        self.readers.insert(node, [bids, asks]).is_none()
     }
 
-    pub(crate) fn reader_level(&self, slot: u32, side: Side, index: usize) -> Option<AdjustedLevel> {
-        let depth = self.readers.get(&slot)?[usize::from(side == Side::Sell)];
+    pub(crate) fn reader_level(&self, node: u32, side: Side, index: usize) -> Option<AdjustedLevel> {
+        let depth = self.readers.get(&node)?[usize::from(side == Side::Sell)];
         if index >= depth { return None; }
         self.level(side, index)
     }

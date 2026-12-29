@@ -1,573 +1,381 @@
-//! Wake masks address nodes. Snapshots and notifications address outputs.
+use crate::data::{Data, bit};
+use crate::nodes::{Frame, Handler, Handlers, Nodes, Target};
+use crate::packet::PacketPlan;
+use crate::*;
 
-use super::*;
-use author::{Array, Binding, Slots, Storage};
-
-impl SignalGraph {
-    pub(super) fn dispatch(&mut self, phase: Phase<'_>, notes: &mut Vec<SignalNotification>) {
-        use Phase::*;
-        self.context.fired.fill(0);
-        let nodes = &mut self.nodes;
-        let mut run = Run {
-            phase,
-            scopes: self.event_scopes.as_ref(),
-            batch: if self.batching { self.packet_plan.as_deref_mut() } else { None },
-            context: &mut self.context,
-            storage: &mut self.storage,
-            pending: &mut self.pending,
-            outputs: &self.outputs,
-            dirty: &mut self.dirty_after_packet,
-            clock_resets: &mut self.clock_resets,
-            #[cfg(feature = "profiling")]
-            order: &self.order,
-            filter: self.notification_filter.as_ref(),
-            notes,
-            #[cfg(feature = "profiling")]
-            event: phase.feed_kind(),
-            #[cfg(feature = "profiling")]
-            profile: &mut self.profile,
-        };
-        let indices: &[usize] = match phase {
-            Startup => {
-                for index in 0..nodes.len() { run.run_node(nodes, index); }
-                &[]
-            }
-            BeforeEndOfPacket => &self.before_end_of_packet_subscribers,
-            AfterPacket | AfterCandle => {
-                // A timer tick has a falling edge after sampling. On a candle
-                // close the pulse belongs to the bar and resets with it instead.
-                if matches!(phase, AfterPacket) && !run.clock_resets.is_empty() {
-                    run.reset_clocks(nodes);
-                    if !run.pending.is_empty() { run.drain(nodes, usize::MAX); }
-                }
-                run.phase = AfterPacket;
-                // Cleanup cannot schedule more cleanup. Drain in node order, one word at a time.
-                while let Some((word, mut mask)) = run.dirty.take_word(usize::MAX) {
-                    while mask != 0 {
-                        let index = word * 64 + mask.trailing_zeros() as usize;
-                        mask &= mask - 1;
-                        run.run_node(nodes, index);
-                    }
-                }
-                if matches!(phase, AfterCandle) {
-                    run.reset_clocks(nodes);
-                    run.phase = AfterPacket;
-                }
-                &[]
-            }
-            Candle(..) => &self.candle_subscribers,
-            Now => &self.now_subscribers,
-            OwnOrders(instrument, delivery) => self.own_resting_order_subscribers.get(instrument)
-                .map_or(&[], |s| s.targets(delivery)),
-            Clock(intervals) => {
-                for &(index, ns) in &self.time_clock_subscribers {
-                    if intervals.contains(&ns) { run.event_node(nodes, index); }
-                }
-                &[]
-            }
-            Book(_) | MultiBook(_) | Trade(_) | Scalar(_) | MarketData { .. } => {
-                let (indices, ids) = match phase {
-                    Book(event) => book_targets(event.feed.subscriptions(), self.id),
-                    MultiBook(event) => book_targets(event.feed.subscriptions(), self.id),
-                    Trade(event) => {
-                        let subs = event.feed.subscriptions();
-                        (
-                            subs.trade_update_subscriber_indices_for_graph(self.id),
-                            subs.trade_update_subscribers(),
-                        )
-                    }
-                    Scalar(event) => (None, event.feed.subscriptions().scalar_update_subscribers()),
-                    MarketData { subscribers, .. } => (Some(subscribers), &[][..]),
-                    _ => unreachable!(),
-                };
-                if indices.map_or(ids.is_empty(), <[usize]>::is_empty) {
-                    return;
-                }
-                if let Some(indices) = indices {
-                    indices
-                } else {
-                    for id in ids {
-                        if let Some(&index) = self.node_indices.get(id) {
-                            run.event_node(nodes, index);
-                        }
-                    }
-                    &[]
-                }
-            }
-            Change | Cleanup | ClockReset => unreachable!(),
-        };
-        for &index in indices {
-            run.event_node(nodes, index);
-        }
-        if !run.pending.is_empty() {
-            #[cfg(feature = "profiling")]
-            let start = profile_start(run.profile.enabled());
-            run.drain(nodes, usize::MAX);
-            #[cfg(feature = "profiling")]
-            if let (Some(kind), Some(start)) = (run.event, start) {
-                run.profile.event_profile_mut(kind).dependency_total.record(start.elapsed());
-            }
-        }
-        if let Some(plan) = run.batch { plan.end_step(); }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Phase<'a> {
-    /// Wake dependents of signals that start valid, before the first event.
-    Startup,
-    Book(&'a FeedBookUpdate<'a>),
-    MultiBook(&'a FeedMultiLevelBookUpdate<'a>),
-    Trade(&'a FeedTradeUpdate<'a>),
-    Scalar(&'a FeedScalarUpdate<'a>),
-    MarketData { event: &'a MarketDataUpdate, subscribers: &'a [usize] },
-    Candle(&'a InstrumentId, &'a Candle),
-    OwnOrders(&'a InstrumentId, own_orders::Delivery),
-    Now,
-    Clock(&'a [u64]),
-    /// Settle inputs through each subscriber before its end-of-packet callback.
-    BeforeEndOfPacket,
-    ClockReset,
-    AfterPacket,
-    AfterCandle,
-    Change,
-    /// An input changed during packet cleanup.
-    Cleanup,
-}
-
-impl Phase<'_> {
-    fn is_cleanup(self) -> bool {
-        matches!(self, Self::AfterPacket | Self::Cleanup)
-    }
-
+pub(super) struct Engine {
+    nodes: Nodes,
+    pub data: Data,
+    pub context: SignalContext,
+    pub order: Vec<SignalId>,
+    pub outputs: Vec<SignalId>,
+    pub notification_filter: Option<NotificationFilter>,
+    pub pending: Vec<u64>,
+    pub after: Vec<u64>,
+    resets: Vec<u64>,
+    pub packet_plan: Option<Box<PacketPlan>>,
+    pub batching: bool,
     #[cfg(feature = "profiling")]
-    fn feed_kind(self) -> Option<SignalEventKind> {
-        match self {
-            Self::Book(_) | Self::MultiBook(_) => Some(SignalEventKind::Book),
-            Self::Trade(_) => Some(SignalEventKind::Trade),
-            Self::Scalar(_) => Some(SignalEventKind::Scalar),
-            Self::MarketData { .. } => Some(SignalEventKind::MarketDataUpdate),
-            _ => None,
-        }
-    }
+    pub profile: SignalGraphProfile,
 }
 
-pub(super) trait Node: nodes::Place {
-    /// Return only the wakes in this node's word. Later words go into `run`.
-    fn call(&mut self, run: &mut Run<'_>) -> u64;
-    fn packet_formula(&mut self) -> Option<&mut dyn packet::PacketFormula> { None }
-    fn subscriptions(&self) -> author::Subscriptions<'_> { Default::default() }
-    fn output_name(&self, _slot: usize) -> Option<&'static str> { None }
-}
-
-pub(super) struct Run<'a> {
-    phase: Phase<'a>,
-    scopes: Option<&'a event_scope::EventScopes>,
-    batch: Option<&'a mut packet::PacketPlan>,
-    context: &'a mut SignalContext,
-    storage: &'a mut Storage,
-    pending: &'a mut PendingSignals,
-    outputs: &'a [SignalId],
-    dirty: &'a mut PendingSignals,
-    clock_resets: &'a mut PendingSignals,
-    #[cfg(feature = "profiling")]
-    order: &'a [SignalId],
-    filter: Option<&'a NotificationFilter>,
-    notes: &'a mut Vec<SignalNotification>,
-    #[cfg(feature = "profiling")]
-    event: Option<SignalEventKind>,
+struct Dispatch<'a> {
+    frame: Frame<'a>,
+    tables: &'a [&'static Handlers],
+    change: &'a [Target],
+    cleanup: &'a [Target],
+    batch: Option<&'a mut PacketPlan>,
     #[cfg(feature = "profiling")]
     profile: &'a mut SignalGraphProfile,
+    #[cfg(feature = "profiling")]
+    order: &'a [SignalId],
+    #[cfg(feature = "profiling")]
+    event: Option<SignalEventKind>,
 }
 
-impl Run<'_> {
+impl Dispatch<'_> {
+    /// Per node: find and clear the lowest bit, load the function and offset,
+    /// call (node_ptr, &frame), OR the result into the register. One AND in
+    /// the block containing the settle limit. Never reload the current word:
+    /// the writer returns local readers and writes only to later blocks.
     #[inline(always)]
-    fn refresh(&mut self, index: usize, spec: &author::Spec, bits: u8) -> SignalUpdate {
-        #[cfg(feature = "profiling")]
-        let start = profile_start(self.profile.enabled());
-        let remember = self.batch.as_ref().is_some_and(|p| p.inputs[index]);
-        let old = remember.then(|| SignalContext::numeric_value(&self.context.snapshots[index]));
-        let update = self.storage.finish_output(self.context, index, spec, bits);
-        if update.has_changes() && let Some(old) = old {
-            self.batch.as_mut().unwrap().remember(index, old);
+    fn block<const LIMITED: bool, const BATCH: bool, const TIMED: bool>(
+        &mut self, block: usize, table: &[Target], through: u64,
+    ) {
+        // SAFETY: pending contains only validated node indices. Tables have one
+        // target per node, installed with that node's concrete handler type.
+        unsafe {
+            let slot = self.frame.pending.add(block);
+            let mut word = *slot;
+            if word & through == 0 { return; }
+            let deferred = if BATCH { self.batch.as_ref().unwrap().masks[block] } else { 0 };
+            let allowed = through & !deferred;
+            loop {
+                let next = if LIMITED || BATCH { word & allowed } else { word };
+                if next == 0 { break; }
+                let index = block * 64 + next.trailing_zeros() as usize;
+                if BATCH { word ^= next & next.wrapping_neg(); } else { word &= word - 1; }
+                let target = *table.get_unchecked(index);
+                let node = self.frame.nodes.add(target.offset as usize);
+                #[cfg(feature = "profiling")]
+                let start = TIMED.then(Instant::now);
+                word |= (target.handler)(node, &self.frame);
+                #[cfg(feature = "profiling")]
+                if let Some(start) = start { self.record_change(index, table, start); }
+            }
+            if BATCH { self.batch.as_mut().unwrap().defer(block, word & through); }
+            *slot = if LIMITED { word & !through } else { 0 };
         }
-        #[cfg(feature = "profiling")]
-        if update.has_changes() {
-            self.record_refresh(start);
-        }
-        update
     }
 
-    #[inline(always)]
-    fn publish(
-        &mut self,
-        index: usize,
-        update: SignalUpdate,
-        wake: &impl Wake,
-        ordinal: usize,
-    ) -> u64 {
-        #[cfg(feature = "profiling")]
-        let start = profile_start(self.profile.enabled());
-        self.context.fired[index / 64] |= 1 << (index % 64);
-        if matches!(self.phase, Phase::Startup) { return wake.wake(self, ordinal); }
-        if self.filter.is_none_or(|filter| filter.selected[index]) {
-            self.notes.push(SignalNotification {
-                id: self.outputs[index].clone(),
-                update,
-            });
-        }
-        let local = wake.wake(self, ordinal);
-        #[cfg(feature = "profiling")]
-        self.record_publication(start);
-        local
-    }
-
-    fn reset_clocks(&mut self, nodes: &mut nodes::Nodes) {
-        self.phase = Phase::ClockReset;
-        while let Some(index) = self.clock_resets.first() {
-            self.clock_resets.remove(index);
-            self.run_node(nodes, index);
+    fn drain<const BATCH: bool, const TIMED: bool>(&mut self, first: usize, end: usize, table: &[Target]) {
+        for block in first..end {
+            self.block::<false, BATCH, TIMED>(block, table, u64::MAX);
         }
     }
 
     #[inline]
-    fn event_node(&mut self, nodes: &mut nodes::Nodes, index: usize) {
-        if !self.pending.is_empty() { self.drain(nodes, index); }
-        self.run_node(nodes, index);
-    }
-
-    #[inline]
-    fn run_node(&mut self, nodes: &mut nodes::Nodes, index: usize) {
-        if self.scopes.is_some_and(|s| !s.reaches(index, matches!(self.phase, Phase::Now))) { return; }
-        let local = nodes[index].call(self);
-        if local != 0 {
-            self.pending.insert_mask(index / 64, local);
+    fn deliver<const BATCH: bool, const TIMED: bool>(
+        &mut self, subscribers: impl Iterator<Item = usize>,
+        invoke: impl Fn(&Handlers, *mut u8, &Frame<'_>) -> u64,
+        #[cfg(feature = "profiling")] kind: Callback,
+    ) {
+        let mut first = 0;
+        for index in subscribers {
+            // Feed subscription indices are public input. Check before indexing any word.
+            let table = self.tables[index];
+            let block = index / 64;
+            // A foreign feed can go backwards. Its direct call can put work
+            // back in any block from this one on, but never in an earlier one.
+            if first < block { self.drain::<BATCH, TIMED>(first, block, self.change); }
+            first = block;
+            let limit = u64::MAX >> (63 - index % 64);
+            self.block::<true, BATCH, TIMED>(block, self.change, limit);
+            // SAFETY: the table and offset belong to the same installed node.
+            unsafe {
+                let ptr = self.frame.nodes.add(self.change[index].offset as usize);
+                #[cfg(feature = "profiling")]
+                let start = TIMED.then(Instant::now);
+                let local = invoke(table, ptr, &self.frame);
+                *self.frame.pending.add(block) |= local;
+                #[cfg(feature = "profiling")]
+                if let Some(start) = start { self.record_event(index, kind, start); }
+            }
+        }
+        #[cfg(feature = "profiling")]
+        let start = TIMED.then(Instant::now);
+        self.drain::<BATCH, TIMED>(first, self.change.len().div_ceil(64), self.change);
+        #[cfg(feature = "profiling")]
+        if let (Some(start), Some(kind)) = (start, self.event) {
+            self.profile.event_profile_mut(kind).dependency_total.record(start.elapsed());
         }
     }
 
-    fn drain(&mut self, nodes: &mut nodes::Nodes, through: usize) {
-        let phase = self.phase;
-        self.phase = if phase.is_cleanup() { Phase::Cleanup } else { Phase::Change };
-        while let Some((word, mut pending)) = self.pending.take_word(through) {
-            let allowed = if word == through / 64 {
-                u64::MAX >> (63 - through % 64)
-            } else {
-                u64::MAX
-            };
-            while pending & allowed != 0 {
-                #[cfg(feature = "profiling")]
-                let start = profile_start(self.profile.enabled());
-                let index = word * 64 + pending.trailing_zeros() as usize;
-                #[cfg(feature = "profiling")]
-                if let (Some(kind), Some(start)) = (self.event, start) {
-                    self.profile
-                        .event_profile_mut(kind)
-                        .dependency_dirty_check
-                        .record(start.elapsed());
+    fn direct<const TIMED: bool>(&mut self, index: usize, handler: Handler) {
+        #[cfg(feature = "profiling")]
+        let start = TIMED.then(Instant::now);
+        // SAFETY: only handlers from this node's own table are passed here.
+        unsafe {
+            let ptr = self.frame.nodes.add(self.change[index].offset as usize);
+            *self.frame.pending.add(index / 64) |= handler(ptr, &self.frame);
+        }
+        #[cfg(feature = "profiling")]
+        if let Some(start) = start {
+            self.profile.record_after_packet_callback(&self.order[index], start.elapsed());
+        }
+    }
+
+    fn tail<const TIMED: bool>(&mut self, candle: bool, scopes: Option<&event_scope::EventScopes>) {
+        let blocks = self.tables.len().div_ceil(64);
+        let reset = |pass: &mut Self| {
+            for block in 0..blocks {
+                // SAFETY: one reset word per node block; clocks schedule themselves.
+                let mut word = unsafe { pass.frame.resets.add(block).replace(0) };
+                while word != 0 {
+                    let i = pop(block, &mut word);
+                    if candle || scopes.is_none_or(|s| s.reaches(i, false)) {
+                        pass.direct::<TIMED>(i, pass.tables[i].clock_reset.unwrap());
+                    }
                 }
-                pending &= pending - 1;
-                if self.scopes.is_some_and(|s| !s.reaches(index, false)) { continue; }
-                if self.batch.as_mut().is_some_and(|plan| plan.defer(index)) { continue; }
-                pending |= nodes[index].call(self);
             }
-            if pending != 0 {
-                self.pending.insert_mask(word, pending);
-                break;
-            }
-        }
-        self.phase = phase;
-    }
-}
-
-#[derive(Default)]
-pub(super) struct Wakes {
-    pub(super) always: Vec<Edge>,
-    pub(super) gated: BTreeMap<usize, Vec<Edge>>,
-}
-
-pub(super) struct Edge {
-    pub(super) word: usize,
-    pub(super) mask: u64,
-}
-
-trait Wake: 'static {
-    fn wake(&self, run: &mut Run<'_>, ordinal: usize) -> u64;
-}
-
-impl Wake for Box<[Many]> {
-    fn wake(&self, run: &mut Run<'_>, ordinal: usize) -> u64 {
-        self[ordinal].wake(run, 0)
-    }
-}
-
-struct Local(u64);
-struct One {
-    local: u64,
-    word: usize,
-    mask: u64,
-}
-struct Many {
-    always: Masks,
-    gated: Box<[(usize, Masks)]>,
-}
-
-struct Masks {
-    local: u64,
-    remote: Box<[Edge]>,
-}
-
-impl Masks {
-    fn new(index: usize, edges: Vec<Edge>) -> Self {
-        let mut edges = edges.into_iter().peekable();
-        let local = edges.next_if(|edge| edge.word == index / 64).map_or(0, |edge| edge.mask);
-        Self { local, remote: edges.collect() }
-    }
-}
-
-impl Wake for Local {
-    fn wake(&self, _: &mut Run<'_>, _: usize) -> u64 {
-        self.0
-    }
-}
-
-impl Wake for One {
-    fn wake(&self, run: &mut Run<'_>, _: usize) -> u64 {
-        run.pending.insert_mask(self.word, self.mask);
-        self.local
-    }
-}
-
-impl Wake for Many {
-    fn wake(&self, run: &mut Run<'_>, ordinal: usize) -> u64 {
-        let mut local = self.always.wake(run, ordinal);
-        // If the clock turns on later in this propagation it will wake the group itself.
-        for (clock, masks) in &self.gated {
-            let value = run.context.numeric[*clock].get();
-            if value.is_finite() && value != 0.0 { local |= masks.wake(run, ordinal); }
-        }
-        local
-    }
-}
-
-impl Wake for Masks {
-    fn wake(&self, run: &mut Run<'_>, _: usize) -> u64 {
-        for edge in &self.remote {
-            run.pending.insert_mask(edge.word, edge.mask);
-        }
-        self.local
-    }
-}
-
-struct CalculationNode<C: Calculation, W> {
-    signal: C,
-    slots: Slots<C>,
-    index: usize,
-    wake: W,
-}
-
-pub(super) trait Bind {
-    fn outputs(&self) -> &'static [author::Spec];
-    fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>);
-    fn subscriptions(&self) -> author::Subscriptions<'_>;
-    fn bind(self: Box<Self>, index: usize, slot: usize, ctx: &SignalContext, storage: &mut Storage, edges: &mut [Wakes]) -> Box<dyn Node>;
-}
-
-impl<C: Calculation> Bind for Binding<C> {
-    fn outputs(&self) -> &'static [author::Spec] {
-        Ports::<C>::OUTPUTS
-    }
-    fn visit_inputs(&self, visit: &mut author::InputVisitor<'_>) {
-        self.visit(visit);
-    }
-    fn subscriptions(&self) -> author::Subscriptions<'_> {
-        self.signal.subscriptions()
-    }
-    fn bind(
-        self: Box<Self>,
-        index: usize,
-        slot: usize,
-        ctx: &SignalContext,
-        storage: &mut Storage,
-        edges: &mut [Wakes],
-    ) -> Box<dyn Node> {
-        let slots = self.resolve(slot, ctx, storage);
-        let signal = self.signal;
-        let mut wakes = edges.iter_mut().map(|e| Many {
-            always: Masks::new(index, std::mem::take(&mut e.always)),
-            gated: std::mem::take(&mut e.gated).into_iter()
-                .map(|(clock, masks)| (clock, Masks::new(index, masks))).collect(),
-        });
-        if Ports::<C>::OUTPUTS.len() > 1 {
-            return calculation_node::<C, _>(signal, slots, index, wakes.collect::<Box<[_]>>());
-        }
-        let wake = wakes.next().unwrap();
-        if !wake.gated.is_empty() { return calculation_node::<C, _>(signal, slots, index, wake); }
-        let wake = wake.always;
-        let local = wake.local;
-        match &*wake.remote {
-            [] => calculation_node::<C, _>(signal, slots, index, Local(local)),
-            [edge] => calculation_node::<C, _>(signal, slots, index, One {
-                local, word: edge.word, mask: edge.mask,
-            }),
-            _ => calculation_node::<C, _>(signal, slots, index, wake),
-        }
-    }
-}
-
-fn calculation_node<C: Calculation, W: Wake + 'static>(
-    signal: C,
-    slots: Slots<C>,
-    index: usize,
-    wake: W,
-) -> Box<dyn Node> {
-    Box::new(CalculationNode::<C, _> { signal, slots, index, wake })
-}
-
-impl<C: Calculation, W: Wake> packet::PacketFormula for CalculationNode<C, W> {
-    fn starts_batch(&self) -> bool {
-        std::any::TypeId::of::<C>() == std::any::TypeId::of::<LinearCombinationSignal>()
-    }
-
-    fn evaluate(&mut self, context: &SignalContext, storage: &mut Storage) -> Option<f64> {
-        let slots = self.slots.offsets();
-        let flags = [std::cell::Cell::new(0)];
-        let slot = &context.numeric[slots[0] as usize];
-        // Only the numeric cache is speculative. No publication or wake here.
-        let old = slot.replace(f64::NAN);
-        self.signal.on_change(&storage.call(context, slots, &flags));
-        let value = slot.replace(old);
-        value.is_finite().then_some(value)
-    }
-}
-
-impl<C: Calculation, W: Wake> Node for CalculationNode<C, W> {
-    fn packet_formula(&mut self) -> Option<&mut dyn packet::PacketFormula> {
-        use std::any::TypeId;
-        let ty = TypeId::of::<C>();
-        (ty == TypeId::of::<LinearCombinationSignal>() || ty == TypeId::of::<ExpressionSignal>()).then_some(self)
-    }
-
-    fn subscriptions(&self) -> author::Subscriptions<'_> { self.signal.subscriptions() }
-
-    fn output_name(&self, slot: usize) -> Option<&'static str> {
-        let outputs = Ports::<C>::OUTPUTS;
-        (outputs.len() > 1).then(|| outputs[slot - self.slots.offsets()[0] as usize].key)
-    }
-
-    fn call(&mut self, run: &mut Run<'_>) -> u64 {
-        #[cfg(feature = "profiling")]
-        let start = profile_start(run.profile.enabled());
-        let slots = self.slots.offsets();
-        let flags = Slots::<C>::flags();
-        let flags = flags.as_ref();
-        let call = run.storage.call(run.context, slots, flags);
-        let signal = &mut self.signal;
-        let ran = match run.phase {
-            Phase::Change => signal.on_change(&call),
-            Phase::Cleanup => signal.on_cleanup(&call),
-            Phase::BeforeEndOfPacket => signal.on_before_end_of_packet(&call),
-            Phase::AfterPacket => signal.on_after_packet(&call),
-            Phase::Book(event) => signal.on_book(&call, event),
-            Phase::MultiBook(event) => signal.on_multi_book(&call, event),
-            Phase::Trade(event) => signal.on_trade(&call, event),
-            Phase::Scalar(event) => signal.on_scalar(&call, event),
-            Phase::Candle(instrument, candle) => {
-                if !signal.subscriptions().candle.contains(instrument) { return 0; }
-                signal.on_candle(&call, candle)
-            }
-            Phase::Clock(_) => {
-                if C::CLOCK_RESET { run.clock_resets.insert(self.index); }
-                signal.on_clock(&call)
-            }
-            Phase::ClockReset => signal.on_clock_reset(&call),
-            Phase::AfterCandle => unreachable!(),
-            Phase::MarketData { event, .. } => signal.on_market_data(&call, event),
-            Phase::Now => signal.on_now(&call),
-            Phase::Startup => {
-                signal.on_startup(&call);
-                false
-            }
-            Phase::OwnOrders(instrument, _) => signal.on_own_orders(&call, instrument),
         };
-        #[cfg(feature = "profiling")]
-        run.record_callback(self.index, start);
-        let mut local = 0;
-        #[cfg(feature = "profiling")]
-        let mut changed = false;
-        Ports::<C>::for_each_output(|i| {
-            let bits = flags[i].get();
-            if bits == 0 { return; }
-            let slot = slots[i] as usize;
-            let update = run.refresh(slot, &Ports::<C>::OUTPUTS[i], bits);
-            if !update.has_changes() { return; }
-            local |= run.publish(slot, update, &self.wake, i);
-            #[cfg(feature = "profiling")]
-            { changed = true; }
-        });
-        if C::AFTER && ran && !run.phase.is_cleanup() {
-            run.dirty.insert(self.index);
+        if !candle {
+            reset(self);
+            self.drain::<false, TIMED>(0, blocks, self.change);
         }
-        #[cfg(feature = "profiling")]
-        if !changed && run.profile.enabled() && matches!(run.phase, Phase::Change | Phase::Cleanup) {
-            run.profile.context_refresh_skipped += 1;
+        // All packet handlers must see their inputs before cleanup propagates.
+        for block in 0..blocks {
+            // SAFETY: one after word per node block; only subscribed nodes set bits.
+            let mut word = unsafe { self.frame.after.add(block).replace(0) };
+            while word != 0 {
+                let i = pop(block, &mut word);
+                self.direct::<TIMED>(i, self.tables[i].after_packet.unwrap());
+            }
         }
-        local
+        if candle { reset(self); }
+        self.drain::<false, TIMED>(0, blocks, self.cleanup);
     }
 }
 
-fn book_targets(subs: &FeedSubscriptions, graph: u64) -> (Option<&[usize]>, &[SignalId]) {
-    (
-        subs.book_update_subscriber_indices_for_graph(graph),
-        subs.book_update_subscribers(),
-    )
+fn pop(block: usize, word: &mut u64) -> usize {
+    let i = block * 64 + word.trailing_zeros() as usize;
+    *word &= *word - 1;
+    i
+}
+
+impl Engine {
+    pub fn new(nodes: Nodes, data: Data, context: SignalContext, order: Vec<SignalId>, outputs: Vec<SignalId>) -> Self {
+        let blocks = order.len().div_ceil(64);
+        Self {
+            nodes, data, context, order, outputs, notification_filter: None,
+            pending: vec![0; blocks], after: vec![0; blocks], resets: vec![0; blocks],
+            packet_plan: None, batching: false,
+            #[cfg(feature = "profiling")]
+            profile: SignalGraphProfile::default(),
+        }
+    }
+
+    fn dispatch(&mut self) -> Dispatch<'_> {
+        Dispatch {
+            frame: Frame {
+                ctx: &self.context, nodes: self.nodes.arena.base(), data: self.data.arena.base(),
+                valid: self.data.valid.as_mut_ptr(), changed: self.data.changed.as_mut_ptr(),
+                flipped: self.data.flipped.as_mut_ptr(), pending: self.pending.as_mut_ptr(),
+                after: self.after.as_mut_ptr(), resets: self.resets.as_mut_ptr(),
+            },
+            tables: &self.nodes.handlers, change: &self.nodes.change, cleanup: &self.nodes.cleanup,
+            batch: if self.batching { self.packet_plan.as_deref_mut() } else { None },
+            #[cfg(feature = "profiling")]
+            profile: &mut self.profile,
+            #[cfg(feature = "profiling")]
+            order: &self.order,
+            #[cfg(feature = "profiling")]
+            event: None,
+        }
+    }
+
+    pub fn start(&mut self) {
+        let mut pass = self.dispatch();
+        for (index, table) in pass.tables.iter().enumerate() {
+            if let Some(handler) = table.startup { pass.direct::<false>(index, handler); }
+        }
+        pass.drain::<false, false>(0, pass.change.len().div_ceil(64), pass.change);
+        self.data.changed.fill(0);
+        self.data.flipped.fill(0);
+    }
+
+    fn deliver(&mut self, subscribers: impl Iterator<Item = usize>,
+        invoke: impl Fn(&Handlers, *mut u8, &Frame<'_>) -> u64,
+        #[cfg(feature = "profiling")] kind: Callback,
+        notes: &mut Vec<SignalNotification>,
+    ) {
+        let mut pass = self.dispatch();
+        #[cfg(feature = "profiling")]
+        if let Callback::Feed(event) = kind { pass.event = Some(event); }
+        macro_rules! deliver {
+            ($timed:literal) => {
+                if pass.batch.is_some() {
+                    pass.deliver::<true, $timed>(subscribers, invoke, #[cfg(feature = "profiling")] kind);
+                } else {
+                    pass.deliver::<false, $timed>(subscribers, invoke, #[cfg(feature = "profiling")] kind);
+                }
+            };
+        }
+        #[cfg(feature = "profiling")]
+        if pass.profile.enabled() {
+            deliver!(true);
+            return self.complete(notes);
+        }
+        deliver!(false);
+        self.complete(notes);
+    }
+
+    pub fn tail_is_empty(&self) -> bool {
+        self.after.iter().chain(&self.resets).all(|&word| word == 0)
+    }
+
+    pub fn finish(&mut self, candle: bool, scopes: Option<&event_scope::EventScopes>, notes: &mut Vec<SignalNotification>) {
+        let mut pass = self.dispatch();
+        #[cfg(feature = "profiling")]
+        if pass.profile.enabled() {
+            pass.tail::<true>(candle, scopes);
+            return self.complete(notes);
+        }
+        pass.tail::<false>(candle, scopes);
+        self.complete(notes);
+    }
+
+    pub fn propagate(&mut self) {
+        let mut pass = self.dispatch();
+        #[cfg(feature = "profiling")]
+        if pass.profile.enabled() {
+            return pass.drain::<false, true>(0, pass.change.len().div_ceil(64), pass.change);
+        }
+        pass.drain::<false, false>(0, pass.change.len().div_ceil(64), pass.change);
+    }
+
+    pub fn complete(&mut self, notes: &mut Vec<SignalNotification>) {
+        if self.batching { self.packet_plan.as_mut().unwrap().end_step(&self.data); }
+        for block in 0..self.data.changed.len() {
+            let changed = std::mem::take(&mut self.data.changed[block]);
+            let flipped = std::mem::take(&mut self.data.flipped[block]);
+            let mut word = changed | flipped;
+            if let Some(filter) = &self.notification_filter { word &= filter.selected[block]; }
+            while word != 0 {
+                let i = pop(block, &mut word);
+                notes.push(SignalNotification {
+                    id: self.outputs[i].clone(),
+                    update: SignalUpdate { value_dirty: changed & bit(i) != 0, validity_changed: flipped & bit(i) != 0 },
+                });
+            }
+        }
+    }
 }
 
 #[cfg(feature = "profiling")]
-impl Run<'_> {
-    fn record_callback(&mut self, index: usize, start: Option<Instant>) {
-        let Some(start) = start else { return };
+#[derive(Clone, Copy)]
+enum Callback { Feed(SignalEventKind), Clock, Before, Other }
+
+#[cfg(feature = "profiling")]
+impl Dispatch<'_> {
+    fn record_change(&mut self, index: usize, table: &[Target], start: Instant) {
         let elapsed = start.elapsed();
         let id = &self.order[index];
-        match self.phase {
-            Phase::Change | Phase::BeforeEndOfPacket => self.profile.record_signal_update(id, elapsed),
-            Phase::Clock(_) => self.profile.record_time_clock_callback(id, elapsed),
-            Phase::ClockReset | Phase::AfterPacket => self.profile.record_after_packet_callback(id, elapsed),
-            Phase::Cleanup => self.profile.record_after_packet_signal_change(id, elapsed),
-            _ if self.event.is_some() => self.profile.record_feed_callback(id, elapsed),
-            _ => return,
-        }
-        if let Some(kind) = self.event {
-            let event = self.profile.event_profile_mut(kind);
-            if matches!(self.phase, Phase::Change) {
-                event.dependency_value_callback.record(elapsed);
-            } else {
-                event.feed_callback.record(elapsed);
+        if std::ptr::eq(table, self.cleanup) {
+            self.profile.record_after_packet_signal_change(id, elapsed);
+        } else {
+            self.profile.record_signal_update(id, elapsed);
+            if let Some(kind) = self.event {
+                self.profile.event_profile_mut(kind).dependency_value_callback.record(elapsed);
             }
         }
     }
 
-    fn record_refresh(&mut self, start: Option<Instant>) {
-        let Some(start) = start else { return };
+    fn record_event(&mut self, index: usize, kind: Callback, start: Instant) {
         let elapsed = start.elapsed();
-        self.profile.context_refresh.record(elapsed);
-        if let Some(kind) = self.event {
-            let event = self.profile.event_profile_mut(kind);
-            if matches!(self.phase, Phase::Change) {
-                event.dependency_value_context_refresh.record(elapsed);
-            } else {
-                event.feed_context_refresh.record(elapsed);
+        let id = &self.order[index];
+        match kind {
+            Callback::Feed(kind) => {
+                self.profile.record_feed_callback(id, elapsed);
+                self.profile.event_profile_mut(kind).feed_callback.record(elapsed);
             }
+            Callback::Clock => self.profile.record_time_clock_callback(id, elapsed),
+            Callback::Before => self.profile.record_signal_update(id, elapsed),
+            Callback::Other => {}
         }
     }
+}
 
-    fn record_publication(&mut self, start: Option<Instant>) {
-        if let (Some(kind), Some(start)) = (self.event, start) {
-            let event = self.profile.event_profile_mut(kind);
-            if matches!(self.phase, Phase::Change) {
-                event.dependency_value_record_update.record(start.elapsed());
-            } else {
-                event.feed_record_update.record(start.elapsed());
+// A feed borrowed from another graph can name a node without this handler.
+macro_rules! invoke {
+    ($field:ident $(, $event:expr)?) => {
+        |table, ptr, frame| {
+            let Some(handler) = table.$field else { return 0 };
+            // SAFETY: deliver pairs the table and node from the same graph index.
+            unsafe { handler(ptr, frame $(, $event)?) }
+        }
+    };
+}
+
+impl Engine {
+    pub fn market_data_event(&mut self, event: &MarketDataUpdate, indices: &[usize], notes: &mut Vec<SignalNotification>) {
+        self.deliver(indices.iter().copied(), invoke!(market_data, event), #[cfg(feature = "profiling")] Callback::Feed(SignalEventKind::MarketDataUpdate), notes);
+    }
+}
+
+macro_rules! feed {
+    ($method:ident, $kind:ident, $field:ident, $event:ty, $indices:ident, $ids:ident) => {
+        pub(super) fn $method(&mut self, event: &$event, notes: &mut Vec<SignalNotification>) {
+            let subs = event.feed.subscriptions();
+            if let Some(indices) = subs.$indices(self.id) {
+                if indices.is_empty() { return; }
+                self.engine.deliver(indices.iter().copied(), invoke!($field, event),
+                    #[cfg(feature = "profiling")] Callback::Feed(SignalEventKind::$kind), notes);
+            } else if !subs.$ids().is_empty() {
+                let indices = subs.$ids().iter().filter_map(|id| self.node_indices.get(id).copied());
+                self.engine.deliver(indices, invoke!($field, event),
+                    #[cfg(feature = "profiling")] Callback::Feed(SignalEventKind::$kind), notes);
             }
+        }
+    };
+}
+
+impl SignalGraph {
+    feed!(book_event, Book, book, FeedBookUpdate<'_>, book_update_subscriber_indices_for_graph, book_update_subscribers);
+    feed!(multi_book_event, Book, multi_book, FeedMultiLevelBookUpdate<'_>, book_update_subscriber_indices_for_graph, book_update_subscribers);
+    feed!(trade_event, Trade, trade, FeedTradeUpdate<'_>, trade_update_subscriber_indices_for_graph, trade_update_subscribers);
+
+    pub(super) fn scalar_event(&mut self, event: &FeedScalarUpdate<'_>, notes: &mut Vec<SignalNotification>) {
+        let ids = event.feed.subscriptions().scalar_update_subscribers();
+        if ids.is_empty() { return; }
+        let indices = ids.iter().filter_map(|id| self.node_indices.get(id).copied());
+        self.engine.deliver(indices, invoke!(scalar, event), #[cfg(feature = "profiling")] Callback::Feed(SignalEventKind::Scalar), notes);
+    }
+
+    pub(super) fn orders_event(&mut self, instrument: &InstrumentId, delivery: own_orders::Delivery, notes: &mut Vec<SignalNotification>) {
+        let Some(subscribers) = self.own_resting_order_subscribers.get(instrument) else { return };
+        let indices = subscribers.targets(delivery).iter().copied().filter(|&i| self.event_scopes.as_ref().is_none_or(|s| s.reaches(i, false)));
+        self.engine.deliver(indices, invoke!(own_orders, instrument), #[cfg(feature = "profiling")] Callback::Other, notes);
+    }
+
+    pub(super) fn now_event(&mut self, notes: &mut Vec<SignalNotification>) {
+        let indices = self.now_subscribers.iter().copied().filter(|&i| self.event_scopes.as_ref().is_none_or(|s| s.reaches(i, true)));
+        self.engine.deliver(indices, invoke!(now), #[cfg(feature = "profiling")] Callback::Other, notes);
+    }
+
+    pub(super) fn before_event(&mut self, notes: &mut Vec<SignalNotification>) {
+        let indices = self.before_end_of_packet_subscribers.iter().copied().filter(|&i| self.event_scopes.as_ref().is_none_or(|s| s.reaches(i, false)));
+        self.engine.deliver(indices, invoke!(before_end_of_packet), #[cfg(feature = "profiling")] Callback::Before, notes);
+    }
+
+    pub(super) fn clock_event(&mut self, intervals: &[u64], notes: &mut Vec<SignalNotification>) {
+        let indices = self.time_clock_subscribers.iter().filter_map(|&(i, ns)| intervals.contains(&ns).then_some(i));
+        self.engine.deliver(indices, invoke!(clock), #[cfg(feature = "profiling")] Callback::Clock, notes);
+    }
+
+    pub(super) fn candle_event(&mut self, instrument: &InstrumentId, event: &Candle, notes: &mut Vec<SignalNotification>) {
+        if let Some(indices) = self.candle_subscribers.get(instrument) {
+            self.engine.deliver(indices.iter().copied(), invoke!(candle, event), #[cfg(feature = "profiling")] Callback::Other, notes);
         }
     }
 }

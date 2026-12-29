@@ -1,13 +1,8 @@
 use crate::prelude::*;
 
 #[derive(Params)]
-struct BlockchainParams {
-    instrument: InstrumentId,
-}
-
 pub(crate) struct BlockchainSignal {
     instrument: InstrumentId,
-    transaction_hash: Option<String>,
 }
 
 #[derive(Io)]
@@ -19,26 +14,17 @@ pub(crate) struct BlockchainIo<'a> {
 }
 
 /// Blockchain metadata on the latest book update for an instrument.
-#[signal(name = "Blockchain")]
+#[signal(name = "Blockchain", params = Self)]
 impl BlockchainSignal {
-    #[init]
-    fn init(params: BlockchainParams) -> Result<Self, BuildError> {
-        Ok(Self { instrument: params.instrument, transaction_hash: None })
-    }
-
     #[on(book(instrument))]
     fn update(&mut self, io: BlockchainIo<'_>, event: &FeedBookUpdate<'_>) {
         let feed = event.feed;
         io.block_number.set_or_invalidate(feed.block_number().map(Into::into));
         io.transaction_index.set_or_invalidate(feed.transaction_index().map(Into::into));
         io.log_index.set_or_invalidate(feed.log_index().map(Into::into));
-        // Copying the text on every update is slow, and one transaction spans many.
-        if self.transaction_hash.as_deref() == feed.transaction_hash() { return; }
         if let Some(hash) = feed.transaction_hash() {
-            hash.clone_into(self.transaction_hash.get_or_insert_default());
-            io.transaction_hash.set(hash.to_owned());
+            io.transaction_hash.set_str(hash);
         } else {
-            self.transaction_hash = None;
             io.transaction_hash.invalidate();
         }
     }
@@ -56,22 +42,19 @@ mod tests {
 
     #[test]
     fn repeated_book_updates_do_not_write_the_same_hash_again() {
-        use crate::author::{Io, Storage};
-        use std::cell::Cell;
-
-        let mut signal = BlockchainSignal::init(BlockchainParams { instrument: "EX.A".into() }).unwrap();
+        let mut graph = SignalGraph::from_configs(
+            &[signal_config("chain", "Blockchain", vec![("instrument", "EX.A".into())])],
+            &SignalRegistry::with_builtins(),
+        ).unwrap();
         let mut feed = Feed::new("EX.A");
-        let ctx = crate::SignalContext::new(Default::default(), vec![]);
-        let mut storage = Storage::new(4);
+        graph.apply_feed_subscriptions(&mut feed);
         let mut publish = |log, hash: &str| {
             let update = BookUpdate::new(1, Side::Buy, 9., 0., 1.).with_blockchain_attrs(
                 BlockchainAttrs::new(77, 12, log).with_transaction_hash(hash),
             );
             feed.apply_book_update(&update);
-            let flags = [const { Cell::new(0) }; 4];
-            let call = storage.call(&ctx, &[0, 1, 2, 3], &flags);
-            signal.update(BlockchainIo::view(&call), &FeedBookUpdate::new(&feed, update));
-            flags[3].get() != 0
+            graph.on_book_update(&FeedBookUpdate::new(&feed, update))
+                .iter().any(|note| note.id.as_str() == "chain.transaction_hash")
         };
         assert!(publish(34, "0xa"));
         assert!(!publish(35, "0xa"));

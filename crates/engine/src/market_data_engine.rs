@@ -381,17 +381,6 @@ impl MarketDataEngineProfile {
         write_counter_line(&mut output, "signal_updates", &signal_graph.signal_updates);
         write_counter_line(
             &mut output,
-            "context_refresh",
-            &signal_graph.context_refresh,
-        );
-        writeln!(
-            &mut output,
-            "  context_refresh_skipped: {}",
-            signal_graph.context_refresh_skipped
-        )
-        .expect("write to string");
-        write_counter_line(
-            &mut output,
             "after_packet_callbacks",
             &signal_graph.after_packet_callbacks,
         );
@@ -496,32 +485,11 @@ impl MarketDataEngineProfile {
 fn write_event_phase_profile(output: &mut String, label: &str, profile: &SignalEventPhaseProfile) {
     writeln!(output, "{label}:").expect("write to string");
     write_counter_line(output, "feed_callback", &profile.feed_callback);
-    write_counter_line(
-        output,
-        "feed_context_refresh",
-        &profile.feed_context_refresh,
-    );
-    write_counter_line(output, "feed_record_update", &profile.feed_record_update);
     write_counter_line(output, "dependency_total", &profile.dependency_total);
-    write_counter_line(
-        output,
-        "dependency_dirty_check",
-        &profile.dependency_dirty_check,
-    );
     write_counter_line(
         output,
         "dependency_value_callback",
         &profile.dependency_value_callback,
-    );
-    write_counter_line(
-        output,
-        "dependency_value_context_refresh",
-        &profile.dependency_value_context_refresh,
-    );
-    write_counter_line(
-        output,
-        "dependency_value_record_update",
-        &profile.dependency_value_record_update,
     );
 }
 

@@ -1,31 +1,23 @@
-//! Batch pure formulas only when every consumer accepts final packet values.
-//! Keep a reversible log of numeric inputs: on invalidation the last valid
-//! number may come from *inside* this packet, affecting both Actor callbacks.
+//! Defer pure formula suffixes only when every reader accepts packet-final values.
+//! If the last result is invalid, its retained value may have come from inside
+//! this packet. Replay the input changes in that case, without replaying feeds.
+use super::{Engine, ExpressionSignal, LinearCombinationSignal, SignalGraph, SignalId, SignalNotification};
+use crate::data::{Data, bit};
+use std::any::TypeId;
 
-use super::{SignalContext, SignalGraph, SignalId, SignalNotification};
-
-/// A dependency-only formula whose entire state is its number and validity.
-/// Both dependency callbacks must recompute from the context's numeric cache
-/// alone. No clocks, direct subscriptions, history, cleanup or side effects.
-pub(super) trait PacketFormula {
-    /// Reductions benefit from batching. Cheap transforms only join a
-    /// batch when needed to carry a reduction to an Actor.
-    fn starts_batch(&self) -> bool;
-
-    fn evaluate(&mut self, context: &SignalContext, storage: &mut crate::author::Storage) -> Option<f64>;
-}
+type Number = (f64, bool);
 
 #[derive(Default)]
 pub(super) struct PacketPlan {
-    // Bit positions follow topological order. Larger plans stay eager.
-    bit: Vec<u64>,
+    pub masks: Vec<u64>,
+    deferred: Vec<u64>,
     nodes: Vec<usize>,
     children: Vec<u64>,
-    pub(super) inputs: Vec<bool>,
     outputs: Vec<usize>,
-    changes: Vec<(usize, f64)>,
+    saved: Vec<Number>,
+    inputs: Vec<(usize, Number)>,
+    changes: Vec<(usize, Number)>,
     steps: Vec<(usize, u64)>,
-    dirty: u64,
     pending: u64,
 }
 
@@ -38,27 +30,27 @@ impl SignalGraph {
         valuations: impl Iterator<Item = &'a SignalId>,
         eager: impl Iterator<Item = &'a SignalId>,
     ) {
-        assert!(!self.batching);
-        self.packet_plan = None;
+        assert!(!self.engine.batching);
+        self.engine.packet_plan = None;
         let targets = self.notification_filter(valuations);
         let excluded = self.notification_filter(eager);
-        let mut outgoing = vec![Vec::new(); self.order.len()];
+        let mut outgoing = vec![Vec::new(); self.engine.order.len()];
         for (child, inputs) in self.dependencies.iter().enumerate() {
             for &slot in inputs { outgoing[self.producers[slot]].push(child); }
         }
-        let mut first = vec![0; self.order.len()];
+        let mut first = vec![0; self.engine.order.len()];
         for (slot, &node) in self.producers.iter().enumerate().rev() { first[node] = slot; }
-        let mut selected = vec![false; self.order.len()];
-        for i in (0..self.order.len()).rev() {
-            selected[i] = !excluded.selected[first[i]]
-                && (targets.selected[first[i]] || !outgoing[i].is_empty())
+        let mut selected = vec![false; self.engine.order.len()];
+        for i in (0..self.engine.order.len()).rev() {
+            selected[i] = excluded.selected[first[i] / 64] & bit(first[i]) == 0
+                && (targets.selected[first[i] / 64] & bit(first[i]) != 0 || !outgoing[i].is_empty())
                 && outgoing[i].iter().all(|&child| selected[child])
-                && self.nodes[i].packet_formula().is_some();
+                && [TypeId::of::<LinearCombinationSignal>(), TypeId::of::<ExpressionSignal>()].contains(&self.node_types[i]);
         }
         let mut reached = vec![false; selected.len()];
         for i in 0..selected.len() {
             if !selected[i] { continue; }
-            selected[i] = reached[i] || self.nodes[i].packet_formula().unwrap().starts_batch();
+            selected[i] = reached[i] || self.node_types[i] == TypeId::of::<LinearCombinationSignal>();
             if selected[i] {
                 for &child in &outgoing[i] { reached[child] = true; }
             }
@@ -67,155 +59,122 @@ impl SignalGraph {
         if nodes.is_empty() || nodes.len() > u64::BITS as usize {
             return;
         }
-        let mut bit = vec![0; selected.len()];
+        let mut positions = vec![0; selected.len()];
         for (slot, &index) in nodes.iter().enumerate() {
-            bit[index] = 1u64 << slot;
+            positions[index] = 1u64 << slot;
         }
-        let mut inputs = vec![false; self.outputs.len()];
+        let mut external = vec![false; self.engine.outputs.len()];
+        let mut masks = vec![0; self.engine.pending.len()];
         let mut children = Vec::with_capacity(nodes.len());
         for &i in &nodes {
-            children.push(outgoing[i].iter().fold(0, |mask, &j| mask | bit[j]));
+            masks[i / 64] |= bit(i);
+            children.push(outgoing[i].iter().fold(0, |mask, &j| mask | positions[j]));
             for &input in &self.dependencies[i] {
-                inputs[input] = !selected[self.producers[input]];
+                external[input] = !selected[self.producers[input]];
             }
         }
+        let inputs = external.iter().enumerate().filter_map(|(i, &used)| used.then_some((i, (0.0, false)))).collect();
         let outputs = nodes.iter().map(|&node| first[node]).collect();
-        self.packet_plan = Some(Box::new(PacketPlan {
-            nodes,
-            outputs,
-            bit,
-            inputs,
-            children,
-            ..Default::default()
+        self.engine.packet_plan = Some(Box::new(PacketPlan {
+            deferred: vec![0; masks.len()], saved: Vec::with_capacity(nodes.len()),
+            masks, nodes, outputs, inputs, children, ..Default::default()
         }));
     }
 
     pub fn begin_packet_valuations(&mut self) {
-        self.batching = self.packet_plan.is_some();
+        if let Some(plan) = self.engine.packet_plan.as_mut() {
+            for (i, old) in &mut plan.inputs { *old = self.engine.data.number(*i); }
+            self.engine.batching = true;
+        }
     }
 
     pub fn finish_packet_valuations(&mut self, out: &mut Vec<SignalNotification>) {
-        if !self.batching {
-            return;
-        }
-        self.batching = false;
-        let mut plan = self.packet_plan.take().unwrap();
+        if !self.engine.batching { return; }
+        self.engine.batching = false;
+        let mut plan = self.engine.packet_plan.take().unwrap();
         if plan.steps.len() == 1 {
-            plan.apply(self, plan.pending, out);
-        } else if plan.steps.len() > 1 {
-            if let Some(mask) = plan.preview(self) {
-                plan.commit(self, mask, out);
+            plan.apply(&mut self.engine, plan.pending);
+            self.engine.complete(out);
+        } else if !plan.steps.is_empty() {
+            if plan.preview(&mut self.engine) {
+                self.engine.complete(out);
             } else {
-                plan.replay(self, out);
+                plan.replay(&mut self.engine, out);
             }
         }
-        plan.changes.clear();
         plan.steps.clear();
+        plan.changes.clear();
         plan.pending = 0;
-        self.packet_plan = Some(plan);
+        self.engine.packet_plan = Some(plan);
     }
-}
-
-fn pop(mask: &mut u64) -> usize {
-    let slot = mask.trailing_zeros() as usize;
-    *mask &= *mask - 1;
-    slot
 }
 
 impl PacketPlan {
-    pub(super) fn remember(&mut self, index: usize, old: f64) {
-        self.changes.push((index, old));
+    pub fn defer(&mut self, block: usize, word: u64) {
+        self.deferred[block] |= word;
     }
 
-    pub(super) fn defer(&mut self, index: usize) -> bool {
-        self.dirty |= self.bit[index];
-        self.bit[index] != 0
-    }
-
-    pub(super) fn end_step(&mut self) {
-        if self.dirty != 0 {
-            self.steps.push((self.changes.len(), self.dirty));
-            self.pending |= self.dirty;
-            self.dirty = 0;
-        }
-    }
-
-    fn evaluate(&self, graph: &mut SignalGraph, slot: usize) -> Option<f64> {
-        let i = self.nodes[slot];
-        #[cfg(feature = "profiling")]
-        let start = crate::profile_start(graph.profile.enabled());
-        let value = graph.nodes[i].packet_formula().unwrap().evaluate(&graph.context, &mut graph.storage);
-        #[cfg(feature = "profiling")]
-        if let Some(start) = start {
-            graph.profile.record_signal_update(&graph.order[i], start.elapsed());
-        }
-        value
-    }
-
-    // Only the numeric cache is speculative. Do not publish any result until
-    // the entire affected suffix can skip intermediate values.
-    fn preview(&self, graph: &mut SignalGraph) -> Option<u64> {
-        let mut pending = self.pending;
-        let mut evaluated = 0;
-        while pending != 0 {
-            let slot = pop(&mut pending);
-            let Some(value) = self.evaluate(graph, slot).filter(|v| *v != 0.0) else {
-                // Equal signed zeros need not have identical bits.
-                while evaluated != 0 {
-                    let j = self.outputs[pop(&mut evaluated)];
-                    graph.context.numeric[j].set(SignalContext::numeric_value(&graph.context.snapshots[j]));
-                }
-                return None;
-            };
-            graph.context.numeric[self.outputs[slot]].set(value);
-            evaluated |= 1 << slot;
-            pending |= self.children[slot];
-        }
-        Some(evaluated)
-    }
-
-    fn publish(graph: &mut SignalGraph, index: usize, value: Option<f64>, out: &mut Vec<SignalNotification>) -> bool {
-        let update = graph.storage.finish_formula(&mut graph.context, index, value);
-        if !update.has_changes() { return false; }
-        if graph.notification_filter.as_ref().is_none_or(|f| f.selected[index]) {
-            out.push(SignalNotification { id: graph.outputs[index].clone(), update });
-        }
-        true
-    }
-
-    fn commit(&self, graph: &mut SignalGraph, mut mask: u64, out: &mut Vec<SignalNotification>) {
-        while mask != 0 {
-            let index = self.outputs[pop(&mut mask)];
-            Self::publish(graph, index, Some(graph.context.numeric[index].get()), out);
-        }
-    }
-
-    fn apply(&self, graph: &mut SignalGraph, mut pending: u64, out: &mut Vec<SignalNotification>) {
-        while pending != 0 {
-            let slot = pop(&mut pending);
-            let value = self.evaluate(graph, slot);
-            if Self::publish(graph, self.outputs[slot], value, out) {
-                pending |= self.children[slot];
+    pub fn end_step(&mut self, data: &Data) {
+        let mut dirty = 0;
+        for (pos, &node) in self.nodes.iter().enumerate() {
+            let word = &mut self.deferred[node / 64];
+            if *word & bit(node) != 0 {
+                *word &= !bit(node);
+                dirty |= bit(pos);
             }
         }
+        if dirty == 0 { return; }
+        for &(i, _) in &self.inputs {
+            if (data.changed[i / 64] | data.flipped[i / 64]) & bit(i) != 0 {
+                self.changes.push((i, data.number(i)));
+            }
+        }
+        self.steps.push((self.changes.len(), dirty));
+        self.pending |= dirty;
     }
 
-    // Restore the inputs before this packet, then replay only the pure suffix
-    // at each original dependency propagation. No feed or stateful callback
-    // runs twice. Swapping in reverse also handles repeated writes to a slot.
-    fn replay(&mut self, graph: &mut SignalGraph, out: &mut Vec<SignalNotification>) {
-        for (i, old) in self.changes.iter_mut().rev() {
-            *old = graph.context.numeric[*i].replace(*old);
+    fn apply(&self, engine: &mut Engine, mut mask: u64) {
+        while mask != 0 {
+            let node = self.nodes[mask.trailing_zeros() as usize];
+            engine.pending[node / 64] |= bit(node);
+            mask &= mask - 1;
         }
+        engine.propagate();
+    }
+
+    fn preview(&mut self, engine: &mut Engine) -> bool {
+        // Include descendants even if a parent moved away and back. Its final
+        // write alone would not wake them, but an intermediate write did.
+        let mut affected = self.pending;
+        self.saved.clear();
+        for (pos, &slot) in self.outputs.iter().enumerate() {
+            if affected & bit(pos) != 0 { affected |= self.children[pos]; }
+            self.saved.push(engine.data.number(slot));
+        }
+        self.apply(engine, affected);
+        let usable = self.outputs.iter().enumerate().all(|(pos, &slot)| {
+            if affected & bit(pos) == 0 { return true; }
+            let (value, valid) = engine.data.number(slot);
+            // Equal signed zeros can have different bits after recovery.
+            valid && value != 0.0
+        });
+        if !usable {
+            for (&slot, &old) in self.outputs.iter().zip(&self.saved) { engine.data.restore(slot, old); }
+            engine.data.changed.fill(0);
+            engine.data.flipped.fill(0);
+        }
+        usable
+    }
+
+    fn replay(&self, engine: &mut Engine, out: &mut Vec<SignalNotification>) {
+        for &(i, old) in &self.inputs { engine.data.restore(i, old); }
         let mut start = 0;
         for &(end, mask) in &self.steps {
-            for &(i, value) in &self.changes[start..end] {
-                graph.context.numeric[i].set(value);
-            }
-            self.apply(graph, mask, out);
+            for &(i, value) in &self.changes[start..end] { engine.data.restore(i, value); }
+            self.apply(engine, mask);
+            engine.complete(out);
             start = end;
         }
-        debug_assert_eq!(start, self.changes.len());
     }
 }
 
@@ -319,8 +278,8 @@ mod tests {
                 assert_eq!(eager.signal_snapshot(id), batched.signal_snapshot(id));
             }
             // Replay leaves no pending work from intermediate propagations.
-            assert!(batched.pending.is_empty());
-            assert!(batched.packet_plan.as_ref().unwrap().steps.is_empty());
+            assert!(batched.engine.pending.iter().all(|&word| word == 0));
+            assert!(batched.engine.packet_plan.as_ref().unwrap().steps.is_empty());
             let fair = SignalId::from("Expression:fair");
             if !eager.is_valid(&fair) {
                 expected.retain(|n| n.id == fair);
@@ -355,8 +314,8 @@ mod tests {
             for (index, id) in eager.topological_order().iter().enumerate() {
                 assert_eq!(eager.signal_snapshot(id), batched.signal_snapshot(id));
                 assert_eq!(
-                    eager.context.numeric[index].get().to_bits(),
-                    batched.context.numeric[index].get().to_bits()
+                    eager.engine.data.number(index).0.to_bits(),
+                    batched.engine.data.number(index).0.to_bits()
                 );
             }
         }
@@ -386,12 +345,12 @@ mod tests {
         ] {
             let mut g = graph(Some(extra));
             enable(&mut g);
-            assert!(g.packet_plan.is_none());
+            assert!(g.engine.packet_plan.is_none());
         }
         let mut g = graph(None);
         for mark in [&sum, &fair] {
             g.configure_packet_valuations([&fair].into_iter(), [mark].into_iter());
-            assert!(g.packet_plan.is_none());
+            assert!(g.engine.packet_plan.is_none());
         }
     }
 

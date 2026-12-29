@@ -1,11 +1,11 @@
-use super::{BuildError, Phase, SignalGraph, SignalNotification};
+use super::{BuildError, SignalGraph, SignalNotification};
 use monte_core::{Candle, InstrumentId};
 
 impl SignalGraph {
     /// A tick graph must have a feed for every subscribed instrument.
     pub fn validate_tick_inputs(&self, has_feed: impl Fn(&InstrumentId) -> bool) -> Result<(), BuildError> {
-        for (index, id) in self.order.iter().enumerate() {
-            let subs = self.nodes[index].subscriptions();
+        for (index, id) in self.engine.order.iter().enumerate() {
+            let subs = &self.subscriptions[index];
             if !subs.candle.is_empty() {
                 return Err(BuildError::InvalidField {
                     signal: Some(id.clone()), field: "subscription".into(),
@@ -25,7 +25,7 @@ impl SignalGraph {
     /// Publish the bar's clock reset and packet cleanup in one cleanup pass.
     pub fn on_after_candle(&mut self) -> Vec<SignalNotification> {
         let mut notifications = Vec::new();
-        self.finish_packet(Phase::AfterCandle, &mut notifications);
+        self.finish_packet(true, &mut notifications);
         notifications
     }
 
@@ -36,8 +36,8 @@ impl SignalGraph {
         instrument: &InstrumentId,
         interval_ns: u64,
     ) -> Result<(), BuildError> {
-        for (index, id) in self.order.iter().enumerate() {
-            let subs = self.nodes[index].subscriptions();
+        for (index, id) in self.engine.order.iter().enumerate() {
+            let subs = &self.subscriptions[index];
             if subs.feeds().next().is_some()
                 || subs.candle.iter().any(|id| id != instrument)
                 || subs.clock.is_some_and(|ns| ns != interval_ns)
@@ -59,9 +59,9 @@ impl SignalGraph {
         candle: &Candle,
     ) -> Vec<SignalNotification> {
         #[cfg(feature = "profiling")]
-        if self.profile.enabled() { self.profile.begin_candle(); }
+        if self.engine.profile.enabled() { self.engine.profile.begin_candle(); }
         let mut notifications = Vec::new();
-        self.dispatch(Phase::Candle(instrument, candle), &mut notifications);
+        self.candle_event(instrument, candle, &mut notifications);
         notifications
     }
 }

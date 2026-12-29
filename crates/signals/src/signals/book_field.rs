@@ -238,7 +238,7 @@ mod tests {
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
-        assert!(graph.context.adjusted_books.is_empty());
+        assert!(graph.engine.context.adjusted_books.is_empty());
         let update = |graph: &mut SignalGraph, bids| {
             apply_book_from_levels(graph, "EX.A", bids, vec![(102., 1.)])
         };

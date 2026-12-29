@@ -142,7 +142,7 @@ impl RollingWindowSignal {
     fn sample(&mut self, mut io: WindowIo<'_>) {
         if !io.clock.active() { return; }
         let ready = {
-            let mut window = io.samples.untriggered_mut();
+            let window = io.samples.untriggered_mut();
             window.sample(io.input.get(), self.size);
             window.samples.len() >= self.min_periods
         };
