@@ -7,6 +7,50 @@ use monte_signals::prelude::Inputs as Terms;
 use serde_json::json;
 
 #[test]
+fn inherent_names_cannot_replace_a_signals_output_schema_or_handlers() {
+    use monte_signals::author::{Port, Spec};
+
+    #[derive(Io)]
+    struct QuoteIo<'a> {
+        bid: Output<'a, f64>,
+    }
+    #[allow(dead_code)]
+    impl QuoteIo<'_> {
+        const PORTS: &'static [Spec] = &[<Output<'static, f64> as Port<'static>>::SPEC.named("ask")];
+        const OUTPUTS: &'static [Spec] = Self::PORTS;
+        fn layout() -> usize { 0 }
+        fn view() -> usize { 0 }
+    }
+
+    #[derive(Default)]
+    struct Quote(f64);
+    #[allow(dead_code)]
+    impl Quote {
+        const NAME: &str = "Other";
+        const HANDLERS: () = ();
+        fn default() -> Self { Self(42.) }
+    }
+    #[signal(name = "Quote")]
+    impl Quote {
+        #[on(startup)]
+        fn publish(&mut self, io: QuoteIo<'_>) {
+            io.bid.write(self.0);
+        }
+    }
+
+    let schema = serde_json::to_value(<Quote as monte_signals::Calculation>::schema()).unwrap();
+    assert_eq!(schema["name"], "Quote");
+    assert_eq!(schema["outputs"][0]["name"], "bid");
+    let mut registry = SignalRegistry::new();
+    registry.register_signal::<Quote>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"type":"Quote", "id":"quote"}
+    ])).unwrap();
+    let graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    assert_eq!(graph.signal_value(&"quote".into()).unwrap().as_f64(), Some(0.));
+}
+
+#[test]
 fn staged_orders_reach_each_reader_once_with_the_packet_final_book() {
     #[derive(Params)]
     struct Settings { instrument: InstrumentId, depth: usize }

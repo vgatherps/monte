@@ -32,7 +32,7 @@ pub fn params(item: ItemStruct) -> Result<TokenStream> {
                             assert!(matches!(<#ty as Param>::KIND, Kind::Float | Kind::Int),
                                 "min, gt and lt require a numeric setting");
                         }
-                        (#value).into()
+                        ::core::convert::Into::into(#value)
                     })));
                 } else {
                     return Err(meta.error("unknown parameter rule"));
@@ -44,7 +44,7 @@ pub fn params(item: ItemStruct) -> Result<TokenStream> {
             parse.push(quote!(#id: <#ty as ::monte_signals::params::Params>::parse(config)?));
             describe.push(quote!(<#ty as ::monte_signals::params::Params>::describe(fields);));
         } else {
-            let rule = quote!(::monte_signals::params::Rule { #(#rules,)* ..Default::default() });
+            let rule = quote!(::monte_signals::params::Rule { #(#rules,)* ..::core::default::Default::default() });
             parse.push(quote!(#id: #rule.read::<#ty>(config, #name, #default)?));
             describe.push(quote!(fields.push(#rule.describe::<#ty>(#name, #default));));
         }
@@ -74,8 +74,11 @@ pub fn choice(item: ItemEnum) -> Result<TokenStream> {
     }).collect();
     Ok(quote! {
         impl ::monte_signals::params::Serialize for #name {
-            fn serialize<S: ::monte_signals::params::Serializer>(&self, serializer: S) -> ::core::result::Result<S::Ok, S::Error> {
-                serializer.serialize_str(match self { #(Self::#variants => #choices,)* })
+            fn serialize<S: ::monte_signals::params::Serializer>(&self, serializer: S) -> ::core::result::Result<
+                <S as ::monte_signals::params::Serializer>::Ok,
+                <S as ::monte_signals::params::Serializer>::Error,
+            > {
+                ::monte_signals::params::Serializer::serialize_str(serializer, match self { #(Self::#variants => #choices,)* })
             }
         }
         impl ::monte_signals::params::Param for #name {

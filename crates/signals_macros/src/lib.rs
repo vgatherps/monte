@@ -59,6 +59,7 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
         views.push(quote!(#id: unsafe { #port::view(&layout.#id, frame, local, index) }));
     }
     let ports = quote!(<#name<'static #(, #layout_types)*> as ::monte_signals::author::Io<'static>>::PORTS);
+    let io = quote!(<Self as ::monte_signals::author::Io<#lifetime>>);
     Ok(quote! {
         #[doc(hidden)]
         #vis struct #layout #impl_generics #where_clause { #(#members,)* }
@@ -67,12 +68,12 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
             type Layout = #layout<'static #(, #static_args)*>;
             const PORTS: &'static [::monte_signals::author::Spec] = &[#(#specs),*];
             const OUTPUTS: &'static [::monte_signals::author::Spec] =
-                &::monte_signals::author::Spec::outputs::<{::monte_signals::author::Spec::output_count(#ports)}>(Self::PORTS);
-            fn layout(wiring: &mut ::monte_signals::author::Wiring<'_>) -> Self::Layout {
+                &::monte_signals::author::Spec::outputs::<{::monte_signals::author::Spec::output_count(#ports)}>(#io::PORTS);
+            fn layout(wiring: &mut ::monte_signals::author::Wiring<'_>) -> #io::Layout {
                 #layout { #(#bindings,)* }
             }
             #[inline(always)]
-            unsafe fn view(layout: &#lifetime Self::Layout, frame: &#lifetime ::monte_signals::author::Frame<#lifetime>,
+            unsafe fn view(layout: &#lifetime #io::Layout, frame: &#lifetime ::monte_signals::author::Frame<#lifetime>,
                            local: &#lifetime ::core::cell::Cell<u64>, index: u32) -> Self {
                 // SAFETY: each output appears once; all fields belong to this frame's graph.
                 Self { #(#views,)* }
@@ -188,7 +189,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                             parenthesized!(arg in meta.input);
                             let key: Ident = arg.parse()?;
                             if !arg.is_empty() { return Err(arg.error("expected one clock interval field")); }
-                            feed_fields.push(quote!(clock: ::core::option::Option::<u64>::from(self.#key),));
+                            feed_fields.push(quote!(clock: ::core::convert::From::from(self.#key),));
                             None
                         }
                         "book" => Some(quote!(FeedBookUpdate<'_>)),
@@ -212,7 +213,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                         } else if kind == "own_orders" {
                             arg.parse::<syn::Token![,]>()?;
                             let depth: Expr = arg.parse()?;
-                            feed_fields.push(quote!(own_orders: Option::<[usize; 2]>::from(#depth).map(|depth| (#ids, depth)),));
+                            feed_fields.push(quote!(own_orders: <::core::option::Option<[usize; 2]> as ::core::convert::From<_>>::from(#depth).map(|depth| (#ids, depth)),));
                         } else if matches!(kind.as_str(), "book" | "multi_book") {
                             if kind == "book" && !arg.is_empty() {
                                 arg.parse::<syn::Token![,]>()?;
@@ -321,7 +322,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         Some((id, 2)) => quote!(Self::#id(params, __config)),
         Some((id, _)) => return Err(Error::new_spanned(id, "init takes params and optionally &SignalConfig")),
         None if params.is_some() => quote!(Ok(params)),
-        None => quote!(Ok(Self::default())),
+        None => quote!(Ok(<Self as ::core::default::Default>::default())),
     };
     let read = params.as_ref().map(|ty| quote!(let params = <#ty as ::monte_signals::params::Params>::parse(__config)?;));
     let params = params.unwrap_or_else(|| syn::parse_quote!(()));
