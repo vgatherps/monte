@@ -12,7 +12,7 @@
 //! to `on_before_end_of_packet`, which runs after packet feed callbacks and
 //! before `on_after_packet`.
 
-use monte_config::{SignalConfig, ValidationRegistry};
+use monte_config::SignalConfig;
 use monte_core::{Candle, InstrumentId, SignalId};
 use monte_feed::{
     Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedSubscriptions,
@@ -745,16 +745,6 @@ impl SignalRegistry {
         Dump { signals, custom_types: self.custom_types.keys().copied().collect() }
     }
 
-    pub fn signal_types(&self) -> impl Iterator<Item = &str> {
-        self.constructors.keys().map(String::as_str)
-    }
-
-    /// Build a [`ValidationRegistry`] that accepts exactly the signal types
-    /// registered in `self` alongside the built-in sampler types.
-    pub fn validation_registry(&self) -> ValidationRegistry {
-        ValidationRegistry::with_default_samplers(self.signal_types())
-    }
-
     fn build<'a>(
         &self,
         config: &'a SignalConfig,
@@ -1173,6 +1163,19 @@ impl SignalGraph {
                 signal: Some(id.clone()),
                 field: field.into(),
                 message: format!("{} has no column representation", ty.name),
+            });
+        }
+        Ok(index)
+    }
+
+    pub fn require_number(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
+        let index = self.require_column(id, field)?;
+        let ty = self.engine.data.types[index];
+        if !matches!(ty, PortType::Number | PortType::Integer) {
+            return Err(BuildError::InvalidField {
+                signal: Some(id.clone()),
+                field: field.into(),
+                message: format!("needs number, but {id} outputs {}", ty.name()),
             });
         }
         Ok(index)

@@ -235,7 +235,8 @@ class SignalRunnerConfigTests(unittest.TestCase):
             bad_path.write_text(json.dumps(bad_payload), encoding="utf-8")
             completed = run_signal_runner_binary(bad_path, ["--validate-only"])
         self.assertNotEqual(completed.returncode, 0)
-        self.assertIn("unknown output signal", completed.stderr)
+        self.assertIn("signal_id", completed.stderr)
+        self.assertIn(f"unknown signal {bad_payload['outputs'][0]['signal_id']}", completed.stderr)
 
     def test_python_validation_matches_rust_and_rejects_coercion(self) -> None:
         btc_mid = Midpoint(instrument="BINANCE.BTCUSDT")

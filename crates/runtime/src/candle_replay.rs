@@ -45,16 +45,8 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>, registry: &SignalRegist
     let mut reader = CandleReader::new(BufReader::new(File::open(path)?))?;
     let instrument = reader.series().instrument.clone();
     let interval = reader.series().interval_ns;
-    registry
-        .validation_registry()
-        .validate_candle_signals(&config.signals)?;
     let mut graph = SignalGraph::from_configs(&config.signals, registry)?;
     graph.validate_candle_inputs(&instrument, interval)?;
-    let index = |id: &SignalId| {
-        graph
-            .signal_index(id)
-            .with_context(|| format!("unknown signal {id}"))
-    };
     let mut outputs = Vec::with_capacity(config.outputs.len());
     for (name, id) in &config.outputs {
         ensure!(
@@ -64,7 +56,7 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>, registry: &SignalRegist
                 && !RESULT_COLUMNS.split(',').any(|column| column == name),
             "invalid or reserved output name {name:?}"
         );
-        outputs.push(index(id)?);
+        outputs.push(graph.require_number(id, name)?);
     }
     let mut simulation = if let Some(spec) = config.simulation {
         let simulator = CandleSimulator::new(
@@ -73,7 +65,7 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>, registry: &SignalRegist
             spec.max_participation,
         )
         .map_err(|e| anyhow!(e))?;
-        Some((index(&spec.target_position)?, simulator))
+        Some((graph.require_number(&spec.target_position, "target_position")?, simulator))
     } else {
         None
     };

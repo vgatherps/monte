@@ -683,6 +683,13 @@ class SignalSamplingSpecTests(unittest.TestCase):
         )
 
         self.assertEqual(sampler.threshold, threshold)
+        lookahead = SignalLookahead(input_signal, input_signal, 0.01)
+        by_id = EOPSignalSampler(input_signal, input_signal.id, "absolute")
+        self.assertEqual(by_id.params["threshold"], input_signal.id)
+        self.assertEqual(SignalLookahead(input_signal, input_signal, input_signal.id).params["threshold_signal"], input_signal.id)
+        self.assertEqual(lookahead.threshold_signal, threshold)
+        with self.assertRaises(TypeError):
+            SignalLookahead(0.01, input_signal, 1)
 
         spec = SignalSamplingSpec(
             signals=[],
@@ -711,6 +718,25 @@ class SignalSamplingSpecTests(unittest.TestCase):
         )
         self.assertEqual(payload["output_signals"], [input_signal.id])
         self.assertEqual(payload["feeds"], [{"instrument": "COINBASE.MONUSD"}])
+
+    def test_sampling_infers_feeds_with_output_ids(self) -> None:
+        price = Midpoint("EX.A")
+        other = Midpoint("EX.B")
+        spec = SignalSamplingSpec(
+            signals=[price, other.to_json()], samplers=[],
+            output_signals=[price.id, {"id": other.id}],
+        ).to_dict()
+        self.assertEqual(spec["output_signals"], [price.id, other.id])
+        self.assertEqual(spec["feeds"], [{"instrument": "EX.A"}, {"instrument": "EX.B"}])
+
+    def test_signal_references_require_an_id_or_typed_mapping(self) -> None:
+        for ref in ("", "garbage", ":a", "Test:", "A:b:c", "Test:bad id", "T:a.", "T:a.1", "T:a.b.c",
+                    "Midpoint:x.price", {}, {"id": "bad"}, {"type": "Midpoint", "id": ""}):
+            with self.subTest(ref=ref), self.assertRaisesRegex(ValueError, "input_signal"):
+                ImpulseSampler(ref)
+        for ref in ("My_Type:example-1.price", "Extension:a.नाम", "TradeAttrImpulse:price", {"type": "Midpoint"}):
+            with self.subTest(ref=ref):
+                self.assertEqual(ImpulseSampler(ref).to_json()["input_signal"], ref)
 
     def test_impulse_sampler_serializes_signal_ref_and_dependencies(self) -> None:
         input_signal = TradeAttrImpulse("COINBASE.MONUSD", "signed_quantity")

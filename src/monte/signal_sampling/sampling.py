@@ -16,6 +16,7 @@ from monte._config import serialize_feed_settings, validate_feed_settings
 from monte.market_data.venue_names import canonical_instrument_id, canonicalize_payload
 from monte.signal_sampling._spec import (
     JsonObject,
+    find_instruments,
     json_value as _json_value,
     lookahead_id as _lookahead_id,
     sampler_id as _sampler_id,
@@ -24,6 +25,8 @@ from monte.signal_sampling.lookaheads import Lookahead
 from monte.signal_sampling.npy_output import NPY_FILENAMES, file_stamp, npy_output_stamp, publish_npy_output
 from monte.signal_sampling.samplers import Sampler
 from monte.signals import Signal
+from monte.signals.serde import require_reference
+from monte.signals.signal import Column, _Node
 from monte._cargo import (
     SIGNAL_SAMPLING_BINARY_ENV,
     cargo_manifest_path,
@@ -122,7 +125,7 @@ def _signal_ref(signal: Any) -> str:
 class SignalSamplingSpec:
     signals: Sequence[Any]
     samplers: Sequence[Any]
-    output_signals: Sequence[Any]
+    output_signals: Sequence[Column | str | Mapping[str, Any]]
     lookaheads: Sequence[Any] = field(default_factory=tuple)
     init_ts: int | str | None = None
     start_ts: int | str | None = None
@@ -141,7 +144,7 @@ class SignalSamplingSpec:
         self,
         signals: Sequence[Any],
         samplers: Sequence[Any],
-        output_signals: Sequence[Any],
+        output_signals: Sequence[Column | str | Mapping[str, Any]],
         lookaheads: Sequence[Any] = (),
         init_ts: int | str | None = None,
         start_ts: int | str | None = None,
@@ -169,6 +172,8 @@ class SignalSamplingSpec:
         self.__post_init__()
 
     def __post_init__(self) -> None:
+        for signal in self.output_signals:
+            require_reference("output_signals", signal, Column)
         if self.name is not None:
             _validate_sampling_name(self.name, "SignalSamplingSpec.name")
         if self.feed_settings is not None:
@@ -185,7 +190,7 @@ class SignalSamplingSpec:
         literal_signals = [
             _json_value(signal)
             for signal in self.signals
-            if not isinstance(signal, Signal)
+            if not isinstance(signal, _Node)
         ]
         signals = [signal.to_json() for signal in signal_objects] + literal_signals
         samplers = [_sampler_json(sampler) for sampler in self.samplers]
@@ -230,7 +235,12 @@ class SignalSamplingSpec:
     ) -> list[JsonObject]:
         instruments: set[str] = set()
         for signal in signals:
-            instruments.update(_required_instruments(signal, "signal"))
+            if isinstance(signal, str):
+                continue
+            if isinstance(signal, Mapping):
+                instruments.update(find_instruments(signal))
+            else:
+                instruments.update(_required_instruments(signal, "signal"))
         for sampler in samplers:
             instruments.update(_required_instruments(sampler, "sampler"))
         for lookahead in lookaheads:
@@ -240,15 +250,15 @@ class SignalSamplingSpec:
         return [{"instrument": instrument} for instrument in sorted(canonical)]
 
     @staticmethod
-    def _signal_closure(values: Sequence[Any]) -> list[Signal]:
-        signals: dict[str, Signal] = {}
+    def _signal_closure(values: Sequence[Any]) -> list[_Node]:
+        signals: dict[str, _Node] = {}
         for value in values:
             _collect_signal_closure_from_value(value, signals)
         return list(signals.values())
 
 
-def _collect_signal_closure_from_value(value: Any, signals: dict[str, Signal]) -> None:
-    if isinstance(value, Signal):
+def _collect_signal_closure_from_value(value: Any, signals: dict[str, _Node]) -> None:
+    if isinstance(value, _Node):
         for signal in value.closure():
             signals.setdefault(signal.id, signal)
         return

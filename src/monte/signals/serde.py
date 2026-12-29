@@ -4,10 +4,11 @@ from collections.abc import Mapping, Sequence
 import importlib
 import os
 import re
+from types import UnionType
 from typing import Any, Callable, TypeVar, overload
 
 from . import book, component, generated, market_update, rates, trade
-from .signal import JsonObject, Signal
+from .signal import JsonObject, Signal, require
 from monte._hashing import canonical_json_digest
 
 SIGNAL_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:[0-9a-f]{16}$")
@@ -58,6 +59,39 @@ _BUILTINS.update({
 _CUSTOM_SIGNAL_TYPES: dict[str, type[Signal]] = {}
 _IMPORTED_SIGNAL_MODULES: set[str] = set()
 _SignalT = TypeVar("_SignalT", bound=Signal)
+
+
+def require_reference(field: str, value: Any, expected: type | UnionType) -> None:
+    if not isinstance(value, str | Mapping):
+        require(field, value, expected)
+        return
+
+    name = value.get("type") if isinstance(value, Mapping) else None
+    output = None
+    if isinstance(value, str) or "id" in value:
+        reference = value if isinstance(value, str) else value["id"]
+        if not isinstance(reference, str):
+            raise ValueError(f"{field} needs a string signal id")
+        node, dot, output = reference.partition(".")
+        match = re.fullmatch(r"([A-Za-z0-9_]+):[A-Za-z0-9_-]+", node)
+        if not match or (dot and not output.isidentifier()):
+            raise ValueError(f"{field} needs a signal id of the form SignalName:identifier[.output]")
+        if name is not None and name != match[1]:
+            raise ValueError(f"{field} signal id {node} does not match type {name}")
+        name = match[1]
+    elif not isinstance(name, str) or not name.strip():
+        raise ValueError(f"{field} needs a signal type or id")
+
+    _import_env_signal_modules()
+    constructor = _BUILTINS.get(name) or _CUSTOM_SIGNAL_TYPES.get(name)
+    if isinstance(constructor, type) and constructor._outputs:
+        if output not in constructor._outputs:
+            raise TypeError(f"{field} needs one output of {name}: {', '.join(constructor._outputs)}")
+        constructor = constructor._outputs[output]
+    elif isinstance(constructor, type) and output:
+        raise ValueError(f"{field}: {name} has one output; use its id without .{output}")
+    if isinstance(constructor, type) and not issubclass(constructor, expected):
+        raise TypeError(f"{field} cannot use {name}")
 
 
 def deserialize_signal_closure(
@@ -253,5 +287,6 @@ __all__ = [
     "deserialize_signal_closure",
     "register_signal_type",
     "registered_signal_types",
+    "require_reference",
     "unregister_signal_type",
 ]

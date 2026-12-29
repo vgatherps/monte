@@ -164,6 +164,17 @@ impl LookaheadNode {
         })
     }
 
+    pub(crate) fn resolve(&self, engine: &MarketDataEngine) -> Result<usize> {
+        let graph = &engine.signal_graph;
+        if let LookaheadCondition::Signal { clock_signal, threshold_signal } = &self.condition {
+            graph.require_number(clock_signal, "clock_signal")?;
+            graph.require_number(threshold_signal, "threshold_signal")?;
+            Ok(graph.require_column(self.signal(), "observation_signal")?)
+        } else {
+            Ok(graph.require_column(self.signal(), "signal")?)
+        }
+    }
+
     pub(crate) fn instantiate(
         &self,
         row_index: usize,

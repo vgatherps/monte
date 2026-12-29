@@ -21,8 +21,8 @@ use monte_post_trade::{
     ActionRecord, ActionTriggerType, BboRecord, DecisionContextRecord, FillRecord, SignalRecord,
 };
 use monte_signals::{
-    BuildError as SignalGraphBuildError, OwnRestingOrders, SignalNotification, SignalRegistry,
-    SignalValue,
+    BuildError as SignalGraphBuildError, OwnRestingOrders, SignalGraph, SignalNotification,
+    SignalRegistry, SignalValue,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -321,7 +321,6 @@ pub enum StrategyEngineBuildError {
     MissingPnlMarkSignal,
     MissingPnlMarkSignalForInstrument(InstrumentId),
     DefaultPnlMark(DefaultPnlMarkError),
-    UnknownPnlMarkSignal(SignalId),
 }
 
 impl fmt::Display for StrategyEngineBuildError {
@@ -337,9 +336,6 @@ impl fmt::Display for StrategyEngineBuildError {
             Self::DefaultPnlMark(error) => error.fmt(f),
             Self::MissingPnlMarkSignalForInstrument(instrument) => {
                 write!(f, "missing PnL mark for instrument {instrument}")
-            }
-            Self::UnknownPnlMarkSignal(signal) => {
-                write!(f, "unknown PnL mark signal {signal}")
             }
         }
     }
@@ -359,6 +355,54 @@ impl From<SignalGraphBuildError> for StrategyEngineBuildError {
     }
 }
 
+/// Build and validate the feeds and signals after resolving the strategy's PnL marks.
+pub fn build_strategy_market_data(
+    config: &StrategyConfig,
+    signal_registry: &SignalRegistry,
+) -> Result<MarketDataEngine, StrategyEngineBuildError> {
+    let mut market_data = MarketDataEngine::from_signal_configs_and_feeds(
+        &config.signals,
+        &config.feeds,
+        signal_registry,
+    )?;
+    market_data.apply_feed_settings(&config.feed_settings);
+    check_strategy_references(&market_data.signal_graph, config)?;
+    market_data
+        .check_book_reach()
+        .map_err(StrategyEngineBuildError::BookReach)?;
+    Ok(market_data)
+}
+
+fn check_strategy_references(
+    graph: &SignalGraph,
+    strategy: &StrategyConfig,
+) -> Result<(), SignalGraphBuildError> {
+    for actor in &strategy.actors {
+        let fields = actor.fields();
+        for (field, signal) in [
+            ("valuation", Some(fields.valuation)),
+            ("bid_valuation", fields.bid_valuation),
+            ("ask_valuation", fields.ask_valuation),
+            ("baseline_edge_bps", fields.baseline_edge_bps.signal()),
+        ] {
+            if let Some(id) = signal {
+                graph.require_number(id, &format!("{}.{field}", actor.id()))?;
+            }
+        }
+    }
+    for (field, prices) in [
+        ("pnl_mark_signal", &strategy.pnl_mark_signal),
+        ("order_reference_price", &strategy.order_reference_price),
+    ] {
+        if let Some(prices) = prices {
+            for (_, id) in prices.signal_ids() {
+                graph.require_number(id, field)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 impl StrategyEngine {
     pub fn from_config(
         config: &StrategyConfig,
@@ -367,15 +411,7 @@ impl StrategyEngine {
     ) -> Result<Self, StrategyEngineBuildError> {
         let config = &with_default_pnl_mark_signals(config, options.starting_positions.keys())
             .map_err(StrategyEngineBuildError::DefaultPnlMark)?;
-        let mut market_data = MarketDataEngine::from_signal_configs_and_feeds(
-            &config.signals,
-            &config.feeds,
-            signal_registry,
-        )?;
-        market_data.apply_feed_settings(&config.feed_settings);
-        market_data
-            .check_book_reach()
-            .map_err(StrategyEngineBuildError::BookReach)?;
+        let mut market_data = build_strategy_market_data(config, signal_registry)?;
         let strategy = StrategyRuntime::from_config(config, options)?;
         for instrument in strategy.traded_instruments() {
             market_data.set_feed_seed_on_scalar(&instrument, false);
@@ -383,13 +419,6 @@ impl StrategyEngine {
         let pnl_mark_signals = pnl_mark_signals_for_config(config, options)?;
         if pnl_mark_signals.is_empty() {
             return Err(StrategyEngineBuildError::MissingPnlMarkSignal);
-        }
-        for signal_id in pnl_mark_signals.values() {
-            if market_data.signal_index(signal_id).is_none() {
-                return Err(StrategyEngineBuildError::UnknownPnlMarkSignal(
-                    signal_id.clone(),
-                ));
-            }
         }
 
         let feed_indices =
