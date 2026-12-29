@@ -270,6 +270,18 @@ class SignalSerializationTests(unittest.TestCase):
                     self.assertTrue(rows[0])
                     self.assertEqual(*rows)
 
+    def test_saved_whole_float_prices_have_the_same_ids_as_integer_prices(self):
+        from monte.signals.serde import _upgrade_signals
+
+        instrument = "COINBASE.MONUSD"
+        result = _upgrade_signals([
+            {"type": "PriceForSize", "id": "first", "instrument": instrument, "target_qty": 20.0, "max_depth_bps": 2.0},
+            {"type": "PriceForSize", "id": "second", "instrument": instrument, "target_qty": 20, "max_depth_bps": 2},
+        ])
+        price = PriceForSize(instrument, 20, max_depth_bps=2)
+        self.assertEqual(result["aliases"], {"first": price.id, "second": price.id})
+        self.assertEqual({s["id"]: s for s in result["signals"]}, {n.id: n.to_json() for n in price.closure()})
+
     def test_only_old_files_need_the_upgrade_binary(self) -> None:
         trade = Trade("COINBASE.MONUSD")
         saved = Path(__file__).parent / "fixtures/signal_configs/TradeAttrImpulse.json"

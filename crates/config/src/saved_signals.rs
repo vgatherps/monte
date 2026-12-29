@@ -36,6 +36,18 @@ impl SignalAliases {
     }
 }
 
+// Match _params.number before hashing settings: Python writes a whole-valued
+// float as an integer only while it has exact integer precision.
+fn normalize_numbers(params: &mut Map<String, Value>, keys: &[&str]) {
+    for key in keys {
+        if let Some(value) = params.get_mut(*key) && value.is_f64()
+            && let Some(n) = value.as_f64() && n.abs() < (1u64 << 53) as f64 && n.fract() == 0.
+        {
+            *value = Value::from(n as i64);
+        }
+    }
+}
+
 fn expression<const N: usize>(formula: &str, signals: [SignalId; N]) -> Map<String, Value> {
     Map::from_iter([
         ("expression".into(), formula.into()),
@@ -167,6 +179,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             };
             format!("{}.{field}", share(kind, params)?)
         } else if let Some(kind) = name.strip_prefix("PriceFor") {
+            normalize_numbers(&mut params, &["target_qty", "target_notional", "max_depth_bps", "max_size"]);
             if kind == "RestingQuantity" {
                 if params.get("levels").and_then(Value::as_u64) == Some(1) { params.remove("levels"); }
             } else if params.get("invalid_if_out_of_size") == Some(&Value::Bool(true)) {
