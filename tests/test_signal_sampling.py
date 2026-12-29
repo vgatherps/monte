@@ -52,6 +52,9 @@ from monte.signals import (
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
+    MeanPriceForNotional,
+    MeanPriceForRestingQuantity,
+    MeanPriceForSize,
     SidePriceForNotional,
     SidePriceForRestingQuantity,
     SidePriceForSize,
@@ -269,14 +272,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
                     "          length: Constant(value=5)",
                     "      +0.143167 * Midpoint(instrument=BYBIT.MONUSDT)",
                     "      +0.057591 * Midpoint(instrument=BYBIT.MONUSDTP)",
-                    "      +0.065553 * LinearCombination(",
-                    "          +0.5 * SidePriceForNotional(instrument=COINBASE.MONUSD, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
-                    "          +0.5 * SidePriceForNotional(instrument=COINBASE.MONUSD, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
-                    "        )",
-                    "      +0.007078 * LinearCombination(",
-                    "          +0.5 * SidePriceForNotional(instrument=COINBASE.MONUSD, side=bid, target_notional=250000, invalid_if_out_of_size=False)",
-                    "          +0.5 * SidePriceForNotional(instrument=COINBASE.MONUSD, side=ask, target_notional=250000, invalid_if_out_of_size=False)",
-                    "        )",
+                    "      +0.065553 * MeanPriceForNotional(instrument=COINBASE.MONUSD, target_notional=10000, invalid_if_out_of_size=False)",
+                    "      +0.007078 * MeanPriceForNotional(instrument=COINBASE.MONUSD, target_notional=250000, invalid_if_out_of_size=False)",
                     (
                         "      +0.042247 * WeightedEMA("
                         "input=Trade.price, "
@@ -321,20 +318,11 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 [
                     "LinearCombination(",
                     "  +0.5 * Expression(s0 + s1 * (s2 - s3))",
-                    "      s0: LinearCombination(",
-                    "        +0.5 * SidePriceForNotional(instrument=COINBASE.ETHUSD, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
-                    "        +0.5 * SidePriceForNotional(instrument=COINBASE.ETHUSD, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
-                    "      )",
+                    "      s0: MeanPriceForNotional(instrument=COINBASE.ETHUSD, target_notional=10000, invalid_if_out_of_size=False)",
                     "      s1: Constant(value=2)",
-                    "      s2: LinearCombination(",
-                    "        +0.5 * SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
-                    "        +0.5 * SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
-                    "      )",
-                    "      s3: PreviousPacket(input_signal=LinearCombination)",
-                    "        input: LinearCombination(",
-                    "          +0.5 * SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
-                    "          +0.5 * SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
-                    "        )",
+                    "      s2: MeanPriceForNotional(instrument=BINANCE.ETHUSDTP, target_notional=10000, invalid_if_out_of_size=False)",
+                    "      s3: PreviousPacket(input_signal=MeanPriceForNotional)",
+                    "        input: MeanPriceForNotional(instrument=BINANCE.ETHUSDTP, target_notional=10000, invalid_if_out_of_size=False)",
                     ")",
                 ]
             ),
@@ -494,15 +482,24 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 self.assertEqual(signal.dependencies(), dependencies)
                 self.assertEqual(signal.required_instruments, instruments)
 
-    def test_price_mean_depends_on_both_side_prices(self) -> None:
-        for make, node in ((PriceForNotional, SidePriceForNotional), (PriceForSize, SidePriceForSize),
-                           (PriceForRestingQuantity, SidePriceForRestingQuantity)):
-            bid, ask = node("EX.A", "bid", 25), node("EX.A", "ask", 25)
-            self.assertEqual(make("EX.A", 25), LinearCombination([0.5, 0.5], [bid, ask]))
-            self.assertEqual(make("EX.A", 25, "bid"), bid)
-            self.assertEqual(make("EX.A", 25, "ask"), ask)
+    def test_mean_prices_read_the_book_directly(self) -> None:
+        for make, side, mean in (
+            (PriceForNotional, SidePriceForNotional, MeanPriceForNotional),
+            (PriceForSize, SidePriceForSize, MeanPriceForSize),
+            (PriceForRestingQuantity, SidePriceForRestingQuantity, MeanPriceForRestingQuantity),
+        ):
+            price = make("EX.A", 25)
+            self.assertIsInstance(price, mean)
+            self.assertEqual(price.dependencies(), [])
+            self.assertNotIn("side", price.params)
+            for name in ("bid", "ask"):
+                quote = make("EX.A", 25, name)
+                self.assertIsInstance(quote, side)
+                self.assertEqual(quote.side, name)
+            with self.assertRaises(ValueError):
+                side("EX.A", "mean", 25)
 
-    def test_saved_price_means_share_the_new_graph_ids(self) -> None:
+    def test_saved_mean_prices_use_the_same_settings(self) -> None:
         from monte.signals import deserialize_signal_closure
 
         root = Path(__file__).parent / "fixtures" / "signal_configs"
@@ -511,7 +508,9 @@ class SignalSamplingSpecTests(unittest.TestCase):
             mean = next(s for s in specs if s["metric"] == "mean")
             params = {k: v for k, v in mean.items() if k not in ("id", "type")}
             restored = deserialize_signal_closure(specs)[mean["id"]]
-            self.assertEqual(restored.to_json(), make(**params).to_json())
+            expected = make(**params)
+            self.assertIsInstance(restored, type(expected))
+            self.assertEqual(restored.params, expected.params)
 
     def test_signals_accept_and_default_optional_params(self) -> None:
         cb, kuru = "COINBASE.MONUSD", "KURU1.MONUSDC"

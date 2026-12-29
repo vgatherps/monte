@@ -673,6 +673,87 @@ class MarketDataCounts(_Node):
         })
 
 
+class MeanPriceForNotional(Number):
+    'Mean bid and ask execution price for a quote notional.'
+    _defaults = {'invalid_if_out_of_size': True, 'max_depth_bps': None, 'exclude_own_orders': False}
+
+    instrument = Param[str]()
+    target_notional = Param[int | float]()
+    invalid_if_out_of_size = Param[bool]()
+    max_depth_bps = Param[int | float | None]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        target_notional: int | float,
+        invalid_if_out_of_size: bool = True,
+        max_depth_bps: int | float | None = None,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('MeanPriceForNotional', {
+            'instrument': _params.string('instrument', instrument),
+            'target_notional': _params.number('target_notional', target_notional, gt=0.0),
+            'invalid_if_out_of_size': _params.boolean('invalid_if_out_of_size', invalid_if_out_of_size),
+            'max_depth_bps': None if max_depth_bps is None else _params.number('max_depth_bps', max_depth_bps, min=0.0),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
+class MeanPriceForRestingQuantity(Number):
+    'Mean bid and ask execution price for the quantity resting on the opposite side.'
+    _defaults = {'levels': 1, 'max_size': None, 'exclude_own_orders': False}
+
+    instrument = Param[str]()
+    max_depth_bps = Param[int | float]()
+    levels = Param[int]()
+    max_size = Param[int | float | None]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        max_depth_bps: int | float,
+        levels: int = 1,
+        max_size: int | float | None = None,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('MeanPriceForRestingQuantity', {
+            'instrument': _params.string('instrument', instrument),
+            'max_depth_bps': _params.number('max_depth_bps', max_depth_bps, min=0.0),
+            'levels': _params.number('levels', levels, integer=True, min=0, gt=0),
+            'max_size': None if max_size is None else _params.number('max_size', max_size, gt=0.0),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
+class MeanPriceForSize(Number):
+    'Mean bid and ask execution price for a base quantity.'
+    _defaults = {'invalid_if_out_of_size': True, 'max_depth_bps': None, 'exclude_own_orders': False}
+
+    instrument = Param[str]()
+    target_qty = Param[int | float]()
+    invalid_if_out_of_size = Param[bool]()
+    max_depth_bps = Param[int | float | None]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        target_qty: int | float,
+        invalid_if_out_of_size: bool = True,
+        max_depth_bps: int | float | None = None,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('MeanPriceForSize', {
+            'instrument': _params.string('instrument', instrument),
+            'target_qty': _params.number('target_qty', target_qty, gt=0.0),
+            'invalid_if_out_of_size': _params.boolean('invalid_if_out_of_size', invalid_if_out_of_size),
+            'max_depth_bps': None if max_depth_bps is None else _params.number('max_depth_bps', max_depth_bps, min=0.0),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
 class Microprice(Number):
     'Best-level quantity-weighted midpoint for one instrument.'
     _defaults = {'exclude_own_orders': False}
@@ -1341,6 +1422,9 @@ _SIGNALS = [
     'Invalid',
     'LinearCombination',
     'MarketDataCounts',
+    'MeanPriceForNotional',
+    'MeanPriceForRestingQuantity',
+    'MeanPriceForSize',
     'Microprice',
     'Midpoint',
     'Now',

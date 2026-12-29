@@ -71,9 +71,9 @@ without hardcoding a fixed clip size.
 
 ## Python Usage
 
-`PriceForRestingQuantity` builds a `SidePriceForRestingQuantity` for the requested
-side. With `metric="mean"` it builds both sides and averages them with
-`LinearCombination([0.5, 0.5], [bid, ask])`. Both must be valid.
+`PriceForRestingQuantity` builds a `SidePriceForRestingQuantity` for a bid or ask.
+With `metric="mean"`, it builds a `MeanPriceForRestingQuantity` that computes
+`(bid + ask) / 2` on each book update. Both sides must be valid.
 
 ```python
 from monte.signals import PriceForRestingQuantity

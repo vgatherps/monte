@@ -1,10 +1,8 @@
-use super::book_price::{BookSide, DepthIo};
+use super::book_price::{BookSide, DepthIo, depth_price};
 use crate::prelude::*;
 
 #[derive(Params)]
-pub(crate) struct SidePriceForSizeSignal {
-    instrument: InstrumentId,
-    side: BookSide,
+struct Settings {
     #[param(gt = 0)]
     target_qty: f64,
     #[param(default = true)]
@@ -15,26 +13,22 @@ pub(crate) struct SidePriceForSizeSignal {
     exclude_own_orders: bool,
 }
 
-/// Execution price on one side for a base quantity.
-#[signal(name = "SidePriceForSize", params = Self)]
-impl SidePriceForSizeSignal {
-    #[on(book(instrument, BookReach::depth_price(1, self.max_depth_bps, self.exclude_own_orders)))]
-    fn update(&mut self, io: DepthIo<'_>, event: &FeedBookUpdate<'_>) {
-        self.price(io, event.feed);
+impl Settings {
+    fn reach(&self) -> BookReach {
+        BookReach::depth_price(1, self.max_depth_bps, self.exclude_own_orders)
     }
 
-    #[on(own_orders(instrument, self.exclude_own_orders.then_some([0, 0])))]
-    fn orders(&mut self, io: DepthIo<'_>, event: &OwnOrdersUpdate<'_>) {
-        if let Some(feed) = event.feed { self.price(io, feed); }
-    }
-
-    fn price(&self, io: DepthIo<'_>, feed: &monte_feed::Feed) {
-        let price = io.pricing.excluding_own_orders(self.exclude_own_orders).price_for_size(
-            feed, self.side.side(), self.target_qty, self.invalid_if_out_of_size, self.max_depth_bps,
-        );
-        io.price.write_or_invalidate(price);
+    fn price(&self, pricing: BookPricing<'_>, feed: &monte_feed::Feed, side: BookSide) -> Option<f64> {
+        pricing.price_for_size(
+            feed, side.side(), self.target_qty, self.invalid_if_out_of_size, self.max_depth_bps,
+        )
     }
 }
+
+depth_price!(SidePriceForSizeSignal, "SidePriceForSize",
+    "Execution price on one side for a base quantity.", Settings, side);
+depth_price!(MeanPriceForSizeSignal, "MeanPriceForSize",
+    "Mean bid and ask execution price for a base quantity.", Settings);
 
 #[cfg(test)]
 mod tests {

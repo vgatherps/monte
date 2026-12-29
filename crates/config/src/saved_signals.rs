@@ -261,7 +261,8 @@ fn upgrade_legacy(signals: &mut Vec<SignalConfig>, aliases: &mut SignalAliases) 
                 "Trade" | "TradePacket" | "AggressorTrade" |
                 "BollingerBands" | "Candle" | "Blockchain" |
                 "BookLevelPrice" | "BookLevelQuantity" | "BookCurveNearPrice" | "BookCurveFarPrice" |
-                "SidePriceForSize" | "SidePriceForNotional" | "SidePriceForRestingQuantity" | "Expression" | "LinearCombination" |
+                "SidePriceForSize" | "SidePriceForNotional" | "SidePriceForRestingQuantity" |
+                "MeanPriceForSize" | "MeanPriceForNotional" | "MeanPriceForRestingQuantity" | "Expression" | "LinearCombination" |
                 "BookDiff" | "OFIAdd" | "OFICancel" | "BookActivity" | "AmountBase" | "AmountNotional" | "AmountNormalized" |
                 "RollingWindow" | "WindowRank" | "WindowQ25" | "WindowMedian" | "WindowQ75" | "WindowLatest" |
                 "EWMoments" | "EWCov" | "EWBeta" | "EWCorr" | "EWResidual" |
@@ -323,19 +324,11 @@ fn upgrade_legacy(signals: &mut Vec<SignalConfig>, aliases: &mut SignalAliases) 
             }
             let metric = params.remove("metric").unwrap_or_else(|| "mean".into());
             let Some(output @ ("bid" | "ask" | "mean")) = metric.as_str() else { return Err(invalid("metric")) };
-            let ty = format!("SidePriceFor{kind}");
             if output == "mean" {
-                params.insert("side".into(), "bid".into());
-                let bid = share(&ty, params.clone())?;
-                params.insert("side".into(), "ask".into());
-                let ask = share(&ty, params)?;
-                share("LinearCombination", Map::from_iter([
-                    ("weights".into(), serde_json::json!([0.5, 0.5])),
-                    ("signals".into(), serde_json::json!([bid, ask])),
-                ]))?.to_string()
+                share(&format!("MeanPriceFor{kind}"), params)?.to_string()
             } else {
                 params.insert("side".into(), output.into());
-                share(&ty, params)?.to_string()
+                share(&format!("SidePriceFor{kind}"), params)?.to_string()
             }
         } else if name == "PassiveOFIImpulse" {
             if let Some(levels) = params.get_mut("levels")

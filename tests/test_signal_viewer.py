@@ -101,7 +101,7 @@ class SignalViewerTests(unittest.TestCase):
                 self.assertEqual(server.title, expected_title)
                 spec = json.loads(server.trace_path.with_name("spec.json").read_text())
                 price_signal = next(
-                    item for item in spec["signals"] if item["type"] == "SidePriceForSize"
+                    item for item in spec["signals"] if item["type"] == "MeanPriceForSize"
                 )
                 self.assertEqual(price_signal["target_qty"], 10000)
                 self.assertNotIn("size", price_signal)

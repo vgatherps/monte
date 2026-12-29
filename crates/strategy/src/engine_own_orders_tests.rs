@@ -11,7 +11,7 @@ const WHOLE: &str = "Microprice:whole";
 const WITHOUT_OURS: &str = "Microprice:without_ours";
 const MIDPOINT_WITHOUT_OURS: &str = "Midpoint:without_ours";
 const BEST_BID_WITHOUT_OURS: &str = "BookLevelPrice:external";
-const DEPTH_PRICE_WITHOUT_OURS: &str = "LinearCombination:without_ours";
+const DEPTH_PRICE_WITHOUT_OURS: &str = "MeanPriceForNotional:without_ours";
 
 /// A quoter on KURU valued off REF's midpoint, with two microprices of
 /// KURU's book, one whole and one without our orders, and the midpoint, best
@@ -58,16 +58,7 @@ fn engine(feeds_show_own_orders: bool) -> StrategyEngine {
             }},
             {{
               "id": "{DEPTH_PRICE_WITHOUT_OURS}",
-              "type": "LinearCombination",
-              "signals": ["SidePriceForNotional:bid", "SidePriceForNotional:ask"],
-              "weights": [0.5, 0.5]
-            }},
-            {{
-              "id": "SidePriceForNotional:bid", "type": "SidePriceForNotional", "side": "bid",
-              "instrument": "{QUOTED}", "target_notional": 100000, "exclude_own_orders": true
-            }},
-            {{
-              "id": "SidePriceForNotional:ask", "type": "SidePriceForNotional", "side": "ask",
+              "type": "MeanPriceForNotional",
               "instrument": "{QUOTED}", "target_notional": 100000, "exclude_own_orders": true
             }}
           ],

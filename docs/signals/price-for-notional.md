@@ -76,9 +76,9 @@ very different unit prices and as an asset's price moves over time.
 
 ## Python Usage
 
-`PriceForNotional` builds a `SidePriceForNotional` for the requested
-side. With `metric="mean"` it builds both sides and averages them with
-`LinearCombination([0.5, 0.5], [bid, ask])`. Both must be valid.
+`PriceForNotional` builds a `SidePriceForNotional` for a bid or ask.
+With `metric="mean"`, it builds a `MeanPriceForNotional` that computes
+`(bid + ask) / 2` on each book update. Both sides must be valid.
 
 ```python
 from monte.signals import PriceForNotional

@@ -16,6 +16,9 @@ from .generated import (
     OFIAdd,
     OFICancel,
     OFINet,
+    MeanPriceForNotional,
+    MeanPriceForRestingQuantity,
+    MeanPriceForSize,
     SidePriceForNotional,
     SidePriceForRestingQuantity,
     SidePriceForSize,
@@ -44,14 +47,12 @@ def BookField(
     return value(instrument, side, level, exclude_own_orders)
 
 
-def _price(constructor, metric: str, instrument: str, *settings) -> Number:
+def _price(side, mean, metric: str, instrument: str, *settings) -> Number:
     if metric == "mean":
-        bid = constructor(instrument, "bid", *settings)
-        ask = constructor(instrument, "ask", *settings)
-        return LinearCombination([0.5, 0.5], [bid, ask])
+        return mean(instrument, *settings)
     if metric not in ("bid", "ask"):
         raise ValueError("metric must be 'bid', 'ask', or 'mean'")
-    return constructor(instrument, metric, *settings)
+    return side(instrument, metric, *settings)
 
 
 def PriceForSize(
@@ -62,7 +63,10 @@ def PriceForSize(
     max_depth_bps: int | float | None = None,
     exclude_own_orders: bool = False,
 ) -> Number:
-    return _price(SidePriceForSize, metric, instrument, target_qty, invalid_if_out_of_size, max_depth_bps, exclude_own_orders)
+    return _price(
+        SidePriceForSize, MeanPriceForSize, metric, instrument,
+        target_qty, invalid_if_out_of_size, max_depth_bps, exclude_own_orders,
+    )
 
 
 def PriceForNotional(
@@ -73,7 +77,10 @@ def PriceForNotional(
     max_depth_bps: int | float | None = None,
     exclude_own_orders: bool = False,
 ) -> Number:
-    return _price(SidePriceForNotional, metric, instrument, target_notional, invalid_if_out_of_size, max_depth_bps, exclude_own_orders)
+    return _price(
+        SidePriceForNotional, MeanPriceForNotional, metric, instrument,
+        target_notional, invalid_if_out_of_size, max_depth_bps, exclude_own_orders,
+    )
 
 
 def PriceForRestingQuantity(
@@ -84,7 +91,10 @@ def PriceForRestingQuantity(
     max_size: int | float | None = None,
     exclude_own_orders: bool = False,
 ) -> Number:
-    return _price(SidePriceForRestingQuantity, metric, instrument, max_depth_bps, levels, max_size, exclude_own_orders)
+    return _price(
+        SidePriceForRestingQuantity, MeanPriceForRestingQuantity, metric, instrument,
+        max_depth_bps, levels, max_size, exclude_own_orders,
+    )
 
 
 _OFI_COMPONENTS = {

@@ -2591,7 +2591,8 @@ mod packet_signal_notifications_tests {
              "target_notional": 50, "invalid_if_out_of_size": false},
             {"id": "Ask", "type": "SidePriceForNotional", "side": "ask", "instrument": BYBIT,
              "target_notional": 50, "invalid_if_out_of_size": false},
-            {"id": "Pfn", "type": "LinearCombination", "signals": ["Bid", "Ask"], "weights": [0.5, 0.5]},
+            {"id": "Pfn", "type": "MeanPriceForNotional", "instrument": BYBIT,
+             "target_notional": 50, "invalid_if_out_of_size": false},
         ]))
         .expect("signals");
         let feeds: Vec<FeedConfig> =

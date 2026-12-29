@@ -133,10 +133,8 @@ class SignalDependencyTests(unittest.TestCase):
         ):
             with self.subTest(signal=plain.name):
                 # Left out when unset, so existing signal IDs stay the same.
-                for node in plain.signals if isinstance(plain, LinearCombination) else [plain]:
-                    self.assertNotIn("exclude_own_orders", node.params)
-                for node in excluding.signals if isinstance(excluding, LinearCombination) else [excluding]:
-                    self.assertIs(node.params["exclude_own_orders"], True)
+                self.assertNotIn("exclude_own_orders", plain.params)
+                self.assertIs(excluding.params["exclude_own_orders"], True)
                 self.assertNotEqual(plain.id, excluding.id)
                 self.assertEqual(
                     deserialize_signal(excluding.id, [s.to_json() for s in excluding.closure()]), excluding

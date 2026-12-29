@@ -38,14 +38,16 @@ pub(crate) fn trace_signal_label(signal: &SignalConfig, output: Option<&str>) ->
     let instrument = signal.params.get("instrument").and_then(JsonValue::as_str).unwrap_or("");
     let target = match kind {
         "Midpoint" if !instrument.is_empty() => return format!("Midpoint({instrument})"),
-        "SidePriceForSize" => "target_qty",
-        "SidePriceForNotional" => "target_notional",
-        "SidePriceForRestingQuantity" => "max_depth_bps",
+        "SidePriceForSize" | "MeanPriceForSize" => "target_qty",
+        "SidePriceForNotional" | "MeanPriceForNotional" => "target_notional",
+        "SidePriceForRestingQuantity" | "MeanPriceForRestingQuantity" => "max_depth_bps",
         _ => return signal_column(signal, output),
     };
     let quantity = signal.params.get(target).unwrap_or(&JsonValue::Null);
-    let side = signal.params["side"].as_str().unwrap();
-    format!("{kind}({instrument}, side={side}, {target}={quantity})")
+    match signal.params.get("side").and_then(JsonValue::as_str) {
+        Some(side) => format!("{kind}({instrument}, side={side}, {target}={quantity})"),
+        None => format!("{kind}({instrument}, {target}={quantity})"),
+    }
 }
 
 pub(crate) fn timestamp_iso(timestamp_ns: Timestamp) -> String {

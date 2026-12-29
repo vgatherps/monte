@@ -74,9 +74,9 @@ value that stays invariant across price levels.
 
 ## Python Usage
 
-`PriceForSize` builds a `SidePriceForSize` for the requested
-side. With `metric="mean"` it builds both sides and averages them with
-`LinearCombination([0.5, 0.5], [bid, ask])`. Both must be valid.
+`PriceForSize` builds a `SidePriceForSize` for a bid or ask.
+With `metric="mean"`, it builds a `MeanPriceForSize` that computes
+`(bid + ask) / 2` on each book update. Both sides must be valid.
 
 ```python
 from monte.signals import PriceForSize

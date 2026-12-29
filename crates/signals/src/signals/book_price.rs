@@ -20,6 +20,47 @@ pub(crate) struct DepthIo<'a> {
     pub(super) price: Output<'a, f64>,
 }
 
+// The mean has no side setting and publishes one result per book event.
+macro_rules! depth_price {
+    ($node:ident, $name:literal, $description:literal, $settings:ty $(, $side:ident)?) => {
+        #[derive(Params)]
+        pub(crate) struct $node {
+            instrument: InstrumentId,
+            $($side: BookSide,)?
+            #[param(flatten)]
+            settings: $settings,
+        }
+
+        #[doc = $description]
+        #[signal(name = $name, params = Self)]
+        impl $node {
+            #[on(book(instrument, self.settings.reach()))]
+            fn update(&mut self, io: DepthIo<'_>, event: &FeedBookUpdate<'_>) {
+                self.update_price(io, event.feed);
+            }
+
+            #[on(own_orders(instrument, self.settings.exclude_own_orders.then_some([0, 0])))]
+            fn orders(&mut self, io: DepthIo<'_>, event: &OwnOrdersUpdate<'_>) {
+                if let Some(feed) = event.feed { self.update_price(io, feed); }
+            }
+
+            fn update_price(&self, io: DepthIo<'_>, feed: &monte_feed::Feed) {
+                let pricing = io.pricing.excluding_own_orders(self.settings.exclude_own_orders);
+                let price = |side| self.settings.price(pricing, feed, side);
+                io.price.write_or_invalidate(depth_price!(@read price $(, self.$side)?));
+            }
+        }
+    };
+    (@read $price:ident, $side:expr) => { $price($side) };
+    (@read $price:ident) => {
+        match ($price(BookSide::Bid), $price(BookSide::Ask)) {
+            (Some(bid), Some(ask)) => Some((bid + ask) / 2.0),
+            _ => None,
+        }
+    };
+}
+pub(super) use depth_price;
+
 #[cfg(test)]
 pub(super) fn side_prices(
     id: &str, kind: &str, params: Vec<(&str, serde_json::Value)>,
@@ -32,11 +73,8 @@ pub(super) fn side_prices(
         settings.push(("side", json!(name)));
         signal_config(&format!("{id}_{name}"), kind, settings)
     };
-    let mean = signal_config(&format!("{id}_mean"), "LinearCombination", vec![
-        ("weights", json!([0.5, 0.5])),
-        ("signals", json!([format!("{id}_bid"), format!("{id}_ask")])),
-    ]);
-    [side("bid"), side("ask"), mean]
+    let mean = kind.replacen("Side", "Mean", 1);
+    [side("bid"), side("ask"), signal_config(&format!("{id}_mean"), &mean, params)]
 }
 
 #[test]
@@ -44,19 +82,30 @@ fn packet_mean_matches_eager_prices_bit_for_bit_and_retains_the_last_valid_pair(
     use crate::{SignalGraph, test_support::{apply_book, apply_book_from_levels}};
     use serde_json::json;
 
-    let configs = side_prices("quote", "SidePriceForSize", vec![
-        ("instrument", json!("EX.A")), ("target_qty", json!(1)),
-    ]);
+    use crate::test_support::signal_config;
+    use monte_core::SignalId;
+
+    // More than 64 means must not exhaust the packet formula budget.
+    let mut configs: Vec<_> = (1..=65).map(|i| signal_config(
+        &format!("quote{i}"), "MeanPriceForSize",
+        vec![("instrument", json!("EX.A")), ("target_qty", json!(i as f64 / 65.))],
+    )).collect();
+    configs.push(signal_config("fair", "LinearCombination", vec![
+        ("signals", json!(["quote65"])), ("weights", json!([2.])),
+    ]));
     let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
-    let mean = monte_core::SignalId::from("quote_mean");
-    graph.configure_packet_valuations([&mean].into_iter(), std::iter::empty());
+    let mean = SignalId::from("quote65");
+    let fair = SignalId::from("fair");
+    graph.configure_packet_valuations(configs.iter().map(|c| c.id.as_ref().unwrap()), std::iter::empty());
     let bits = |g: &SignalGraph| g.signal_value(&mean).unwrap().as_f64().unwrap().to_bits();
     for (bid, ask) in [(0.0137, 0.0138), (99.99, 100.02), (61234.5, 61235.25)] {
         graph.begin_packet_valuations();
         let mut notes = apply_book(&mut graph, "EX.A", 1., 2.);
         notes.extend(apply_book(&mut graph, "EX.A", bid, ask));
-        assert!(!notes.iter().any(|n| n.id == mean));
+        assert_eq!(notes.iter().filter(|n| n.id == mean).count(), 2);
+        assert!(!notes.iter().any(|n| n.id == fair));
         graph.finish_packet_valuations(&mut notes);
+        assert!(notes.iter().any(|n| n.id == fair));
         assert!(graph.is_valid(&mean));
         assert_eq!(bits(&graph), ((bid + ask) / 2.).to_bits());
     }
@@ -97,15 +146,13 @@ mod tests {
                 params.push(("instrument", json!(INSTRUMENT)));
                 params.push(("exclude_own_orders", json!(exclude)));
                 let id = format!("{name}:{suffix}");
-                let kind = format!("Side{kind}");
-                if let Some((key, _)) = params.iter_mut().find(|(key, _)| *key == "metric") {
+                let kind = if let Some((key, _)) = params.iter_mut().find(|(key, _)| *key == "metric") {
                     *key = "side";
-                    configs.push(signal_config(&id, &kind, params));
+                    format!("Side{kind}")
                 } else {
-                    let [bid, ask, mut mean] = super::side_prices(&id, &kind, params);
-                    mean.id = Some(id.into());
-                    configs.extend([bid, ask, mean]);
-                }
+                    format!("Mean{kind}")
+                };
+                configs.push(signal_config(&id, &kind, params));
             }
         }
         SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
@@ -264,9 +311,6 @@ mod tests {
             assert_ne!(value(&graph, &whole), before, "{name}");
             let instrument = InstrumentId::from(INSTRUMENT);
             let own = OwnRestingOrders::from_orders(ours);
-            let roots = [SignalId::from(whole.as_str()), SignalId::from(excluding.as_str())];
-            let filter = graph.notification_filter(roots.iter());
-            graph.swap_notification_filter(&mut Some(filter));
             let notifications = graph.set_own_resting_orders(&instrument, own, Some(&feed));
             assert_notification(&notifications, &excluding, true, false);
             assert_eq!(notifications.len(), 1, "{name}: {notifications:?}");
