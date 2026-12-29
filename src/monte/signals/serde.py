@@ -26,12 +26,6 @@ _BUILTINS.update({
     "ImpliedApy": rates.ImpliedApy,
     "RealizedApy": rates.RealizedApy,
     "CandleField": market_update.CandleField,
-    "Midpoint": book.Midpoint,
-    "Microprice": book.Microprice,
-    "BookField": book.BookField,
-    "PriceForSize": book.PriceForSize,
-    "PriceForNotional": book.PriceForNotional,
-    "PriceForRestingQuantity": book.PriceForRestingQuantity,
     "BookActivityImpulse": book.BookActivityImpulse,
 })
 _CUSTOM_SIGNAL_TYPES: dict[str, _Constructor] = {}

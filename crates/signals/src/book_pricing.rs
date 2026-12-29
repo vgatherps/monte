@@ -159,16 +159,6 @@ impl BookPricingCache {
         }
     }
 
-    pub(crate) fn resting_quantity(
-        &mut self,
-        book: &impl PricedBook,
-        side: Side,
-        levels: usize,
-    ) -> Option<f64> {
-        self.ensure_book(book);
-        resting_quantity(book, side, levels)
-    }
-
     pub(crate) fn price_for_resting_quantity(
         &mut self,
         book: &impl PricedBook,
@@ -359,14 +349,6 @@ fn level_notional(level: &PricedLevel, side: Side, quantity: f64) -> f64 {
         Some(curve) => curve.notional_for_quantity(side, level.price, level.quantity, quantity),
         None => quantity * level.price,
     }
-}
-
-fn resting_quantity(book: &impl PricedBook, side: Side, levels: usize) -> Option<f64> {
-    let mut cursor = LevelCursor::default();
-    let quantity = (0..levels)
-        .map(|_| Some(book.next_level(side, &mut cursor)?.quantity))
-        .sum::<Option<f64>>()?;
-    (quantity > 0.0).then_some(quantity)
 }
 
 fn resting_quantity_and_average_price(

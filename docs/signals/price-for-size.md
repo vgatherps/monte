@@ -19,8 +19,8 @@ value that stays invariant across price levels.
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID |
+| `metric` | `str` | `"mean"` | `"bid"`, `"ask"` or `"mean"` |
 | `target_qty` | `int \| float` | required | Must be positive (base units) |
-| `metric` | `str` | `"mean"` | `"bid"`, `"ask"`, or `"mean"` |
 | `invalid_if_out_of_size` | `bool` | `true` | If `true`, becomes invalid when displayed depth is insufficient |
 | `max_depth_bps` | `int \| float \| None` | `None` | Optional; must be finite and non-negative |
 | `exclude_own_orders` | `bool` | `false` | If `true`, prices the book without this strategy's own resting orders |
@@ -28,7 +28,7 @@ value that stays invariant across price levels.
 ## Behavior And Validity
 
 - Starts invalid until the first book update for `instrument`.
-- **`metric`:**
+- **Metrics:**
   - `bid`: walks aggregate bid depth and emits the average fill price to sell
     `target_qty`.
   - `ask`: walks aggregate ask depth and emits the average fill price to buy
@@ -74,13 +74,16 @@ value that stays invariant across price levels.
 
 ## Python Usage
 
+`PriceForSize` builds a `SidePriceForSize` for a bid or ask.
+With `metric="mean"`, it builds a `MeanPriceForSize` that computes
+`(bid + ask) / 2` on each book update. Both sides must be valid.
+
 ```python
 from monte.signals import PriceForSize
 
 pfs = PriceForSize(
     "COINBASE.MONUSD",
     target_qty=10_000,
-    metric="mean",
     max_depth_bps=25,
 )
 ```

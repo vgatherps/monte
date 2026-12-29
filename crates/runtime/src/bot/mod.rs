@@ -2169,8 +2169,8 @@ mod tests {
         let strategy = dir.join("strategy.json");
         let mut raw: Value = serde_json::from_str(&crystal_strategy_json()).unwrap();
         raw["signals"].as_array_mut().unwrap().push(serde_json::json!({
-            "type": "PriceForNotional", "id": "PriceForNotional:bid",
-            "instrument": "BINANCE.XAUTUSDTP", "metric": "bid",
+            "type": "SidePriceForNotional", "id": "SidePriceForNotional:bid",
+            "instrument": "BINANCE.XAUTUSDTP", "side": "bid",
             "target_notional": 1000, "max_depth_bps": 150
         }));
         raw["feed_settings"] = serde_json::json!({

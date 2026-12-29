@@ -78,18 +78,11 @@ fn valuation_signals<'a>(
 
 fn counts_own_orders(signal: &SignalConfig, quoted: &BTreeSet<&InstrumentId>) -> bool {
     let param = |name| signal.params.get(name).and_then(Value::as_str);
-    let can_exclude = match signal.signal_type.as_deref() {
-        Some(
-            "Midpoint"
-            | "Microprice"
-            | "PriceForSize"
-            | "PriceForNotional"
-            | "PriceForRestingQuantity",
-        ) => true,
-        Some("BookField") => matches!(param("field"), Some("price" | "quantity")),
-        _ => false,
-    };
-    can_exclude
+    matches!(signal.signal_type.as_deref(), Some(
+        "Midpoint" | "Microprice" | "BookLevelPrice" | "BookLevelQuantity"
+        | "SidePriceForSize" | "SidePriceForNotional" | "SidePriceForRestingQuantity"
+        | "MeanPriceForSize" | "MeanPriceForNotional" | "MeanPriceForRestingQuantity"
+    ))
         && signal.params.get("exclude_own_orders") != Some(&Value::Bool(true))
         && param("instrument").is_some_and(|name| quoted.contains(&InstrumentId::from(name)))
 }
@@ -153,9 +146,12 @@ mod tests {
     #[test]
     fn names_the_depth_prices_that_count_our_quotes() {
         for (kind, params) in [
-            ("PriceForSize", r#""target_qty": 1000"#),
-            ("PriceForNotional", r#""target_notional": 1000"#),
-            ("PriceForRestingQuantity", r#""max_depth_bps": 25"#),
+            ("MeanPriceForSize", r#""target_qty": 1000"#),
+            ("MeanPriceForNotional", r#""target_notional": 1000"#),
+            ("MeanPriceForRestingQuantity", r#""max_depth_bps": 25"#),
+            ("SidePriceForSize", r#""side": "bid", "target_qty": 1000"#),
+            ("SidePriceForNotional", r#""side": "bid", "target_notional": 1000"#),
+            ("SidePriceForRestingQuantity", r#""side": "bid", "max_depth_bps": 25"#),
         ] {
             let signal = |exclude: &str| {
                 format!(

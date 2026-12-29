@@ -49,33 +49,29 @@
   },
   "signals": [
     {
-      "field": "price",
-      "id": "BookField:ca54916aa04b2046",
-      "instrument": "KURU.XAUT0USDC",
-      "level": 0,
+      "id": "BookLevelPrice:feabcd232122e8f4",
+      "instrument": "KURU1.XAUT0USDC",
       "side": "bid",
-      "type": "BookField"
+      "type": "BookLevelPrice"
     },
     {
-      "field": "price",
-      "id": "BookField:4e2a6f9801dc487d",
-      "instrument": "KURU.XAUT0USDC",
-      "level": 0,
+      "id": "BookLevelPrice:07de1f99984c6163",
+      "instrument": "KURU1.XAUT0USDC",
       "side": "ask",
-      "type": "BookField"
+      "type": "BookLevelPrice"
     },
     {
       "expression": "(s1 - s0) * 2 / (s1 + s0) <= 0.01",
-      "id": "Expression:4974d814104951f6",
+      "id": "Expression:c3793d8ab9fb4657",
       "signals": [
-        "BookField:ca54916aa04b2046",
-        "BookField:4e2a6f9801dc487d"
+        "BookLevelPrice:feabcd232122e8f4",
+        "BookLevelPrice:07de1f99984c6163"
       ],
       "type": "Expression"
     },
     {
-      "id": "Midpoint:ead0f11b4856c85e",
-      "instrument": "KURU.XAUT0USDC",
+      "id": "Midpoint:fed7c9f0314f429d",
+      "instrument": "KURU1.XAUT0USDC",
       "type": "Midpoint"
     },
     {
@@ -83,27 +79,25 @@
       "type": "Invalid"
     },
     {
-      "condition": "Expression:4974d814104951f6",
-      "id": "Cond:b60d1b39d183fb63",
+      "condition": "Expression:c3793d8ab9fb4657",
+      "id": "Cond:4af9122dcc128df9",
       "signal_if_false": "Invalid:44136fa355b3678a",
-      "signal_if_true": "Midpoint:ead0f11b4856c85e",
+      "signal_if_true": "Midpoint:fed7c9f0314f429d",
       "type": "Cond"
     },
     {
-      "id": "PriceForNotional:17a52c37bcab8c0c",
+      "id": "MeanPriceForNotional:701fc696cd98ab8c",
       "instrument": "OKX.XAUUSDTP",
       "invalid_if_out_of_size": false,
-      "metric": "mean",
       "target_notional": 250000,
-      "type": "PriceForNotional"
+      "type": "MeanPriceForNotional"
     },
     {
-      "id": "PriceForNotional:3206c6d8c365d791",
-      "instrument": "KURU.XAUT0USDC",
+      "id": "MeanPriceForNotional:2335f793ed8656c4",
+      "instrument": "KURU1.XAUT0USDC",
       "invalid_if_out_of_size": false,
-      "metric": "mean",
       "target_notional": 10000,
-      "type": "PriceForNotional"
+      "type": "MeanPriceForNotional"
     },
     {
       "id": "TimeClock:b6b9bfeea7537735",
@@ -117,8 +111,8 @@
     },
     {
       "clock": "TimeClock:b6b9bfeea7537735",
-      "id": "EMA:76d5286601210967",
-      "input": "PriceForNotional:3206c6d8c365d791",
+      "id": "EMA:7040d9ab294b5f66",
+      "input": "MeanPriceForNotional:2335f793ed8656c4",
       "length": "Constant:49c987621f206f09",
       "type": "EMA"
     },
@@ -128,62 +122,59 @@
       "value": 1
     },
     {
-      "id": "PriceForNotional:c04634ec8502b15a",
+      "id": "MeanPriceForNotional:6f681bc8d5862428",
       "instrument": "OKX.XAUUSDTP",
       "invalid_if_out_of_size": false,
-      "metric": "mean",
       "target_notional": 10000,
-      "type": "PriceForNotional"
+      "type": "MeanPriceForNotional"
     },
     {
       "clock": "TimeClock:b6b9bfeea7537735",
-      "id": "EMA:b8a1760712edc154",
-      "input": "PriceForNotional:c04634ec8502b15a",
+      "id": "EMA:083a497cf226db0f",
+      "input": "MeanPriceForNotional:6f681bc8d5862428",
       "length": "Constant:49c987621f206f09",
       "type": "EMA"
     },
     {
       "expression": "s0 + s1 * (s2 - s3)",
-      "id": "Expression:545af80d6724f5de",
+      "id": "Expression:07249d73137fa7b4",
       "signals": [
-        "EMA:76d5286601210967",
+        "EMA:7040d9ab294b5f66",
         "Constant:48208f9428d64634",
-        "PriceForNotional:c04634ec8502b15a",
-        "EMA:b8a1760712edc154"
+        "MeanPriceForNotional:6f681bc8d5862428",
+        "EMA:083a497cf226db0f"
       ],
       "type": "Expression"
     },
     {
-      "id": "PriceForRestingQuantity:f00365caef2bbbf7",
+      "id": "MeanPriceForRestingQuantity:8eff256b87145748",
       "instrument": "BINANCE.XAUTUSDTP",
       "levels": 2,
       "max_depth_bps": 25,
-      "metric": "mean",
-      "type": "PriceForRestingQuantity"
+      "type": "MeanPriceForRestingQuantity"
     },
     {
-      "id": "PriceForNotional:ffa9bd20e5199ec8",
+      "id": "MeanPriceForNotional:4a0f5142c644a330",
       "instrument": "BINANCE.XAUTUSDTP",
       "invalid_if_out_of_size": false,
-      "metric": "mean",
       "target_notional": 10000,
-      "type": "PriceForNotional"
+      "type": "MeanPriceForNotional"
     },
     {
       "clock": "TimeClock:b6b9bfeea7537735",
-      "id": "EMA:9ba76250bf8c3821",
-      "input": "PriceForNotional:ffa9bd20e5199ec8",
+      "id": "EMA:4d0785daaa3a3568",
+      "input": "MeanPriceForNotional:4a0f5142c644a330",
       "length": "Constant:49c987621f206f09",
       "type": "EMA"
     },
     {
       "expression": "s0 + s1 * (s2 - s3)",
-      "id": "Expression:98950892325e02bd",
+      "id": "Expression:2d480c06b10f732c",
       "signals": [
-        "EMA:76d5286601210967",
+        "EMA:7040d9ab294b5f66",
         "Constant:48208f9428d64634",
-        "PriceForNotional:ffa9bd20e5199ec8",
-        "EMA:9ba76250bf8c3821"
+        "MeanPriceForNotional:4a0f5142c644a330",
+        "EMA:4d0785daaa3a3568"
       ],
       "type": "Expression"
     },
@@ -194,26 +185,26 @@
     },
     {
       "clock": "TimeClock:b6b9bfeea7537735",
-      "id": "EMA:cc0616d89541e1e7",
-      "input": "PriceForNotional:3206c6d8c365d791",
+      "id": "EMA:c3baad55d5be6460",
+      "input": "MeanPriceForNotional:2335f793ed8656c4",
       "length": "Constant:e6c58fba679eee5e",
       "type": "EMA"
     },
     {
       "clock": "TimeClock:b6b9bfeea7537735",
-      "id": "EMA:3dcac5bb1dfab719",
-      "input": "PriceForNotional:ffa9bd20e5199ec8",
+      "id": "EMA:49eeeb6af6a16041",
+      "input": "MeanPriceForNotional:4a0f5142c644a330",
       "length": "Constant:e6c58fba679eee5e",
       "type": "EMA"
     },
     {
       "expression": "s0 + s1 * (s2 - s3)",
-      "id": "Expression:df66d1e0d1256a71",
+      "id": "Expression:3718c6580fc510b8",
       "signals": [
-        "EMA:cc0616d89541e1e7",
+        "EMA:c3baad55d5be6460",
         "Constant:48208f9428d64634",
-        "PriceForNotional:ffa9bd20e5199ec8",
-        "EMA:3dcac5bb1dfab719"
+        "MeanPriceForNotional:4a0f5142c644a330",
+        "EMA:49eeeb6af6a16041"
       ],
       "type": "Expression"
     },
@@ -224,39 +215,39 @@
     },
     {
       "clock": "TimeClock:b6b9bfeea7537735",
-      "id": "EMA:171744ed3408e090",
-      "input": "PriceForNotional:3206c6d8c365d791",
+      "id": "EMA:a96faf6a00d47654",
+      "input": "MeanPriceForNotional:2335f793ed8656c4",
       "length": "Constant:fbcaff38b7b98a39",
       "type": "EMA"
     },
     {
       "clock": "TimeClock:b6b9bfeea7537735",
-      "id": "EMA:f7dfdfb7bcc5bc23",
-      "input": "PriceForNotional:ffa9bd20e5199ec8",
+      "id": "EMA:0662d8be7bc18c38",
+      "input": "MeanPriceForNotional:4a0f5142c644a330",
       "length": "Constant:fbcaff38b7b98a39",
       "type": "EMA"
     },
     {
       "expression": "s0 + s1 * (s2 - s3)",
-      "id": "Expression:5ed1f236095538e3",
+      "id": "Expression:af7e634abb79cae4",
       "signals": [
-        "EMA:171744ed3408e090",
+        "EMA:a96faf6a00d47654",
         "Constant:48208f9428d64634",
-        "PriceForNotional:ffa9bd20e5199ec8",
-        "EMA:f7dfdfb7bcc5bc23"
+        "MeanPriceForNotional:4a0f5142c644a330",
+        "EMA:0662d8be7bc18c38"
       ],
       "type": "Expression"
     },
     {
-      "id": "LinearCombination:021ca9a9b905b89e",
+      "id": "LinearCombination:7510f67224ae1941",
       "signals": [
-        "Cond:b60d1b39d183fb63",
-        "PriceForNotional:17a52c37bcab8c0c",
-        "Expression:545af80d6724f5de",
-        "PriceForRestingQuantity:f00365caef2bbbf7",
-        "Expression:98950892325e02bd",
-        "Expression:df66d1e0d1256a71",
-        "Expression:5ed1f236095538e3"
+        "Cond:4af9122dcc128df9",
+        "MeanPriceForNotional:701fc696cd98ab8c",
+        "Expression:07249d73137fa7b4",
+        "MeanPriceForRestingQuantity:8eff256b87145748",
+        "Expression:2d480c06b10f732c",
+        "Expression:3718c6580fc510b8",
+        "Expression:af7e634abb79cae4"
       ],
       "type": "LinearCombination",
       "weights": [
@@ -270,5 +261,5 @@
       ]
     }
   ],
-  "valuation_id": "LinearCombination:021ca9a9b905b89e"
+  "valuation_id": "LinearCombination:7510f67224ae1941"
 }

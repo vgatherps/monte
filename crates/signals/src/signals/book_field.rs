@@ -1,135 +1,124 @@
-//! `BookField` signal.
-//!
-//! Parameters:
-//! - `instrument`: feed instrument to observe.
-//! - `side`: `bid` or `ask`.
-//! - `field`: `price`, `quantity`, `near_price`, or `far_price`. The last two
-//!   are the ends of the AMM curve range a level drawn from a pool covers
-//!   (the side's `CurveTable`), before fees: `near_price` at level 0 is the
-//!   pool's price.
-//! - `level`: zero-based aggregate book level index.
-//! - `exclude_own_orders` (default `false`): read the book without this
-//!   strategy's own resting orders, as `Microprice` does. For `price` and
-//!   `quantity` only.
-//!
-//! Behavior:
-//! - Subscribes to book updates for `instrument`.
-//! - On each subscribed book update, reads the requested aggregate book level
-//!   from the requested side.
-//! - Emits either that level's price or aggregate quantity.
-//! - With `exclude_own_orders`, our quantity is taken off each level first and
-//!   a level left empty is skipped, so `level` counts the levels holding
-//!   someone else's quantity. Also recomputes when only our orders change.
-//! - Becomes invalid when the requested level is not present, and for
-//!   `near_price` or `far_price` when the level has no curve range.
+use super::book_price::BookSide;
+use crate::prelude::*;
+use monte_feed::SideBook;
 
-use super::book_signal::{self, BookReader};
-use crate::own_orders::AdjustedBook;
-use crate::{BuildError, Signal, optional_bool_param, required_string_param, required_usize_param};
-use monte_config::SignalConfig;
-use monte_core::Side;
-use monte_feed::Feed;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BookFieldSide {
-    Bid,
-    Ask,
+#[derive(Io)]
+pub(crate) struct LevelIo<'a> {
+    orders: OwnOrders<'a>,
+    value: Output<'a, f64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BookFieldKind {
-    Price,
-    Quantity,
-    NearPrice,
-    FarPrice,
-}
-
-struct BookField {
-    side: BookFieldSide,
-    field: BookFieldKind,
-    level: usize,
-}
-
-impl BookReader for BookField {
-    fn adjusted_depth(&self) -> [usize; 2] {
-        let n = self.level.saturating_add(1);
-        match self.side {
-            BookFieldSide::Bid => [n, 0],
-            BookFieldSide::Ask => [0, n],
+// Pick the field at compile time: a price reader never asks for quantity.
+macro_rules! level_signal {
+    ($ty:ident, $name:literal, $description:literal, $field:ident, $read:expr) => {
+        #[derive(Params)]
+        pub(crate) struct $ty {
+            instrument: InstrumentId,
+            side: BookSide,
+            #[param(default = 0)]
+            level: usize,
+            #[param(default = false)]
+            exclude_own_orders: bool,
         }
-    }
 
-    // Inline the level lookup into the specialized callback so direct reads
-    // avoid an extra call and returning an intermediate Option.
-    #[inline(always)]
-    fn read(&self, feed: &Feed) -> Option<f64> {
-        let (levels, curves) = match self.side {
-            BookFieldSide::Bid => (feed.buy_book().levels(), feed.buy_book().curves()),
-            BookFieldSide::Ask => (feed.sell_book().levels(), feed.sell_book().curves()),
-        };
-        levels.get(self.level).and_then(|level| match self.field {
-            BookFieldKind::Price => Some(level.price),
-            BookFieldKind::Quantity => Some(level.quantity()),
-            BookFieldKind::NearPrice => curves.get(level.price).map(|curve| curve.near_price),
-            BookFieldKind::FarPrice => curves.get(level.price).map(|curve| curve.far_price),
-        })
-    }
+        #[doc = $description]
+        #[signal(name = $name, params = Self)]
+        impl $ty {
+            #[on(book(instrument, BookReach::adjusted(self.level.saturating_add(1), self.exclude_own_orders)))]
+            fn update(&mut self, io: LevelIo<'_>, event: &FeedBookUpdate<'_>) {
+                if self.exclude_own_orders {
+                    return self.adjusted(io, event.feed.instrument());
+                }
+                let level = match self.side {
+                    BookSide::Bid => event.feed.buy_book().levels().get(self.level),
+                    BookSide::Ask => event.feed.sell_book().levels().get(self.level),
+                };
+                io.value.write_or_invalidate(level.map($read));
+            }
 
-    fn read_adjusted(&self, book: &AdjustedBook) -> Option<f64> {
-        let side = match self.side {
-            BookFieldSide::Bid => Side::Buy,
-            BookFieldSide::Ask => Side::Sell,
-        };
-        let level = book.level(side, self.level)?;
-        match self.field {
-            BookFieldKind::Price => Some(level.price),
-            BookFieldKind::Quantity => Some(level.quantity),
-            // Refused with `exclude_own_orders` when the signal is built.
-            BookFieldKind::NearPrice | BookFieldKind::FarPrice => None,
-        }
-    }
-}
+            fn own_depth(&self) -> Option<[usize; 2]> {
+                let depth = self.level.saturating_add(1);
+                self.exclude_own_orders.then_some(match self.side {
+                    BookSide::Bid => [depth, 0],
+                    BookSide::Ask => [0, depth],
+                })
+            }
 
-pub(crate) fn build_book_field_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let side = match required_string_param(config, "side")?.as_str() {
-        "bid" => BookFieldSide::Bid,
-        "ask" => BookFieldSide::Ask,
-        other => {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "side".to_owned(),
-                message: format!("must be bid or ask, got {other}"),
-            });
+            #[on(own_orders(instrument, self.own_depth()))]
+            fn orders(&mut self, io: LevelIo<'_>, event: &OwnOrdersUpdate<'_>) {
+                self.adjusted(io, event.instrument);
+            }
+
+            fn adjusted(&self, io: LevelIo<'_>, instrument: &InstrumentId) {
+                let level = io.orders.level(instrument, self.side.side(), self.level);
+                io.value.write_or_invalidate(level.map(|x| x.$field));
+            }
         }
     };
-    let field = match required_string_param(config, "field")?.as_str() {
-        "price" => BookFieldKind::Price,
-        "quantity" => BookFieldKind::Quantity,
-        "near_price" => BookFieldKind::NearPrice,
-        "far_price" => BookFieldKind::FarPrice,
-        other => {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "field".to_owned(),
-                message: format!("must be price, quantity, near_price, or far_price, got {other}"),
-            });
+}
+
+level_signal!(
+    BookLevelPriceSignal,
+    "BookLevelPrice",
+    "Price at one book depth, best first.",
+    price,
+    |x| x.price
+);
+level_signal!(
+    BookLevelQuantitySignal,
+    "BookLevelQuantity",
+    "Quantity at one book depth, best first.",
+    quantity,
+    |x| x.quantity()
+);
+
+#[derive(Io)]
+pub(crate) struct CurveIo<'a> {
+    value: Output<'a, f64>,
+}
+
+macro_rules! curve_signal {
+    ($ty:ident, $name:literal, $description:literal, $field:ident) => {
+        #[derive(Params)]
+        pub(crate) struct $ty {
+            instrument: InstrumentId,
+            side: BookSide,
+            #[param(default = 0)]
+            level: usize,
+        }
+
+        #[doc = $description]
+        #[signal(name = $name, params = Self)]
+        impl $ty {
+            #[on(book(instrument, BookReach::levels(self.level.saturating_add(1))))]
+            fn update(&mut self, io: CurveIo<'_>, event: &FeedBookUpdate<'_>) {
+                let value = match self.side {
+                    BookSide::Bid => self.price(event.feed.buy_book()),
+                    BookSide::Ask => self.price(event.feed.sell_book()),
+                };
+                io.value.write_or_invalidate(value);
+            }
+
+            fn price<const BUY: bool>(&self, book: &SideBook<BUY>) -> Option<f64> {
+                let level = book.levels().get(self.level)?;
+                Some(book.curves().get(level.price)?.$field)
+            }
         }
     };
-
-    let exclude_own_orders = optional_bool_param(config, "exclude_own_orders", false)?;
-    if exclude_own_orders && matches!(field, BookFieldKind::NearPrice | BookFieldKind::FarPrice) {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "exclude_own_orders".to_owned(),
-            message: "applies to price and quantity only".to_owned(),
-        });
-    }
-
-    let level = required_usize_param(config, "level")?;
-    book_signal::build(config, BookField { side, field, level }, exclude_own_orders)
 }
+
+curve_signal!(
+    BookCurveNearPriceSignal,
+    "BookCurveNearPrice",
+    "AMM price before fees at the start of a level.",
+    near_price
+);
+curve_signal!(
+    BookCurveFarPriceSignal,
+    "BookCurveFarPrice",
+    "AMM price before fees at the end of a level.",
+    far_price
+);
 
 #[cfg(test)]
 mod tests {
@@ -138,88 +127,139 @@ mod tests {
         OwnRestingOrders, SignalGraph, SignalRegistry, SignalValue,
         test_support::{apply_book_from_levels, assert_notification, signal_config},
     };
+    use monte_core::Side;
     use monte_core::{InstrumentId, SignalId};
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     #[test]
-    fn book_field_reads_requested_book_level() {
-        let mut runtime = SignalGraph::from_configs(
-            &[
-                signal_config(
-                    "BookField:bid_price",
-                    "BookField",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("side", Value::String("bid".to_owned())),
-                        ("field", Value::String("price".to_owned())),
-                        ("level", Value::from(1)),
-                    ],
-                ),
-                signal_config(
-                    "BookField:ask_quantity",
-                    "BookField",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("side", Value::String("ask".to_owned())),
-                        ("field", Value::String("quantity".to_owned())),
-                        ("level", Value::from(0)),
-                    ],
-                ),
-            ],
+    fn only_amm_levels_have_a_curve() {
+        use monte_feed::{BookCurves, BookUpdate, CurveRange, Feed, FeedBookLevel, LevelCurve};
+
+        let mut graph = SignalGraph::from_configs(
+            &["bid", "ask"]
+                .into_iter()
+                .flat_map(|side| {
+                    [
+                        ("near_price", "BookCurveNearPrice"),
+                        ("far_price", "BookCurveFarPrice"),
+                    ]
+                    .map(|(field, kind)| {
+                        signal_config(
+                            &format!("{side}_{field}"),
+                            kind,
+                            vec![("instrument", json!("EX.A")), ("side", json!(side))],
+                        )
+                    })
+                })
+                .collect::<Vec<_>>(),
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
-
-        let updates = apply_book_from_levels(
-            &mut runtime,
+        let mut feed = Feed::from_levels(
             "EX.A",
-            vec![(9.0, 5.0), (8.0, 2.0)],
-            vec![(10.0, 7.0), (11.0, 3.0)],
-        );
-
-        assert_notification(&updates, "BookField:bid_price");
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("BookField:bid_price")),
-            Some(SignalValue::Number(8.0))
-        );
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("BookField:ask_quantity")),
-            Some(SignalValue::Number(7.0))
-        );
+            vec![FeedBookLevel::aggregate(8., 1.)],
+            vec![FeedBookLevel::aggregate(10., 2.)],
+        )
+        .with_curves(Some(&BookCurves {
+            bids: vec![LevelCurve {
+                price: 8.,
+                curve: CurveRange::new(9., 8.1),
+            }],
+            asks: vec![LevelCurve {
+                price: 10.,
+                curve: CurveRange::new(9., 9.9),
+            }],
+        }));
+        graph.apply_feed_subscriptions(&mut feed);
+        graph.on_book_update(&FeedBookUpdate::new(
+            &feed,
+            BookUpdate::new(1, Side::Buy, 8., 0., 1.),
+        ));
+        for (id, price) in [
+            ("bid_near_price", 9.),
+            ("bid_far_price", 8.1),
+            ("ask_near_price", 9.),
+            ("ask_far_price", 9.9),
+        ] {
+            assert_eq!(
+                graph.signal_value(&id.into()),
+                Some(SignalValue::Number(price))
+            );
+        }
+        apply_book_from_levels(&mut graph, "EX.A", vec![(8., 1.)], vec![(10., 2.)]);
+        assert!(!graph.is_valid(&"bid_near_price".into()));
+        assert!(!graph.is_valid(&"ask_far_price".into()));
     }
 
     #[test]
-    fn book_field_is_invalid_when_level_is_missing() {
-        let mut runtime = SignalGraph::from_configs(
-            &[signal_config(
-                "BookField:missing",
-                "BookField",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("side", Value::String("bid".to_owned())),
-                    ("field", Value::String("quantity".to_owned())),
-                    ("level", Value::from(2)),
-                ],
-            )],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap();
-
-        let updates =
-            apply_book_from_levels(&mut runtime, "EX.A", vec![(9.0, 5.0)], vec![(10.0, 7.0)]);
-
-        assert!(updates.is_empty());
-        assert!(!runtime.is_valid(&SignalId::from("BookField:missing")));
-    }
-
-    fn excluding(id: &str, field: &str, level: usize) -> monte_config::SignalConfig {
-        signal_config(
-            id,
-            "BookField",
+    fn a_floating_point_level_is_not_a_book_depth() {
+        let config = signal_config(
+            "book",
+            "BookLevelPrice",
             vec![
                 ("instrument", json!("EX.A")),
                 ("side", json!("bid")),
-                ("field", json!(field)),
+                ("level", json!(1.0)),
+            ],
+        );
+        let error =
+            SignalGraph::from_configs(&[config], &SignalRegistry::with_builtins()).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "signal book invalid field level: must be a non-negative integer"
+        );
+    }
+
+    #[test]
+    fn each_side_is_valid_only_while_it_has_the_requested_depth() {
+        let mut graph = SignalGraph::from_configs(
+            &["bid", "ask"]
+                .into_iter()
+                .flat_map(|side| {
+                    [
+                        ("price", "BookLevelPrice"),
+                        ("quantity", "BookLevelQuantity"),
+                    ]
+                    .map(|(field, kind)| {
+                        signal_config(
+                            &format!("{side}_{field}"),
+                            kind,
+                            vec![
+                                ("instrument", json!("EX.A")),
+                                ("side", json!(side)),
+                                ("level", json!(1)),
+                            ],
+                        )
+                    })
+                })
+                .collect::<Vec<_>>(),
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+        let updates = apply_book_from_levels(
+            &mut graph,
+            "EX.A",
+            vec![(9., 5.), (8., 2.)],
+            vec![(10., 7.)],
+        );
+        for (id, expected) in [("bid_price", 8.), ("bid_quantity", 2.)] {
+            assert_notification(&updates, id);
+            assert_eq!(
+                graph.signal_value(&id.into()),
+                Some(SignalValue::Number(expected))
+            );
+        }
+        assert!(!graph.is_valid(&"ask_price".into()));
+        assert!(!graph.is_valid(&"ask_quantity".into()));
+    }
+
+    fn excluding(id: &str, kind: &str, level: usize) -> monte_config::SignalConfig {
+        signal_config(
+            id,
+            kind,
+            vec![
+                ("instrument", json!("EX.A")),
+                ("side", json!("bid")),
                 ("level", json!(level)),
                 ("exclude_own_orders", json!(true)),
             ],
@@ -230,9 +270,9 @@ mod tests {
     fn levels_are_counted_without_our_orders() {
         let mut graph = SignalGraph::from_configs(
             &[
-                excluding("BookField:price", "price", 0),
-                excluding("BookField:quantity", "quantity", 0),
-                excluding("BookField:deep", "price", 18),
+                excluding("top_price", "BookLevelPrice", 0),
+                excluding("top_quantity", "BookLevelQuantity", 0),
+                excluding("deep_price", "BookLevelPrice", 18),
             ],
             &SignalRegistry::with_builtins(),
         )
@@ -258,36 +298,36 @@ mod tests {
             None,
         );
         apply_book_from_levels(&mut graph, "EX.A", bids(4.0), vec![(102.0, 2.0)]);
-        assert_eq!(read(&graph, "BookField:price"), Some(99.0));
-        assert_eq!(read(&graph, "BookField:quantity"), Some(6.0));
-        assert_eq!(read(&graph, "BookField:deep"), Some(81.0));
+        assert_eq!(read(&graph, "top_price"), Some(99.0));
+        assert_eq!(read(&graph, "top_quantity"), Some(6.0));
+        assert_eq!(read(&graph, "deep_price"), Some(81.0));
 
         // Sharing it, only our part comes off.
         apply_book_from_levels(&mut graph, "EX.A", bids(5.0), vec![(102.0, 2.0)]);
-        assert_eq!(read(&graph, "BookField:price"), Some(100.0));
-        assert_eq!(read(&graph, "BookField:quantity"), Some(1.0));
+        assert_eq!(read(&graph, "top_price"), Some(100.0));
+        assert_eq!(read(&graph, "top_quantity"), Some(1.0));
 
         // Cancelled, the level counts whole again, with no book update.
         graph.set_own_resting_orders(&instrument, OwnRestingOrders::default(), None);
-        assert_eq!(read(&graph, "BookField:quantity"), Some(5.0));
+        assert_eq!(read(&graph, "top_quantity"), Some(5.0));
     }
 
     #[test]
     fn deeper_subscribers_do_not_extend_the_own_order_cutoff() {
         let mut graph = SignalGraph::from_configs(
             &[
-                excluding("BookField:second", "price", 1),
-                excluding("BookField:deep", "price", 18),
-                excluding("BookField:missing", "price", usize::MAX),
+                excluding("second_price", "BookLevelPrice", 1),
+                excluding("deep_price", "BookLevelPrice", 18),
+                excluding("missing_price", "BookLevelPrice", usize::MAX),
             ],
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
         let instrument = InstrumentId::from("EX.A");
-        let second = SignalId::from("BookField:second");
+        let second = SignalId::from("second_price");
         let bids = (0..40).map(|i| (100.0 - f64::from(i), 1.0)).collect();
         apply_book_from_levels(&mut graph, "EX.A", bids, vec![(102.0, 1.0)]);
-        assert!(!graph.is_valid(&SignalId::from("BookField:missing")));
+        assert!(!graph.is_valid(&SignalId::from("missing_price")));
 
         // Keep the first bid external, then empty 15 or 16 consecutive levels.
         let orders = |n| {
@@ -304,19 +344,37 @@ mod tests {
     }
 
     #[test]
-    fn exclude_own_orders_is_refused_for_curve_prices() {
-        for field in ["near_price", "far_price"] {
-            let error = SignalGraph::from_configs(
-                &[excluding("BookField:curve", field, 0)],
-                &SignalRegistry::with_builtins(),
-            )
-            .unwrap_err();
-            assert!(
-                error
-                    .to_string()
-                    .contains("applies to price and quantity only"),
-                "{error}"
-            );
+    fn direct_readers_skip_adjusted_books_and_return_none_while_invalid() {
+        let instrument = ("instrument", json!("EX.A"));
+        let mut graph = SignalGraph::from_configs(
+            &[
+                signal_config("Midpoint:m", "Midpoint", vec![instrument.clone()]),
+                signal_config("Microprice:m", "Microprice", vec![instrument.clone()]),
+                signal_config(
+                    "top_price",
+                    "BookLevelPrice",
+                    vec![instrument, ("side", json!("bid"))],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+        assert!(graph.engine.context.adjusted_books.is_empty());
+        let update = |graph: &mut SignalGraph, bids| {
+            apply_book_from_levels(graph, "EX.A", bids, vec![(102., 1.)])
+        };
+        let bids = || vec![(100., 1.)];
+        update(&mut graph, bids());
+        let invalidated = update(&mut graph, vec![]);
+        assert!(update(&mut graph, vec![]).is_empty());
+        for id in ["Midpoint:m", "Microprice:m", "top_price"] {
+            assert_notification(&invalidated, id);
+            assert_eq!(graph.signal(&id.into()), None);
         }
+        let restored = update(&mut graph, bids());
+        for id in ["Midpoint:m", "Microprice:m", "top_price"] {
+            assert_notification(&restored, id);
+        }
+        assert!(update(&mut graph, bids()).is_empty());
     }
 }

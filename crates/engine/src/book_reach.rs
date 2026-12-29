@@ -126,7 +126,7 @@ mod tests {
 
     fn notional(instrument: &str, max_depth_bps: Option<f64>) -> Value {
         let mut signal = json!({
-            "type": "PriceForNotional", "instrument": instrument, "target_notional": 1000,
+            "type": "SidePriceForNotional", "side": "bid", "instrument": instrument, "target_notional": 1000,
         });
         if let Some(bps) = max_depth_bps {
             signal["max_depth_bps"] = json!(bps);
@@ -183,8 +183,8 @@ mod tests {
     fn a_count_of_levels_may_not_pass_what_a_feed_never_trims() {
         let field = |level: usize| {
             json!({
-                "type": "BookField", "instrument": "COINBASE.BTCUSD",
-                "side": "bid", "field": "price", "level": level,
+                "type": "BookLevelPrice", "side": "bid", "instrument": "COINBASE.BTCUSD",
+                "level": level,
             })
         };
         // `level` counts from zero.
@@ -207,7 +207,7 @@ mod tests {
         };
         let field = |level: usize| {
             excluding(json!({
-                "type": "BookField", "side": "bid", "field": "price", "level": level,
+                "type": "BookLevelPrice", "side": "bid", "level": level,
             }))
         };
         for kind in ["Midpoint", "Microprice"] {
@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(check(field(4), json!({})), Ok(()));
         let resting = |levels: usize| {
             excluding(json!({
-                "type": "PriceForRestingQuantity", "levels": levels, "max_depth_bps": 25,
+                "type": "MeanPriceForRestingQuantity", "levels": levels, "max_depth_bps": 25,
             }))
         };
         assert_eq!(check(resting(5), json!({})), Ok(()));
@@ -234,15 +234,17 @@ mod tests {
     /// Leaving our orders out does not change how far a depth price may read.
     #[test]
     fn excluding_our_orders_keeps_the_depth_limit_of_a_depth_price() {
-        for (kind, target) in [
-            ("PriceForSize", "target_qty"),
-            ("PriceForNotional", "target_notional"),
+        for (kind, target, side) in [
+            ("SidePriceForSize", "target_qty", "bid"),
+            ("SidePriceForSize", "target_qty", "ask"),
+            ("SidePriceForNotional", "target_notional", "bid"),
+            ("SidePriceForNotional", "target_notional", "ask"),
         ] {
             for bps in [Some(0.0), Some(25.0), Some(200.0), Some(300.0), None] {
                 let signal = |exclude: bool| {
                     let mut signal = json!({
                         "type": kind, "instrument": "COINBASE.BTCUSD",
-                        "exclude_own_orders": exclude,
+                        "side": side, "exclude_own_orders": exclude,
                     });
                     signal[target] = json!(1000.0);
                     if let Some(bps) = bps {
@@ -272,7 +274,7 @@ mod tests {
         assert!(ofi("levels", json!(21)).is_err());
         let resting = |levels: usize, bps: f64| {
             let signal = json!({
-                "type": "PriceForRestingQuantity", "instrument": "COINBASE.BTCUSD",
+                "type": "SidePriceForRestingQuantity", "side": "bid", "instrument": "COINBASE.BTCUSD",
                 "levels": levels, "max_depth_bps": bps,
             });
             check(signal, json!({}))

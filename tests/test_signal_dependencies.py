@@ -156,7 +156,7 @@ class SignalDependencyTests(unittest.TestCase):
                 self.assertIs(excluding.params["exclude_own_orders"], True)
                 self.assertNotEqual(plain.id, excluding.id)
                 self.assertEqual(
-                    deserialize_signal(excluding.id, [excluding.to_json()]), excluding
+                    deserialize_signal(excluding.id, [s.to_json() for s in excluding.closure()]), excluding
                 )
 
         with self.assertRaisesRegex(ValueError, "'price' and 'quantity' only"):

@@ -37,8 +37,8 @@ fn simple_strategy_replays_coinbase_valuation_and_kuru_orders() -> Result<()> {
                     "instrument": "COINBASE.MONUSD"
                 },
                 {
-                    "id": "PriceForSize:coinbase",
-                    "type": "PriceForSize",
+                    "id": "MeanPriceForSize:coinbase",
+                    "type": "MeanPriceForSize",
                     "instrument": "COINBASE.MONUSD",
                     "target_qty": 1000000
                 },
@@ -46,7 +46,7 @@ fn simple_strategy_replays_coinbase_valuation_and_kuru_orders() -> Result<()> {
                     "id": "LinearCombination:val",
                     "type": "LinearCombination",
                     "weights": [0.2, 0.8],
-                    "signals": ["Midpoint:coinbase", "PriceForSize:coinbase"]
+                    "signals": ["Midpoint:coinbase", "MeanPriceForSize:coinbase"]
                 }
             ],
             "feeds": [

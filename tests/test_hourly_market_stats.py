@@ -143,16 +143,16 @@ class HourlyMarketStatsTests(unittest.TestCase):
             self.assertTrue(all(s["sample_signal"] == clock["id"] for s in clocked))
             expressions = [s["expression"] for s in spec["signals"] if s["type"] == "Expression"]
             self.assertEqual(sorted(expressions), sorted([SPREAD_BPS_EXPRESSION] * 7 + [MIDPOINT_EXPRESSION]))
-            price_for_notional = [s for s in spec["signals"] if s["type"] == "PriceForNotional"]
+            price_for_notional = [s for s in spec["signals"] if s["type"] == "SidePriceForNotional"]
             self.assertEqual(
-                sorted((s["target_notional"], s["metric"]) for s in price_for_notional),
+                sorted((s["target_notional"], s["side"]) for s in price_for_notional),
                 sorted(
                     (target, metric)
                     for target in (100, 1000, 10000, 25000, 50000, 100000)
                     for metric in ("bid", "ask")
                 ),
             )
-            self.assertTrue(all(s["invalid_if_out_of_size"] for s in price_for_notional))
+            self.assertTrue(all(s.get("invalid_if_out_of_size", True) for s in price_for_notional))
             counts, = [s["id"] for s in spec["signals"] if s["type"] == "MarketDataCounts"]
             self.assertEqual(
                 [by_id[signal_id]["input_signal"] for signal_id in spec["output_signals"][-2:]],

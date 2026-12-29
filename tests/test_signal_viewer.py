@@ -96,12 +96,12 @@ class SignalViewerTests(unittest.TestCase):
                 self.assertIsNotNone(server._trace_store._index)
                 expected_title = (
                     "Signal viewer: KURU1.MONUSDC "
-                    "PriceForSize(instrument=KURU1.MONUSDC, target_qty=10000, metric=mean, invalid_if_out_of_size=True)"
+                    f"{signal.readable_str()}"
                 )
                 self.assertEqual(server.title, expected_title)
                 spec = json.loads(server.trace_path.with_name("spec.json").read_text())
                 price_signal = next(
-                    item for item in spec["signals"] if item["type"] == "PriceForSize"
+                    item for item in spec["signals"] if item["type"] == "MeanPriceForSize"
                 )
                 self.assertEqual(price_signal["target_qty"], 10000)
                 self.assertNotIn("size", price_signal)
@@ -135,19 +135,14 @@ class SignalViewerTests(unittest.TestCase):
 
                 with urlopen(f"{server.url}trace.json", timeout=2) as response:
                     served_trace = json.loads(response.read())
-                self.assertEqual(served_trace["signals"][0]["id"], signal.id)
+                self.assertIn(signal.id, [node["id"] for node in served_trace["signals"]])
                 self.assertEqual(
                     served_trace["top_level_signals"],
                     [{"id": signal.id, "label": signal.readable_str()}],
                 )
-                self.assertEqual(
-                    signal.readable_str(),
-                    "PriceForSize(instrument=KURU1.MONUSDC, target_qty=10000, metric=mean, invalid_if_out_of_size=True)",
-                )
-                self.assertEqual(
-                    served_trace["signal_tree"],
-                    [{"id": signal.id, "label": signal.readable_str(), "children": []}],
-                )
+                tree, = served_trace["signal_tree"]
+                self.assertEqual(tree["id"], signal.id)
+                self.assertEqual([child["id"] for child in tree["children"]], [p.id for p in signal.dependencies()])
                 with urlopen(f"{server.url}trace-manifest.json", timeout=2) as response:
                     manifest = json.loads(response.read())
                 self.assertTrue(manifest["lazy_frames"])
@@ -1508,7 +1503,7 @@ class SignalViewerTests(unittest.TestCase):
                     self,
                     html,
                     "Signal viewer: KURU2.MONUSDC "
-                    "PriceForSize(instrument=KURU2.MONUSDC, target_qty=10000, metric=mean, invalid_if_out_of_size=True)",
+                    f"{signal.readable_str()}",
                 )
                 self.assertIn('data-panel="actions"', html)
 

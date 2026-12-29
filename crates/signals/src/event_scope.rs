@@ -174,7 +174,7 @@ mod tests {
         use monte_core::Side;
 
         let configs: Vec<SignalConfig> = serde_json::from_value(json!([
-            {"id":"bid", "type":"BookField", "field":"price", "level":0, "instrument":"EX.A", "side":"bid", "exclude_own_orders":true},
+            {"id":"bid", "type":"BookLevelPrice", "instrument":"EX.A", "side":"bid", "exclude_own_orders":true},
             {"id":"clock", "type":"TimeClock", "interval_seconds":1},
             {"id":"samples", "type":"Aggregate", "mode":"count", "input_signal":"bid"}
         ])).unwrap();

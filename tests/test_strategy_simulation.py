@@ -3115,7 +3115,7 @@ class StrategySimulationTests(unittest.TestCase):
         that no Actor or PnL mark reads, leave a batch's outputs alone."""
         name = "kuru2_monusdc_20261204"
         strategy = json.loads((self.FIXTURES / "simulations" / name / "strategy.json").read_text())
-        price = next(s["id"] for s in strategy["signals"] if s["type"] == "PriceForNotional")
+        price = next(s["id"] for s in strategy["signals"] if s["type"] == "MeanPriceForNotional")
         unread = [
             {"id": "Aggregate:unread", "type": "Aggregate", "input_signal": price, "mode": "count"},
             {"id": "Aggregate:unread_last", "type": "Aggregate", "input_signal": price, "mode": "last"},
