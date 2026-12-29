@@ -445,33 +445,16 @@ impl StrategyRuntime {
             state = state.with_trading_hours(trading_hours.clone());
         }
 
-        let signal_ids = config
-            .signals
-            .iter()
-            .filter_map(|signal| signal.id.clone())
-            .collect::<BTreeSet<_>>();
-
         let global_position_projectors =
             build_global_position_projectors(&config.global_position_projectors)?;
         let mut runtime = Self::new(state);
         runtime.global_position_projectors = global_position_projectors;
         runtime.max_order_price_deviation_bps = config.max_order_price_deviation_bps.clone();
         runtime.feeds_show_own_orders = options.feeds_show_own_orders;
-        if let Some(reference) = &config.order_reference_price {
-            for (_, id) in reference.signal_ids() {
-                if !signal_ids.contains(id) {
-                    return Err(StrategyBuildError::UnknownValuationSignal {
-                        owner: "order_reference_price".into(),
-                        valuation: id.clone(),
-                    });
-                }
-            }
-            runtime.order_reference_price = Some(reference.clone());
-        }
+        runtime.order_reference_price.clone_from(&config.order_reference_price);
         for actor in &config.actors {
             runtime.add_actor(build_actor_slot(
                 actor,
-                &signal_ids,
                 &runtime.global_position_projectors,
                 options,
             )?);
@@ -1494,26 +1477,13 @@ fn cancel_answer_needs_recheck(events: &[&ActorOrderEvent], orders: &[RestingOrd
 
 fn build_actor_slot(
     config: &ActorConfig,
-    signal_ids: &BTreeSet<SignalId>,
     global_projectors: &BTreeMap<String, GlobalPositionProjector>,
     options: &RuntimeBuildOptions,
 ) -> Result<ActorSlot, StrategyBuildError> {
     let fields = config.fields();
     let owner = fields.id.to_string();
     let valuation = fields.valuation.clone();
-    if !signal_ids.contains(&valuation) {
-        return Err(StrategyBuildError::UnknownValuationSignal { owner, valuation });
-    }
-    if let Some(signal) = fields.baseline_edge_bps.signal()
-        && !signal_ids.contains(signal)
-    {
-        return Err(StrategyBuildError::InvalidField {
-            owner,
-            field: "baseline_edge_bps",
-            message: format!("unknown signal {signal}"),
-        });
-    }
-    let (bid_valuation, ask_valuation) = side_valuations(config, signal_ids)?;
+    let (bid_valuation, ask_valuation) = side_valuations(config)?;
     let instrument = fields.instrument.clone();
     let global_projector_ref = optional_actor_global_projector_ref(&fields, global_projectors)?;
     let params = actor_params(&fields, config.as_quoter().is_some())?;
@@ -1722,14 +1692,13 @@ fn projector_owner(config: &GlobalPositionProjectorConfig, index: usize) -> Stri
 /// quotes a side at a time, so any other Actor is refused them.
 fn side_valuations(
     config: &ActorConfig,
-    signal_ids: &BTreeSet<SignalId>,
 ) -> Result<(Option<SignalId>, Option<SignalId>), StrategyBuildError> {
     let fields = config.fields();
     for (field, side_valuation) in [
         ("bid_valuation", fields.bid_valuation),
         ("ask_valuation", fields.ask_valuation),
     ] {
-        let Some(side_valuation) = side_valuation else {
+        let Some(_) = side_valuation else {
             continue;
         };
         if config.as_quoter().is_none() {
@@ -1737,13 +1706,6 @@ fn side_valuations(
                 owner: fields.id.to_string(),
                 field,
                 message: format!("only a Quoter takes {field}"),
-            });
-        }
-        if !signal_ids.contains(side_valuation) {
-            return Err(StrategyBuildError::InvalidField {
-                owner: fields.id.to_string(),
-                field,
-                message: format!("unknown signal {side_valuation}"),
             });
         }
     }

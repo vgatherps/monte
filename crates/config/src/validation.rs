@@ -14,120 +14,6 @@ use crate::iteration_validation::{
     GLOBAL_ITERATION_FIELDS, LOCAL_ITERATION_FIELDS, validate_iteration_params,
 };
 
-impl SignalConfig {
-    pub fn dependencies(&self) -> BTreeSet<SignalId> {
-        let mut dependencies = BTreeSet::new();
-        for value in self.params.values() {
-            collect_signal_references(value, &mut dependencies);
-        }
-        dependencies
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct ValidationRegistry {
-    signal_types: BTreeSet<String>,
-    sampler_types: BTreeSet<String>,
-}
-
-impl ValidationRegistry {
-    const DEFAULT_SAMPLER_TYPES: &'static [&'static str] = &[
-        "BookSampler",
-        "TradeSampler",
-        "ClockSampler",
-        "EOPSignalSampler",
-        "ImpulseSampler",
-        "EndSampler",
-    ];
-
-    pub fn new(
-        signal_types: impl IntoIterator<Item = impl Into<String>>,
-        sampler_types: impl IntoIterator<Item = impl Into<String>>,
-    ) -> Self {
-        Self {
-            signal_types: signal_types.into_iter().map(Into::into).collect(),
-            sampler_types: sampler_types.into_iter().map(Into::into).collect(),
-        }
-    }
-
-    pub fn with_default_samplers(
-        signal_types: impl IntoIterator<Item = impl Into<String>>,
-    ) -> Self {
-        Self::new(signal_types, Self::DEFAULT_SAMPLER_TYPES.iter().copied())
-    }
-
-    pub fn validate_candle_signals(&self, signals: &[SignalConfig]) -> Result<(), ConfigError> {
-        let mut errors = Vec::new();
-        validate_signal_graph(signals, self, &mut errors);
-        finish_validation(errors)
-    }
-
-    pub fn register_signal_type(&mut self, signal_type: impl Into<String>) {
-        self.signal_types.insert(signal_type.into());
-    }
-
-    pub fn contains_signal_type(&self, signal_type: &str) -> bool {
-        self.signal_types.contains(signal_type)
-    }
-
-    pub fn signal_types(&self) -> impl Iterator<Item = &str> {
-        self.signal_types.iter().map(String::as_str)
-    }
-
-    pub fn contains_sampler_type(&self, sampler_type: &str) -> bool {
-        self.sampler_types.contains(sampler_type)
-    }
-
-    pub fn sampler_types(&self) -> impl Iterator<Item = &str> {
-        self.sampler_types.iter().map(String::as_str)
-    }
-}
-
-impl Default for ValidationRegistry {
-    fn default() -> Self {
-        Self::with_default_samplers([
-            "PriceForSize",
-            "PriceForNotional",
-            "PriceForRestingQuantity",
-            "Midpoint",
-            "Microprice",
-            "LinearCombination",
-            "Constant",
-            "Invalid",
-            "Cond",
-            "TimeClock",
-            "EMA",
-            "WeightedEMA",
-            "VolumeClockedEMA",
-            "BollingerBand",
-            "EWCovariance",
-            "RollingRank",
-            "Expression",
-            "Accumulator",
-            "Aggregate",
-            "Hold",
-            "PreviousPacket",
-            "BookField",
-            "CandleField",
-            "BookActivityImpulse",
-            "PassiveOFIImpulse",
-            "BlockchainAttr",
-            "ExternalScalar",
-            "TradeAttrImpulse",
-            "TradePacketAccumulatorImpulse",
-            "AggressorTradeImpulse",
-            "MarketDataCounter",
-            "Now",
-            "TimeToExpiry",
-            "ImpliedApy",
-            "RealizedApy",
-            "TreeEnsemble",
-            "TimeLag",
-            "TradeImpactImpulse",
-        ])
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValidationError {
     pub path: String,
@@ -187,35 +73,11 @@ impl From<serde_json::Error> for ConfigError {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct SignalGraph {
-    pub(crate) signal_ids: BTreeSet<SignalId>,
-    pub(crate) dependencies: BTreeMap<SignalId, BTreeSet<SignalId>>,
-}
-
-/// Strategy and signal sampling configs consume tick feeds.
 pub(crate) fn validate_signals(
     signals: &[SignalConfig],
-    registry: &ValidationRegistry,
     errors: &mut Vec<ValidationError>,
-) -> SignalGraph {
-    for (index, signal) in signals.iter().enumerate() {
-        if signal.signal_type.as_deref() == Some("CandleField") {
-            errors.push(ValidationError::new(
-                format!("signals[{index}].type"),
-                "CandleField requires historical candle replay",
-            ));
-        }
-    }
-    validate_signal_graph(signals, registry, errors)
-}
-
-fn validate_signal_graph(
-    signals: &[SignalConfig],
-    registry: &ValidationRegistry,
-    errors: &mut Vec<ValidationError>,
-) -> SignalGraph {
-    let mut graph = SignalGraph::default();
+) {
+    let mut ids = BTreeSet::new();
 
     for (index, signal) in signals.iter().enumerate() {
         let path = format!("signals[{index}]");
@@ -224,91 +86,40 @@ fn validate_signal_graph(
             continue;
         };
 
-        if !is_valid_signal_id(id.as_str()) {
+        if !is_valid_component_id(id.as_str()) {
             errors.push(ValidationError::new(
                 format!("{path}.id"),
                 "signal id must have the form SignalName:identifier",
             ));
+        } else if let Some(ty) = &signal.signal_type
+            && let Some((family, _)) = id.as_str().split_once(':')
+            && family != ty
+        {
+            errors.push(ValidationError::new(
+                format!("{path}.id"),
+                format!("signal id family {family} does not match type {ty}"),
+            ));
         }
 
-        if !graph.signal_ids.insert(id.clone()) {
+        if !ids.insert(id) {
             errors.push(ValidationError::new(
                 format!("{path}.id"),
                 format!("duplicate signal id {id}"),
             ));
         }
 
-        let Some(signal_type) = &signal.signal_type else {
-            errors.push(ValidationError::new(
-                format!("{path}.type"),
-                "missing signal type",
-            ));
-            continue;
-        };
-
-        if !registry.contains_signal_type(signal_type) {
-            errors.push(ValidationError::new(
-                format!("{path}.type"),
-                format!("unknown signal type {signal_type}"),
-            ));
-        }
-
-        if let Some((family, _)) = id.as_str().split_once(':')
-            && family != signal_type
-        {
-            errors.push(ValidationError::new(
-                format!("{path}.id"),
-                format!("signal id family {family} does not match type {signal_type}"),
-            ));
+        if signal.signal_type.is_none() {
+            errors.push(ValidationError::new(format!("{path}.type"), "missing signal type"));
         }
     }
-
-    for (index, signal) in signals.iter().enumerate() {
-        let Some(id) = &signal.id else {
-            continue;
-        };
-        let dependencies = signal.dependencies();
-
-        for dependency in &dependencies {
-            if !graph.signal_ids.contains(dependency) {
-                errors.push(ValidationError::new(
-                    format!("signals[{index}]"),
-                    format!("unknown signal dependency {dependency}"),
-                ));
-            }
-        }
-
-        graph.dependencies.insert(id.clone(), dependencies);
-    }
-
-    if let Some(cycle) = find_signal_cycle(&graph.dependencies) {
-        let cycle = cycle
-            .into_iter()
-            .map(|id| id.to_string())
-            .collect::<Vec<_>>()
-            .join(" -> ");
-        errors.push(ValidationError::new(
-            "signals",
-            format!("signal dependency cycle detected: {cycle}"),
-        ));
-    }
-
-    graph
 }
 
 pub(crate) fn validate_output_signals(
     output_signals: &[SignalId],
-    signal_ids: &BTreeSet<SignalId>,
     errors: &mut Vec<ValidationError>,
 ) {
     let mut seen = BTreeSet::new();
     for (index, signal_id) in output_signals.iter().enumerate() {
-        if !signal_ids.contains(signal_id) {
-            errors.push(ValidationError::new(
-                format!("output_signals[{index}]"),
-                format!("unknown output signal {signal_id}"),
-            ));
-        }
         if !seen.insert(signal_id.clone()) {
             errors.push(ValidationError::new(
                 format!("output_signals[{index}]"),
@@ -320,7 +131,6 @@ pub(crate) fn validate_output_signals(
 
 pub(crate) fn validate_lookaheads(
     lookaheads: &[LookaheadConfig],
-    signal_ids: &BTreeSet<SignalId>,
     errors: &mut Vec<ValidationError>,
 ) {
     let mut lookahead_ids = BTreeSet::new();
@@ -357,46 +167,22 @@ pub(crate) fn validate_lookaheads(
 
         match lookahead_type.as_str() {
             "TimeLookahead" => {
-                validate_signal_ref_param(
-                    &lookahead.params,
-                    &path,
-                    "signal",
-                    signal_ids,
-                    errors,
-                );
+                validate_string_param(&lookahead.params, &path, "signal", errors);
                 validate_positive_param(&lookahead.params, &path, "seconds", errors);
             }
             "TradeCountLookahead" | "BBOPriceChangeLookahead" | "BBOQuantityChangeLookahead" => {
-                validate_signal_ref_param(
-                    &lookahead.params,
-                    &path,
-                    "signal",
-                    signal_ids,
-                    errors,
-                );
+                validate_string_param(&lookahead.params, &path, "signal", errors);
                 validate_string_param(&lookahead.params, &path, "instrument", errors);
                 validate_positive_integer_param(&lookahead.params, &path, "length", errors);
             }
             "VolumeLookahead" => {
-                validate_signal_ref_param(
-                    &lookahead.params,
-                    &path,
-                    "signal",
-                    signal_ids,
-                    errors,
-                );
+                validate_string_param(&lookahead.params, &path, "signal", errors);
                 validate_string_param(&lookahead.params, &path, "instrument", errors);
                 validate_positive_param(&lookahead.params, &path, "volume", errors);
             }
             "SignalLookahead" => {
                 for field in ["observation_signal", "clock_signal", "threshold_signal"] {
-                    validate_signal_ref_param(
-                        &lookahead.params,
-                        &path,
-                        field,
-                        signal_ids,
-                        errors,
-                    );
+                    validate_string_param(&lookahead.params, &path, field, errors);
                 }
             }
             other => errors.push(ValidationError::new(
@@ -409,7 +195,7 @@ pub(crate) fn validate_lookaheads(
 
 pub(crate) fn validate_actors(
     actors: &[ActorConfig],
-    signal_ids: &BTreeSet<SignalId>,
+    strategy: &StrategyConfig,
     global_projectors: &BTreeMap<String, usize>,
     errors: &mut Vec<ValidationError>,
 ) {
@@ -427,17 +213,11 @@ pub(crate) fn validate_actors(
             ));
         }
 
-        if !signal_ids.contains(fields.valuation) {
-            errors.push(ValidationError::new(
-                format!("{path}.valuation"),
-                format!("unknown valuation signal {}", fields.valuation),
-            ));
-        }
         for (field, side_valuation) in [
             ("bid_valuation", fields.bid_valuation),
             ("ask_valuation", fields.ask_valuation),
         ] {
-            let Some(side_valuation) = side_valuation else {
+            let Some(_) = side_valuation else {
                 continue;
             };
             if actor.as_quoter().is_none() {
@@ -445,16 +225,11 @@ pub(crate) fn validate_actors(
                     format!("{path}.{field}"),
                     format!("only a Quoter takes {field}"),
                 ));
-            } else if !signal_ids.contains(side_valuation) {
-                errors.push(ValidationError::new(
-                    format!("{path}.{field}"),
-                    format!("unknown valuation signal {side_valuation}"),
-                ));
             }
         }
 
         if let Some(signal) = fields.baseline_edge_bps.signal()
-            && !signal_ids.contains(signal)
+            && !strategy.has_signal_source(signal)
         {
             errors.push(ValidationError::new(
                 format!("{path}.baseline_edge_bps"),
@@ -773,8 +548,6 @@ pub(crate) fn validate_optional_non_negative_number(
 
 pub(crate) fn validate_samplers(
     samplers: &[SamplerConfig],
-    registry: &ValidationRegistry,
-    signal_ids: &BTreeSet<SignalId>,
     errors: &mut Vec<ValidationError>,
 ) {
     let mut sampler_ids = BTreeSet::new();
@@ -802,13 +575,6 @@ pub(crate) fn validate_samplers(
             ));
             continue;
         };
-
-        if !registry.contains_sampler_type(sampler_type) {
-            errors.push(ValidationError::new(
-                format!("{path}.type"),
-                format!("unknown sampler type {sampler_type}"),
-            ));
-        }
 
         match sampler_type.as_str() {
             "BookSampler" => {
@@ -848,20 +614,8 @@ pub(crate) fn validate_samplers(
                 validate_positive_param(&sampler.params, &path, "interval_ms", errors);
             }
             "EOPSignalSampler" => {
-                validate_signal_ref_param(
-                    &sampler.params,
-                    &path,
-                    "input_signal",
-                    signal_ids,
-                    errors,
-                );
-                validate_signal_ref_param(
-                    &sampler.params,
-                    &path,
-                    "threshold",
-                    signal_ids,
-                    errors,
-                );
+                validate_string_param(&sampler.params, &path, "input_signal", errors);
+                validate_string_param(&sampler.params, &path, "threshold", errors);
                 match sampler.params.get("mode").and_then(Value::as_str) {
                     Some("absolute" | "relative") => {}
                     Some(other) => errors.push(ValidationError::new(
@@ -878,39 +632,13 @@ pub(crate) fn validate_samplers(
                 }
             }
             "ImpulseSampler" => {
-                validate_signal_ref_param(
-                    &sampler.params,
-                    &path,
-                    "input_signal",
-                    signal_ids,
-                    errors,
-                );
+                validate_string_param(&sampler.params, &path, "input_signal", errors);
             }
-            _ => {}
+            "EndSampler" => {}
+            _ => errors.push(ValidationError::new(
+                format!("{path}.type"), format!("unknown sampler type {sampler_type}"),
+            )),
         }
-    }
-}
-
-fn validate_signal_ref_param(
-    params: &Map<String, Value>,
-    owner: &str,
-    field: &str,
-    signal_ids: &BTreeSet<SignalId>,
-    errors: &mut Vec<ValidationError>,
-) {
-    let path = format!("{owner}.{field}");
-    match params.get(field) {
-        Some(Value::String(value)) => {
-            let id = SignalId::from(value.as_str());
-            if !signal_ids.contains(&id) {
-                errors.push(ValidationError::new(
-                    path,
-                    format!("unknown signal {value}"),
-                ));
-            }
-        }
-        Some(_) => errors.push(ValidationError::new(path, "must be a string")),
-        None => errors.push(ValidationError::new(path, "missing string field")),
     }
 }
 
@@ -1585,6 +1313,14 @@ pub(crate) fn validate_strategy_venue_compatibility(
     }
 }
 
+impl StrategyConfig {
+    fn has_signal_source(&self, reference: &SignalId) -> bool {
+        self.signals.iter().filter_map(|s| s.id.as_ref()).any(|id| {
+            id == reference || reference.as_str().strip_prefix(id.as_str()).is_some_and(|suffix| suffix.starts_with('.'))
+        })
+    }
+}
+
 pub(crate) fn validate_price_signal(
     price_signal: Option<&PriceSignalConfig>,
     strategy: &StrategyConfig,
@@ -1619,10 +1355,7 @@ pub(crate) fn validate_price_signal(
                 "names an instrument no actor trades",
             ));
         }
-        if !strategy
-            .signals
-            .iter()
-            .any(|signal| signal.id.as_ref() == Some(signal_id))
+        if !strategy.has_signal_source(signal_id)
         {
             let signal_path = instrument
                 .map(|instrument| format!("{path}.{instrument}"))
@@ -1898,29 +1631,6 @@ pub(crate) fn finish_validation(errors: Vec<ValidationError>) -> Result<(), Conf
     }
 }
 
-fn collect_signal_references(value: &Value, dependencies: &mut BTreeSet<SignalId>) {
-    match value {
-        Value::String(value) if is_valid_signal_id(value) => {
-            dependencies.insert(SignalId::from(value.as_str()));
-        }
-        Value::Array(values) => {
-            for value in values {
-                collect_signal_references(value, dependencies);
-            }
-        }
-        Value::Object(values) => {
-            for value in values.values() {
-                collect_signal_references(value, dependencies);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn is_valid_signal_id(value: &str) -> bool {
-    is_valid_component_id(value)
-}
-
 fn is_valid_component_id(value: &str) -> bool {
     let Some((family, identifier)) = value.split_once(':') else {
         return false;
@@ -1933,64 +1643,4 @@ fn is_valid_component_id(value: &str) -> bool {
         && identifier.chars().all(|character| {
             character.is_ascii_alphanumeric() || character == '_' || character == '-'
         })
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VisitState {
-    Visiting,
-    Visited,
-}
-
-fn find_signal_cycle(graph: &BTreeMap<SignalId, BTreeSet<SignalId>>) -> Option<Vec<SignalId>> {
-    let mut states = BTreeMap::new();
-    let mut stack = Vec::new();
-
-    for signal_id in graph.keys() {
-        if states.get(signal_id) == Some(&VisitState::Visited) {
-            continue;
-        }
-        if let Some(cycle) = visit_signal(signal_id, graph, &mut states, &mut stack) {
-            return Some(cycle);
-        }
-    }
-
-    None
-}
-
-fn visit_signal(
-    signal_id: &SignalId,
-    graph: &BTreeMap<SignalId, BTreeSet<SignalId>>,
-    states: &mut BTreeMap<SignalId, VisitState>,
-    stack: &mut Vec<SignalId>,
-) -> Option<Vec<SignalId>> {
-    match states.get(signal_id) {
-        Some(VisitState::Visited) => return None,
-        Some(VisitState::Visiting) => {
-            let start = stack
-                .iter()
-                .position(|stacked_id| stacked_id == signal_id)
-                .unwrap_or(0);
-            let mut cycle = stack[start..].to_vec();
-            cycle.push(signal_id.clone());
-            return Some(cycle);
-        }
-        None => {}
-    }
-
-    states.insert(signal_id.clone(), VisitState::Visiting);
-    stack.push(signal_id.clone());
-
-    if let Some(dependencies) = graph.get(signal_id) {
-        for dependency in dependencies {
-            if graph.contains_key(dependency)
-                && let Some(cycle) = visit_signal(dependency, graph, states, stack)
-            {
-                return Some(cycle);
-            }
-        }
-    }
-
-    stack.pop();
-    states.insert(signal_id.clone(), VisitState::Visited);
-    None
 }
