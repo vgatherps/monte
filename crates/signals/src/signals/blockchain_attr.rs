@@ -206,10 +206,10 @@ mod tests {
         runtime.apply_feed_subscriptions(&mut feed);
         let updates = runtime.on_book_update(&FeedBookUpdate::new(&feed, update));
 
-        assert_notification(&updates, "BlockchainAttr:block", true, true);
-        assert_notification(&updates, "BlockchainAttr:tx", true, true);
-        assert_notification(&updates, "BlockchainAttr:log", true, true);
-        assert_notification(&updates, "BlockchainAttr:hash", true, true);
+        assert_notification(&updates, "BlockchainAttr:block");
+        assert_notification(&updates, "BlockchainAttr:tx");
+        assert_notification(&updates, "BlockchainAttr:log");
+        assert_notification(&updates, "BlockchainAttr:hash");
         assert_eq!(
             runtime.signal_value(&SignalId::from("BlockchainAttr:block")),
             Some(SignalValue::Integer(77_013_785))

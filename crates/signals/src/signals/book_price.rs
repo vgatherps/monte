@@ -384,7 +384,7 @@ mod tests {
             let instrument = InstrumentId::from(INSTRUMENT);
             let own = OwnRestingOrders::from_orders(ours);
             let notifications = graph.set_own_resting_orders(&instrument, own, Some(&feed));
-            assert_notification(&notifications, &excluding, true, false);
+            assert_notification(&notifications, &excluding);
             assert_eq!(notifications.len(), 1, "{name}: {notifications:?}");
             assert_eq!(value(&graph, &excluding), before, "{name}");
         }

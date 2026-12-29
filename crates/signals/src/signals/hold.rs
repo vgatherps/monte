@@ -134,9 +134,9 @@ mod tests {
 
         let updates = apply_trade(&mut runtime, 1, Side::Buy, 10.25, 7.5);
 
-        assert_notification(&updates, "TradeAttrImpulse:price", true, false);
-        assert_notification(&updates, "TradeAttrImpulse:quantity", true, false);
-        assert_notification(&updates, "Hold:last_trade_price", true, true);
+        assert_notification(&updates, "TradeAttrImpulse:price");
+        assert_notification(&updates, "TradeAttrImpulse:quantity");
+        assert_notification(&updates, "Hold:last_trade_price");
         assert_signal_number_close(&runtime, "Hold:last_trade_price", 10.25);
 
         runtime.on_after_packet();

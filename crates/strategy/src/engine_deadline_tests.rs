@@ -565,10 +565,6 @@ impl monte_actors::Actor for LedgerActor {
         Vec::new()
     }
 
-    fn on_signal_valid_update(&self, _ctx: &monte_actors::ActorContext) -> Vec<OrderIntent> {
-        Vec::new()
-    }
-
     fn on_order_event(
         &self,
         _ctx: &monte_actors::ActorContext,

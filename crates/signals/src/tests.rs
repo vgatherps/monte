@@ -76,12 +76,12 @@ fn propagates_value_and_validity_updates_to_dependent_signals() {
     let mut runtime = sample_runtime();
 
     let first = apply_book(&mut runtime, "EX.A", 10.0, 12.0);
-    assert_notification(&first, "Midpoint:a", true, true);
+    assert_notification(&first, "Midpoint:a");
     assert!(!runtime.is_valid(&SignalId::from("LinearCombination:fair")));
 
     let second = apply_book(&mut runtime, "EX.B", 100.0, 104.0);
-    assert_notification(&second, "Midpoint:b", true, true);
-    assert_notification(&second, "LinearCombination:fair", true, true);
+    assert_notification(&second, "Midpoint:b");
+    assert_notification(&second, "LinearCombination:fair");
     assert_eq!(
         runtime.signal_value(&SignalId::from("LinearCombination:fair")),
         Some(SignalValue::Number(56.5))
@@ -97,8 +97,8 @@ fn propagates_validity_changes_without_value_changes() {
 
     let updates = apply_book_from_levels(&mut runtime, "EX.A", vec![(10.0, 1.0)], vec![]);
 
-    assert_notification(&updates, "Midpoint:a", false, true);
-    assert_notification(&updates, "LinearCombination:fair", false, true);
+    assert_notification(&updates, "Midpoint:a");
+    assert_notification(&updates, "LinearCombination:fair");
     assert_eq!(
         runtime.signal_value(&SignalId::from("LinearCombination:fair")),
         None
@@ -113,8 +113,8 @@ fn propagates_value_changes_when_validity_is_unchanged() {
 
     let updates = apply_book(&mut runtime, "EX.A", 12.0, 14.0);
 
-    assert_notification(&updates, "Midpoint:a", true, false);
-    assert_notification(&updates, "LinearCombination:fair", true, false);
+    assert_notification(&updates, "Midpoint:a");
+    assert_notification(&updates, "LinearCombination:fair");
     assert_eq!(
         runtime.signal_value(&SignalId::from("LinearCombination:fair")),
         Some(SignalValue::Number(57.5))
@@ -159,9 +159,9 @@ fn value_dirty_bits_set_during_signal_update_trigger_downstream_signals() {
 
     let updates = apply_book(&mut runtime, "EX.A", 10.0, 12.0);
 
-    assert_notification(&updates, "Midpoint:a", true, true);
-    assert_notification(&updates, "LinearCombination:intermediate", true, true);
-    assert_notification(&updates, "LinearCombination:downstream", true, true);
+    assert_notification(&updates, "Midpoint:a");
+    assert_notification(&updates, "LinearCombination:intermediate");
+    assert_notification(&updates, "LinearCombination:downstream");
     assert_eq!(
         runtime.signal_value(&SignalId::from("LinearCombination:downstream")),
         Some(SignalValue::Number(11.0))
@@ -205,10 +205,10 @@ fn signal_value_callbacks_run_before_signal_validity_callbacks() {
     assert_eq!(
         notification_summary(&updates),
         vec![
-            ("Midpoint:a".to_owned(), true, true),
-            ("PhaseProbe:probe".to_owned(), true, true),
-            ("PhaseProbe:probe".to_owned(), true, false),
-            ("LinearCombination:downstream".to_owned(), true, true),
+            "Midpoint:a",
+            "PhaseProbe:probe",
+            "PhaseProbe:probe",
+            "LinearCombination:downstream",
         ]
     );
     assert_eq!(
@@ -243,8 +243,8 @@ fn after_packet_subscribers_run_in_topological_order() {
     assert_eq!(
         notification_summary(&updates),
         vec![
-            ("AfterPacketProbe:root".to_owned(), true, true),
-            ("AfterPacketProbe:child".to_owned(), true, true),
+            "AfterPacketProbe:root",
+            "AfterPacketProbe:child",
         ]
     );
     assert_eq!(
@@ -308,9 +308,9 @@ fn before_end_of_packet_propagates_non_eop_dependents_before_downstream_eop_subs
     assert_eq!(
         notification_summary(&first),
         vec![
-            ("Accumulator:acc".to_owned(), true, false),
-            ("Expression:doubled".to_owned(), true, false),
-            ("Aggregate:last".to_owned(), true, true),
+            "Accumulator:acc",
+            "Expression:doubled",
+            "Aggregate:last",
         ]
     );
     assert_eq!(
@@ -322,9 +322,9 @@ fn before_end_of_packet_propagates_non_eop_dependents_before_downstream_eop_subs
     assert_eq!(
         notification_summary(&second),
         vec![
-            ("Accumulator:acc".to_owned(), true, false),
-            ("Expression:doubled".to_owned(), true, false),
-            ("Aggregate:last".to_owned(), true, false),
+            "Accumulator:acc",
+            "Expression:doubled",
+            "Aggregate:last",
         ]
     );
     assert_eq!(
@@ -389,10 +389,10 @@ fn before_end_of_packet_diamond_updates_shared_non_eop_dependent_once() {
     assert_eq!(
         notification_summary(&first),
         vec![
-            ("Accumulator:a".to_owned(), true, false),
-            ("Accumulator:b".to_owned(), true, false),
-            ("Expression:sum".to_owned(), true, false),
-            ("Aggregate:sum".to_owned(), true, false),
+            "Accumulator:a",
+            "Accumulator:b",
+            "Expression:sum",
+            "Aggregate:sum",
         ]
     );
     assert_eq!(
@@ -408,10 +408,10 @@ fn before_end_of_packet_diamond_updates_shared_non_eop_dependent_once() {
     assert_eq!(
         notification_summary(&second),
         vec![
-            ("Accumulator:a".to_owned(), true, false),
-            ("Accumulator:b".to_owned(), true, false),
-            ("Expression:sum".to_owned(), true, false),
-            ("Aggregate:sum".to_owned(), true, false),
+            "Accumulator:a",
+            "Accumulator:b",
+            "Expression:sum",
+            "Aggregate:sum",
         ]
     );
     assert_eq!(
@@ -645,17 +645,8 @@ fn build_after_packet_probe_signal(config: &SignalConfig) -> Result<Box<dyn Sign
     }))
 }
 
-fn notification_summary(notifications: &[SignalNotification]) -> Vec<(String, bool, bool)> {
-    notifications
-        .iter()
-        .map(|notification| {
-            (
-                notification.id.to_string(),
-                notification.update.value_dirty,
-                notification.update.validity_changed,
-            )
-        })
-        .collect()
+fn notification_summary(notifications: &[SignalNotification]) -> Vec<&str> {
+    notifications.iter().map(|n| n.id.as_str()).collect()
 }
 
 #[test]
@@ -954,17 +945,17 @@ fn notification_filter_keeps_dependency_updates_and_restores_full_output() {
     assert!(first.iter().all(|note| note.id == fair));
     let second = apply_book(&mut graph, "EX.B", 100.0, 104.0);
     assert!(second.iter().all(|note| note.id == fair));
-    assert_notification(&second, "LinearCombination:fair", true, true);
+    assert_notification(&second, "LinearCombination:fair");
     assert_eq!(graph.signal_value(&fair), Some(SignalValue::Number(56.5)));
 
     let invalid = apply_book_from_levels(&mut graph, "EX.A", vec![(10.0, 1.0)], vec![]);
-    assert_notification(&invalid, "LinearCombination:fair", false, true);
+    assert_notification(&invalid, "LinearCombination:fair");
     assert!(invalid.iter().all(|note| note.id == fair));
 
     graph.swap_notification_filter(&mut filter);
     let restored = apply_book(&mut graph, "EX.A", 12.0, 14.0);
-    assert_notification(&restored, "Midpoint:a", true, true);
-    assert_notification(&restored, "LinearCombination:fair", true, true);
+    assert_notification(&restored, "Midpoint:a");
+    assert_notification(&restored, "LinearCombination:fair");
 }
 
 #[cfg(feature = "profiling")]

@@ -19,7 +19,7 @@ use monte_execution::{
 use monte_feed::{BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
 use monte_post_trade::{ActionTriggerType, ActionType, InMemoryPostTradeSink, PostTradeRecord};
 use monte_signals::{
-    SignalNotification, SignalRegistry, SignalUpdate, SignalValue,
+    SignalNotification, SignalRegistry, SignalValue,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -2455,10 +2455,6 @@ fn valuation_becoming_valid_with_unchanged_value_wakes_quoter_and_aggressor() {
     )]);
     let validity_only = [SignalNotification {
         id: SignalId::from("Midpoint:fair"),
-        update: SignalUpdate {
-            value_dirty: false,
-            validity_changed: true,
-        },
     }];
 
     assert_eq!(
@@ -2480,106 +2476,21 @@ fn valuation_becoming_valid_with_unchanged_value_wakes_quoter_and_aggressor() {
             },
         ]
     );
-
-    // When both value_dirty and validity_changed fire together, each Actor still
-    // emits its intents only once.
-    let both = [SignalNotification {
-        id: SignalId::from("Midpoint:fair"),
-        update: SignalUpdate {
-            value_dirty: true,
-            validity_changed: true,
-        },
-    }];
-    assert_eq!(
-        runtime.collect_actor_intents_from_updates(&fair_values, &crossed_books, &both, false),
-        vec![
-            quoter_submit(Side::Buy, 99.98),
-            quoter_submit(Side::Sell, 100.02),
-            OrderIntent::SubmitIoc {
-                actor_id: ActorId::from("Aggressor:a1"),
-                instrument: InstrumentId::from("KURU1.MONUSDC"),
-                side: Side::Sell,
-                limit_price: 100.01,
-                quantity: 1000.0,
-            },
-        ]
-    );
 }
 
 #[test]
-fn actor_value_callbacks_run_before_actor_validity_callbacks() {
-    let mut runtime = StrategyRuntime::new(flat_state(DrawdownParams::new(500.0, 1500.0)));
-    runtime.add_actor(ActorSlot::new(
-        Box::new(ProbeActor::new("Actor:probe")),
-        "Midpoint:fair",
-        "KURU1.MONUSDC",
-        0.01,
-    ));
-    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
-    let notifications = [SignalNotification {
-        id: SignalId::from("Midpoint:fair"),
-        update: SignalUpdate {
-            value_dirty: true,
-            validity_changed: true,
-        },
-    }];
-
+fn invalid_valuation_and_changed_side_input_cancel_only_once() {
+    let (runtime, mut values) = side_valuation_runtime(101.0, true, vec![]);
+    *values.get_mut(&SignalId::from("Midpoint:fair")).unwrap() = None;
+    let notifications = ["Midpoint:fair", "Midpoint:ask", "Midpoint:fair"]
+        .map(|id| SignalNotification { id: id.into() });
     assert_eq!(
-        runtime.collect_actor_intents_from_updates(&fair_values, &books(), &notifications, false),
-        vec![
-            OrderIntent::Cancel {
-                actor_id: ActorId::from("Actor:probe"),
-                instrument: InstrumentId::from("KURU1.MONUSDC"),
-                side: Side::Buy,
-            },
-            OrderIntent::Cancel {
-                actor_id: ActorId::from("Actor:probe"),
-                instrument: InstrumentId::from("KURU1.MONUSDC"),
-                side: Side::Sell,
-            },
-        ]
+        runtime.collect_actor_intents_from_updates(&values, &books(), &notifications, false),
+        [OrderIntent::CancelAllForActor {
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
+        }]
     );
-}
-
-#[test]
-fn single_valuation_merges_split_updates_before_dispatch() {
-    let mut runtime = StrategyRuntime::new(flat_state(DrawdownParams::new(500.0, 1500.0)));
-    runtime.add_actor(ActorSlot::new(
-        Box::new(ProbeActor::new("Actor:test")),
-        "Midpoint:fair",
-        "KURU1.MONUSDC",
-        0.01,
-    ));
-    let id = SignalId::from("Midpoint:fair");
-    let fair_values = BTreeMap::from([(id.clone(), None)]);
-    let notice = |id, value_dirty, validity_changed| SignalNotification {
-        id,
-        update: SignalUpdate {
-            value_dirty,
-            validity_changed,
-        },
-    };
-    let dispatch = |notifications: &[SignalNotification]| {
-        let update = runtime.single_valuation_update(notifications).unwrap();
-        runtime.collect_actor_intents_from_updates_and_books(
-            &fair_values,
-            &books(),
-            notifications,
-            false,
-            &[],
-            Some(update),
-        )
-    };
-    let mut notifications = [
-        notice(id.clone(), false, true),
-        notice("Midpoint:other".into(), true, false),
-        notice(id, true, false),
-    ];
-    assert_eq!(dispatch(&notifications[..2]), vec![cancel(Side::Sell)]);
-    let both = vec![cancel(Side::Buy), cancel(Side::Sell)];
-    assert_eq!(dispatch(&notifications), both);
-    notifications.reverse();
-    assert_eq!(dispatch(&notifications), both);
 }
 
 #[test]
@@ -2595,24 +2506,12 @@ fn actor_valuation_change_filter_ignores_unrelated_clock_notifications() {
     assert!(!runtime.actor_valuation_notifications_changed(&[
         SignalNotification {
             id: SignalId::from("TimeClock:1s"),
-            update: SignalUpdate {
-                value_dirty: true,
-                validity_changed: false,
-            },
-        },
-        SignalNotification {
-            id: SignalId::from("Midpoint:fair"),
-            update: SignalUpdate::none(),
         },
     ]));
 
     assert!(
         runtime.actor_valuation_notifications_changed(&[SignalNotification {
             id: SignalId::from("Midpoint:fair"),
-            update: SignalUpdate {
-                value_dirty: true,
-                validity_changed: false,
-            },
         }])
     );
 }
@@ -2743,7 +2642,7 @@ fn impulse_wakeups_compare_with_the_packet_start_after_cleanup() {
             cycle
                 .signal_notifications
                 .iter()
-                .all(|n| n.id == impulse && n.update.value_dirty)
+                .all(|n| n.id == impulse)
         );
         assert_eq!(cycle.order_intents.iter().any(|intent| {
             matches!(intent, OrderIntent::Cancel { actor_id, .. } if actor_id.as_str() == "Actor:probe")
@@ -2777,8 +2676,7 @@ fn valuation_round_trips_skip_actor_callbacks_but_keep_signal_notifications() {
             snapshot(1, "REF.MONUSDC", Some(100.0)),
         ]))
         .unwrap();
-    // The probe emits a distinct intent for each callback, even if the
-    // Quoter already has the desired orders.
+    // The probe emits an intent even if the Quoter already has its orders.
     engine.strategy.add_actor(ActorSlot::new(
         Box::new(ProbeActor::new("Actor:probe")),
         "Midpoint:fair",
@@ -2801,7 +2699,7 @@ fn valuation_round_trips_skip_actor_callbacks_but_keep_signal_notifications() {
             cycle
                 .signal_notifications
                 .iter()
-                .all(|n| n.update.has_changes())
+                .all(|n| n.id.as_str() == "Midpoint:fair")
         );
         assert!(cycle.order_intents.is_empty());
     }
@@ -2836,12 +2734,12 @@ fn valuation_round_trips_skip_actor_callbacks_but_keep_signal_notifications() {
         let filtered = batch.actor_notifications(data, raw.as_slice()).into_owned();
         (raw, filtered)
     };
-    assert!(notifications(7, &[None]).1[0].update.validity_changed);
-    // The stored number moves from 101 to 99 while both endpoints are invalid.
+    assert_eq!(notifications(7, &[None]).1[0].id, id);
+    // The valuation recovers at 99 but both endpoints are invalid.
     let (raw, filtered) = notifications(8, &[Some(99.0), None]);
-    assert!(raw.iter().any(|n| n.update.value_dirty));
-    assert!(filtered.iter().all(|n| !n.update.has_changes()));
-    assert!(notifications(9, &[Some(99.0)]).1[0].update.validity_changed);
+    assert_eq!(raw.len(), 2);
+    assert!(filtered.is_empty());
+    assert_eq!(notifications(9, &[Some(99.0)]).1[0].id, id);
 }
 
 #[test]
@@ -2856,10 +2754,6 @@ fn actor_end_of_packet_signal_changes_use_dedicated_callback() {
     let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), Some(SignalValue::Number(100.0)))]);
     let notifications = [SignalNotification {
         id: SignalId::from("Midpoint:fair"),
-        update: SignalUpdate {
-            value_dirty: true,
-            validity_changed: false,
-        },
     }];
 
     assert_eq!(
@@ -2948,23 +2842,17 @@ fn edge_signal_alone_maintains_reprices_pulls_and_restores_quotes() {
         (edge.clone(), Some(SignalValue::Number(2.5))),
     ]);
     let update = |runtime: &StrategyRuntime,
-                  values: &BTreeMap<SignalId, Option<SignalValue>>,
-                  validity_changed: bool| {
+                  values: &BTreeMap<SignalId, Option<SignalValue>>| {
         let notifications = [SignalNotification {
             id: edge.clone(),
-            update: SignalUpdate {
-                value_dirty: !validity_changed,
-                validity_changed,
-            },
         }];
-        assert_eq!(runtime.single_valuation_update(&notifications), None);
         assert!(runtime.actor_valuation_notifications_changed(&notifications));
         runtime.collect_actor_intents_from_updates(values, &books(), &notifications, false)
     };
     assert!(!runtime.holds_quotes(&values));
-    assert!(update(&runtime, &values, false).is_empty());
+    assert!(update(&runtime, &values).is_empty());
     values.insert(edge.clone(), Some(SignalValue::Number(6.0)));
-    let repriced = update(&runtime, &values, false);
+    let repriced = update(&runtime, &values);
     assert!(repriced.contains(&quoter_submit(Side::Buy, 99.94)));
     assert!(repriced.contains(&quoter_submit(Side::Sell, 100.06)));
 
@@ -2979,14 +2867,14 @@ fn edge_signal_alone_maintains_reprices_pulls_and_restores_quotes() {
             values.insert(edge.clone(), snapshot);
         }
         assert!(matches!(
-            update(&runtime, &values, true).as_slice(),
+            update(&runtime, &values).as_slice(),
             [OrderIntent::CancelAllForActor { .. }]
         ));
     }
     runtime.actors_mut()[0].resting_orders.clear();
     values.insert(edge.clone(), Some(SignalValue::Number(6.0)));
     assert_eq!(
-        update(&runtime, &values, true),
+        update(&runtime, &values),
         vec![
             quoter_submit(Side::Buy, 99.94),
             quoter_submit(Side::Sell, 100.06)
@@ -3306,13 +3194,8 @@ fn a_side_valuation_change_alone_wakes_the_quoter_and_prices_its_side() {
     let (runtime, fair_values) = side_valuation_runtime(101.0, true, vec![]);
     let notifications = [SignalNotification {
         id: SignalId::from("Midpoint:ask"),
-        update: SignalUpdate {
-            value_dirty: true,
-            validity_changed: false,
-        },
     }];
 
-    assert_eq!(runtime.single_valuation_update(&notifications), None);
     assert!(runtime.actor_valuation_notifications_changed(&notifications));
     assert_eq!(
         runtime.collect_actor_intents_from_updates(&fair_values, &books(), &notifications, false),
@@ -3346,14 +3229,8 @@ fn a_side_valuation_turning_invalid_cancels_only_its_side() {
         modify_group: None,
     };
     let (runtime, fair_values) = side_valuation_runtime(101.0, false, vec![bid, ask]);
-    // Only validity changed, which for `valuation` would go to
-    // `on_signal_valid_update` alone.
     let notifications = [SignalNotification {
         id: SignalId::from("Midpoint:ask"),
-        update: SignalUpdate {
-            value_dirty: false,
-            validity_changed: true,
-        },
     }];
 
     assert_eq!(
@@ -8431,14 +8308,6 @@ impl Actor for ProbeActor {
         }]
     }
 
-    fn on_signal_valid_update(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
-        vec![OrderIntent::Cancel {
-            actor_id: self.id.clone(),
-            instrument: InstrumentId::from("KURU1.MONUSDC"),
-            side: Side::Sell,
-        }]
-    }
-
     fn on_end_of_packet_signal_changed(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
         vec![OrderIntent::CancelAllForActor {
             actor_id: self.id.clone(),
@@ -8484,10 +8353,6 @@ impl Actor for OrderEventProbeActor {
         Vec::new()
     }
 
-    fn on_signal_valid_update(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
-        Vec::new()
-    }
-
     fn on_order_event(&self, _ctx: &ActorContext, event: &ActorOrderEvent) -> Vec<OrderIntent> {
         self.events.borrow_mut().push(event.event.clone());
         vec![OrderIntent::SubmitIoc {
@@ -8522,10 +8387,6 @@ impl Actor for StaticIntentActor {
     fn on_signal_update(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
         self.intents.clone()
     }
-
-    fn on_signal_valid_update(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
-        Vec::new()
-    }
 }
 
 struct EopFairValueProbeActor {
@@ -8555,10 +8416,6 @@ impl Actor for EopFairValueProbeActor {
             quantity: 1.0,
             post_only: true,
         }]
-    }
-
-    fn on_signal_valid_update(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
-        Vec::new()
     }
 
     fn on_end_of_packet_signal_changed(&self, ctx: &ActorContext) -> Vec<OrderIntent> {
@@ -8865,10 +8722,6 @@ fn shared_actor_notifications_match_per_case_decisions() {
     for (time, id) in [(10, "TimeClock:1s"), (11, "Midpoint:fair")] {
         let notifications = [SignalNotification {
             id: SignalId::from(id),
-            update: SignalUpdate {
-                value_dirty: true,
-                validity_changed: false,
-            },
         }];
         let cached = feeds
             .with_actor_notifications(&ordinary.strategy, &notifications)
@@ -9853,10 +9706,6 @@ fn unchanged_batch_cycle(engine: &mut StrategyEngine, at: u64) -> StrategyEngine
     let books = shared.aggregate_books_for(engine.actor_instruments());
     let notification = SignalNotification {
         id: SignalId::from("Midpoint:fair"),
-        update: SignalUpdate {
-            value_dirty: true,
-            validity_changed: false,
-        },
     };
     let cycle = engine
         .on_shared_market_data_cycle(at, 0, &[notification], &fair_values, &books, shared)

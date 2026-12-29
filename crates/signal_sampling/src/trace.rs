@@ -66,7 +66,7 @@ struct TraceFrame {
     book: TraceBook,
     books: Vec<TraceBook>,
     signals: BTreeMap<String, TraceSignalRecord>,
-    notifications: Vec<TraceNotification>,
+    notifications: Vec<SignalNotification>,
 }
 
 #[derive(Serialize)]
@@ -142,13 +142,6 @@ struct TraceSignalRecord {
     is_valid: bool,
     formatted: String,
     value: JsonValue,
-}
-
-#[derive(Serialize)]
-struct TraceNotification {
-    id: String,
-    value_dirty: bool,
-    validity_changed: bool,
 }
 
 impl HistoricalSignalTraceRun {
@@ -299,8 +292,8 @@ impl HistoricalSignalTraceRun {
             let update_in_range = timestamp_ns >= self.start_ns && timestamp_ns < self.end_ns;
             let trace_update = trace_update(&update, &self.market_data);
             self.market_data.on_update_into(update, &mut cycles);
-            let notifications = trace_cycle_notifications(&cycles);
             if update_in_range {
+                let notifications = cycles.drain(..).flat_map(MarketDataEngineCycle::into_signal_notifications).collect();
                 frames.push(self.trace_frame(
                     *frame_index,
                     "market_update",
@@ -317,7 +310,7 @@ impl HistoricalSignalTraceRun {
             }
         }
 
-        let notifications = trace_notifications(&self.market_data.on_before_end_of_packet());
+        let notifications = self.market_data.on_before_end_of_packet();
         if packet_in_range {
             frames.push(self.trace_frame(
                 *frame_index,
@@ -349,14 +342,8 @@ impl HistoricalSignalTraceRun {
         book_depths: &BTreeMap<InstrumentId, usize>,
     ) {
         let timestamp_ns = tick.timestamp_ns;
-        let mut notifications = trace_notifications(
-            &self
-                .market_data
-                .on_time_clock(timestamp_ns, &tick.time_clock_intervals_ns),
-        );
-        notifications.extend(trace_notifications(
-            &self.market_data.on_before_end_of_packet(),
-        ));
+        let mut notifications = self.market_data.on_time_clock(timestamp_ns, &tick.time_clock_intervals_ns);
+        self.market_data.on_before_end_of_packet_into(&mut notifications);
         if timestamp_ns >= self.start_ns && timestamp_ns < self.end_ns {
             frames.push(self.trace_frame(
                 *frame_index,
@@ -387,7 +374,7 @@ impl HistoricalSignalTraceRun {
         packet_update_count: usize,
         timestamp_ns: Timestamp,
         update: Option<TraceUpdate>,
-        notifications: Vec<TraceNotification>,
+        notifications: Vec<SignalNotification>,
         book_depth: usize,
         book_depths: &BTreeMap<InstrumentId, usize>,
     ) -> TraceFrame {
@@ -747,25 +734,5 @@ fn signal_value_json(value: ValueRef<'_>) -> JsonValue {
         ValueRef::Number(value) => json!(value),
         ValueRef::Integer(value) => json!(value.to_string()),
         ValueRef::Text(value) => json!(value),
-    }
-}
-
-fn trace_cycle_notifications(cycles: &[MarketDataEngineCycle]) -> Vec<TraceNotification> {
-    cycles
-        .iter()
-        .flat_map(MarketDataEngineCycle::signal_notifications)
-        .map(trace_notification)
-        .collect()
-}
-
-fn trace_notifications(notifications: &[SignalNotification]) -> Vec<TraceNotification> {
-    notifications.iter().map(trace_notification).collect()
-}
-
-fn trace_notification(notification: &SignalNotification) -> TraceNotification {
-    TraceNotification {
-        id: notification.id.to_string(),
-        value_dirty: notification.update.value_dirty,
-        validity_changed: notification.update.validity_changed,
     }
 }

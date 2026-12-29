@@ -1,7 +1,7 @@
 use crate::{ActorSlot, MarketDataEngine, price_collar::valid_reference};
 use monte_actors::usable_edge_bps;
 use monte_core::SignalId;
-use monte_signals::{SignalNotification, SignalUpdate, SignalValue};
+use monte_signals::{SignalNotification, SignalValue};
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -132,24 +132,18 @@ impl ValuationBatch {
         if self.values.is_empty() {
             return result;
         }
-        for i in 0..result.len() {
-            let n = &result[i];
-            let Some(index) = data.signal_index(&n.id) else {
-                continue;
-            };
-            let Some(value) = self.values.get(self.slots[index]) else {
-                continue;
-            };
-            let after = data.signal_by_index(index);
-            let before = value.before.as_ref().map(SignalValue::as_ref);
-            let update = SignalUpdate {
-                value_dirty: n.update.value_dirty && before != after,
-                validity_changed: n.update.validity_changed && before.is_some() != after.is_some(),
-            };
-            if update != n.update {
-                result.to_mut()[i].update = update;
-            }
+        let keep = |n: &SignalNotification| {
+            let Some(index) = data.signal_index(&n.id) else { return true; };
+            let Some(value) = self.values.get(self.slots[index]) else { return true; };
+            value.before.as_ref().map(SignalValue::as_ref) != data.signal_by_index(index)
+        };
+        if let Cow::Borrowed(raw) = result {
+            let Some(first) = raw.iter().position(|n| !keep(n)) else { return result; };
+            let mut filtered = raw[..first].to_vec();
+            filtered.extend(raw[first + 1..].iter().filter(|n| keep(n)).cloned());
+            return Cow::Owned(filtered);
         }
+        result.to_mut().retain(keep);
         result
     }
 }
@@ -172,30 +166,11 @@ mod tests {
             MarketDataEngine::from_signal_configs(&configs, [], &SignalRegistry::with_builtins())
                 .unwrap();
         let mut batch = ValuationBatch::new(&data, [&ids[1], &ids[2], &ids[1]].into_iter());
-        let event = |index: usize, value_dirty| SignalNotification {
-            id: ids[index].clone(),
-            update: SignalUpdate {
-                value_dirty,
-                validity_changed: false,
-            },
-        };
-        let raw = [
-            event(1, true),
-            event(0, true),
-            event(2, true),
-            event(1, true),
-        ];
+        let event = |index: usize| SignalNotification { id: ids[index].clone() };
+        let raw = [event(1), event(0), event(2), event(1)];
         batch.capture(&data);
         let filtered = batch.actor_notifications(&data, raw.as_slice());
-        assert_eq!(
-            filtered.as_ref(),
-            [
-                event(1, false),
-                raw[1].clone(),
-                event(2, false),
-                event(1, false)
-            ]
-        );
-        assert!(raw.iter().all(|n| n.update.value_dirty));
+        assert_eq!(filtered.as_ref(), [event(0)]);
+        assert_eq!(batch.actor_notifications(&data, raw.to_vec()).as_ref(), [event(0)]);
     }
 }

@@ -172,12 +172,12 @@ mod tests {
 
         let updates = runtime.on_before_end_of_packet();
 
-        assert_notification(&updates, "Accumulator:x", true, false);
+        assert_notification(&updates, "Accumulator:x");
         assert_signal_number_close(&runtime, "Accumulator:x", 7.0);
 
         let updates = runtime.on_before_end_of_packet();
 
-        assert_notification(&updates, "Accumulator:x", true, false);
+        assert_notification(&updates, "Accumulator:x");
         assert_signal_number_close(&runtime, "Accumulator:x", 14.0);
     }
 
@@ -233,7 +233,7 @@ mod tests {
         ));
         let updates = runtime.on_before_end_of_packet();
 
-        assert_notification(&updates, "Accumulator:x", true, false);
+        assert_notification(&updates, "Accumulator:x");
         assert_signal_number_close(&runtime, "Accumulator:x", 0.0);
     }
 
@@ -298,8 +298,8 @@ mod tests {
 
         let updates = runtime.on_before_end_of_packet();
 
-        assert_notification(&updates, "Accumulator:x", true, false);
-        assert_notification(&updates, "LinearCombination:dependent", true, false);
+        assert_notification(&updates, "Accumulator:x");
+        assert_notification(&updates, "LinearCombination:dependent");
         assert_signal_number_close(&runtime, "LinearCombination:dependent", 14.0);
     }
 

@@ -212,8 +212,8 @@ mod tests {
         }
 
         let updates = apply_book(&mut runtime, "EX.A", 10.0, 12.0);
-        assert_notification(&updates, "MarketDataCounter:packets", true, false);
-        assert_notification(&updates, "MarketDataCounter:updates", true, false);
+        assert_notification(&updates, "MarketDataCounter:packets");
+        assert_notification(&updates, "MarketDataCounter:updates");
         assert_eq!(
             runtime.signal_value(&SignalId::from("MarketDataCounter:packets")),
             Some(SignalValue::Integer(1))
@@ -234,7 +234,7 @@ mod tests {
                 .iter()
                 .all(|notification| notification.id != SignalId::from("MarketDataCounter:packets"))
         );
-        assert_notification(&updates, "MarketDataCounter:updates", true, false);
+        assert_notification(&updates, "MarketDataCounter:updates");
         assert_eq!(
             runtime.signal_value(&SignalId::from("MarketDataCounter:packets")),
             Some(SignalValue::Integer(1))
@@ -246,8 +246,8 @@ mod tests {
 
         assert!(runtime.on_after_packet().is_empty());
         let updates = apply_book(&mut runtime, "EX.A", 10.0, 12.0);
-        assert_notification(&updates, "MarketDataCounter:packets", true, false);
-        assert_notification(&updates, "MarketDataCounter:updates", true, false);
+        assert_notification(&updates, "MarketDataCounter:packets");
+        assert_notification(&updates, "MarketDataCounter:updates");
         assert_eq!(
             runtime.signal_value(&SignalId::from("MarketDataCounter:packets")),
             Some(SignalValue::Integer(2))

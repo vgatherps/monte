@@ -185,10 +185,10 @@ mod tests {
             TradeUpdate::new(1, Side::Buy, 10.25, 7.5),
         ));
 
-        assert_notification(&updates, "TradeAttrImpulse:side", true, false);
-        assert_notification(&updates, "TradeAttrImpulse:price", true, false);
-        assert_notification(&updates, "TradeAttrImpulse:quantity", true, false);
-        assert_notification(&updates, "TradeAttrImpulse:signed_quantity", true, false);
+        assert_notification(&updates, "TradeAttrImpulse:side");
+        assert_notification(&updates, "TradeAttrImpulse:price");
+        assert_notification(&updates, "TradeAttrImpulse:quantity");
+        assert_notification(&updates, "TradeAttrImpulse:signed_quantity");
         assert_eq!(
             runtime.signal_value(&SignalId::from("TradeAttrImpulse:side")),
             Some(SignalValue::Number(1.0))
@@ -264,8 +264,8 @@ mod tests {
             TradeUpdate::new(1, Side::Buy, 10.25, 7.5),
         ));
 
-        assert_notification(&updates, "TradeAttrImpulse:signed_quantity", true, false);
-        assert_notification(&updates, "LinearCombination:tai1", true, false);
+        assert_notification(&updates, "TradeAttrImpulse:signed_quantity");
+        assert_notification(&updates, "LinearCombination:tai1");
         assert_eq!(
             runtime.signal_value(&SignalId::from("TradeAttrImpulse:signed_quantity")),
             Some(SignalValue::Number(7.5))
@@ -277,8 +277,8 @@ mod tests {
 
         let updates = runtime.on_after_packet();
 
-        assert_notification(&updates, "TradeAttrImpulse:signed_quantity", true, false);
-        assert_notification(&updates, "LinearCombination:tai1", true, false);
+        assert_notification(&updates, "TradeAttrImpulse:signed_quantity");
+        assert_notification(&updates, "LinearCombination:tai1");
         assert_eq!(
             runtime.signal_value(&SignalId::from("TradeAttrImpulse:signed_quantity")),
             Some(SignalValue::Number(0.0))
@@ -306,7 +306,7 @@ mod tests {
                 TradeUpdate::new(timestamp, Side::Buy, 10.25, 7.5),
             ));
 
-            assert_notification(&updates, "TradeAttrImpulse:signed_quantity", true, false);
+            assert_notification(&updates, "TradeAttrImpulse:signed_quantity");
             assert_eq!(
                 runtime.signal_value(&SignalId::from("TradeAttrImpulse:signed_quantity")),
                 Some(SignalValue::Number(7.5))
