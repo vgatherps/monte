@@ -1,5 +1,5 @@
 //! Only construction knows about signal IDs. A handler sees its own typed node and the dispatch frame.
-use crate::author::{PortType, Spec, Subscriptions};
+use crate::author::{Io, PortType, Ports, Spec, Subscriptions};
 use crate::data::{Arena, Builder, Span};
 use crate::*;
 use crate::context::SignalContext;
@@ -23,6 +23,19 @@ pub struct Handlers {
     pub market_data: Option<unsafe fn(*mut u8, &Frame<'_>, &MarketDataUpdate) -> u64>,
     pub own_orders: Option<unsafe fn(*mut u8, &Frame<'_>, &OwnOrdersUpdate<'_>) -> u64>,
     pub candle: Option<unsafe fn(*mut u8, &Frame<'_>, &Candle) -> u64>,
+}
+
+impl Handlers {
+    pub const EMPTY: Self = Self {
+        startup: None, change: None, cleanup: None, after_packet: None, before_end_of_packet: None,
+        now: None, clock: None, clock_reset: None, book: None, multi_book: None, trade: None,
+        scalar: None, market_data: None, own_orders: None, candle: None,
+    };
+}
+pub struct Node<C: Calculation> {
+    pub signal: C,
+    pub index: u32,
+    pub ports: C::Layout,
 }
 
 pub struct Frame<'a> {
@@ -128,13 +141,19 @@ impl Out {
 pub struct Wiring<'a> {
     pub(crate) arena: &'a mut Builder,
     pub(crate) index: usize,
+    pub(crate) indices: &'a SignalIndices,
     pub(crate) offsets: &'a [u32],
+    pub(crate) inputs: &'a [(&'static Spec, Vec<SignalId>)],
     pub(crate) outputs: &'static [Spec],
     pub(crate) first: usize,
     pub(crate) readers: &'a mut [Readers],
 }
 
 impl Wiring<'_> {
+    pub(crate) fn input(&self, key: &str) -> &[SignalId] {
+        &self.inputs.iter().find(|(spec, _)| spec.key == key).unwrap().1
+    }
+
     pub(crate) fn output(&mut self, key: &str) -> Out {
         let pos = self.outputs.iter().position(|spec| spec.key == key).unwrap();
         let slot = self.first + pos;
@@ -171,6 +190,19 @@ pub(crate) struct Definition {
 }
 
 impl Definition {
+    pub fn new<C: Calculation>(signal: C, inputs: Vec<(&'static Spec, Vec<SignalId>)>, subs: Subscriptions) -> Self {
+        Self {
+            outputs: Ports::<C>::OUTPUTS,
+            inputs,
+            subs,
+            handlers: C::HANDLERS,
+            ty: None,
+            install: Box::new(move |wiring| {
+                let ports = Ports::<C>::layout(wiring);
+                wiring.arena.push(Node { signal, index: wiring.index as u32, ports })
+            }),
+        }
+    }
 
     pub fn visit_inputs(&self, visit: &mut impl FnMut(&'static str, &SignalId, PortType)) {
         for (spec, ids) in &self.inputs {
