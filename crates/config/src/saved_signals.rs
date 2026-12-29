@@ -102,11 +102,52 @@ fn upgrade_copies(signals: &mut [SignalConfig], aliases: &mut SignalAliases) {
     }
 }
 
+// A window's ID includes its input IDs. A saved file need not put those
+// inputs first. Visit them before hashing the window or moments, retaining
+// cycles for the graph's usual cycle check.
+fn order_statistic_inputs(saved: &mut [SignalConfig]) {
+    let keys = |signal: &SignalConfig| -> &[&str] {
+        match signal.signal_type.as_deref() {
+            Some("RollingRank") => &["input", "clock"],
+            Some("EWCovariance") => &["x", "y", "clock"],
+            _ => &[],
+        }
+    };
+    if !saved.iter().any(|s| !keys(s).is_empty()) { return; }
+    let mut pending: HashMap<_, _> = saved.iter().enumerate()
+        .filter_map(|(i, s)| Some((s.id.as_ref()?.as_str(), i))).collect();
+    let mut positions = vec![usize::MAX; saved.len()];
+    let mut stack = Vec::new();
+    let mut next = 0;
+    for start in 0..saved.len() {
+        if positions[start] != usize::MAX { continue; }
+        stack.push(start);
+        while let Some(&i) = stack.last() {
+            let signal = &saved[i];
+            if let Some(id) = &signal.id { pending.remove(id.as_str()); }
+            if let Some(parent) = keys(signal).iter().find_map(|k| pending.remove(signal.params.get(*k)?.as_str()?)) {
+                stack.push(parent);
+            } else {
+                stack.pop();
+                positions[i] = next;
+                next += 1;
+            }
+        }
+    }
+    for i in 0..saved.len() {
+        while positions[i] != i {
+            let dest = positions[i];
+            saved.swap(i, dest);
+            positions.swap(i, dest);
+        }
+    }
+}
+
 /// Replace saved entries in place and return the references for their readers.
 pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases, ConfigError> {
     let mut aliases = SignalAliases::default();
     upgrade_copies(signals, &mut aliases);
-    let saved = signals.extract_if(.., |s| matches!(s.signal_type.as_deref(),
+    let mut saved = signals.extract_if(.., |s| matches!(s.signal_type.as_deref(),
         Some("TradeAttrImpulse" | "TradePacketAccumulatorImpulse" | "AggressorTradeImpulse" | "BollingerBand"
             | "BookField" | "PriceForSize" | "PriceForNotional" | "PriceForRestingQuantity"
             | "CandleField" | "BlockchainAttr" | "PassiveOFIImpulse" | "MarketDataCounter" | "TradeImpactImpulse"
@@ -135,6 +176,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             nodes.insert((ty.clone(), s.params.clone()), id.clone());
         }
     }
+    order_statistic_inputs(&mut saved);
     for SignalConfig { id, signal_type, mut params } in saved {
         let invalid = |key| ConfigError::Validation(vec![ValidationError::new("signals", format!("invalid {key}"))]);
         let id = id.ok_or_else(|| invalid("id"))?;
@@ -285,6 +327,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 Some("residual") => "EWResidual",
                 _ => return Err(invalid("output")),
             };
+            normalize_numbers(&mut params, &["half_life_s", "min_var", "min_w_sum"]);
             let mut thresholds = Map::new();
             if let Some(n) = params.remove("min_samples") && n.as_u64() != Some(10) {
                 thresholds.insert("min_samples".into(), n);

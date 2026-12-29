@@ -282,6 +282,25 @@ class SignalSerializationTests(unittest.TestCase):
         self.assertEqual(result["aliases"], {"first": price.id, "second": price.id})
         self.assertEqual({s["id"]: s for s in result["signals"]}, {n.id: n.to_json() for n in price.closure()})
 
+    def test_saved_statistics_use_upgraded_inputs_even_when_listed_first(self):
+        from monte.signals import EWCovariance, RollingRank
+        from monte.signals.serde import _upgrade_signals
+
+        instrument = "COINBASE.MONUSD"
+        clock = TimeClock(1)
+        price = PriceForSize(instrument, 40)
+        rank = RollingRank(price, clock, 3, "scaled")
+        r2 = EWCovariance(price, rank, clock, half_life_s=10, min_var=1e-5, min_w_sum=2, output="r2")
+        result = _upgrade_signals([
+            {"type": "EWCovariance", "id": "r2", "x": "price", "y": "rank", "clock": clock.id,
+             "half_life_s": 10.0, "min_var": 1e-5, "min_w_sum": 2.0, "output": "r2"},
+            {"type": "RollingRank", "id": "rank", "input": "price", "clock": clock.id, "window": 3, "output": "scaled"},
+            {"type": "PriceForSize", "id": "price", "instrument": instrument, "target_qty": 40},
+            clock.to_json(),
+        ])
+        self.assertEqual(result["aliases"], {"r2": r2.id, "rank": rank.id, "price": price.id})
+        self.assertEqual({s["id"]: s for s in result["signals"]}, {n.id: n.to_json() for n in r2.closure()})
+
     def test_only_old_files_need_the_upgrade_binary(self) -> None:
         trade = Trade("COINBASE.MONUSD")
         saved = Path(__file__).parent / "fixtures/signal_configs/TradeAttrImpulse.json"
