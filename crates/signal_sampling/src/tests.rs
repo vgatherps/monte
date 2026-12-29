@@ -1056,7 +1056,9 @@ fn a_trade_at_the_tick_time_finishes_before_the_clock_rises_and_falls() {
     run_sampling_packets_with_event_loop(&config, &mut market, &mut sampling, 0, 2_000_000_000,
         vec![trade_packet(1_000_000_000, Side::Buy, 7.)]);
     let csv = sampling.to_csv();
-    let mut rows = csv.lines().skip(2);
+    let mut rows = csv.lines().skip(1);
+    assert_eq!(rows.next(), Some("0,1,0,0,,"));
+    assert_eq!(rows.next(), Some("500000000,1,0,0,,"));
     assert_eq!(rows.next(), Some("1000000000,1,1,0,7,0"));
     assert_eq!(rows.next(), Some("1500000000,1,0,0,0,0"));
 }
