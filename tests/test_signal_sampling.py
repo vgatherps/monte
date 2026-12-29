@@ -269,12 +269,14 @@ class SignalSamplingSpecTests(unittest.TestCase):
                     "          length: Constant(value=5)",
                     "      +0.143167 * Midpoint(instrument=BYBIT.MONUSDT)",
                     "      +0.057591 * Midpoint(instrument=BYBIT.MONUSDTP)",
-                    "      +0.065553 * Expression((s0 + s1) / 2)",
-                    "          s0: SidePriceForNotional(instrument=COINBASE.MONUSD, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
-                    "          s1: SidePriceForNotional(instrument=COINBASE.MONUSD, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
-                    "      +0.007078 * Expression((s0 + s1) / 2)",
-                    "          s0: SidePriceForNotional(instrument=COINBASE.MONUSD, side=bid, target_notional=250000, invalid_if_out_of_size=False)",
-                    "          s1: SidePriceForNotional(instrument=COINBASE.MONUSD, side=ask, target_notional=250000, invalid_if_out_of_size=False)",
+                    "      +0.065553 * LinearCombination(",
+                    "          +0.5 * SidePriceForNotional(instrument=COINBASE.MONUSD, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
+                    "          +0.5 * SidePriceForNotional(instrument=COINBASE.MONUSD, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
+                    "        )",
+                    "      +0.007078 * LinearCombination(",
+                    "          +0.5 * SidePriceForNotional(instrument=COINBASE.MONUSD, side=bid, target_notional=250000, invalid_if_out_of_size=False)",
+                    "          +0.5 * SidePriceForNotional(instrument=COINBASE.MONUSD, side=ask, target_notional=250000, invalid_if_out_of_size=False)",
+                    "        )",
                     (
                         "      +0.042247 * WeightedEMA("
                         "input=Trade.price, "
@@ -319,17 +321,20 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 [
                     "LinearCombination(",
                     "  +0.5 * Expression(s0 + s1 * (s2 - s3))",
-                    "      s0: Expression((s0 + s1) / 2)",
-                    "        s0: SidePriceForNotional(instrument=COINBASE.ETHUSD, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
-                    "        s1: SidePriceForNotional(instrument=COINBASE.ETHUSD, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
+                    "      s0: LinearCombination(",
+                    "        +0.5 * SidePriceForNotional(instrument=COINBASE.ETHUSD, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
+                    "        +0.5 * SidePriceForNotional(instrument=COINBASE.ETHUSD, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
+                    "      )",
                     "      s1: Constant(value=2)",
-                    "      s2: Expression((s0 + s1) / 2)",
-                    "        s0: SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
-                    "        s1: SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
-                    "      s3: PreviousPacket(input_signal=Expression)",
-                    "        input: Expression((s0 + s1) / 2)",
-                    "          s0: SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
-                    "          s1: SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
+                    "      s2: LinearCombination(",
+                    "        +0.5 * SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
+                    "        +0.5 * SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
+                    "      )",
+                    "      s3: PreviousPacket(input_signal=LinearCombination)",
+                    "        input: LinearCombination(",
+                    "          +0.5 * SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
+                    "          +0.5 * SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
+                    "        )",
                     ")",
                 ]
             ),
@@ -493,9 +498,20 @@ class SignalSamplingSpecTests(unittest.TestCase):
         for make, node in ((PriceForNotional, SidePriceForNotional), (PriceForSize, SidePriceForSize),
                            (PriceForRestingQuantity, SidePriceForRestingQuantity)):
             bid, ask = node("EX.A", "bid", 25), node("EX.A", "ask", 25)
-            self.assertEqual(make("EX.A", 25), Expression("(s0 + s1) / 2", [bid, ask]))
+            self.assertEqual(make("EX.A", 25), LinearCombination([0.5, 0.5], [bid, ask]))
             self.assertEqual(make("EX.A", 25, "bid"), bid)
             self.assertEqual(make("EX.A", 25, "ask"), ask)
+
+    def test_saved_price_means_share_the_new_graph_ids(self) -> None:
+        from monte.signals import deserialize_signal_closure
+
+        root = Path(__file__).parent / "fixtures" / "signal_configs"
+        for make in (PriceForNotional, PriceForSize, PriceForRestingQuantity):
+            specs = json.loads((root / f"{make.__name__}.json").read_text())["signals"]
+            mean = next(s for s in specs if s["metric"] == "mean")
+            params = {k: v for k, v in mean.items() if k not in ("id", "type")}
+            restored = deserialize_signal_closure(specs)[mean["id"]]
+            self.assertEqual(restored.to_json(), make(**params).to_json())
 
     def test_signals_accept_and_default_optional_params(self) -> None:
         cb, kuru = "COINBASE.MONUSD", "KURU1.MONUSDC"

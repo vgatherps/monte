@@ -168,7 +168,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 "Trade" | "TradePacket" | "AggressorTrade" |
                 "BollingerBands" | "Candle" | "Blockchain" |
                 "BookLevelPrice" | "BookLevelQuantity" | "BookCurveNearPrice" | "BookCurveFarPrice" |
-                "SidePriceForSize" | "SidePriceForNotional" | "SidePriceForRestingQuantity" | "Expression" |
+                "SidePriceForSize" | "SidePriceForNotional" | "SidePriceForRestingQuantity" | "Expression" | "LinearCombination" |
                 "BookDiff" | "OFIAdd" | "OFICancel" | "BookActivity" | "AmountBase" | "AmountNotional" | "AmountNormalized" |
                 "RollingWindow" | "WindowRank" | "WindowQ25" | "WindowMedian" | "WindowQ75" | "WindowLatest" |
                 "EWMoments" | "EWCov" | "EWBeta" | "EWCorr" | "EWResidual" |
@@ -238,7 +238,10 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 let bid = share(&ty, params.clone())?;
                 params.insert("side".into(), "ask".into());
                 let ask = share(&ty, params)?;
-                share("Expression", expression("(s0 + s1) / 2", [bid, ask]))?.to_string()
+                share("LinearCombination", Map::from_iter([
+                    ("weights".into(), serde_json::json!([0.5, 0.5])),
+                    ("signals".into(), serde_json::json!([bid, ask])),
+                ]))?.to_string()
             } else {
                 params.insert("side".into(), output.into());
                 share(&ty, params)?.to_string()

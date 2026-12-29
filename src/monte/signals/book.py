@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .component import LinearCombination
 from .generated import (
     AmountBase,
     AmountNormalized,
@@ -47,7 +48,7 @@ def _price(constructor, metric: str, instrument: str, *settings) -> Number:
     if metric == "mean":
         bid = constructor(instrument, "bid", *settings)
         ask = constructor(instrument, "ask", *settings)
-        return Expression("(s0 + s1) / 2", [bid, ask])
+        return LinearCombination([0.5, 0.5], [bid, ask])
     if metric not in ("bid", "ask"):
         raise ValueError("metric must be 'bid', 'ask', or 'mean'")
     return constructor(instrument, metric, *settings)

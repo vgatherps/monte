@@ -65,7 +65,7 @@ very different unit prices and as an asset's price moves over time.
 
 `PriceForNotional` builds a `SidePriceForNotional` for the requested
 side. With `metric="mean"` it builds both sides and averages them with
-`Expression("(s0 + s1) / 2", [bid, ask])`. Both must be valid.
+`LinearCombination([0.5, 0.5], [bid, ask])`. Both must be valid.
 
 ```python
 from monte.signals import PriceForNotional

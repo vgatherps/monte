@@ -58,7 +58,7 @@ without hardcoding a fixed clip size.
 
 `PriceForRestingQuantity` builds a `SidePriceForRestingQuantity` for the requested
 side. With `metric="mean"` it builds both sides and averages them with
-`Expression("(s0 + s1) / 2", [bid, ask])`. Both must be valid.
+`LinearCombination([0.5, 0.5], [bid, ask])`. Both must be valid.
 
 ```python
 from monte.signals import PriceForRestingQuantity
