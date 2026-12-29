@@ -66,10 +66,9 @@ class SpreadFilteredMidpointFitSignal(FitSignal):
         return f"spread_filtered_midpt_{self.max_relative_spread}_{self.instrument}"
 
     def get_signal(self) -> Cond:
-        top = BookLevel(self.instrument)
         spread_ok = Expression(
             f"(s1 - s0) * 2 / (s1 + s0) <= {self.max_relative_spread}",
-            [top.bid_price, top.ask_price],
+            [BookLevel(self.instrument, "bid").price, BookLevel(self.instrument, "ask").price],
         )
         return Cond(spread_ok, Midpoint(self.instrument), Invalid())
 
@@ -166,9 +165,9 @@ class _TopOfBook:
     """Best-level fields of one instrument, and the guard both signals share."""
 
     def __init__(self, instrument: str) -> None:
-        top = BookLevel(instrument)
-        self.bid, self.ask = top.bid_price, top.ask_price
-        self.bid_quantity, self.ask_quantity = top.bid_quantity, top.ask_quantity
+        bid, ask = BookLevel(instrument, "bid"), BookLevel(instrument, "ask")
+        self.bid, self.ask = bid.price, ask.price
+        self.bid_quantity, self.ask_quantity = bid.quantity, ask.quantity
 
     def usable(self, signal: Expression) -> Cond:
         """`signal`, invalid unless both sides rest and the book is uncrossed.

@@ -1,10 +1,10 @@
-use super::book_price::PriceIo;
+use super::book_price::{BookSide, DepthIo};
 use crate::prelude::*;
-use monte_core::Side;
 
 #[derive(Params)]
-pub(crate) struct PricesForSizeSignal {
+pub(crate) struct SidePriceForSizeSignal {
     instrument: InstrumentId,
+    side: BookSide,
     #[param(gt = 0)]
     target_qty: f64,
     #[param(default = true)]
@@ -13,22 +13,22 @@ pub(crate) struct PricesForSizeSignal {
     max_depth_bps: Option<f64>,
 }
 
-/// Bid, ask and mean execution prices for a base quantity.
-#[signal(name = "PricesForSize", params = Self)]
-impl PricesForSizeSignal {
+/// Execution price on one side for a base quantity.
+#[signal(name = "SidePriceForSize", params = Self)]
+impl SidePriceForSizeSignal {
     #[on(book(instrument, BookReach::bps(self.max_depth_bps)))]
-    fn update(&mut self, io: PriceIo<'_>, event: &FeedBookUpdate<'_>) {
-        let pricing = io.pricing;
-        let price = |side| pricing.price_for_size(
-            event.feed, side, self.target_qty, self.invalid_if_out_of_size, self.max_depth_bps,
+    fn update(&mut self, io: DepthIo<'_>, event: &FeedBookUpdate<'_>) {
+        let price = io.pricing.price_for_size(
+            event.feed, self.side.side(), self.target_qty, self.invalid_if_out_of_size, self.max_depth_bps,
         );
-        io.publish(price(Side::Buy), price(Side::Sell));
+        io.price.set_or_invalidate(price);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::book_price::side_prices;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{apply_book_from_levels, assert_signal_number_close, signal_config},
@@ -40,15 +40,15 @@ mod tests {
     fn price_for_size_publishes_bid_ask_and_mean_fill_price() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
+                side_prices(
                     "prices",
-                    "PricesForSize",
+                    "SidePriceForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(7)),
                     ],
                 ),
-            ],
+            ].concat(),
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
@@ -60,24 +60,24 @@ mod tests {
             vec![(10.0, 5.0), (11.0, 2.0)],
         );
 
-        assert_signal_number_close(&runtime, "prices.bid", 61.0 / 7.0);
-        assert_signal_number_close(&runtime, "prices.ask", 72.0 / 7.0);
-        assert_signal_number_close(&runtime, "prices.mean", 133.0 / 14.0);
+        assert_signal_number_close(&runtime, "prices_bid", 61.0 / 7.0);
+        assert_signal_number_close(&runtime, "prices_ask", 72.0 / 7.0);
+        assert_signal_number_close(&runtime, "prices_mean", 133.0 / 14.0);
     }
 
     #[test]
     fn price_for_size_outputs_have_independent_validity() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
+                side_prices(
                     "prices",
-                    "PricesForSize",
+                    "SidePriceForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(7)),
                     ],
                 ),
-            ],
+            ].concat(),
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
@@ -89,25 +89,25 @@ mod tests {
             vec![(10.0, 1.0)],
         );
 
-        assert!(runtime.is_valid(&SignalId::from("prices.bid")));
-        assert!(!runtime.is_valid(&SignalId::from("prices.ask")));
-        assert!(!runtime.is_valid(&SignalId::from("prices.mean")));
+        assert!(runtime.is_valid(&SignalId::from("prices_bid")));
+        assert!(!runtime.is_valid(&SignalId::from("prices_ask")));
+        assert!(!runtime.is_valid(&SignalId::from("prices_mean")));
     }
 
     #[test]
     fn price_for_size_can_use_outermost_price_when_out_of_size_is_allowed() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
+                side_prices(
                     "prices",
-                    "PricesForSize",
+                    "SidePriceForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(100)),
                         ("invalid_if_out_of_size", Value::Bool(false)),
                     ],
                 ),
-            ],
+            ].concat(),
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
@@ -119,26 +119,26 @@ mod tests {
             vec![(10.0, 1.0)],
         );
 
-        assert_signal_number_close(&runtime, "prices.bid", 8.05);
-        assert_signal_number_close(&runtime, "prices.ask", 10.0);
-        assert_signal_number_close(&runtime, "prices.mean", 9.025);
-        assert!(runtime.is_valid(&SignalId::from("prices.bid")));
-        assert!(runtime.is_valid(&SignalId::from("prices.ask")));
-        assert!(runtime.is_valid(&SignalId::from("prices.mean")));
+        assert_signal_number_close(&runtime, "prices_bid", 8.05);
+        assert_signal_number_close(&runtime, "prices_ask", 10.0);
+        assert_signal_number_close(&runtime, "prices_mean", 9.025);
+        assert!(runtime.is_valid(&SignalId::from("prices_bid")));
+        assert!(runtime.is_valid(&SignalId::from("prices_ask")));
+        assert!(runtime.is_valid(&SignalId::from("prices_mean")));
     }
 
     #[test]
     fn price_for_size_rejects_invalid_parameters() {
         for (field, value, message) in [
-            ("metric", "mid", "unknown setting; reference an output by name: bid, ask, mean"),
+            ("side", "mid", "must be one of bid, ask"),
             ("invalid_if_out_of_size", "false", "must be a boolean"),
         ] {
             let error = SignalGraph::from_configs(
                 &[signal_config(
                     "depth",
-                    "PricesForSize",
+                    "SidePriceForSize",
                     vec![
-                        ("instrument", Value::from("EX.A")),
+                        ("instrument", Value::from("EX.A")), ("side", Value::from("bid")),
                         ("target_qty", Value::from(7)),
                         (field, Value::from(value)),
                     ],
@@ -163,17 +163,17 @@ mod tests {
         // 0.5 units of real bids at 100 plus a stray 5-unit bid at 0.02.
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
+                side_prices(
                     "unbounded",
-                    "PricesForSize",
+                    "SidePriceForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(1)),
                     ],
                 ),
-                signal_config(
+                side_prices(
                     "limited",
-                    "PricesForSize",
+                    "SidePriceForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(1)),
@@ -181,27 +181,27 @@ mod tests {
                         ("max_depth_bps", Value::from(50)),
                     ],
                 ),
-                signal_config(
+                side_prices(
                     "limited_strict",
-                    "PricesForSize",
+                    "SidePriceForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(1)),
                         ("max_depth_bps", Value::from(50)),
                     ],
                 ),
-                signal_config(
+                side_prices(
                     "limited_in_size",
-                    "PricesForSize",
+                    "SidePriceForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(0.4)),
                         ("max_depth_bps", Value::from(50)),
                     ],
                 ),
-                signal_config(
+                side_prices(
                     "limited_short_book",
-                    "PricesForSize",
+                    "SidePriceForSize",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("target_qty", Value::from(20)),
@@ -209,7 +209,7 @@ mod tests {
                         ("max_depth_bps", Value::from(50)),
                     ],
                 ),
-            ],
+            ].concat(),
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
@@ -222,13 +222,13 @@ mod tests {
         );
 
         // The stray bid counts as depth, so the unbounded walk stays valid.
-        assert_signal_number_close(&runtime, "unbounded.bid", 50.0 + 0.5 * 0.02);
-        assert!(runtime.is_valid(&SignalId::from("unbounded.bid")));
-        assert_signal_number_close(&runtime, "limited.bid", 50.0 + 0.5 * 99.5);
-        assert!(!runtime.is_valid(&SignalId::from("limited_strict.bid")));
-        assert_signal_number_close(&runtime, "limited_in_size.bid", 100.0);
+        assert_signal_number_close(&runtime, "unbounded_bid", 50.0 + 0.5 * 0.02);
+        assert!(runtime.is_valid(&SignalId::from("unbounded_bid")));
+        assert_signal_number_close(&runtime, "limited_bid", 50.0 + 0.5 * 99.5);
+        assert!(!runtime.is_valid(&SignalId::from("limited_strict_bid")));
+        assert_signal_number_close(&runtime, "limited_in_size_bid", 100.0);
         // The ask book ends inside the limit, so the shortfall uses its last level.
-        assert_signal_number_close(&runtime, "limited_short_book.ask", 101.0);
+        assert_signal_number_close(&runtime, "limited_short_book_ask", 101.0);
     }
 
     #[test]
@@ -236,9 +236,9 @@ mod tests {
         let error = SignalGraph::from_configs(
             &[signal_config(
                 "depth",
-                "PricesForSize",
+                "SidePriceForSize",
                 vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
+                    ("instrument", Value::String("EX.A".to_owned())), ("side", Value::from("bid")),
                     ("target_qty", Value::from(7)),
                     ("max_depth_bps", Value::from(-1)),
                 ],

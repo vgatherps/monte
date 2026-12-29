@@ -17,19 +17,21 @@ fn config_json(instruments: &[&str]) -> serde_json::Value {
     let mut samplers =
         vec![json!({"id": "ClockSampler:second", "type": "ClockSampler", "interval_ms": 1000})];
     for (i, instrument) in instruments.iter().enumerate() {
-        signals.push(json!({"id": format!("BookLevel:{i}"), "type": "BookLevel", "instrument": instrument}));
+        for side in ["bid", "ask"] {
+            signals.push(json!({"id": format!("BookLevel:{side}{i}"), "type": "BookLevel", "side": side, "instrument": instrument}));
+        }
         let trade = format!("Trade:{i}");
         signals.push(json!({"id": trade, "type": "Trade", "instrument": instrument}));
         let trade = format!("{trade}.signed_quantity");
         signals.push(json!({"id": format!("Accumulator:{i}"), "type": "Accumulator", "input_signal": trade, "snap_signal": trade}));
         samplers.push(json!({"id": format!("TradeSampler:{i}"), "type": "TradeSampler", "instrument": instrument}));
-        lookaheads.push(json!({"id": format!("TimeLookahead:{i}"), "type": "TimeLookahead", "signal": format!("BookLevel:{i}.bid_price"), "seconds": 10}));
-        lookaheads.push(json!({"id": format!("TradeCountLookahead:{i}"), "type": "TradeCountLookahead", "signal": format!("BookLevel:{i}.bid_price"), "instrument": instrument, "length": 2}));
+        lookaheads.push(json!({"id": format!("TimeLookahead:{i}"), "type": "TimeLookahead", "signal": format!("BookLevel:bid{i}.price"), "seconds": 10}));
+        lookaheads.push(json!({"id": format!("TradeCountLookahead:{i}"), "type": "TradeCountLookahead", "signal": format!("BookLevel:bid{i}.price"), "instrument": instrument, "length": 2}));
     }
     let outputs: Vec<_> = signals.iter().flat_map(|signal| {
         let id = signal["id"].as_str().unwrap();
         if signal["type"] == "BookLevel" {
-            ["bid_price", "bid_quantity", "ask_quantity", "ask_price"].map(|name| format!("{id}.{name}")).to_vec()
+            ["price", "quantity"].map(|name| format!("{id}.{name}")).to_vec()
         } else if signal["type"] == "Trade" {
             vec![format!("{id}.signed_quantity"), format!("{id}.price")]
         } else {
@@ -47,14 +49,14 @@ fn config_json(instruments: &[&str]) -> serde_json::Value {
 fn trace_labels_name_the_selected_book_and_trade_columns() {
     let mut spec = config(&["COINBASE.MONUSD"]);
     spec.end_ts = Some(json!("2026-06-29T01:00:00.001Z"));
-    spec.output_signals = vec!["Trade:0.quantity".into(), "BookLevel:0.bid_price".into()];
+    spec.output_signals = vec!["Trade:0.quantity".into(), "BookLevel:bid0.price".into()];
     let mut run = crate::trace::HistoricalSignalTraceRun::new_with_registry(
         spec, Some(fixture_root()), vec![], &monte_signals::SignalRegistry::with_builtins(),
     ).unwrap();
     let trace: serde_json::Value = serde_json::from_str(&run.run_json(1, Default::default()).unwrap()).unwrap();
     assert_eq!(trace["signals"], json!([
         {"id":"Trade:0.quantity", "label":"trade_quantity"},
-        {"id":"BookLevel:0.bid_price", "label":"best_bid_price_0"},
+        {"id":"BookLevel:bid0.price", "label":"best_bid_price_0"},
     ]));
 }
 
@@ -173,9 +175,9 @@ fn only_signals_whose_notifications_are_read_notify_and_output_is_unchanged() {
         }));
         value["lookaheads"].as_array_mut().unwrap().push(json!({
             "id": "SignalLookahead:bid", "type": "SignalLookahead",
-            "observation_signal": "BookLevel:0.ask_price",
-            "clock_signal": "BookLevel:0.bid_quantity",
-            "threshold_signal": "BookLevel:0.bid_price",
+            "observation_signal": "BookLevel:ask0.price",
+            "clock_signal": "BookLevel:bid0.quantity",
+            "threshold_signal": "BookLevel:bid0.price",
         }));
         let config = SignalSamplingConfig::from_json(&value.to_string()).unwrap();
         HistoricalSignalSamplingRun::new(config, Some(fixture_root())).unwrap()
@@ -186,7 +188,7 @@ fn only_signals_whose_notifications_are_read_notify_and_output_is_unchanged() {
         .iter()
         .map(|notification| notification.id.as_str())
         .collect();
-    assert_eq!(notified, ["BookLevel:0.bid_quantity"]);
+    assert_eq!(notified, ["BookLevel:bid0.quantity"]);
 
     let sample = |mut run: HistoricalSignalSamplingRun| {
         run.run_sampling_chunked(CONTINUOUS_REPLAY_WINDOW_NS, None)
@@ -444,8 +446,8 @@ fn shared_sampling_matches_separate_runs_and_checks_clocks_before_writing() {
         json!({
             "start_ts": "2026-06-29T01:00:00Z", "end_ts": "2026-06-29T01:01:00Z",
             "feeds": [{"instrument": "COINBASE.MONUSD"}],
-            "signals": [{"id": "BookLevel:top", "type": "BookLevel", "instrument": "COINBASE.MONUSD"}],
-            "output_signals": ["BookLevel:top.ask_price"],
+            "signals": [{"id": "BookLevel:top", "type": "BookLevel", "side": "ask", "instrument": "COINBASE.MONUSD"}],
+            "output_signals": ["BookLevel:top.price"],
             "samplers": [{"id": "ClockSampler:second", "type": "ClockSampler", "interval_ms": interval}]
         }).to_string()
     };

@@ -245,7 +245,7 @@ Add `#[on(now)]` only if a new timestamp should trigger a calculation.
 Use `pricing: BookPricing<'a>` to share the current feed's depth calculations
 between handlers. Call `io.pricing.price_for_size`, `price_for_notional`
 or `price_for_resting_quantity` with `event.feed` and the
-side to read. See [PricesForSize](../../crates/signals/src/signals/price_for_size.rs).
+side to read. See [SidePriceForSize](../../crates/signals/src/signals/price_for_size.rs).
 
 Use `orders: OwnOrders<'a>` to read this strategy's resting orders with
 `io.orders.get(instrument)`. The two depths in `own_orders` tell the graph
@@ -421,8 +421,8 @@ using your example event sequence. [Measure the baseline](#measuring-efficiency)
   - `TradeSampler(instrument, intra_packet=True)` to inspect individual
     trades, or `EOPSignalSampler` for packet-final behavior. An `Expression`
     such as `signal > X` can sample only meaningful changes.
-  - market context columns: `BookLevel(instrument)` outputs
-    `bid_price`, `bid_quantity`, `ask_quantity`, `ask_price`,
+  - market context columns: `BookLevel(instrument, "bid")` and `BookLevel(instrument, "ask")`
+    each provide `price` and `quantity`. For trades use
     `Trade(instrument).signed_quantity`, and
     `Trade(instrument).price`.
 - Inspect new fixtures directly and review `git diff tests/fixtures` for

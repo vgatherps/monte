@@ -23,8 +23,8 @@ MARKET_DATA_ROOT = FIXTURES_DIR / "market_data"
 
 def book_level_fields(instrument: str, level: int = 0) -> tuple[Signal, ...]:
     """Return both sides of one book level in fixture column order."""
-    book = BookLevel(instrument, level)
-    return book.bid_price, book.bid_quantity, book.ask_quantity, book.ask_price
+    bid, ask = BookLevel(instrument, "bid", level), BookLevel(instrument, "ask", level)
+    return bid.price, bid.quantity, ask.quantity, ask.price
 
 
 def trade_fields(instrument: str) -> tuple[Signal, Signal]:

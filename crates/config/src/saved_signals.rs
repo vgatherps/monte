@@ -36,6 +36,13 @@ impl SignalAliases {
     }
 }
 
+fn expression<const N: usize>(formula: &str, signals: [SignalId; N]) -> Map<String, Value> {
+    Map::from_iter([
+        ("expression".into(), formula.into()),
+        ("signals".into(), Value::Array(signals.into_iter().map(|id| id.to_string().into()).collect())),
+    ])
+}
+
 // Follow only legacy outputs. Named outputs in a new config must match the
 // explicitly chosen node; graph construction never infers a different type.
 fn upgrade_copies(signals: &mut [SignalConfig], aliases: &mut SignalAliases) {
@@ -107,7 +114,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             && matches!(ty.as_str(),
                 "Trade" | "TradePacket" | "AggressorTrade" |
                 "BollingerBands" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" |
-                "PricesForSize" | "PricesForNotional" | "PricesForRestingQuantity" |
+                "SidePriceForSize" | "SidePriceForNotional" | "SidePriceForRestingQuantity" | "Expression" |
                 "BookDiff" | "OFIAdd" | "OFICancel" | "BookActivity" | "RollingRankStats" | "EWCovarianceStats" |
                 "OFINet" | "MarketDataCounts" | "SignedPowerNotionalImpulse" | "TradeImpactBpsImpulse" | "RunningStats")
         {
@@ -125,7 +132,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             };
             // The same reader can occur in several cases with different saved outputs.
             // serde_json::Map orders keys, including the ones in nested settings.
-            let hash = Sha256::digest(serde_json::to_vec(entry.key())?);
+            let hash = Sha256::digest(serde_json::to_vec(&entry.key().1)?);
             let suffix = u64::from_be_bytes(hash[..8].try_into().unwrap());
             let node = SignalId::from(format!("{ty}:{suffix:016x}"));
             if !ids.insert(node.clone()) {
@@ -141,8 +148,9 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             Ok(node)
         };
         let reference = if name == "BookField" {
-            let side = params.remove("side");
-            let Some(side @ ("bid" | "ask")) = side.as_ref().and_then(Value::as_str) else { return Err(invalid("side")) };
+            if !matches!(params.get("side").and_then(Value::as_str), Some("bid" | "ask")) {
+                return Err(invalid("side"));
+            }
             let field = params.remove("field");
             let Some(Value::String(field)) = field else { return Err(invalid("field")) };
             if params.get("level").and_then(Value::as_u64).ok_or_else(|| invalid("level"))? == 0 {
@@ -155,7 +163,7 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
                 "near_price" | "far_price" => "BookCurve",
                 _ => return Err(invalid("field")),
             };
-            format!("{}.{side}_{field}", share(kind, params)?)
+            format!("{}.{field}", share(kind, params)?)
         } else if let Some(kind) = name.strip_prefix("PriceFor") {
             if kind == "RestingQuantity" {
                 if params.get("levels").and_then(Value::as_u64) == Some(1) { params.remove("levels"); }
@@ -164,7 +172,17 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             }
             let metric = params.remove("metric").unwrap_or_else(|| "mean".into());
             let Some(output @ ("bid" | "ask" | "mean")) = metric.as_str() else { return Err(invalid("metric")) };
-            format!("{}.{output}", share(&format!("PricesFor{kind}"), params)?)
+            let ty = format!("SidePriceFor{kind}");
+            if output == "mean" {
+                params.insert("side".into(), "bid".into());
+                let bid = share(&ty, params.clone())?;
+                params.insert("side".into(), "ask".into());
+                let ask = share(&ty, params)?;
+                share("Expression", expression("(s0 + s1) / 2", [bid, ask]))?.to_string()
+            } else {
+                params.insert("side".into(), output.into());
+                share(&ty, params)?.to_string()
+            }
         } else if name == "PassiveOFIImpulse" {
             if let Some(levels) = params.get_mut("levels")
                 && levels.is_f64() && let Some(n) = levels.as_f64()

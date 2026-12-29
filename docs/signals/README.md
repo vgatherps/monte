@@ -57,8 +57,8 @@ Key rules:
   simulates filling an order across successive book levels to compute a
   size-weighted fill price; without `max_depth_bps` (in basis points;
   `1 bps = 0.01%`), a stray far-away order can dominate
-  [`PricesForNotional`](price-for-notional.md) or
-  [`PricesForSize`](price-for-size.md). The fit signals and signal families
+  [`PriceForNotional`](price-for-notional.md) or
+  [`PriceForSize`](price-for-size.md). The fit signals and signal families
   default to 25 bps, so their feature names carry `_d25`; deep walks may need a
   wider limit.
 
@@ -87,10 +87,10 @@ instrument's order book.
 | --- | --- |
 | [`Midpoint`](midpoint.md) | Best bid/ask midpoint: `(best_bid + best_ask) / 2`, optionally excluding this strategy's own resting orders. |
 | [`Microprice`](microprice.md) | Best-level quantity-weighted midpoint, optionally excluding this strategy's own resting orders. |
-| [`PricesForSize`](price-for-size.md) | Average fill price (VWAP) to execute a target base quantity, with optional `max_depth_bps`. |
-| [`PricesForNotional`](price-for-notional.md) | Average fill price (VWAP) to execute a target quote notional, with optional `max_depth_bps`. |
-| [`PricesForRestingQuantity`](price-for-resting-quantity.md) | Depth price inferred by walking opposite-side liquidity for the quantity resting on the inside levels. |
-| [`BookLevel`](book-field.md) | Price and quantity on both sides at one depth, optionally excluding this strategy's orders. |
+| [`PriceForSize`](price-for-size.md) | Average fill price (VWAP) to execute a target base quantity, with optional `max_depth_bps`. |
+| [`PriceForNotional`](price-for-notional.md) | Average fill price (VWAP) to execute a target quote notional, with optional `max_depth_bps`. |
+| [`PriceForRestingQuantity`](price-for-resting-quantity.md) | Depth price inferred by walking opposite-side liquidity for the quantity resting on the inside levels. |
+| [`BookLevel`](book-field.md) | Price and quantity on one side at one depth, optionally excluding this strategy's orders. |
 | [`BookCurve`](book-field.md) | Near and far prices on both sides at one AMM depth. |
 | [`BookDiff`, `OFIAdd`, `OFICancel`, `OFINet`](ofi.md) | Compare books once and sum signed additions, cancellations or net flow within a packet. |
 | [`BookActivityImpulse`](book-activity-impulse.md) | Packet additions, cancellations and net liquidity across both sides or per side, with optional trade deductions. |
@@ -160,7 +160,7 @@ Start with the simplest object that can express the idea:
 
 | Need | Prefer |
 | --- | --- |
-| Best executable reference price | [`Midpoint`](midpoint.md), [`PricesForNotional`](price-for-notional.md), [`PricesForSize`](price-for-size.md), or [`PricesForRestingQuantity`](price-for-resting-quantity.md) |
+| Best executable reference price | [`Midpoint`](midpoint.md), [`PriceForNotional`](price-for-notional.md), [`PriceForSize`](price-for-size.md), or [`PriceForRestingQuantity`](price-for-resting-quantity.md) |
 | Reference price leaning toward the thinner side of the best level, optionally without our own orders | [`Microprice`](microprice.md) |
 | One book field for diagnostics or formulas | [`BookLevel`](book-field.md) |
 | Trade-time impulse or recent trade price | [`Trade`](trade-attr-impulse.md), [`TradePacket`](trade-packet-accumulator-impulse.md), [`Hold`](hold.md), [`EMA`](ema.md), [`WeightedEMA`](weighted-ema.md), or [`VolumeClockedEMA`](volume-clocked-ema.md) |
@@ -203,8 +203,7 @@ Example spread-filtered midpoint:
 from monte.signals import BookLevel, Cond, Expression, Invalid, Midpoint
 
 instrument = "KURU2.MONUSDC"
-top = BookLevel(instrument)
-bid, ask = top.bid_price, top.ask_price
+bid, ask = BookLevel(instrument, "bid").price, BookLevel(instrument, "ask").price
 # Relative spread (ask - bid) / midpoint <= 1%; wide spreads make midpoint unreliable.
 spread_ok = Expression("(s1 - s0) * 2 / (s1 + s0) <= 0.01", [bid, ask])
 fair_value = Cond(spread_ok, Midpoint(instrument), Invalid())
@@ -218,9 +217,9 @@ The same construction is available as `SpreadFilteredMidpointFitSignal` in
 Signals that read market data subscribe to the updates they need.
 
 - **Book-update subscribers:** [`Midpoint`](midpoint.md),
-  [`Microprice`](microprice.md), [`PricesForSize`](price-for-size.md),
-  [`PricesForNotional`](price-for-notional.md),
-  [`PricesForRestingQuantity`](price-for-resting-quantity.md),
+  [`Microprice`](microprice.md), [`PriceForSize`](price-for-size.md),
+  [`PriceForNotional`](price-for-notional.md),
+  [`PriceForRestingQuantity`](price-for-resting-quantity.md),
   [`BookLevel`](book-field.md), [OFI signals](ofi.md),
   [`TradeImpactBpsImpulse`](trade-impact-impulse.md),
   [`Blockchain`](blockchain-attr.md),

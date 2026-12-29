@@ -22,7 +22,7 @@ from monte.signals import (
     BookLevel,
     Expression,
     MarketDataCounts,
-    PricesForNotional,
+    SidePriceForNotional,
     Number,
     RunningStats,
     TimeClock,
@@ -197,8 +197,7 @@ def market_stats_signals(
     basis points.
     """
     clock = TimeClock(sample_interval_ms / 1000)
-    top = BookLevel(instrument)
-    bid, ask = top.bid_price, top.ask_price
+    bid, ask = BookLevel(instrument, "bid").price, BookLevel(instrument, "ask").price
 
     def window(signal: Number, sample_signal: Number | None = None) -> RunningStats:
         return RunningStats(signal, sample_signal, start_ns=start_ns)
@@ -217,8 +216,10 @@ def market_stats_signals(
         "sell_notional": window(packet.sell_notional).sum,
         "avg_bbo_spread_bps": spread_bps(bid, ask),
         **{
-            f"spread_bps_{prices.target_notional}": spread_bps(prices.bid, prices.ask)
-            for prices in (PricesForNotional(instrument, target) for target in TARGET_NOTIONALS)
+            f"spread_bps_{target}": spread_bps(
+                SidePriceForNotional(instrument, "bid", target), SidePriceForNotional(instrument, "ask", target)
+            )
+            for target in TARGET_NOTIONALS
         },
         "start_price": window(Expression(MIDPOINT_EXPRESSION, [bid, ask]), clock).first,
         "min_trade_price": window(packet.min_price).min,

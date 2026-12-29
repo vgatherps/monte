@@ -52,9 +52,9 @@ from monte.signals import (
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
-    PricesForNotional,
-    PricesForRestingQuantity,
-    PricesForSize,
+    SidePriceForNotional,
+    SidePriceForRestingQuantity,
+    SidePriceForSize,
     PreviousPacket,
     Signal,
     TimeClock,
@@ -269,16 +269,12 @@ class SignalSamplingSpecTests(unittest.TestCase):
                     "          length: Constant(value=5)",
                     "      +0.143167 * Midpoint(instrument=BYBIT.MONUSDT)",
                     "      +0.057591 * Midpoint(instrument=BYBIT.MONUSDTP)",
-                    (
-                        "      +0.065553 * "
-                        "PricesForNotional(instrument=COINBASE.MONUSD, target_notional=10000, "
-                        "invalid_if_out_of_size=False).mean"
-                    ),
-                    (
-                        "      +0.007078 * "
-                        "PricesForNotional(instrument=COINBASE.MONUSD, target_notional=250000, "
-                        "invalid_if_out_of_size=False).mean"
-                    ),
+                    "      +0.065553 * Expression((s0 + s1) / 2)",
+                    "          s0: SidePriceForNotional(instrument=COINBASE.MONUSD, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
+                    "          s1: SidePriceForNotional(instrument=COINBASE.MONUSD, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
+                    "      +0.007078 * Expression((s0 + s1) / 2)",
+                    "          s0: SidePriceForNotional(instrument=COINBASE.MONUSD, side=bid, target_notional=250000, invalid_if_out_of_size=False)",
+                    "          s1: SidePriceForNotional(instrument=COINBASE.MONUSD, side=ask, target_notional=250000, invalid_if_out_of_size=False)",
                     (
                         "      +0.042247 * WeightedEMA("
                         "input=Trade.price, "
@@ -323,23 +319,17 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 [
                     "LinearCombination(",
                     "  +0.5 * Expression(s0 + s1 * (s2 - s3))",
-                    (
-                        "      s0: PricesForNotional(instrument=COINBASE.ETHUSD, "
-                        "target_notional=10000, "
-                        "invalid_if_out_of_size=False).mean"
-                    ),
+                    "      s0: Expression((s0 + s1) / 2)",
+                    "        s0: SidePriceForNotional(instrument=COINBASE.ETHUSD, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
+                    "        s1: SidePriceForNotional(instrument=COINBASE.ETHUSD, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
                     "      s1: Constant(value=2)",
-                    (
-                        "      s2: PricesForNotional(instrument=BINANCE.ETHUSDTP, "
-                        "target_notional=10000, "
-                        "invalid_if_out_of_size=False).mean"
-                    ),
-                    "      s3: PreviousPacket(input_signal=PricesForNotional.mean)",
-                    (
-                        "        input: PricesForNotional(instrument=BINANCE.ETHUSDTP, "
-                        "target_notional=10000, "
-                        "invalid_if_out_of_size=False).mean"
-                    ),
+                    "      s2: Expression((s0 + s1) / 2)",
+                    "        s0: SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
+                    "        s1: SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
+                    "      s3: PreviousPacket(input_signal=Expression)",
+                    "        input: Expression((s0 + s1) / 2)",
+                    "          s0: SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=bid, target_notional=10000, invalid_if_out_of_size=False)",
+                    "          s1: SidePriceForNotional(instrument=BINANCE.ETHUSDTP, side=ask, target_notional=10000, invalid_if_out_of_size=False)",
                     ")",
                 ]
             ),
@@ -419,8 +409,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
             ),
             (
                 PriceForNotional(instrument="COINBASE.MONUSD", target_notional=1000, metric="bid"),
-                "PricesForNotional",
-                {"instrument": "COINBASE.MONUSD", "target_notional": 1000},
+                "SidePriceForNotional",
+                {"instrument": "COINBASE.MONUSD", "side": "bid", "target_notional": 1000},
                 [],
                 {"COINBASE.MONUSD"},
             ),
@@ -428,10 +418,11 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 PriceForRestingQuantity(
                     "COINBASE.MONUSD", max_depth_bps=25, metric="ask", levels=3, max_size=1000
                 ),
-                "PricesForRestingQuantity",
+                "SidePriceForRestingQuantity",
                 {
                     "instrument": "COINBASE.MONUSD",
                     "levels": 3,
+                    "side": "ask",
                     "max_depth_bps": 25,
                     "max_size": 1000,
                 },
@@ -498,23 +489,23 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 self.assertEqual(signal.dependencies(), dependencies)
                 self.assertEqual(signal.required_instruments, instruments)
 
-    def test_price_metrics_share_one_book_walk_per_target(self) -> None:
-        for make, node in ((PriceForNotional, PricesForNotional), (PriceForSize, PricesForSize),
-                           (PriceForRestingQuantity, PricesForRestingQuantity)):
-            prices = node("EX.A", 25)
-            self.assertEqual(make("EX.A", 25), prices.mean)
-            self.assertEqual(make("EX.A", 25, "bid"), prices.bid)
-            self.assertEqual(make("EX.A", 25, "ask"), prices.ask)
+    def test_price_mean_depends_on_both_side_prices(self) -> None:
+        for make, node in ((PriceForNotional, SidePriceForNotional), (PriceForSize, SidePriceForSize),
+                           (PriceForRestingQuantity, SidePriceForRestingQuantity)):
+            bid, ask = node("EX.A", "bid", 25), node("EX.A", "ask", 25)
+            self.assertEqual(make("EX.A", 25), Expression("(s0 + s1) / 2", [bid, ask]))
+            self.assertEqual(make("EX.A", 25, "bid"), bid)
+            self.assertEqual(make("EX.A", 25, "ask"), ask)
 
     def test_signals_accept_and_default_optional_params(self) -> None:
         cb, kuru = "COINBASE.MONUSD", "KURU1.MONUSDC"
         # (signal constructor, attribute, expected value)
         cases = [
-            (partial(PricesForSize, cb, 1000), "invalid_if_out_of_size", True),
-            (partial(PricesForSize, cb, 1000, False), "invalid_if_out_of_size", False),
-            (partial(PricesForNotional, cb, 1000, False), "invalid_if_out_of_size", False),
-            (partial(PricesForRestingQuantity, cb, 25), "levels", 1),
-            (partial(PricesForRestingQuantity, cb, 25), "max_size", None),
+            (partial(SidePriceForSize, cb, "bid", 1000), "invalid_if_out_of_size", True),
+            (partial(SidePriceForSize, cb, "bid", 1000, False), "invalid_if_out_of_size", False),
+            (partial(SidePriceForNotional, cb, "bid", 1000, False), "invalid_if_out_of_size", False),
+            (partial(SidePriceForRestingQuantity, cb, "bid", 25), "levels", 1),
+            (partial(SidePriceForRestingQuantity, cb, "bid", 25), "max_size", None),
         ]
 
         for construct, attr, expected in cases:
@@ -867,19 +858,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
                         "interval_ms": 500,
                     },
                 ],
-                "signals": [
-                    {"id": "PricesForSize:8b15139e38b4a7bf", "type": "PricesForSize",
-                     "instrument": "COINBASE.MONUSD", "target_qty": 1000},
-                    {"id": "PricesForSize:8d48c7f2e1f72ca7", "type": "PricesForSize",
-                     "instrument": "COINBASE.MONUSD", "target_qty": 5000},
-                    {"id": "PricesForSize:1bb9843233e43be2", "type": "PricesForSize",
-                     "instrument": "COINBASE.MONUSD", "target_qty": 10000},
-                ],
-                "output_signals": [
-                    "PricesForSize:8b15139e38b4a7bf.mean",
-                    "PricesForSize:8d48c7f2e1f72ca7.mean",
-                    "PricesForSize:1bb9843233e43be2.mean",
-                ],
+                "signals": [node.to_json() for signal in signals for node in signal.closure()],
+                "output_signals": [signal.id for signal in signals],
                 "feeds": [{"instrument": "COINBASE.MONUSD"}],
                 "init_ts": 1_699_999_900,
                 "start_ts": 1_700_000_000,
@@ -947,8 +927,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
         ).to_dict()
 
         signal_ids = [signal["id"] for signal in payload["signals"]]
-        self.assertEqual(signal_ids, [coinbase.to_json()["id"], okx.id, fair_value.id])
-        self.assertEqual(payload["signals"][2]["signals"], [coinbase.id, okx.id])
+        self.assertEqual(signal_ids, [*(p.id for p in coinbase.dependencies()), coinbase.id, okx.id, fair_value.id])
+        self.assertEqual(payload["signals"][-1]["signals"], [coinbase.id, okx.id])
         self.assertEqual(payload["output_signals"], [fair_value.id])
         self.assertEqual(
             payload["feeds"],

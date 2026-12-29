@@ -161,8 +161,8 @@ use signals::{
     EmaSignal, ExpressionSignal, ImpliedApySignal, ExternalScalarSignal,
     InvalidSignal, LinearCombinationSignal,
     MarketDataCountsSignal, MicropriceSignal, MidpointSignal,
-    NowSignal, PricesForNotionalSignal,
-    PricesForRestingQuantitySignal, PricesForSizeSignal, TimeClockSignal,
+    NowSignal, SidePriceForNotionalSignal,
+    SidePriceForRestingQuantitySignal, SidePriceForSizeSignal, TimeClockSignal,
     TimeLagSignal, TimeToExpirySignal,
     SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal, TreeEnsembleSignal,
     VolumeClockedEmaSignal, WeightedEmaSignal,
@@ -312,9 +312,9 @@ impl SignalRegistry {
         registry.register_signal::<RealizedApySignal>();
         registry.register_signal::<MidpointSignal>();
         registry.register_signal::<MicropriceSignal>();
-        registry.register_signal::<PricesForSizeSignal>();
-        registry.register_signal::<PricesForNotionalSignal>();
-        registry.register_signal::<PricesForRestingQuantitySignal>();
+        registry.register_signal::<SidePriceForSizeSignal>();
+        registry.register_signal::<SidePriceForNotionalSignal>();
+        registry.register_signal::<SidePriceForRestingQuantitySignal>();
         registry.register_signal::<LinearCombinationSignal>();
         registry.register_signal::<ConstantSignal>();
         registry.register_signal::<InvalidSignal>();

@@ -18,9 +18,7 @@ from monte.signals import (
     AggressorTrade,
     BlockchainAttr,
     BollingerBands,
-    BookCurve,
     BookField,
-    BookLevel,
     Cond,
     Constant,
     EMA,
@@ -37,9 +35,6 @@ from monte.signals import (
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
-    PricesForNotional,
-    PricesForRestingQuantity,
-    PricesForSize,
     TimeClock,
     Trade,
     TradeImpactImpulse,
@@ -201,34 +196,35 @@ class SignalSerializationTests(unittest.TestCase):
             "BookActivityImpulse": BookActivity(instrument),
             "RollingRank": RollingRankStats(mid, TimeClock(1), 2),
             "EWCovariance": EWCovarianceStats(mid, mid, TimeClock(1), min_samples=2),
-            "PriceForSize": PricesForSize(instrument, 100),
-            "PriceForNotional": PricesForNotional(instrument, 100),
-            "PriceForRestingQuantity": PricesForRestingQuantity(instrument, 100),
             "TradeAttrImpulse": trade,
             "MarketDataCounter": MarketDataCounts(instrument),
             "TradePacketAccumulatorImpulse": TradePacket(instrument),
             "AggressorTradeImpulse": AggressorTrade(instrument),
             "BollingerBand": BollingerBands(trade.price, TimeClock(1), 20, 2.0),
         }
+        split = {fn.__name__: fn for fn in (PriceForSize, PriceForNotional, PriceForRestingQuantity, BookField)}
         root = Path(__file__).parent / "fixtures/signal_configs"
-        for name in [*nodes, "PassiveOFIImpulse", "BlockchainAttr", "BookField", "TradeImpactImpulse", "Aggregate"]:
+        for name in [*nodes, *split, "PassiveOFIImpulse", "BlockchainAttr", "TradeImpactImpulse", "Aggregate"]:
             with self.subTest(name=name):
                 saved = json.loads((root / f"{name}.json").read_text())
                 loaded = deserialize_signal_closure(saved["signals"])
+                if name in split:
+                    from monte.signals.serde import _upgrade_signals
+                    converted = _upgrade_signals(saved["signals"])
+                    expected_nodes = {}
                 specs = {s["id"]: s for s in saved["signals"]}
                 for ref in saved["output_signals"]:
                     spec = specs[ref]
-                    if name in ("PassiveOFIImpulse", "TradeImpactImpulse"):
+                    if name in split:
+                        expected = split[name](**{k: v for k, v in spec.items() if k not in ("id", "type")})
+                        self.assertEqual(converted["aliases"][ref], expected.id)
+                        expected_nodes.update((n.id, n.to_json()) for n in expected.closure())
+                    elif name in ("PassiveOFIImpulse", "TradeImpactImpulse"):
                         params = {k: v for k, v in spec.items() if k not in ("id", "type")}
                         constructor = PassiveOFIImpulse if name == "PassiveOFIImpulse" else TradeImpactImpulse
                         expected = constructor(**params)
                     elif name == "BookActivityImpulse":
                         expected = getattr(nodes[name], f"{spec['metric']}_{spec['unit']}")
-                    elif name == "BookField":
-                        output = f"{spec['side']}_{spec['field']}"
-                        book = BookCurve if spec["field"] in ("near_price", "far_price") else BookLevel
-                        expected = getattr(book(instrument), output)
-                        self.assertEqual(BookField(instrument, spec["side"], spec["field"]), expected)
                     elif name == "Aggregate":
                         trigger = TimeClock(1) if spec["sample_signal"] else None
                         stats = RunningStats(MarketDataCounts(instrument).updates, trigger, spec["start_ns"])
@@ -239,6 +235,8 @@ class SignalSerializationTests(unittest.TestCase):
                         expected = getattr(nodes[name], spec.get("attr") or spec.get("metric") or spec.get("mode") or spec["output"])
                     self.assertEqual(loaded[ref].id, expected.id)
                     self.assertEqual(loaded[ref].to_json(), expected.to_json())
+                if name in split:
+                    self.assertEqual({s["id"]: s for s in converted["signals"]}, expected_nodes)
                 if name in nodes or name == "BlockchainAttr":
                     self.assertEqual(len({id(loaded[r]._node) for r in saved["output_signals"]}), 1)
 

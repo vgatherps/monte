@@ -49,7 +49,7 @@ reads two other Signals:
   "id": "LinearCombination:...",
   "type": "LinearCombination",
   "weights": [0.8, 0.2],
-  "signals": ["PricesForNotional:quote.mean", "Midpoint:..."]
+  "signals": ["SidePriceForNotional:quote", "Midpoint:..."]
 }
 ```
 

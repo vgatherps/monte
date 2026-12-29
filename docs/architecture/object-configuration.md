@@ -36,8 +36,9 @@ Each configured object is a JSON object with:
 {
   "signals": [
     {
-      "id": "PricesForSize:quote",
-      "type": "PricesForSize",
+      "id": "SidePriceForSize:quote",
+      "type": "SidePriceForSize",
+      "side": "bid",
       "instrument": "COINBASE.MONUSD",
       "target_qty": 1000
     }
@@ -60,7 +61,7 @@ dependency signal IDs:
   "type": "LinearCombination",
   "weights": [0.8, 0.2],
   "signals": [
-    "PricesForSize:quote.mean",
+    "SidePriceForSize:quote",
     "Midpoint:..."
   ]
 }

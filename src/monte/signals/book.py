@@ -5,12 +5,13 @@ from .generated import (
     BookCurve,
     BookDiff,
     BookLevel,
+    Expression,
     OFIAdd,
     OFICancel,
     OFINet,
-    PricesForNotional,
-    PricesForRestingQuantity,
-    PricesForSize,
+    SidePriceForNotional,
+    SidePriceForRestingQuantity,
+    SidePriceForSize,
 )
 from .signal import Number
 
@@ -28,16 +29,20 @@ def BookField(
     if field in ("near_price", "far_price"):
         if exclude_own_orders:
             raise ValueError("exclude_own_orders applies to 'price' and 'quantity' only")
-        return getattr(BookCurve(instrument, level), f"{side}_{field}")
+        return getattr(BookCurve(instrument, side, level), field)
     if field not in ("price", "quantity"):
         raise ValueError("field must be 'price', 'quantity', 'near_price', or 'far_price'")
-    return getattr(BookLevel(instrument, level, exclude_own_orders), f"{side}_{field}")
+    return getattr(BookLevel(instrument, side, level, exclude_own_orders), field)
 
 
-def _price(prices: PricesForSize | PricesForNotional | PricesForRestingQuantity, metric: str) -> Number:
-    if metric not in prices._outputs:
+def _price(constructor, metric: str, instrument: str, *settings) -> Number:
+    if metric == "mean":
+        bid = constructor(instrument, "bid", *settings)
+        ask = constructor(instrument, "ask", *settings)
+        return Expression("(s0 + s1) / 2", [bid, ask])
+    if metric not in ("bid", "ask"):
         raise ValueError("metric must be 'bid', 'ask', or 'mean'")
-    return getattr(prices, metric)
+    return constructor(instrument, metric, *settings)
 
 
 def PriceForSize(
@@ -47,7 +52,7 @@ def PriceForSize(
     invalid_if_out_of_size: bool = True,
     max_depth_bps: int | float | None = None,
 ) -> Number:
-    return _price(PricesForSize(instrument, target_qty, invalid_if_out_of_size, max_depth_bps), metric)
+    return _price(SidePriceForSize, metric, instrument, target_qty, invalid_if_out_of_size, max_depth_bps)
 
 
 def PriceForNotional(
@@ -57,7 +62,7 @@ def PriceForNotional(
     invalid_if_out_of_size: bool = True,
     max_depth_bps: int | float | None = None,
 ) -> Number:
-    return _price(PricesForNotional(instrument, target_notional, invalid_if_out_of_size, max_depth_bps), metric)
+    return _price(SidePriceForNotional, metric, instrument, target_notional, invalid_if_out_of_size, max_depth_bps)
 
 
 def PriceForRestingQuantity(
@@ -67,7 +72,7 @@ def PriceForRestingQuantity(
     levels: int = 1,
     max_size: int | float | None = None,
 ) -> Number:
-    return _price(PricesForRestingQuantity(instrument, max_depth_bps, levels, max_size), metric)
+    return _price(SidePriceForRestingQuantity, metric, instrument, max_depth_bps, levels, max_size)
 
 
 _OFI_COMPONENTS = {

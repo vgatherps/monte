@@ -11,7 +11,8 @@ pub(crate) fn signal_column(signal: &SignalConfig, output: Option<&str>) -> Stri
             Some("Blockchain") => name.to_owned(),
             Some("BookLevel" | "BookCurve") => {
                 let level = signal.params.get("level").and_then(JsonValue::as_u64).unwrap_or(0);
-                format!("best_{name}_{level}")
+                let side = signal.params["side"].as_str().unwrap();
+                format!("best_{side}_{name}_{level}")
             }
             Some("Trade") => format!("trade_{name}"),
             Some("TradePacket") => format!("trade_packet_{name}"),
@@ -30,12 +31,14 @@ pub(crate) fn trace_signal_label(signal: &SignalConfig, output: Option<&str>) ->
     let instrument = signal.params.get("instrument").and_then(JsonValue::as_str).unwrap_or("");
     let target = match kind {
         "Midpoint" if !instrument.is_empty() => return format!("Midpoint({instrument})"),
-        "PricesForSize" => "target_qty",
-        "PricesForNotional" => "target_notional",
+        "SidePriceForSize" => "target_qty",
+        "SidePriceForNotional" => "target_notional",
+        "SidePriceForRestingQuantity" => "max_depth_bps",
         _ => return signal_column(signal, output),
     };
     let quantity = signal.params.get(target).unwrap_or(&JsonValue::Null);
-    format!("{kind}({instrument}, {target}={quantity}).{}", output.unwrap_or_default())
+    let side = signal.params["side"].as_str().unwrap();
+    format!("{kind}({instrument}, side={side}, {target}={quantity})")
 }
 
 pub(crate) fn timestamp_iso(timestamp_ns: Timestamp) -> String {
@@ -385,12 +388,12 @@ mod tests {
     #[test]
     fn traces_name_depth_prices_by_what_they_price() {
         let signal = serde_json::from_value(serde_json::json!({
-            "id": "PricesForNotional:abc", "type": "PricesForNotional",
-            "instrument": "KURU2.MONUSDC", "target_notional": 50
+            "id": "SidePriceForNotional:abc", "type": "SidePriceForNotional",
+            "instrument": "KURU2.MONUSDC", "side": "bid", "target_notional": 50
         })).unwrap();
         assert_eq!(
-            super::trace_signal_label(&signal, Some("bid")),
-            "PricesForNotional(KURU2.MONUSDC, target_notional=50).bid",
+            super::trace_signal_label(&signal, None),
+            "SidePriceForNotional(KURU2.MONUSDC, side=bid, target_notional=50)",
         );
     }
 

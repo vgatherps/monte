@@ -1,8 +1,7 @@
 # BookLevel and BookCurve
 
-`BookLevel` exposes `bid_price`, `bid_quantity`, `ask_price` and `ask_quantity`
-at one depth. `BookCurve` exposes `bid_near_price`, `bid_far_price`,
-`ask_near_price` and `ask_far_price` at the same depth on AMM pools.
+`BookLevel` exposes `price` and `quantity` on one side of the book at one
+depth. `BookCurve` exposes `near_price` and `far_price` there on AMM pools.
 
 - **Feed subscription:** book updates for `instrument`
 - **Impulse:** no
@@ -12,6 +11,7 @@ at one depth. `BookCurve` exposes `bid_near_price`, `bid_far_price`,
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID |
+| `side` | `str` | required | `"bid"` or `"ask"` |
 | `level` | `int` | `0` | Zero-based aggregate book level (`>= 0`) |
 | `exclude_own_orders` | `bool` | `false` | If `true`, reads the book without this strategy's own resting orders. `BookLevel` only |
 
@@ -49,12 +49,11 @@ at one depth. `BookCurve` exposes `bid_near_price`, `bid_far_price`,
 ```python
 from monte.signals import BookCurve, BookLevel
 
-top = BookLevel("KURU2.MONUSDC")
-best_bid = top.bid_price
-best_ask_qty = top.ask_quantity
+best_bid = BookLevel("KURU2.MONUSDC", "bid").price
+best_ask_qty = BookLevel("KURU2.MONUSDC", "ask").quantity
 ```
 
-`BookField(instrument, "bid", "price")` still returns `BookLevel(instrument).bid_price`.
+`BookField(instrument, "bid", "price")` still returns `BookLevel(instrument, "bid").price`.
 For `"near_price"` or `"far_price"` it selects the corresponding `BookCurve` output.
 You cannot exclude own orders on an AMM curve.
 

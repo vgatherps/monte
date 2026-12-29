@@ -154,23 +154,24 @@ class BookActivity(_Node):
 
 
 class BookCurve(_Node):
-    'AMM price ranges before fees at one book depth.'
+    'AMM price range before fees at one book depth.'
     _defaults = {'level': 0}
 
     instrument = Param[str]()
+    side = Param[Literal['bid', 'ask']]()
     level = Param[int]()
-    bid_near_price = Output(Number)
-    bid_far_price = Output(Number)
-    ask_near_price = Output(Number)
-    ask_far_price = Output(Number)
+    near_price = Output(Number)
+    far_price = Output(Number)
 
     def __init__(
         self,
         instrument: str,
+        side: Literal['bid', 'ask'],
         level: int = 0,
     ) -> None:
         super().__init__('BookCurve', {
             'instrument': _params.string('instrument', instrument),
+            'side': _params.string('side', side, ('bid', 'ask')),
             'level': _params.number('level', level, integer=True, min=0),
         })
 
@@ -206,25 +207,26 @@ class BookDiff(BookChange):
 
 
 class BookLevel(_Node):
-    'Price and quantity on both sides at one depth, best first.'
+    'Price and quantity at one depth on one side, best first.'
     _defaults = {'level': 0, 'exclude_own_orders': False}
 
     instrument = Param[str]()
+    side = Param[Literal['bid', 'ask']]()
     level = Param[int]()
     exclude_own_orders = Param[bool]()
-    bid_price = Output(Number)
-    bid_quantity = Output(Number)
-    ask_price = Output(Number)
-    ask_quantity = Output(Number)
+    price = Output(Number)
+    quantity = Output(Number)
 
     def __init__(
         self,
         instrument: str,
+        side: Literal['bid', 'ask'],
         level: int = 0,
         exclude_own_orders: bool = False,
     ) -> None:
         super().__init__('BookLevel', {
             'instrument': _params.string('instrument', instrument),
+            'side': _params.string('side', side, ('bid', 'ask')),
             'level': _params.number('level', level, integer=True, min=0),
             'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
         })
@@ -683,87 +685,6 @@ PreviousPacket._variants[Integer] = _PreviousPacketInteger
 PreviousPacket._variants[Text] = _PreviousPacketText
 
 
-class PricesForNotional(_Node):
-    'Bid, ask and mean execution prices for a quote notional.'
-    _defaults = {'invalid_if_out_of_size': True, 'max_depth_bps': None}
-
-    instrument = Param[str]()
-    target_notional = Param[int | float]()
-    invalid_if_out_of_size = Param[bool]()
-    max_depth_bps = Param[int | float | None]()
-    bid = Output(Number)
-    ask = Output(Number)
-    mean = Output(Number)
-
-    def __init__(
-        self,
-        instrument: str,
-        target_notional: int | float,
-        invalid_if_out_of_size: bool = True,
-        max_depth_bps: int | float | None = None,
-    ) -> None:
-        super().__init__('PricesForNotional', {
-            'instrument': _params.string('instrument', instrument),
-            'target_notional': _params.number('target_notional', target_notional, gt=0.0),
-            'invalid_if_out_of_size': _params.boolean('invalid_if_out_of_size', invalid_if_out_of_size),
-            'max_depth_bps': None if max_depth_bps is None else _params.number('max_depth_bps', max_depth_bps, min=0.0),
-        })
-
-
-class PricesForRestingQuantity(_Node):
-    'Bid, ask and mean execution prices for the quantity resting on the opposite side.'
-    _defaults = {'levels': 1, 'max_size': None}
-
-    instrument = Param[str]()
-    max_depth_bps = Param[int | float]()
-    levels = Param[int]()
-    max_size = Param[int | float | None]()
-    bid = Output(Number)
-    ask = Output(Number)
-    mean = Output(Number)
-
-    def __init__(
-        self,
-        instrument: str,
-        max_depth_bps: int | float,
-        levels: int = 1,
-        max_size: int | float | None = None,
-    ) -> None:
-        super().__init__('PricesForRestingQuantity', {
-            'instrument': _params.string('instrument', instrument),
-            'max_depth_bps': _params.number('max_depth_bps', max_depth_bps, min=0.0),
-            'levels': _params.number('levels', levels, integer=True, min=0, gt=0),
-            'max_size': None if max_size is None else _params.number('max_size', max_size, gt=0.0),
-        })
-
-
-class PricesForSize(_Node):
-    'Bid, ask and mean execution prices for a base quantity.'
-    _defaults = {'invalid_if_out_of_size': True, 'max_depth_bps': None}
-
-    instrument = Param[str]()
-    target_qty = Param[int | float]()
-    invalid_if_out_of_size = Param[bool]()
-    max_depth_bps = Param[int | float | None]()
-    bid = Output(Number)
-    ask = Output(Number)
-    mean = Output(Number)
-
-    def __init__(
-        self,
-        instrument: str,
-        target_qty: int | float,
-        invalid_if_out_of_size: bool = True,
-        max_depth_bps: int | float | None = None,
-    ) -> None:
-        super().__init__('PricesForSize', {
-            'instrument': _params.string('instrument', instrument),
-            'target_qty': _params.number('target_qty', target_qty, gt=0.0),
-            'invalid_if_out_of_size': _params.boolean('invalid_if_out_of_size', invalid_if_out_of_size),
-            'max_depth_bps': None if max_depth_bps is None else _params.number('max_depth_bps', max_depth_bps, min=0.0),
-        })
-
-
 class RealizedApy(Number):
     'Compound the observed growth of a positive index over a trailing window.'
     _defaults = {'min_window_s': None}
@@ -844,6 +765,87 @@ class RunningStats(_Node):
             'input_signal': _input('input_signal', input_signal, Number),
             'sample_signal': None if sample_signal is None else _input('sample_signal', sample_signal, Number),
             'start_ns': None if start_ns is None else _params.number('start_ns', start_ns, integer=True, min=0),
+        })
+
+
+class SidePriceForNotional(Number):
+    'Execution price on one side for a quote notional.'
+    _defaults = {'invalid_if_out_of_size': True, 'max_depth_bps': None}
+
+    instrument = Param[str]()
+    side = Param[Literal['bid', 'ask']]()
+    target_notional = Param[int | float]()
+    invalid_if_out_of_size = Param[bool]()
+    max_depth_bps = Param[int | float | None]()
+
+    def __init__(
+        self,
+        instrument: str,
+        side: Literal['bid', 'ask'],
+        target_notional: int | float,
+        invalid_if_out_of_size: bool = True,
+        max_depth_bps: int | float | None = None,
+    ) -> None:
+        super().__init__('SidePriceForNotional', {
+            'instrument': _params.string('instrument', instrument),
+            'side': _params.string('side', side, ('bid', 'ask')),
+            'target_notional': _params.number('target_notional', target_notional, gt=0.0),
+            'invalid_if_out_of_size': _params.boolean('invalid_if_out_of_size', invalid_if_out_of_size),
+            'max_depth_bps': None if max_depth_bps is None else _params.number('max_depth_bps', max_depth_bps, min=0.0),
+        })
+
+
+class SidePriceForRestingQuantity(Number):
+    'Execution price on one side for the quantity resting on the opposite side.'
+    _defaults = {'levels': 1, 'max_size': None}
+
+    instrument = Param[str]()
+    side = Param[Literal['bid', 'ask']]()
+    max_depth_bps = Param[int | float]()
+    levels = Param[int]()
+    max_size = Param[int | float | None]()
+
+    def __init__(
+        self,
+        instrument: str,
+        side: Literal['bid', 'ask'],
+        max_depth_bps: int | float,
+        levels: int = 1,
+        max_size: int | float | None = None,
+    ) -> None:
+        super().__init__('SidePriceForRestingQuantity', {
+            'instrument': _params.string('instrument', instrument),
+            'side': _params.string('side', side, ('bid', 'ask')),
+            'max_depth_bps': _params.number('max_depth_bps', max_depth_bps, min=0.0),
+            'levels': _params.number('levels', levels, integer=True, min=0, gt=0),
+            'max_size': None if max_size is None else _params.number('max_size', max_size, gt=0.0),
+        })
+
+
+class SidePriceForSize(Number):
+    'Execution price on one side for a base quantity.'
+    _defaults = {'invalid_if_out_of_size': True, 'max_depth_bps': None}
+
+    instrument = Param[str]()
+    side = Param[Literal['bid', 'ask']]()
+    target_qty = Param[int | float]()
+    invalid_if_out_of_size = Param[bool]()
+    max_depth_bps = Param[int | float | None]()
+
+    def __init__(
+        self,
+        instrument: str,
+        side: Literal['bid', 'ask'],
+        target_qty: int | float,
+        invalid_if_out_of_size: bool = True,
+        max_depth_bps: int | float | None = None,
+    ) -> None:
+        super().__init__('SidePriceForSize', {
+            'instrument': _params.string('instrument', instrument),
+            'side': _params.string('side', side, ('bid', 'ask')),
+            'target_qty': _params.number('target_qty', target_qty, gt=0.0),
+            'invalid_if_out_of_size': _params.boolean('invalid_if_out_of_size', invalid_if_out_of_size),
+            'max_depth_bps': None if max_depth_bps is None else _params.number('max_depth_bps', max_depth_bps, min=0.0),
         })
 
 
@@ -1092,12 +1094,12 @@ _SIGNALS = [
     'OFICancel',
     'OFINet',
     'PreviousPacket',
-    'PricesForNotional',
-    'PricesForRestingQuantity',
-    'PricesForSize',
     'RealizedApy',
     'RollingRankStats',
     'RunningStats',
+    'SidePriceForNotional',
+    'SidePriceForRestingQuantity',
+    'SidePriceForSize',
     'SignedPowerNotionalImpulse',
     'TimeClock',
     'TimeLag',

@@ -1,10 +1,10 @@
-use super::book_price::PriceIo;
+use super::book_price::{BookSide, DepthIo};
 use crate::prelude::*;
-use monte_core::Side;
 
 #[derive(Params)]
-pub(crate) struct PricesForRestingQuantitySignal {
+pub(crate) struct SidePriceForRestingQuantitySignal {
     instrument: InstrumentId,
+    side: BookSide,
     #[param(min = 0)]
     max_depth_bps: f64,
     #[param(default = 1, gt = 0)]
@@ -13,22 +13,22 @@ pub(crate) struct PricesForRestingQuantitySignal {
     max_size: Option<f64>,
 }
 
-/// Bid, ask and mean execution prices for the quantity resting on the opposite side.
-#[signal(name = "PricesForRestingQuantity", params = Self)]
-impl PricesForRestingQuantitySignal {
+/// Execution price on one side for the quantity resting on the opposite side.
+#[signal(name = "SidePriceForRestingQuantity", params = Self)]
+impl SidePriceForRestingQuantitySignal {
     #[on(book(instrument, BookReach { levels: self.levels, ..BookReach::bps(Some(self.max_depth_bps)) }))]
-    fn update(&mut self, io: PriceIo<'_>, event: &FeedBookUpdate<'_>) {
-        let pricing = io.pricing;
-        let price = |side| pricing.price_for_resting_quantity(
-            event.feed, side, self.levels, self.max_size, self.max_depth_bps,
+    fn update(&mut self, io: DepthIo<'_>, event: &FeedBookUpdate<'_>) {
+        let price = io.pricing.price_for_resting_quantity(
+            event.feed, self.side.opposite(), self.levels, self.max_size, self.max_depth_bps,
         );
-        io.publish(price(Side::Sell), price(Side::Buy));
+        io.price.set_or_invalidate(price);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::book_price::side_prices;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{apply_book_from_levels, assert_signal_number_close, signal_config},
@@ -41,8 +41,8 @@ mod tests {
         let error = SignalGraph::from_configs(
             &[signal_config(
                 "depth",
-                "PricesForRestingQuantity",
-                vec![("instrument", Value::String("EX.A".to_owned()))],
+                "SidePriceForRestingQuantity",
+                vec![("instrument", Value::String("EX.A".to_owned())), ("side", Value::from("bid"))],
             )],
             &SignalRegistry::with_builtins(),
         )
@@ -60,14 +60,14 @@ mod tests {
     #[test]
     fn price_for_resting_quantity_defaults_to_inside_level_mean() {
         let mut runtime = SignalGraph::from_configs(
-            &[signal_config(
+            &[side_prices(
                 "depth",
-                "PricesForRestingQuantity",
+                "SidePriceForRestingQuantity",
                 vec![
                     ("instrument", Value::String("EX.A".to_owned())),
                     ("max_depth_bps", Value::from(10_000)),
                 ],
-            )],
+            )].concat(),
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
@@ -79,24 +79,24 @@ mod tests {
             vec![(10.0, 5.0), (11.0, 2.0)],
         );
 
-        assert_signal_number_close(&runtime, "depth.mean", 9.5);
-        assert!(runtime.is_valid(&SignalId::from("depth.mean")));
+        assert_signal_number_close(&runtime, "depth_mean", 9.5);
+        assert!(runtime.is_valid(&SignalId::from("depth_mean")));
     }
 
     #[test]
     fn price_for_resting_quantity_publishes_bid_ask_and_mean_price() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
+                side_prices(
                     "prices",
-                    "PricesForRestingQuantity",
+                    "SidePriceForRestingQuantity",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("levels", Value::from(2)),
                         ("max_depth_bps", Value::from(10_000)),
                     ],
                 ),
-            ],
+            ].concat(),
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
@@ -108,25 +108,25 @@ mod tests {
             vec![(10.0, 5.0), (11.0, 2.0)],
         );
 
-        assert_signal_number_close(&runtime, "prices.bid", 61.0 / 7.0);
-        assert_signal_number_close(&runtime, "prices.ask", 72.0 / 7.0);
-        assert_signal_number_close(&runtime, "prices.mean", 133.0 / 14.0);
+        assert_signal_number_close(&runtime, "prices_bid", 61.0 / 7.0);
+        assert_signal_number_close(&runtime, "prices_ask", 72.0 / 7.0);
+        assert_signal_number_close(&runtime, "prices_mean", 133.0 / 14.0);
     }
 
     #[test]
     fn price_for_resting_quantity_outputs_require_relevant_depth() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
+                side_prices(
                     "prices",
-                    "PricesForRestingQuantity",
+                    "SidePriceForRestingQuantity",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("levels", Value::from(2)),
                         ("max_depth_bps", Value::from(10_000)),
                     ],
                 ),
-            ],
+            ].concat(),
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
@@ -138,23 +138,23 @@ mod tests {
             vec![(10.0, 7.0)],
         );
 
-        assert!(!runtime.is_valid(&SignalId::from("prices.bid")));
-        assert!(runtime.is_valid(&SignalId::from("prices.ask")));
-        assert!(!runtime.is_valid(&SignalId::from("prices.mean")));
+        assert!(!runtime.is_valid(&SignalId::from("prices_bid")));
+        assert!(runtime.is_valid(&SignalId::from("prices_ask")));
+        assert!(!runtime.is_valid(&SignalId::from("prices_mean")));
     }
 
     #[test]
     fn price_for_resting_quantity_caps_resting_size() {
         let mut runtime = SignalGraph::from_configs(
-            &[signal_config(
+            &[side_prices(
                 "prices",
-                "PricesForRestingQuantity",
+                "SidePriceForRestingQuantity",
                 vec![
                     ("instrument", Value::String("EX.A".to_owned())),
                     ("max_depth_bps", Value::from(10_000)),
                     ("max_size", Value::from(6)),
                 ],
-            )],
+            )].concat(),
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
@@ -166,31 +166,31 @@ mod tests {
             vec![(101.0, 5.0), (103.0, 20.0)],
         );
 
-        assert_signal_number_close(&runtime, "prices.ask", 608.0 / 6.0);
-        assert!(runtime.is_valid(&SignalId::from("prices.ask")));
+        assert_signal_number_close(&runtime, "prices_ask", 608.0 / 6.0);
+        assert!(runtime.is_valid(&SignalId::from("prices_ask")));
     }
 
     #[test]
     fn price_for_resting_quantity_uses_depth_cap_before_far_levels() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
+                side_prices(
                     "prices",
-                    "PricesForRestingQuantity",
+                    "SidePriceForRestingQuantity",
                     vec![
                         ("instrument", Value::String("EX.A".to_owned())),
                         ("max_depth_bps", Value::from(100)),
                     ],
                 ),
-                signal_config(
+                side_prices(
                     "prices_other",
-                    "PricesForRestingQuantity",
+                    "SidePriceForRestingQuantity",
                     vec![
                         ("instrument", Value::String("EX.B".to_owned())),
                         ("max_depth_bps", Value::from(100)),
                     ],
                 ),
-            ],
+            ].concat(),
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
@@ -208,21 +208,21 @@ mod tests {
             vec![(100.0, 10.0)],
         );
 
-        assert_signal_number_close(&runtime, "prices.ask", 100.9);
-        assert_signal_number_close(&runtime, "prices_other.bid", 99.1);
+        assert_signal_number_close(&runtime, "prices_ask", 100.9);
+        assert_signal_number_close(&runtime, "prices_other_bid", 99.1);
     }
 
     #[test]
     fn price_for_resting_quantity_uses_depth_cap_when_opposite_side_runs_out() {
         let mut runtime = SignalGraph::from_configs(
-            &[signal_config(
+            &[side_prices(
                 "prices",
-                "PricesForRestingQuantity",
+                "SidePriceForRestingQuantity",
                 vec![
                     ("instrument", Value::String("EX.A".to_owned())),
                     ("max_depth_bps", Value::from(100)),
                 ],
-            )],
+            )].concat(),
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
@@ -234,8 +234,8 @@ mod tests {
             vec![(100.5, 2.0)],
         );
 
-        assert_signal_number_close(&runtime, "prices.ask", 100.9);
-        assert!(runtime.is_valid(&SignalId::from("prices.ask")));
+        assert_signal_number_close(&runtime, "prices_ask", 100.9);
+        assert!(runtime.is_valid(&SignalId::from("prices_ask")));
     }
 
     #[test]
@@ -243,9 +243,9 @@ mod tests {
         let error = SignalGraph::from_configs(
             &[signal_config(
                 "depth",
-                "PricesForRestingQuantity",
+                "SidePriceForRestingQuantity",
                 vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
+                    ("instrument", Value::String("EX.A".to_owned())), ("side", Value::from("bid")),
                     ("max_depth_bps", Value::from(25)),
                     ("levels", Value::from(0)),
                 ],

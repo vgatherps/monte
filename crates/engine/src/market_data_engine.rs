@@ -2606,8 +2606,8 @@ mod packet_signal_notifications_tests {
 
     fn engine() -> MarketDataEngine {
         let signals: Vec<SignalConfig> = serde_json::from_value(json!([
-            {"id": "Top", "type": "BookLevel", "instrument": BYBIT},
-            {"id": "Pfn", "type": "PricesForNotional", "instrument": BYBIT,
+            {"id": "Top", "type": "BookLevel", "side": "bid", "instrument": BYBIT},
+            {"id": "Pfn", "type": "SidePriceForNotional", "side": "bid", "instrument": BYBIT,
              "target_notional": 50, "invalid_if_out_of_size": false},
         ]))
         .expect("signals");

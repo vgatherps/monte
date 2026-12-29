@@ -1,4 +1,4 @@
-# PricesForRestingQuantity
+# PriceForRestingQuantity
 
 Depth-aware book price inferred by summing resting quantity across the inside
 levels (the top/best levels closest to the midpoint) of one side and walking
@@ -20,6 +20,7 @@ without hardcoding a fixed clip size.
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID |
+| `metric` | `str` | `"mean"` | `"bid"`, `"ask"` or `"mean"` |
 | `max_depth_bps` | `int \| float` | required | Must be finite and non-negative |
 | `levels` | `int` | `1` | Must be a positive integer |
 | `max_size` | `int \| float \| None` | `None` | Optional; when present, must be positive |
@@ -27,7 +28,7 @@ without hardcoding a fixed clip size.
 ## Behavior And Validity
 
 - Starts invalid until the first book update for `instrument`.
-- **Outputs:**
+- **Metrics:**
   - `ask`: sums quantity resting on the inside (best) `levels` bids, optionally
     caps that quantity at `max_size`, then walks ask depth and emits the average
     fill price to buy that quantity.
@@ -55,19 +56,19 @@ without hardcoding a fixed clip size.
 
 ## Python Usage
 
-Read `.bid`, `.ask` or `.mean` from the same node. The mean is valid only
-when both sides are valid. `PriceForRestingQuantity(..., metric="mean")` still returns the
-same output.
+`PriceForRestingQuantity` builds a `SidePriceForRestingQuantity` for the requested
+side. With `metric="mean"` it builds both sides and averages them with
+`Expression("(s0 + s1) / 2", [bid, ask])`. Both must be valid.
 
 ```python
-from monte.signals import PricesForRestingQuantity
+from monte.signals import PriceForRestingQuantity
 
-pfrq = PricesForRestingQuantity(
+pfrq = PriceForRestingQuantity(
     "KURU2.MONUSDC",
     max_depth_bps=25,
     levels=1,
     max_size=10_000,
-).mean
+)
 ```
 
 ## FitSignal

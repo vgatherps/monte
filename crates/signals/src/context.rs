@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 /// Each signal's index in the graph, looked up on every cycle by the
 /// strategy's valuations and on every book update. Hashed rather than kept in
 /// a tree: a tree lookup compares the id against a dozen keys, and ids of one
-/// type share a long prefix (`PricesForNotional:`), so each comparison reads
+/// type share a long prefix (`SidePriceForNotional:`), so each comparison reads
 /// most of both strings. Nothing iterates it, so its order never shows.
 pub(crate) type SignalIndices = rustc_hash::FxHashMap<SignalId, usize>;
 

@@ -528,7 +528,7 @@ fn trade_handlers_price_the_book_after_trade_impact() {
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<TradeAsk>();
     let configs = [
-        signal_config("prices", "PricesForSize", vec![("instrument", "EX.A".into()), ("target_qty", 1.into())]),
+        signal_config("prices", "SidePriceForSize", vec![("side", "ask".into()), ("instrument", "EX.A".into()), ("target_qty", 1.into())]),
         signal_config("trade", "TradeAsk", vec![("instrument", "EX.A".into())]),
     ];
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
@@ -539,7 +539,7 @@ fn trade_handlers_price_the_book_after_trade_impact() {
     );
     graph.apply_feed_subscriptions(&mut feed);
     graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&feed, 1));
-    assert_eq!(graph.signal_value(&"prices.ask".into()), Some(10.0.into()));
+    assert_eq!(graph.signal_value(&"prices".into()), Some(10.0.into()));
     let trade = TradeUpdate::new(2, Side::Buy, 10., 1.);
     assert!(feed.apply_trade_impact(&trade));
     graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
