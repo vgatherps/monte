@@ -9,6 +9,7 @@ from monte.signals import (
     Midpoint,
     Number,
     Signal,
+    Text,
     generated,
     deserialize_signal,
     registered_signal_types,
@@ -125,4 +126,24 @@ class SignalCodegenTests(unittest.TestCase):
                     {"name": "Text", "type": "number"}, {"name": "key", "type": "text"},
                 ],
             }]})
+
+    def test_mixed_extension_round_trips_both_outputs(self):
+        source = generate({"custom_types": [], "signals": [{
+            "name": "Mixed", "outputs": [
+                {"name": "count", "type": "number"}, {"name": "key", "type": "text"},
+            ],
+        }]}, module="mixed")
+        self.addCleanup(unregister_signal_type, "Mixed")
+        namespace = {"__name__": __name__}
+        exec(source, namespace)
+        mixed = namespace["Mixed"]()
+        for signal in (Midpoint("EX.A"), mixed, mixed.count):
+            with self.subTest(signal=signal.name):
+                with self.assertRaises(AttributeError):
+                    signal.foo = 1
+                with self.assertRaises(AttributeError):
+                    del signal.__dict__
+        for output, expected in (("count", Number), ("key", Text)):
+            value = getattr(mixed, output)
+            self.assertIsInstance(deserialize_signal(value.id, [value.to_json()]), expected)
 

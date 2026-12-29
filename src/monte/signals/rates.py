@@ -59,6 +59,8 @@ class TimeToExpiry(Number):
 class ImpliedApy(Number):
     """Annualized implied APY from a zero-coupon PT (or YT) price Signal and expiry."""
 
+    _inputs = ('input',)
+
     def __init__(
         self,
         input: Signal,
@@ -104,6 +106,8 @@ class ImpliedApy(Number):
 @dataclass(frozen=True, eq=False)
 class RealizedApy(Number):
     """Annualized growth of an index Signal, such as Pendle's `pyIndex`, over `window_s`."""
+
+    _inputs = ('input',)
 
     def __init__(
         self,
