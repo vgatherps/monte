@@ -103,7 +103,8 @@ struct Packet {
 }
 
 struct Linked {
-    level: Level,
+    side: Side,
+    price: f64,
     before: f64,
     removed: f64,
     depth: f64,
@@ -133,10 +134,10 @@ impl Packet {
                 .accumulate(price, after - before, depth);
             return;
         }
-        let mut qty = before - after;
-        let level = Level::new(side, price);
+        let qty = before - after;
         if let Some(pair) = &mut self.linked
-            && pair.level == level
+            && pair.side == side
+            && pair.price == price
         {
             // The next callback supplies the execution size. Keep the removal
             // private until then so even intra-packet consumers see no false pull.
@@ -145,7 +146,12 @@ impl Packet {
             pair.depth = depth;
             return;
         }
+        self.cancel(side, price, before, qty, depth, passive);
+    }
+
+    fn cancel(&mut self, side: Side, price: f64, before: f64, mut qty: f64, depth: f64, passive: bool) {
         if passive {
+            let level = Level::new(side, price);
             self.trades.consume(level, &mut qty, before, |_, _, _| {});
             if qty > 0. {
                 self.removals.push(level, false, before, qty, depth);
@@ -157,32 +163,31 @@ impl Packet {
             .accumulate(price, qty, depth);
     }
 
-    fn trade(&mut self, event: &FeedTradeUpdate, execution: Execution) {
-        let trade = &event.update;
-        let price = trade.price;
-        let level = execution.level;
-        let side = match trade.side {
-            Side::Buy => Side::Sell,
-            Side::Sell => Side::Buy,
-        };
-        let mut qty = execution.remaining;
-        if let Some(mut pair) = self.linked.take() {
-            if pair.level == level && pair.removed > 0. {
-                consume_quantity(&mut pair.removed, &mut qty, pair.before);
-                if pair.removed > 0. {
-                    self.activity
-                        .side(side)
-                        .cancel
-                        .accumulate(price, pair.removed, pair.depth);
-                    self.removals
-                        .push(level, true, pair.before, pair.removed, pair.depth);
-                }
+    fn trade(&mut self, event: &FeedTradeUpdate, mut execution: Execution) {
+        if let Some(pair) = self.linked.take() {
+            // A linked trade outside the window cannot offset a later visible reduction.
+            if pair.removed == 0. {
+                return;
             }
-            return;
+            let removed = execution.residual(
+                Level::new(pair.side, pair.price),
+                pair.before,
+                pair.removed,
+            );
+            if removed > 0. {
+                self.cancel(pair.side, pair.price, pair.before, removed, pair.depth, true);
+            }
         }
+        let price = event.update.price;
+        let level = execution.level;
+        let mut qty = execution.remaining;
         if !qty.is_finite() || qty <= 0. || !price.is_finite() || price <= 0. {
             return;
         }
+        let side = match event.update.side {
+            Side::Buy => Side::Sell,
+            Side::Sell => Side::Buy,
+        };
         let cancel = &mut self.activity.side(side).cancel;
         self.removals
             .consume(level, &mut qty, 0., |depth, original, remaining| {
@@ -495,7 +500,8 @@ impl Signal for Output {
             let touched = event.update.as_ref().map(|u| (u.side, u.price));
             if b.passive && event.is_trade_order {
                 b.packet.linked = touched.map(|(side, price)| Linked {
-                    level: Level::new(side, price),
+                    side,
+                    price,
                     before: 0.,
                     removed: 0.,
                     depth: 0.,
@@ -734,6 +740,53 @@ mod tests {
         assert_eq!(num(&g, "cancel"), 3.);
         assert_eq!(num(&g, "all"), 10.);
         assert!((num(&g, "normalized") - 202. / 4020. - 101. / 3818.).abs() < 1e-12);
+    }
+
+    #[test]
+    fn consecutive_linked_fills_match_each_others_remainders() {
+        let (mut g, mut f) = build(2);
+        for (remaining, size) in [(7., 5.), (2., 3.)] {
+            let update = f.update_level_quantity(2, Side::Sell, 101., remaining);
+            let mut event = FeedBookUpdate::new(&f, update);
+            event.is_trade_order = true;
+            g.on_book_update(&event);
+            buy(&mut g, &f, size);
+            assert_eq!(num(&g, "ask"), 0.);
+        }
+        ask(&mut g, &mut f, 101., 1.);
+        assert_eq!(num(&g, "ask"), 1.);
+        assert_eq!(num(&g, "normalized"), 101. / 3212.);
+    }
+
+    #[test]
+    fn mismatched_link_uses_the_original_depth_and_matches_earlier_prints() {
+        let (mut g, mut f) = build(2);
+        buy(&mut g, &f, 1.);
+        let u = f.update_level_quantity(2, Side::Sell, 101., 7.);
+        let mut event = FeedBookUpdate::new(&f, u);
+        event.is_trade_order = true;
+        g.on_book_update(&event);
+        assert_eq!(num(&g, "ask"), 0.);
+        g.on_trade_update(&FeedTradeUpdate::new(&f, TradeUpdate::new(2, Side::Buy, 102., 2.)));
+        assert_eq!(num(&g, "ask"), 2.);
+        assert_eq!(num(&g, "normalized"), 202. / 4020.);
+        ask(&mut g, &mut f, 102., 8.);
+        buy(&mut g, &f, 2.);
+        assert_eq!(num(&g, "normalized"), 0.);
+        assert_eq!(num(&g, "all"), 5.);
+    }
+
+    #[test]
+    fn linked_fill_outside_the_window_does_not_offset_a_later_pull() {
+        let (mut g, mut f) = build(1);
+        let u = f.update_level_quantity(2, Side::Sell, 102., 7.);
+        let mut event = FeedBookUpdate::new(&f, u);
+        event.is_trade_order = true;
+        g.on_book_update(&event);
+        g.on_trade_update(&FeedTradeUpdate::new(&f, TradeUpdate::new(2, Side::Buy, 102., 3.)));
+        ask(&mut g, &mut f, 101., 0.);
+        ask(&mut g, &mut f, 102., 5.);
+        assert_eq!(num(&g, "ask"), 12.);
     }
 
     #[test]
