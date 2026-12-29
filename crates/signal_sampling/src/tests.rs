@@ -16,15 +16,6 @@ use monte_feed::{BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpd
 use monte_signals::SignalRegistry;
 use std::collections::BTreeSet;
 
-fn sampling_engine(config: &SignalSamplingConfig) -> MarketDataEngine {
-    MarketDataEngine::from_signal_configs(
-        &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
-        &SignalRegistry::with_builtins(),
-    )
-    .unwrap()
-}
-
 /// Without `init_ts`, warmup starts ten seconds before `start_ts`, or at zero
 /// when that would be negative; an explicit `init_ts` is used as given.
 #[test]
@@ -349,7 +340,12 @@ fn time_clock_trace_drives_ema_before_cleanup() {
           "output_format": "csv"
         }"#;
     let config = SignalSamplingConfig::from_json(json).unwrap();
-    let mut market_data = sampling_engine(&config);
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
     let timestamp_ns = 1_000_000_000;
     let mut notifications = market_data.on_time_clock(timestamp_ns, &[1_000_000_000]);
     notifications.extend(market_data.on_before_end_of_packet());
@@ -788,7 +784,12 @@ fn clock_sampler_injects_rows_at_absolute_intervals() {
           "output_format": "csv"
         }"#;
     let config = SignalSamplingConfig::from_json(json).unwrap();
-    let mut market_data = sampling_engine(&config);
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
     let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 3_000_000_000).unwrap();
 
     run_sampling_packets_with_event_loop(
@@ -830,7 +831,12 @@ fn clock_sampler_injects_rows_when_no_packets_arrive() {
           "output_format": "csv"
         }"#;
     let config = SignalSamplingConfig::from_json(json).unwrap();
-    let mut market_data = sampling_engine(&config);
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
     let mut signal_sampling =
         SignalSamplingProcess::new(&config, &market_data, 500_000_000, 3_000_000_000).unwrap();
 
@@ -863,7 +869,6 @@ fn time_clock_drives_signals_on_clock_rows() {
             {"id": "Constant:input", "type": "Constant", "value": 10.0},
             {"id": "Constant:length", "type": "Constant", "value": 3.0},
             {"id": "TimeClock:1s", "type": "TimeClock", "interval_seconds": 1.0},
-            {"id": "PreviousPacket:clock", "type": "PreviousPacket", "input_signal": "TimeClock:1s"},
             {
               "id": "EMA:clocked",
               "type": "EMA",
@@ -879,7 +884,12 @@ fn time_clock_drives_signals_on_clock_rows() {
           "output_format": "csv"
         }"#;
     let config = SignalSamplingConfig::from_json(json).unwrap();
-    let mut market_data = sampling_engine(&config);
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
     let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 3_000_000_000).unwrap();
 
     run_sampling_packets_with_event_loop(
@@ -936,7 +946,6 @@ fn time_clock_ticks_run_packet_end_signals_before_sampling() {
           ],
           "signals": [
             {"id": "TimeClock:1s", "type": "TimeClock", "interval_seconds": 1.0},
-            {"id": "PreviousPacket:clock", "type": "PreviousPacket", "input_signal": "TimeClock:1s"},
             {
               "id": "Accumulator:clock_count",
               "type": "Accumulator",
@@ -951,7 +960,12 @@ fn time_clock_ticks_run_packet_end_signals_before_sampling() {
           "output_format": "csv"
         }"#;
     let config = SignalSamplingConfig::from_json(json).unwrap();
-    let mut market_data = sampling_engine(&config);
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
     let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 3_000_000_000).unwrap();
 
     run_sampling_packets_with_event_loop(
@@ -1060,7 +1074,7 @@ fn trade_packet(timestamp_ns: Timestamp, side: Side, size: f64) -> MarketDataPac
 }
 
 /// `EndSampler` writes exactly one row, at `end_ts`, after the last packet.
-/// With an `Aggregate` whose `start_ns` is the window start, that row holds
+/// With `RunningStats` whose `start_ns` is the window start, that row holds
 /// the window's total and leaves out a packet from before it.
 #[test]
 fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
@@ -1073,22 +1087,26 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
               "instrument": "KURU1.MONUSDC"
             },
             {
-              "id": "Aggregate:volume",
-              "type": "Aggregate",
+              "id": "RunningStats:volume",
+              "type": "RunningStats",
               "input_signal": "TradePacket:a.quantity",
-              "mode": "sum",
               "start_ns": 100
             },
             { "id": "Now:now", "type": "Now" }
           ],
-          "output_signals": ["Aggregate:volume", "Now:now"],
+          "output_signals": ["RunningStats:volume.sum", "Now:now"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 100,
           "end_ts": 1000,
           "output_format": "csv"
         }"#;
     let config = SignalSamplingConfig::from_json(json).unwrap();
-    let mut market_data = sampling_engine(&config);
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
     let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 100, 1000).unwrap();
 
     for (timestamp_ns, size) in [(50, 100.0), (100, 7.0), (900, 3.0)] {
@@ -1104,14 +1122,14 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
     }
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,EndSampler:end,Aggregate:volume,Now:now\n"
+        "timestamp,EndSampler:end,RunningStats:volume.sum,Now:now\n"
     );
 
     signal_sampling.sample_end(&mut market_data);
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,EndSampler:end,Aggregate:volume,Now:now\n1000,1,10,1000\n"
+        "timestamp,EndSampler:end,RunningStats:volume.sum,Now:now\n1000,1,10,1000\n"
     );
 }
 
@@ -1264,7 +1282,12 @@ fn signal_lookahead_min_heap_handles_out_of_order_and_equal_targets_with_streami
           "output_format": "csv"
         }"#;
     let config = SignalSamplingConfig::from_json(json).unwrap();
-    let mut market_data = sampling_engine(&config);
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
     let mut signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 10000).unwrap();
 
     // Row 0 (ts=100): price=10.0, qty=10.0 -> target=20.0.
@@ -1314,21 +1337,25 @@ fn time_lookahead_handles_a_backwards_step_in_replay_order() {
         "signals": [
             {"id": "TradePacket:quantity", "type": "TradePacket",
              "instrument": "KURU1.MONUSDC"},
-            {"id": "Aggregate:volume", "type": "Aggregate",
-             "input_signal": "TradePacket:quantity.quantity", "mode": "sum", "start_ns": 0}
+            {"id": "RunningStats:volume", "type": "RunningStats",
+             "input_signal": "TradePacket:quantity.quantity", "start_ns": 0}
         ],
         "lookaheads": [
             {"id": "TimeLookahead:volume", "type": "TimeLookahead",
-             "signal": "Aggregate:volume", "seconds": 0.0000001}
+             "signal": "RunningStats:volume.sum", "seconds": 0.0000001}
         ],
-        "output_signals": ["Aggregate:volume"],
+        "output_signals": ["RunningStats:volume.sum"],
         "feeds": [{"instrument": "KURU1.MONUSDC"}],
         "start_ts": 0,
         "end_ts": 300,
         "output_format": "csv"
     }"#;
     let config = SignalSamplingConfig::from_json(json).unwrap();
-    let mut market_data = sampling_engine(&config);
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
+        &SignalRegistry::with_builtins(),
+    ).unwrap();
     let mut sampling = SignalSamplingProcess::new(&config, &market_data, 0, 300).unwrap();
 
     // The trade at 210 changes volume between the second row's target (200)
@@ -1348,7 +1375,7 @@ fn time_lookahead_handles_a_backwards_step_in_replay_order() {
     assert_eq!(
         sampling.to_csv(),
         concat!(
-            "timestamp,TradeSampler:any,Aggregate:volume,TimeLookahead:volume\n",
+            "timestamp,TradeSampler:any,RunningStats:volume.sum,TimeLookahead:volume\n",
             "120,1,1,7\n",
             "100,1,3,3\n",
             "210,1,7,\n",

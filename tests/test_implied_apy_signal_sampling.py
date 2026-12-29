@@ -210,12 +210,12 @@ class ImpliedApySignalSamplingTests(unittest.TestCase):
         self.assertEqual(tte_yr.required_instruments, set())
         self.assertEqual(apy_pt.required_instruments, {PT_INSTRUMENT})
         self.assertEqual(apy_yt.required_instruments, {YT_INSTRUMENT})
-        with self.assertRaisesRegex(TypeError, "input must be a Signal"):
+        with self.assertRaisesRegex(TypeError, "input must be a Number"):
             ImpliedApy({"instrument": PT_INSTRUMENT}, SUSDE_EXPIRY_S)  # type: ignore[arg-type]
         self.assertNotEqual(tte_yr.id, tte_s.id)
         self.assertNotEqual(apy_pt.id, apy_yt.id)
-        self.assertIn(PT_INSTRUMENT, apy_pt._compact_readable_str())
-        self.assertIn("is_yt_price", apy_yt._compact_readable_str())
+        self.assertIn(PT_INSTRUMENT, apy_pt.readable_str(expand=True))
+        self.assertIn("is_yt_price", apy_yt.readable_str(expand=True))
 
         spec = SignalSamplingSpec(
             signals=[tte_yr, tte_s, apy_pt, apy_yt],
@@ -231,6 +231,10 @@ class ImpliedApySignalSamplingTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             TimeToExpiry(0)
+        with self.assertRaisesRegex(ValueError, "expiry_s"):
+            TimeToExpiry(2**64 // 1_000_000_000 + 1)
+        with self.assertRaisesRegex(ValueError, "expiry_s"):
+            ImpliedApy(pt_mid, 2**64 // 1_000_000_000 + 1)
         with self.assertRaises(ValueError):
             TimeToExpiry(True)  # type: ignore[arg-type]
         with self.assertRaises(ValueError):

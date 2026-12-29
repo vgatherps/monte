@@ -21,8 +21,8 @@ mod market_data_counter;
 mod microprice;
 mod midpoint;
 mod now;
-mod passive_flow;
 mod ofi;
+mod passive_flow;
 mod previous_packet;
 mod price_for_notional;
 mod price_for_resting_quantity;
@@ -40,70 +40,59 @@ mod tree_ensemble;
 mod volume_clocked_ema;
 mod weighted_ema;
 
-pub(crate) use book_activity_impulse::{BookActivitySignal, AmountBaseSignal, AmountNotionalSignal, AmountNormalizedSignal};
 pub(crate) use accumulator::AccumulatorSignal;
+pub(crate) use aggregate::RunningStatsSignal;
 pub(crate) use aggressor_trade_impulse::AggressorTradeSignal;
 pub(crate) use blockchain_attr::BlockchainSignal;
-pub(crate) use book_field::{BookLevelPriceSignal, BookLevelQuantitySignal, BookCurveNearPriceSignal, BookCurveFarPriceSignal};
+pub(crate) use bollinger_band::BollingerBandsSignal;
+pub(crate) use book_activity_impulse::{
+    AmountBaseSignal, AmountNormalizedSignal, AmountNotionalSignal, BookActivitySignal,
+};
+pub(crate) use book_field::{
+    BookCurveFarPriceSignal, BookCurveNearPriceSignal, BookLevelPriceSignal,
+    BookLevelQuantitySignal,
+};
+pub(crate) use candle_field::CandleSignal;
 pub(crate) use cond::CondSignal;
 pub(crate) use constant::ConstantSignal;
 pub(crate) use ema::EmaSignal;
+pub(crate) use ew_covariance::{
+    EwBetaSignal, EwCorrSignal, EwCovSignal, EwMomentsSignal, EwResidualSignal,
+};
 pub(crate) use expression::ExpressionSignal;
 pub(crate) use external_scalar::ExternalScalarSignal;
 pub use hold::Hold;
+pub(crate) use implied_apy::ImpliedApySignal;
 pub(crate) use invalid::InvalidSignal;
 pub(crate) use linear_combination::LinearCombinationSignal;
 pub(crate) use market_data_counter::MarketDataCountsSignal;
 pub(crate) use microprice::MicropriceSignal;
 pub(crate) use midpoint::MidpointSignal;
 pub(crate) use now::NowSignal;
-pub(crate) use to_number::ToNumberSignal;
 pub(crate) use ofi::{BookDiffSignal, OfiAddSignal, OfiCancelSignal, OfiNetSignal};
 pub use previous_packet::PreviousPacket;
 pub(crate) use price_for_notional::{MeanPriceForNotionalSignal, SidePriceForNotionalSignal};
-pub(crate) use price_for_resting_quantity::{MeanPriceForRestingQuantitySignal, SidePriceForRestingQuantitySignal};
+pub(crate) use price_for_resting_quantity::{
+    MeanPriceForRestingQuantitySignal, SidePriceForRestingQuantitySignal,
+};
 pub(crate) use price_for_size::{MeanPriceForSizeSignal, SidePriceForSizeSignal};
+pub(crate) use realized_apy::RealizedApySignal;
+pub(crate) use rolling_rank::{
+    RollingWindowSignal, WindowLatestSignal, WindowMedianSignal, WindowQ25Signal, WindowQ75Signal,
+    WindowRankSignal,
+};
 pub(crate) use time_clock::TimeClockSignal;
 pub(crate) use time_lag::TimeLagSignal;
 pub(crate) use time_to_expiry::TimeToExpirySignal;
+pub(crate) use to_number::ToNumberSignal;
 pub(crate) use trade_attr_impulse::TradeSignal;
-pub(crate) use trade_impact_impulse::{SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal};
+pub(crate) use trade_impact_impulse::{
+    SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal,
+};
 pub(crate) use trade_packet_accumulator_impulse::TradePacketSignal;
 pub(crate) use tree_ensemble::TreeEnsembleSignal;
 pub(crate) use volume_clocked_ema::VolumeClockedEmaSignal;
 pub(crate) use weighted_ema::WeightedEmaSignal;
-pub(crate) use aggregate::build_aggregate_signal;
-pub(crate) use bollinger_band::BollingerBandFactory;
-pub(crate) use candle_field::build_candle_field_signal;
-pub(crate) use ew_covariance::EwCovarianceFactory;
-pub(crate) use implied_apy::build_implied_apy_signal;
-pub(crate) use realized_apy::build_realized_apy_signal;
-pub(crate) use rolling_rank::RollingRankFactory;
-
-/// Deduplicates `on_signal_update` and `on_signal_valid_update` calls within a
-/// single dependency propagation pass.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PropagationGate {
-    last_propagation_id: Option<u64>,
-}
-
-impl PropagationGate {
-    /// Returns `true` on the first call for a propagation pass and `false` on
-    /// subsequent calls within the same pass.
-    pub fn enter(&mut self, ctx: &crate::SignalContext) -> bool {
-        let propagation_id = ctx.propagation_id();
-        if self.last_propagation_id == Some(propagation_id) {
-            return false;
-        }
-        self.last_propagation_id = Some(propagation_id);
-        true
-    }
-}
-
-/// Returns `true` when `clock` is valid, finite, and nonzero.
-fn clock_active(ctx: &crate::SignalContext, clock: &crate::Dependency) -> bool {
-    crate::context::is_active_clock(ctx.numeric_or_nan(clock))
-}
 
 #[inline]
 fn side_sign(side: monte_core::Side) -> f64 {
@@ -115,7 +104,7 @@ fn side_sign(side: monte_core::Side) -> f64 {
 
 /// Standard EMA smoothing factor `2 / (max(length, 2) + 1)`.
 ///
-/// Callers must pass a finite `length` (e.g. from `SignalContext::valid_finite_number`).
+/// Callers must pass a finite `length`.
 fn ema_alpha(length: f64) -> f64 {
     debug_assert!(length.is_finite());
     2.0 / (length.max(2.0) + 1.0)

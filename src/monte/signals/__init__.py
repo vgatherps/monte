@@ -10,8 +10,9 @@ from .book import (
 )
 from .market_update import BlockchainAttr, CandleField, MarketDataCounter
 from .generated import *
-from .component import Aggregate, BollingerBand, EWCovariance, LinearCombination, RollingRank, TreeEnsemble
-from .rates import ImpliedApy, RealizedApy
+from .component import (
+    Aggregate, BollingerBand, EWCovariance, LinearCombination, RealizedApy, RollingRank, TreeEnsemble,
+)
 from .serde import (
     SIGNAL_MODULES_ENV,
     deserialize_signal,
@@ -28,6 +29,7 @@ __all__ = [
     "Aggregate",
     "Blockchain",
     "BlockchainAttr",
+    "BollingerBands",
     "BollingerBand",
     "BookActivity",
     "BookActivityImpulse",
@@ -39,11 +41,18 @@ __all__ = [
     "BookField",
     "BookLevelPrice",
     "BookLevelQuantity",
+    "Candle",
     "CandleField",
     "Cond",
     "Constant",
     "EMA",
     "EWCovariance",
+    "CovarianceMoments",
+    "EWBeta",
+    "EWCorr",
+    "EWCov",
+    "EWMoments",
+    "EWResidual",
     "Expression",
     "ExternalScalar",
     "Hold",
@@ -74,6 +83,8 @@ __all__ = [
     "PreviousPacket",
     "RealizedApy",
     "RollingRank",
+    "RollingWindow",
+    "RunningStats",
     "SIGNAL_MODULES_ENV",
     "Signal",
     "SignedPowerNotionalImpulse",
@@ -96,6 +107,12 @@ __all__ = [
     "TreeEnsemble",
     "VolumeClockedEMA",
     "WeightedEMA",
+    "WindowLatest",
+    "WindowMedian",
+    "WindowQ25",
+    "WindowQ75",
+    "WindowRank",
+    "WindowSamples",
     "deserialize_signal",
     "deserialize_signal_closure",
     "register_signal_type",

@@ -34,7 +34,6 @@ smoothed = EMA(input=source, clock=TimeClock(1), length=10)
 ```
 
 Key rules:
-
 - **Compose building blocks when they fit, or write a Rust Signal when
   needed.** Both workflows are first-class; composing simple library Signals is
   usually cleaner when existing pieces express the idea.
@@ -101,7 +100,7 @@ Signals that expose trades, completed candles, chain metadata, or packet/update 
 | [`AggressorTrade`](aggressor-trade-impulse.md) | Running-mode aggressor trade impulse combining multi-fill sweeps by venue aggressor key (`count`, `quantity`, `signed_quantity`, `average_price`, `notional`, `buy_notional`, `sell_notional`, `min_price`, `max_price`, `side`, `aggressor_key`). |
 | [`SignedPowerNotionalImpulse`](trade-impact-impulse.md) | Net buying minus selling in one packet, weighted by trade notional raised to `power`. |
 | [`TradeImpactBpsImpulse`](trade-impact-impulse.md) | Sum of weighted trade distances from the pre-trade midpoint in basis points. |
-| [`CandleField`](candle-field.md) | Open, high, low, close or base volume in historical candle replay. |
+| [`Candle`](candle-field.md) | Open, high, low, close or base volume in historical candle replay. |
 | [`Blockchain`](blockchain-attr.md) | Chain metadata carried by an on-chain feed (`block_number`, `transaction_index`, `log_index`, `transaction_hash`). |
 | [`ExternalScalar`](external-scalar.md) | Keyed numeric scalar carried on an instrument's feed via `ScalarUpdate` events, with explicit invalidation. |
 | [`MarketDataCounts`](market-data-counter.md) | Cumulative counts of packets and source book and trade updates for one instrument. |
@@ -119,7 +118,7 @@ Clocks, timestamps, latching, and accumulation over packets or runs.
 | [`Hold`](hold.md) | Latches the latest input value whenever an update trigger is nonzero. |
 | [`PreviousPacket`](previous-packet.md) | Publishes an input Signal's value from the pre-cleanup end of the previous packet. |
 | [`Accumulator`](accumulator.md) | Rolling sum that snapshots an input at the end of a packet when a snap signal is nonzero, with optional reset. |
-| [`Aggregate`](aggregate.md) | Run-wide `sum`, `delta`, `min`, `max`, `mean`, `first`, `last`, or `count` from an optional `start_ns` (pair with `EndSampler`). |
+| [`RunningStats`](aggregate.md) | Run-wide `sum`, `delta`, `min`, `max`, `mean`, `first`, `last` and `count` from an optional `start_ns` (pair with `EndSampler`). |
 
 ## Smoothing And Band Signals
 
@@ -131,7 +130,7 @@ Exponential moving averages and dispersion bands over Signal inputs.
 | [`WeightedEMA`](weighted-ema.md) | Quantity- or weight-weighted exponential moving average updated on a clock signal. |
 | [`VolumeClockedEMA`](volume-clocked-ema.md) | Exponential moving average whose decay advances by observed volume (`half_life`), with optional bias correction. |
 | [`EWCovariance`](ew-covariance.md) | Clocked, exponentially weighted covariance, correlation, regression slope, residual or R² for two numeric Signals. |
-| [`BollingerBand`](bollinger-band.md) | Exponentially weighted Bollinger band output (`middle`, `upper`, `lower`, or `percent_b`) on an explicit clock. |
+| [`BollingerBands`](bollinger-band.md) | Exponentially weighted Bollinger band output (`middle`, `upper`, `lower`, or `percent_b`) on an explicit clock. |
 | [`RollingRank`](rolling-rank.md) | Clocked percentile rank, quartiles, interquartile range, or median-centered scaling over a fixed sample window. |
 
 ## Math And Control-Flow Signals
@@ -165,12 +164,12 @@ Start with the simplest object that can express the idea:
 | Market-regime gate with validity semantics | [`Cond`](cond.md)`(..., real_signal, `[`Invalid`](invalid.md)`())` |
 | Snapshot latest value when a trigger fires | [`Hold`](hold.md) |
 | Packet-local accumulation | [`Accumulator`](accumulator.md) |
-| Window statistics in one row: totals, ranges, averages | [`Aggregate`](aggregate.md) with `EndSampler` |
+| Window statistics in one row: totals, ranges, averages | [`RunningStats`](aggregate.md) with `EndSampler` |
 | Periodic sampling or decay | [`TimeClock`](time-clock.md) plus [`EMA`](ema.md) |
 | Remaining time to maturity or annualized implied APY from PT/YT prices | [`TimeToExpiry`](time-to-expiry.md) and [`ImpliedApy`](implied-apy.md) |
 | What an asset actually earned over the last hours or days | [`RealizedApy`](realized-apy.md) |
 | Percentile rank or distance from the median in interquartile ranges | [`RollingRank`](rolling-rank.md) (`rank`, `scaled`) |
-| Recent range or dispersion of a value, or where it sits in that range | [`BollingerBand`](bollinger-band.md) (`upper`, `lower`, `percent_b`) on the same clock as an [`EMA`](ema.md) |
+| Recent range or dispersion of a value, or where it sits in that range | [`BollingerBands`](bollinger-band.md) (`upper`, `lower`, `percent_b`) on the same clock as an [`EMA`](ema.md) |
 
 For recurring multi-Signal constructions and model features with fitting
 metadata, see [Fit Signals](fit-signals.md).
@@ -234,13 +233,13 @@ Signals that read market data subscribe to the updates they need.
   [`AggressorTrade`](aggressor-trade-impulse.md) (reads raw trade
   updates before `Feed` applies them so it can access venue-specific aggressor
   identifiers).
-- [`CandleField`](candle-field.md) subscribes to completed candles during historical replay.
+- [`Candle`](candle-field.md) subscribes to completed candles during historical replay.
 - **Signal-dependency Signals:** [`Cond`](cond.md),
-  [`Accumulator`](accumulator.md), [`Aggregate`](aggregate.md),
+  [`Accumulator`](accumulator.md), [`RunningStats`](aggregate.md),
   [`Hold`](hold.md), [`PreviousPacket`](previous-packet.md),
   [`TimeLag`](time-lag.md), [`Expression`](expression.md), [`EMA`](ema.md),
   [`WeightedEMA`](weighted-ema.md), [`VolumeClockedEMA`](volume-clocked-ema.md),
-  [`BollingerBand`](bollinger-band.md), [`RollingRank`](rolling-rank.md),
+  [`BollingerBands`](bollinger-band.md), [`RollingRank`](rolling-rank.md),
   [`LinearCombination`](linear-combination.md),
   [`ImpliedApy`](implied-apy.md), [`RealizedApy`](realized-apy.md),
   [`TreeEnsemble`](tree-ensemble.md).

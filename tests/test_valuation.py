@@ -15,6 +15,7 @@ from monte.signals import (
     Accumulator,
     AggressorTrade,
     BlockchainAttr,
+    BollingerBands,
     BookField,
     Cond,
     Constant,
@@ -27,6 +28,7 @@ from monte.signals import (
     MarketDataCounts,
     Midpoint,
     PreviousPacket,
+    RunningStats,
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
@@ -171,7 +173,7 @@ class SignalSerializationTests(unittest.TestCase):
 
     def test_selector_calls_pick_named_outputs(self) -> None:
         from monte.signals import (
-            AggressorTradeImpulse, TradeAttrImpulse, TradePacketAccumulatorImpulse,
+            AggressorTradeImpulse, BollingerBand, TradeAttrImpulse, TradePacketAccumulatorImpulse,
         )
 
         inst = "COINBASE.MONUSD"
@@ -181,6 +183,10 @@ class SignalSerializationTests(unittest.TestCase):
                 self.assertEqual(select(inst, field), getattr(node, field))
             with self.assertRaises(ValueError):
                 select(inst, "unknown")
+        args = (Trade(inst).price, TimeClock(1), Constant(20), Constant(2))
+        self.assertEqual(BollingerBand(*args, output="upper"), BollingerBands(*args).upper)
+        floor = Constant(1)
+        self.assertEqual(BollingerBand(*args, "lower", floor), BollingerBands(*args, min_std=floor).lower)
 
     def test_formulas_share_integer_conversions(self):
         from monte.signals import Blockchain, Now, ToNumber
@@ -198,6 +204,7 @@ class SignalSerializationTests(unittest.TestCase):
         self.assertEqual(total.signals[2], ToNumber(held))
         self.assertEqual(formula.signals[1], ToNumber(now))
         self.assertEqual([n for n in formula.closure() if n == ToNumber(now)], [ToNumber(now)])
+        self.assertEqual(RunningStats(one, now).sample_signal, ToNumber(now))
 
         specs = [node.to_json() for node in reversed(formula.closure())]
         self.assertEqual(deserialize_signal(formula.id, specs), formula)

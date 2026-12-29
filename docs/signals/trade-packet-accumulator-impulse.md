@@ -72,4 +72,4 @@ drives:
   taker sweeps by aggressor identity rather than stopping at packet boundaries.
 - [`Accumulator`](accumulator.md): accumulates packet-local values across
   packets.
-- [`Aggregate`](aggregate.md): computes run-wide statistics over a window.
+- [`RunningStats`](aggregate.md): computes run-wide statistics over a window.

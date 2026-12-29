@@ -386,6 +386,19 @@ fn after_packet_subscribers_run_in_topological_order() {
     );
 }
 
+fn assert_stats_notifications(notes: &[SignalNotification], upstream: &[&str], first: bool) {
+    let mut expected: Vec<_> = upstream.iter().map(|id| (*id).to_owned()).collect();
+    for field in [
+        "sum", "delta", "min", "max", "mean", "first", "last", "count",
+    ] {
+        if !first && matches!(field, "min" | "first") {
+            continue;
+        }
+        expected.push(format!("stats.{field}"));
+    }
+    assert_eq!(notification_summary(notes), expected);
+}
+
 #[test]
 fn before_end_of_packet_propagates_non_eop_dependents_before_downstream_eop_subscribers() {
     let configs = [
@@ -419,37 +432,25 @@ fn before_end_of_packet_propagates_non_eop_dependents_before_downstream_eop_subs
             ],
         ),
         signal_config(
-            "Aggregate:last",
-            "Aggregate",
-            vec![
-                (
-                    "input_signal",
-                    Value::String("Expression:doubled".to_owned()),
-                ),
-                ("mode", Value::String("last".to_owned())),
-            ],
+            "stats",
+            "RunningStats",
+            vec![("input_signal", "Expression:doubled".into())],
         ),
     ];
     let mut runtime =
         SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
 
     let first = runtime.on_before_end_of_packet();
+    assert_stats_notifications(&first, &["Accumulator:acc", "Expression:doubled"], true);
     assert_eq!(
-        notification_summary(&first),
-        vec!["Accumulator:acc", "Expression:doubled", "Aggregate:last",]
-    );
-    assert_eq!(
-        runtime.signal_value(&SignalId::from("Aggregate:last")),
+        runtime.signal_value(&SignalId::from("stats.last")),
         Some(SignalValue::Number(14.0))
     );
 
     let second = runtime.on_before_end_of_packet();
+    assert_stats_notifications(&second, &["Accumulator:acc", "Expression:doubled"], false);
     assert_eq!(
-        notification_summary(&second),
-        vec!["Accumulator:acc", "Expression:doubled", "Aggregate:last",]
-    );
-    assert_eq!(
-        runtime.signal_value(&SignalId::from("Aggregate:last")),
+        runtime.signal_value(&SignalId::from("stats.last")),
         Some(SignalValue::Number(28.0))
     );
 }
@@ -495,52 +496,41 @@ fn before_end_of_packet_diamond_updates_shared_non_eop_dependent_once() {
             ],
         ),
         signal_config(
-            "Aggregate:sum",
-            "Aggregate",
-            vec![
-                ("input_signal", Value::String("Expression:sum".to_owned())),
-                ("mode", Value::String("sum".to_owned())),
-            ],
+            "stats",
+            "RunningStats",
+            vec![("input_signal", "Expression:sum".into())],
         ),
     ];
     let mut runtime =
         SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
 
     let first = runtime.on_before_end_of_packet();
-    assert_eq!(
-        notification_summary(&first),
-        vec![
-            "Accumulator:a",
-            "Accumulator:b",
-            "Expression:sum",
-            "Aggregate:sum",
-        ]
+    assert_stats_notifications(
+        &first,
+        &["Accumulator:a", "Accumulator:b", "Expression:sum"],
+        true,
     );
     assert_eq!(
         runtime.signal_value(&SignalId::from("Expression:sum")),
         Some(SignalValue::Number(15.0))
     );
     assert_eq!(
-        runtime.signal_value(&SignalId::from("Aggregate:sum")),
+        runtime.signal_value(&SignalId::from("stats.sum")),
         Some(SignalValue::Number(15.0))
     );
 
     let second = runtime.on_before_end_of_packet();
-    assert_eq!(
-        notification_summary(&second),
-        vec![
-            "Accumulator:a",
-            "Accumulator:b",
-            "Expression:sum",
-            "Aggregate:sum",
-        ]
+    assert_stats_notifications(
+        &second,
+        &["Accumulator:a", "Accumulator:b", "Expression:sum"],
+        false,
     );
     assert_eq!(
         runtime.signal_value(&SignalId::from("Expression:sum")),
         Some(SignalValue::Number(30.0))
     );
     assert_eq!(
-        runtime.signal_value(&SignalId::from("Aggregate:sum")),
+        runtime.signal_value(&SignalId::from("stats.sum")),
         Some(SignalValue::Number(45.0))
     );
 }

@@ -15,6 +15,14 @@ class BookChange(Signal):
     pass
 
 
+class CovarianceMoments(Signal):
+    pass
+
+
+class WindowSamples(Signal):
+    pass
+
+
 class Accumulator(Number):
     'Accumulate values on a snap signal and optionally reset the sum.'
     _defaults = {'reset_signal': None, 'invalid_as_zero': True}
@@ -122,6 +130,38 @@ class Blockchain(_Node):
     ) -> None:
         super().__init__('Blockchain', {
             'instrument': _params.string('instrument', instrument),
+        })
+
+
+class BollingerBands(_Node):
+    'Compute exponentially weighted Bollinger bands.'
+    _defaults = {'min_std': None}
+    _inputs = ('input', 'clock', 'length', 'num_std', 'min_std')
+
+    input = Param[Number]()
+    clock = Param[Number]()
+    length = Param[Number]()
+    num_std = Param[Number]()
+    min_std = Param[Number | None]()
+    middle = Output(Number)
+    upper = Output(Number)
+    lower = Output(Number)
+    percent_b = Output(Number)
+
+    def __init__(
+        self,
+        input: NumberInput,
+        clock: NumberInput,
+        length: NumberInput,
+        num_std: NumberInput,
+        min_std: NumberInput | None = None,
+    ) -> None:
+        super().__init__('BollingerBands', {
+            'input': _input('input', input, Number),
+            'clock': _input('clock', clock, Number),
+            'length': _input('length', length, Number),
+            'num_std': _input('num_std', num_std, Number),
+            'min_std': None if min_std is None else _input('min_std', min_std, Number),
         })
 
 
@@ -270,6 +310,25 @@ class BookLevelQuantity(Number):
         })
 
 
+class Candle(_Node):
+    'Prices and volume of the latest completed candle in historical replay.'
+
+    instrument = Param[str]()
+    open = Output(Number)
+    high = Output(Number)
+    low = Output(Number)
+    close = Output(Number)
+    volume = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('Candle', {
+            'instrument': _params.string('instrument', instrument),
+        })
+
+
 class Cond:
     'Select between two signals based on a condition signal.'
     _variants: dict[type[Signal], type[Signal]] = {}
@@ -408,6 +467,127 @@ class EMA(Number):
         })
 
 
+class EWBeta(Number):
+    _defaults = {'min_samples': 10, 'min_var': 1e-12, 'min_w_sum': 0}
+    _inputs = ('moments',)
+
+    moments = Param[CovarianceMoments]()
+    min_samples = Param[int]()
+    min_var = Param[int | float]()
+    min_w_sum = Param[int | float]()
+
+    def __init__(
+        self,
+        moments: CovarianceMoments,
+        min_samples: int = 10,
+        min_var: int | float = 1e-12,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWBeta', {
+            'moments': _input('moments', moments, CovarianceMoments),
+            'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
+            'min_var': _params.number('min_var', min_var, min=0.0),
+            'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
+        })
+
+
+class EWCorr(Number):
+    _defaults = {'min_samples': 10, 'min_var': 1e-12, 'min_w_sum': 0}
+    _inputs = ('moments',)
+
+    moments = Param[CovarianceMoments]()
+    min_samples = Param[int]()
+    min_var = Param[int | float]()
+    min_w_sum = Param[int | float]()
+
+    def __init__(
+        self,
+        moments: CovarianceMoments,
+        min_samples: int = 10,
+        min_var: int | float = 1e-12,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWCorr', {
+            'moments': _input('moments', moments, CovarianceMoments),
+            'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
+            'min_var': _params.number('min_var', min_var, min=0.0),
+            'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
+        })
+
+
+class EWCov(Number):
+    _defaults = {'min_samples': 10, 'min_w_sum': 0}
+    _inputs = ('moments',)
+
+    moments = Param[CovarianceMoments]()
+    min_samples = Param[int]()
+    min_w_sum = Param[int | float]()
+
+    def __init__(
+        self,
+        moments: CovarianceMoments,
+        min_samples: int = 10,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWCov', {
+            'moments': _input('moments', moments, CovarianceMoments),
+            'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
+            'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
+        })
+
+
+class EWMoments(CovarianceMoments):
+    'Clocked exponentially weighted moments for a pair of signals.'
+    _defaults = {'half_life_s': 300, 'demean': True}
+    _inputs = ('x', 'y', 'clock')
+
+    x = Param[Number]()
+    y = Param[Number]()
+    clock = Param[Number]()
+    half_life_s = Param[int | float]()
+    demean = Param[bool]()
+
+    def __init__(
+        self,
+        x: NumberInput,
+        y: NumberInput,
+        clock: NumberInput,
+        half_life_s: int | float = 300,
+        demean: bool = True,
+    ) -> None:
+        super().__init__('EWMoments', {
+            'x': _input('x', x, Number),
+            'y': _input('y', y, Number),
+            'clock': _input('clock', clock, Number),
+            'half_life_s': _params.number('half_life_s', half_life_s, gt=0.0),
+            'demean': _params.boolean('demean', demean),
+        })
+
+
+class EWResidual(Number):
+    _defaults = {'min_samples': 10, 'min_var': 1e-12, 'min_w_sum': 0}
+    _inputs = ('moments',)
+
+    moments = Param[CovarianceMoments]()
+    min_samples = Param[int]()
+    min_var = Param[int | float]()
+    min_w_sum = Param[int | float]()
+
+    def __init__(
+        self,
+        moments: CovarianceMoments,
+        min_samples: int = 10,
+        min_var: int | float = 1e-12,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWResidual', {
+            'moments': _input('moments', moments, CovarianceMoments),
+            'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
+            'min_var': _params.number('min_var', min_var, min=0.0),
+            'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
+        })
+
+
 class Expression(Number):
     'Evaluate an expression over positional inputs.'
     _inputs = ('signals',)
@@ -525,6 +705,28 @@ class _HoldText(Hold, Text):
         })
 
 Hold._variants[Text] = _HoldText
+
+
+class ImpliedApy(Number):
+    'Annualized implied yield from a PT or YT price and an expiry.'
+    _defaults = {'is_yt_price': False}
+    _inputs = ('input',)
+
+    input = Param[Number]()
+    expiry_s = Param[int]()
+    is_yt_price = Param[bool]()
+
+    def __init__(
+        self,
+        input: NumberInput,
+        expiry_s: int,
+        is_yt_price: bool = False,
+    ) -> None:
+        super().__init__('ImpliedApy', {
+            'input': _input('input', input, Number),
+            'expiry_s': _params.number('expiry_s', expiry_s, integer=True, min=0, gt=0, lt=18446744074),
+            'is_yt_price': _params.boolean('is_yt_price', is_yt_price),
+        })
 
 
 class Invalid(Number):
@@ -831,6 +1033,79 @@ class _PreviousPacketText(PreviousPacket, Text):
         })
 
 PreviousPacket._variants[Text] = _PreviousPacketText
+
+
+class RealizedApy(Number):
+    'Compound the observed growth of a positive index over a trailing window.'
+    _defaults = {'min_window_s': None}
+    _inputs = ('input',)
+
+    input = Param[Number]()
+    window_s = Param[int | float]()
+    min_window_s = Param[int | float | None]()
+
+    def __init__(
+        self,
+        input: NumberInput,
+        window_s: int | float,
+        min_window_s: int | float | None = None,
+    ) -> None:
+        super().__init__('RealizedApy', {
+            'input': _input('input', input, Number),
+            'window_s': _params.number('window_s', window_s),
+            'min_window_s': None if min_window_s is None else _params.number('min_window_s', min_window_s),
+        })
+
+
+class RollingWindow(WindowSamples):
+    'Last N clocked observations, valid from the second sample.'
+    _inputs = ('input', 'clock')
+
+    input = Param[Number]()
+    clock = Param[Number]()
+    window = Param[int]()
+
+    def __init__(
+        self,
+        input: NumberInput,
+        clock: NumberInput,
+        window: int,
+    ) -> None:
+        super().__init__('RollingWindow', {
+            'input': _input('input', input, Number),
+            'clock': _input('clock', clock, Number),
+            'window': _params.number('window', window, integer=True, min=2),
+        })
+
+
+class RunningStats(_Node):
+    'Track statistics at packet end or when the sample signal turns valid and nonzero.'
+    _defaults = {'sample_signal': None, 'start_ns': None}
+    _inputs = ('input_signal', 'sample_signal')
+
+    input_signal = Param[Number]()
+    sample_signal = Param[Number | None]()
+    start_ns = Param[int | None]()
+    sum = Output(Number)
+    delta = Output(Number)
+    min = Output(Number)
+    max = Output(Number)
+    mean = Output(Number)
+    first = Output(Number)
+    last = Output(Number)
+    count = Output(Number)
+
+    def __init__(
+        self,
+        input_signal: NumberInput,
+        sample_signal: NumberInput | None = None,
+        start_ns: int | None = None,
+    ) -> None:
+        super().__init__('RunningStats', {
+            'input_signal': _input('input_signal', input_signal, Number),
+            'sample_signal': None if sample_signal is None else _input('sample_signal', sample_signal, Number),
+            'start_ns': None if start_ns is None else _params.number('start_ns', start_ns, integer=True, min=0),
+        })
 
 
 class SidePriceForNotional(Number):
@@ -1145,6 +1420,101 @@ class WeightedEMA(Number):
         })
 
 
+class WindowLatest(Number):
+    'Wait for min_periods samples, or a full window if min_periods is omitted or exceeds its size.'
+    _defaults = {'min_periods': None}
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+    min_periods = Param[int | None]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+        min_periods: int | None = None,
+    ) -> None:
+        super().__init__('WindowLatest', {
+            'window': _input('window', window, WindowSamples),
+            'min_periods': None if min_periods is None else _params.number('min_periods', min_periods, integer=True, min=2),
+        })
+
+
+class WindowMedian(Number):
+    'Wait for min_periods samples, or a full window if min_periods is omitted or exceeds its size.'
+    _defaults = {'min_periods': None}
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+    min_periods = Param[int | None]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+        min_periods: int | None = None,
+    ) -> None:
+        super().__init__('WindowMedian', {
+            'window': _input('window', window, WindowSamples),
+            'min_periods': None if min_periods is None else _params.number('min_periods', min_periods, integer=True, min=2),
+        })
+
+
+class WindowQ25(Number):
+    'Wait for min_periods samples, or a full window if min_periods is omitted or exceeds its size.'
+    _defaults = {'min_periods': None}
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+    min_periods = Param[int | None]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+        min_periods: int | None = None,
+    ) -> None:
+        super().__init__('WindowQ25', {
+            'window': _input('window', window, WindowSamples),
+            'min_periods': None if min_periods is None else _params.number('min_periods', min_periods, integer=True, min=2),
+        })
+
+
+class WindowQ75(Number):
+    'Wait for min_periods samples, or a full window if min_periods is omitted or exceeds its size.'
+    _defaults = {'min_periods': None}
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+    min_periods = Param[int | None]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+        min_periods: int | None = None,
+    ) -> None:
+        super().__init__('WindowQ75', {
+            'window': _input('window', window, WindowSamples),
+            'min_periods': None if min_periods is None else _params.number('min_periods', min_periods, integer=True, min=2),
+        })
+
+
+class WindowRank(Number):
+    'Wait for min_periods samples, or a full window if min_periods is omitted or exceeds its size.'
+    _defaults = {'min_periods': None}
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+    min_periods = Param[int | None]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+        min_periods: int | None = None,
+    ) -> None:
+        super().__init__('WindowRank', {
+            'window': _input('window', window, WindowSamples),
+            'min_periods': None if min_periods is None else _params.number('min_periods', min_periods, integer=True, min=2),
+        })
+
+
 _VARIANTS = {
     'Cond': _CondNumber,
     'CondInteger': _CondInteger,
@@ -1165,18 +1535,26 @@ _SIGNALS = [
     'AmountNormalized',
     'AmountNotional',
     'Blockchain',
+    'BollingerBands',
     'BookActivity',
     'BookCurveFarPrice',
     'BookCurveNearPrice',
     'BookDiff',
     'BookLevelPrice',
     'BookLevelQuantity',
+    'Candle',
     'Cond',
     'Constant',
     'EMA',
+    'EWBeta',
+    'EWCorr',
+    'EWCov',
+    'EWMoments',
+    'EWResidual',
     'Expression',
     'ExternalScalar',
     'Hold',
+    'ImpliedApy',
     'Invalid',
     'LinearCombination',
     'MarketDataCounts',
@@ -1190,6 +1568,9 @@ _SIGNALS = [
     'OFICancel',
     'OFINet',
     'PreviousPacket',
+    'RealizedApy',
+    'RollingWindow',
+    'RunningStats',
     'SidePriceForNotional',
     'SidePriceForRestingQuantity',
     'SidePriceForSize',
@@ -1204,6 +1585,11 @@ _SIGNALS = [
     'TreeEnsemble',
     'VolumeClockedEMA',
     'WeightedEMA',
+    'WindowLatest',
+    'WindowMedian',
+    'WindowQ25',
+    'WindowQ75',
+    'WindowRank',
 ]
 
-__all__ = [*_SIGNALS, 'BookAmount', 'BookChange']
+__all__ = [*_SIGNALS, 'BookAmount', 'BookChange', 'CovarianceMoments', 'WindowSamples']

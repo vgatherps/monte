@@ -8,17 +8,8 @@
 //! warm-up bias correction and guaranteed non-negative variances, plus `libm`
 //! transcendentals for cross-platform determinism.
 
-use super::{PropagationGate, clock_active};
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalFactory, SignalUpdate,
-    SignalValue, optional_bool_param, optional_f64_param, optional_usize_param, required_id,
-    required_signal_id_param,
-};
-use monte_config::SignalConfig;
-use monte_core::{SignalId, Timestamp};
-use rustc_hash::FxHashMap;
-use std::cell::RefCell;
-use std::rc::Rc;
+use crate::prelude::*;
+use monte_core::Timestamp;
 
 const DEFAULT_HALF_LIFE_S: f64 = 300.0;
 const DEFAULT_MIN_SAMPLES: usize = 10;
@@ -32,128 +23,6 @@ enum CovOutput {
     Corr,
     Cov,
     Residual,
-    R2,
-}
-
-impl CovOutput {
-    fn parse(config: &SignalConfig) -> Result<Self, BuildError> {
-        let Some(raw) = config.params.get("output") else {
-            return Ok(Self::Beta);
-        };
-        let Some(s) = raw.as_str() else {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "output".to_owned(),
-                message: "must be a string".to_owned(),
-            });
-        };
-        match s {
-            "beta" => Ok(Self::Beta),
-            "corr" => Ok(Self::Corr),
-            "cov" => Ok(Self::Cov),
-            "residual" => Ok(Self::Residual),
-            "r2" => Ok(Self::R2),
-            other => Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "output".to_owned(),
-                message: format!("must be beta, corr, cov, residual, or r2, got {other}"),
-            }),
-        }
-    }
-}
-
-#[derive(Hash, Eq, PartialEq)]
-struct CovKey {
-    x: SignalId,
-    y: SignalId,
-    clock: SignalId,
-    half_life_bits: u64,
-    demean: bool,
-}
-
-#[derive(Default)]
-pub(crate) struct EwCovarianceFactory {
-    groups: FxHashMap<CovKey, Rc<RefCell<CovState>>>,
-}
-
-impl SignalFactory for EwCovarianceFactory {
-    fn build(&mut self, config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-        let id = required_id(config)?;
-        let x_id = required_signal_id_param(config, "x")?;
-        let y_id = required_signal_id_param(config, "y")?;
-        let clock_id = required_signal_id_param(config, "clock")?;
-        let output = CovOutput::parse(config)?;
-
-        let half_life_s = optional_f64_param(config, "half_life_s")?.unwrap_or(DEFAULT_HALF_LIFE_S);
-        if !half_life_s.is_finite() || half_life_s <= 0.0 {
-            return Err(BuildError::InvalidField {
-                signal: Some(id),
-                field: "half_life_s".to_owned(),
-                message: "must be finite and > 0".to_owned(),
-            });
-        }
-        let min_samples = optional_usize_param(config, "min_samples", DEFAULT_MIN_SAMPLES)?;
-        if min_samples < 2 {
-            return Err(BuildError::InvalidField {
-                signal: Some(id),
-                field: "min_samples".to_owned(),
-                message: "must be >= 2".to_owned(),
-            });
-        }
-        let min_var = optional_f64_param(config, "min_var")?.unwrap_or(DEFAULT_MIN_VAR);
-        if !min_var.is_finite() || min_var < 0.0 {
-            return Err(BuildError::InvalidField {
-                signal: Some(id),
-                field: "min_var".to_owned(),
-                message: "must be finite and >= 0".to_owned(),
-            });
-        }
-        let demean = optional_bool_param(config, "demean", DEFAULT_DEMEAN)?;
-        let min_w_sum = optional_f64_param(config, "min_w_sum")?.unwrap_or(DEFAULT_MIN_W_SUM);
-        if !min_w_sum.is_finite() || min_w_sum < 0.0 {
-            return Err(BuildError::InvalidField {
-                signal: Some(id),
-                field: "min_w_sum".to_owned(),
-                message: "must be finite and >= 0".to_owned(),
-            });
-        }
-
-        let mut dependencies = vec![x_id.clone()];
-        if !dependencies.contains(&y_id) {
-            dependencies.push(y_id.clone());
-        }
-        if !dependencies.contains(&clock_id) {
-            dependencies.push(clock_id.clone());
-        }
-
-        let key = CovKey {
-            x: x_id.clone(),
-            y: y_id.clone(),
-            clock: clock_id.clone(),
-            half_life_bits: half_life_s.to_bits(),
-            demean,
-        };
-        let state = self
-            .groups
-            .entry(key)
-            .or_insert_with(|| Rc::new(RefCell::new(CovState::new(half_life_s, demean))))
-            .clone();
-
-        Ok(Box::new(EwCovarianceSignal {
-            id,
-            x: Dependency::new(x_id),
-            y: Dependency::new(y_id),
-            clock: Dependency::new(clock_id),
-            dependencies,
-            state,
-            output,
-            min_samples,
-            min_var,
-            min_w_sum,
-            value: SignalValue::Number(0.0),
-            is_valid: false,
-        }))
-    }
 }
 
 // Keep the rounding error of each mean update. At large price levels even a
@@ -186,10 +55,10 @@ impl CenteredMean {
     }
 }
 
+#[derive(Default)]
 struct CovState {
     decay_rate: f64,
     demean: bool,
-    gate: PropagationGate,
     samples: usize,
     last_ts: Timestamp,
     w_sum: f64,
@@ -208,18 +77,7 @@ impl CovState {
         Self {
             decay_rate: -std::f64::consts::LN_2 / (half_life_s * 1e9),
             demean,
-            gate: PropagationGate::default(),
-            samples: 0,
-            last_ts: 0,
-            w_sum: 0.0,
-            mean_x: CenteredMean::default(),
-            mean_y: CenteredMean::default(),
-            var_x: 0.0,
-            var_y: 0.0,
-            cov_xy: 0.0,
-            last_x: 0.0,
-            last_y: 0.0,
-            last_inputs_valid: false,
+            ..Self::default()
         }
     }
 
@@ -237,13 +95,12 @@ impl CovState {
         self.last_inputs_valid = false;
     }
 
-    fn advance(&mut self, now: Timestamp, x: Option<f64>, y: Option<f64>) {
+    fn advance(&mut self, now: Timestamp, x: Option<f64>, y: Option<f64>) -> bool {
         if self.samples > 0 && now <= self.last_ts {
-            return;
+            return false;
         }
         let (Some(xv), Some(yv)) = (x, y) else {
-            self.last_inputs_valid = false;
-            return;
+            return std::mem::take(&mut self.last_inputs_valid);
         };
         self.last_inputs_valid = true;
         self.last_x = xv;
@@ -266,11 +123,11 @@ impl CovState {
                 self.cov_xy = xv * yv;
                 if !self.var_x.is_finite() || !self.var_y.is_finite() || !self.cov_xy.is_finite() {
                     self.reset();
-                    return;
+                    return false;
                 }
             }
             self.samples = 1;
-            return;
+            return true;
         }
 
         let dt_ns = now - self.last_ts;
@@ -307,9 +164,10 @@ impl CovState {
             || !self.cov_xy.is_finite()
         {
             self.reset();
-            return;
+        } else {
+            self.samples = self.samples.saturating_add(1);
         }
-        self.samples = self.samples.saturating_add(1);
+        true
     }
 
     fn compute(
@@ -333,18 +191,12 @@ impl CovState {
         let value = match output {
             CovOutput::Cov => self.cov_xy,
             CovOutput::Beta => beta(),
-            CovOutput::Corr | CovOutput::R2 => {
+            CovOutput::Corr => {
                 if self.var_x <= min_var || self.var_y <= min_var {
                     return Some(0.0);
                 }
                 // Divide separately to avoid overflowing the variance product.
-                let corr = (self.cov_xy / libm::sqrt(self.var_x) / libm::sqrt(self.var_y))
-                    .clamp(-1.0, 1.0);
-                if output == CovOutput::R2 {
-                    corr * corr
-                } else {
-                    corr
-                }
+                (self.cov_xy / libm::sqrt(self.var_x) / libm::sqrt(self.var_y)).clamp(-1.0, 1.0)
             }
             CovOutput::Residual => {
                 if !self.last_inputs_valid {
@@ -357,83 +209,132 @@ impl CovState {
     }
 }
 
-struct EwCovarianceSignal {
-    id: SignalId,
-    x: Dependency,
-    y: Dependency,
-    clock: Dependency,
-    dependencies: Vec<SignalId>,
-    state: Rc<RefCell<CovState>>,
-    output: CovOutput,
-    min_samples: usize,
-    min_var: f64,
-    min_w_sum: f64,
-    value: SignalValue,
-    is_valid: bool,
+impl Value for CovState {
+    const NAME: &'static str = "CovarianceMoments";
 }
 
-impl EwCovarianceSignal {
-    fn update_from_context(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        // An inactive clock skips input reads and shared state, including on clock cleanup.
-        if !clock_active(ctx, &self.clock) {
-            return SignalUpdate::none();
+#[derive(Params)]
+pub(crate) struct EwMomentsSignal {
+    #[param(default = DEFAULT_HALF_LIFE_S, gt = 0)]
+    half_life_s: f64,
+    #[param(default = DEFAULT_DEMEAN)]
+    demean: bool,
+}
+
+#[derive(Io)]
+pub(crate) struct MomentsIo<'a> {
+    x: Input<'a, f64>,
+    y: Input<'a, f64>,
+    clock: Input<'a, f64>,
+    now: Now<'a>,
+    moments: Output<'a, CovState>,
+}
+
+/// Clocked exponentially weighted moments for a pair of signals.
+#[signal(name = "EWMoments", params = Self)]
+impl EwMomentsSignal {
+    #[on(change, while_active(clock))]
+    fn sample(&mut self, io: MomentsIo<'_>) {
+        if !io.clock.active() {
+            return;
         }
-        let next = {
-            let mut st = self.state.borrow_mut();
-            if st.gate.enter(ctx) {
-                let xv = ctx.valid_finite_number(&self.x);
-                let yv = ctx.valid_finite_number(&self.y);
-                st.advance(ctx.now_ns(), xv, yv);
+        io.moments.update(|state| {
+            if state.samples == 0 {
+                *state = CovState::new(self.half_life_s, self.demean);
             }
-            st.compute(self.output, self.min_samples, self.min_var, self.min_w_sum)
-        };
-        self.set_number_and_validity(next)
+            state.advance(io.now.ns(), io.x.get(), io.y.get())
+        });
     }
 }
 
-impl MutableSignalState for EwCovarianceSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
+#[derive(Io)]
+pub(crate) struct CovIo<'a> {
+    moments: Input<'a, CovState>,
+    value: Output<'a, f64>,
+}
 
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
+#[derive(Params)]
+pub(crate) struct EwCovSignal {
+    #[param(default = DEFAULT_MIN_SAMPLES, min = 2)]
+    min_samples: usize,
+    #[param(default = DEFAULT_MIN_W_SUM, min = 0)]
+    min_w_sum: f64,
+}
+
+#[signal(name = "EWCov", params = Self)]
+impl EwCovSignal {
+    #[on(change, ignore_cleanup)]
+    fn read(&mut self, io: CovIo<'_>) {
+        io.value.write_or_invalidate(
+            io.moments
+                .get()
+                .and_then(|m| m.compute(CovOutput::Cov, self.min_samples, 0., self.min_w_sum)),
+        );
     }
 }
 
-impl Signal for EwCovarianceSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
+#[derive(Params)]
+struct EstimateParams {
+    #[param(default = DEFAULT_MIN_SAMPLES, min = 2)]
+    min_samples: usize,
+    #[param(default = DEFAULT_MIN_VAR, min = 0)]
+    min_var: f64,
+    #[param(default = DEFAULT_MIN_W_SUM, min = 0)]
+    min_w_sum: f64,
+}
+
+impl EstimateParams {
+    fn read(&self, io: CovIo<'_>, output: CovOutput) {
+        io.value.write_or_invalidate(
+            io.moments
+                .get()
+                .and_then(|m| m.compute(output, self.min_samples, self.min_var, self.min_w_sum)),
+        );
+    }
+}
+
+pub(crate) struct EwBetaSignal(EstimateParams);
+
+#[signal(name = "EWBeta")]
+impl EwBetaSignal {
+    #[init]
+    fn init(params: EstimateParams) -> Result<Self, BuildError> {
+        Ok(Self(params))
     }
 
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
+    #[on(change, ignore_cleanup)]
+    fn read(&mut self, io: CovIo<'_>) {
+        self.0.read(io, CovOutput::Beta);
+    }
+}
+
+pub(crate) struct EwCorrSignal(EstimateParams);
+
+#[signal(name = "EWCorr")]
+impl EwCorrSignal {
+    #[init]
+    fn init(params: EstimateParams) -> Result<Self, BuildError> {
+        Ok(Self(params))
     }
 
-    fn gating_clock(&self) -> Option<&SignalId> {
-        Some(self.clock.id())
+    #[on(change, ignore_cleanup)]
+    fn read(&mut self, io: CovIo<'_>) {
+        self.0.read(io, CovOutput::Corr);
+    }
+}
+
+pub(crate) struct EwResidualSignal(EstimateParams);
+
+#[signal(name = "EWResidual")]
+impl EwResidualSignal {
+    #[init]
+    fn init(params: EstimateParams) -> Result<Self, BuildError> {
+        Ok(Self(params))
     }
 
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.x.resolve(ctx);
-        self.y.resolve(ctx);
-        self.clock.resolve(ctx);
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_from_context(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_from_context(ctx)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
+    #[on(change, ignore_cleanup)]
+    fn read(&mut self, io: CovIo<'_>) {
+        self.0.read(io, CovOutput::Residual);
     }
 }
 
@@ -467,11 +368,13 @@ mod tests {
             ("demean", json!("false")),
             ("min_w_sum", json!(-0.5)),
         ] {
-            let config = serde_json::from_value(json!({
-                "id": "c", "type": "EWCovariance", "x": "x", "y": "y", "clock": "k",
-                (expected): value
-            }))
-            .unwrap();
+            let mut spec = if expected.starts_with("min_") {
+                json!({"id": "c", "type": "EWBeta", "moments": "state"})
+            } else {
+                json!({"id": "c", "type": "EWMoments", "x": "x", "y": "y", "clock": "k"})
+            };
+            spec[expected] = value;
+            let config = serde_json::from_value(spec).unwrap();
             let error =
                 SignalGraph::from_configs(&[config], &SignalRegistry::with_builtins()).err();
             assert!(
@@ -482,15 +385,46 @@ mod tests {
     }
 
     #[test]
+    fn moments_publish_only_new_samples_and_changes_in_input_validity() {
+        let configs = [
+            json!({"id":"x","type":"Midpoint","instrument":"EX.A"}),
+            json!({"id":"y","type":"Midpoint","instrument":"EX.B"}),
+            json!({"id":"on","type":"Constant","value":1}),
+            json!({"id":"moments","type":"EWMoments","x":"x","y":"y","clock":"on"}),
+        ]
+        .map(|config| serde_json::from_value(config).unwrap());
+        let mut graph =
+            SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+        let published = |notes: Vec<crate::SignalNotification>| {
+            notes.iter().any(|n| n.id.as_str() == "moments")
+        };
+        graph.set_now_ns(SEC);
+        assert!(!published(apply_book(&mut graph, "EX.A", 1., 3.)));
+        assert!(published(apply_book(&mut graph, "EX.B", 3., 5.)));
+        assert!(!published(apply_book(&mut graph, "EX.A", 2., 4.)));
+        graph.set_now_ns(2 * SEC);
+        assert!(published(apply_book_from_levels(
+            &mut graph,
+            "EX.B",
+            vec![],
+            vec![(5., 1.)]
+        )));
+        assert!(!published(apply_book(&mut graph, "EX.A", 3., 5.)));
+        assert!(published(apply_book(&mut graph, "EX.B", 3., 5.)));
+    }
+
+    #[test]
     fn samples_once_when_clock_recovers_without_a_value_change() {
         let instrument = "BINANCE.BTCUSDTP";
         let configs = [
             json!({"id": "clk", "type": "Midpoint", "instrument": instrument}),
             json!({"id": "x", "type": "Constant", "value": 1.0}),
             json!({"id": "y", "type": "Constant", "value": 2.0}),
-            json!({"id": "two", "type": "EWCovariance", "x": "x", "y": "y", "clock": "clk", "min_samples": 2}),
-            json!({"id": "three", "type": "EWCovariance", "x": "x", "y": "y", "clock": "clk", "min_samples": 3}),
-        ].map(|config| serde_json::from_value(config).unwrap());
+            json!({"id":"moments","type":"EWMoments","x":"x","y":"y","clock":"clk"}),
+            json!({"id":"two","type":"EWBeta","moments":"moments","min_samples":2}),
+            json!({"id":"three","type":"EWBeta","moments":"moments","min_samples":3}),
+        ]
+        .map(|config| serde_json::from_value(config).unwrap());
         let mut graph =
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
         graph.set_now_ns(SEC);
@@ -531,7 +465,6 @@ mod tests {
             CovOutput::Corr,
             CovOutput::Beta,
             CovOutput::Cov,
-            CovOutput::R2,
             CovOutput::Residual,
         ] {
             let value = |state: &CovState| {
@@ -620,20 +553,35 @@ mod tests {
             signal_config("mx", "Midpoint", vec![("instrument", json!(x))]),
             signal_config("my", "Midpoint", vec![("instrument", json!(y))]),
         ];
-        for output in ["beta", "corr", "r2", "residual", "cov"] {
-            configs.push(signal_config(
-                output,
-                "EWCovariance",
-                vec![
-                    ("x", json!("mx")),
-                    ("y", json!("my")),
-                    ("clock", json!("clk")),
-                    ("output", json!(output)),
-                    ("min_samples", json!(3)),
-                    ("min_var", json!(0)),
-                ],
-            ));
+        configs.push(signal_config(
+            "stats",
+            "EWMoments",
+            vec![
+                ("x", json!("mx")),
+                ("y", json!("my")),
+                ("clock", json!("clk")),
+            ],
+        ));
+        for (id, ty) in [
+            ("beta", "EWBeta"),
+            ("corr", "EWCorr"),
+            ("cov", "EWCov"),
+            ("residual", "EWResidual"),
+        ] {
+            let mut params = vec![("moments", json!("stats")), ("min_samples", json!(3))];
+            if ty != "EWCov" {
+                params.push(("min_var", json!(0)));
+            }
+            configs.push(signal_config(id, ty, params));
         }
+        configs.push(signal_config(
+            "r2",
+            "Expression",
+            vec![
+                ("expression", json!("s0 * s0")),
+                ("signals", json!(["corr"])),
+            ],
+        ));
         let mut graph =
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
         let tick = |graph: &mut SignalGraph, ts| {
@@ -696,10 +644,6 @@ mod tests {
         let expected_corr = 144.0 / (104.0_f64.sqrt() * 208.0_f64.sqrt());
         assert!((st.compute(CovOutput::Corr, 3, 0.0, 0.0).unwrap() - expected_corr).abs() < 1e-12);
         assert!(
-            (st.compute(CovOutput::R2, 3, 0.0, 0.0).unwrap() - expected_corr * expected_corr).abs()
-                < 1e-12
-        );
-        assert!(
             (st.compute(CovOutput::Residual, 3, 0.0, 0.0).unwrap() - (-2.0 / 13.0)).abs() < 1e-12
         );
 
@@ -718,15 +662,13 @@ mod tests {
             (st.compute(CovOutput::Residual, 3, 0.0, 0.0).unwrap() - (-2.0 / 13.0)).abs() < 1e-12
         );
 
-        // Extreme scale (1e100) must not overflow Corr/R2 to NaN.
+        // Extreme scale (1e100) must not overflow Corr to NaN.
         let mut big = CovState::new(10.0, true);
         big.advance(SEC, Some(1e100), Some(2e100));
         big.advance(2 * SEC, Some(2e100), Some(4e100));
         big.advance(3 * SEC, Some(3e100), Some(6e100));
         let c_big = big.compute(CovOutput::Corr, 3, 0.0, 0.0).unwrap();
-        let r2_big = big.compute(CovOutput::R2, 3, 0.0, 0.0).unwrap();
         assert!((c_big - 1.0).abs() < 1e-12);
-        assert!((r2_big - 1.0).abs() < 1e-12);
 
         // Overflowing dx*dx (> f64::MAX) resets CovState cleanly and recovers on subsequent finite ticks.
         big.advance(4 * SEC, Some(1e200), Some(1e200));
@@ -777,10 +719,11 @@ mod tests {
         ov.advance(3 * SEC, Some(2.0), Some(4.0));
         assert!((ov.compute(CovOutput::Beta, 2, 0.0, 0.0).unwrap() - 2.0).abs() < 1e-12);
 
-        // Factory must keep demean=true and demean=false in separate CovState groups.
+        // The graph must keep demean=true and demean=false in separate CovState groups.
         let inst_x = "BINANCE.BTCUSDTP";
         let inst_y = "HYPERLIQUID.MONUSDCP";
-        let configs: Vec<monte_config::SignalConfig> = vec![
+        let configs: Vec<monte_config::SignalConfig> =
+            vec![
             serde_json::from_value(
                 json!({"id": "clk", "type": "TimeClock", "interval_seconds": 1.0}),
             )
@@ -790,13 +733,19 @@ mod tests {
             serde_json::from_value(json!({"id": "my", "type": "Midpoint", "instrument": inst_y}))
                 .unwrap(),
             serde_json::from_value(json!({
-                "id": "b_dm", "type": "EWCovariance", "x": "mx", "y": "my", "clock": "clk",
-                "output": "beta", "half_life_s": 100.0, "min_samples": 2, "min_var": 0.0, "demean": true
+                "id": "b_dm", "type": "EWMoments", "x": "mx", "y": "my", "clock": "clk",
+                "half_life_s": 100.0, "demean": true
+            })).unwrap(),
+            serde_json::from_value(json!({
+                "id":"b_dm_beta", "type":"EWBeta", "moments":"b_dm", "min_samples":2, "min_var":0.0
             }))
             .unwrap(),
             serde_json::from_value(json!({
-                "id": "b_zm", "type": "EWCovariance", "x": "mx", "y": "my", "clock": "clk",
-                "output": "beta", "half_life_s": 100.0, "min_samples": 2, "min_var": 0.0, "demean": false
+                "id": "b_zm", "type": "EWMoments", "x": "mx", "y": "my", "clock": "clk",
+                "half_life_s": 100.0, "demean": false
+            })).unwrap(),
+            serde_json::from_value(json!({
+                "id":"b_zm_beta", "type":"EWBeta", "moments":"b_zm", "min_samples":2, "min_var":0.0
             }))
             .unwrap(),
         ];
@@ -812,7 +761,7 @@ mod tests {
             graph.on_time_clock(ts, &[SEC]);
             graph.on_after_packet();
         }
-        assert_eq!(num(&graph, "b_dm"), 0.0);
-        assert!((num(&graph, "b_zm") - 2.0).abs() < 1e-12);
+        assert_eq!(num(&graph, "b_dm_beta"), 0.0);
+        assert!((num(&graph, "b_zm_beta") - 2.0).abs() < 1e-12);
     }
 }

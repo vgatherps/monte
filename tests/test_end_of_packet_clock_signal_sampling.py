@@ -21,7 +21,7 @@ from monte.signal_sampling import (
     BookSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
 from monte.signals import (
-    Aggregate, BollingerBand, Constant, EMA, EWCovariance, Expression, Microprice,
+    Aggregate, BollingerBands, Constant, EMA, EWCovariance, Expression, Microprice,
     RollingRank, TreeEnsemble, WeightedEMA,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
@@ -41,7 +41,7 @@ CLOCKED_EMA = EMA(AVERAGE, CLOCK, LENGTH)
 HELD = (
     CLOCKED_EMA,
     WeightedEMA(AVERAGE, PACKETS, CLOCK, LENGTH),
-    BollingerBand(AVERAGE, CLOCK, LENGTH, Constant(2.0), "upper"),
+    BollingerBands(AVERAGE, CLOCK, LENGTH, Constant(2.0)).upper,
     RollingRank(AVERAGE, CLOCK, 4, "median", min_periods=2),
     RollingRank(AVERAGE, CLOCK, 4, "iqr"),
     EWCovariance(
