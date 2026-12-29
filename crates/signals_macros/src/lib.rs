@@ -315,16 +315,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             }
         });
     }
-    if single_book && !declared.contains("multi_book") {
-        routes.push(quote!(multi_book: Some(Self::__monte_multi_book),));
-        wrappers.push(quote! {
-            unsafe fn __monte_multi_book(ptr: *mut u8, frame: &::monte_signals::author::Frame<'_>,
-                                        event: &::monte_signals::prelude::FeedMultiLevelBookUpdate<'_>) -> u64 {
-                // SAFETY: the single and multi-book handlers use the same typed node.
-                unsafe { Self::__monte_book(ptr, frame, &event.as_book_update()) }
-            }
-        });
-    }
     let make = match init {
         Some((id, 0)) => quote!(Self::#id()),
         Some((id, 1)) => quote!(Self::#id(params)),

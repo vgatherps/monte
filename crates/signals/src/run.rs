@@ -324,16 +324,17 @@ impl Engine {
 }
 
 macro_rules! feed {
-    ($method:ident, $kind:ident, $field:ident, $event:ty, $indices:ident, $ids:ident) => {
-        pub(super) fn $method(&mut self, event: &$event, notes: &mut Vec<SignalNotification>) {
-            let subs = event.feed.subscriptions();
+    ($method:ident, $kind:ident, $indices:ident, $ids:ident) => {
+        fn $method(&mut self, feed: &Feed, invoke: impl Fn(&Handlers, *mut u8, &Frame<'_>) -> u64,
+                   notes: &mut Vec<SignalNotification>) {
+            let subs = feed.subscriptions();
             if let Some(indices) = subs.$indices(self.id) {
                 if indices.is_empty() { return; }
-                self.engine.deliver(indices.iter().copied(), invoke!($field, event),
+                self.engine.deliver(indices.iter().copied(), invoke,
                     #[cfg(feature = "profiling")] Callback::Feed(SignalEventKind::$kind), notes);
             } else if !subs.$ids().is_empty() {
                 let indices = subs.$ids().iter().filter_map(|id| self.node_indices.get(id).copied());
-                self.engine.deliver(indices, invoke!($field, event),
+                self.engine.deliver(indices, invoke,
                     #[cfg(feature = "profiling")] Callback::Feed(SignalEventKind::$kind), notes);
             }
         }
@@ -341,9 +342,30 @@ macro_rules! feed {
 }
 
 impl SignalGraph {
-    feed!(book_event, Book, book, FeedBookUpdate<'_>, book_update_subscriber_indices_for_graph, book_update_subscribers);
-    feed!(multi_book_event, Book, multi_book, FeedMultiLevelBookUpdate<'_>, book_update_subscriber_indices_for_graph, book_update_subscribers);
-    feed!(trade_event, Trade, trade, FeedTradeUpdate<'_>, trade_update_subscriber_indices_for_graph, trade_update_subscribers);
+    feed!(deliver_book, Book, book_update_subscriber_indices_for_graph, book_update_subscribers);
+    feed!(deliver_trade, Trade, trade_update_subscriber_indices_for_graph, trade_update_subscribers);
+
+    pub(super) fn book_event(&mut self, event: &FeedBookUpdate<'_>, notes: &mut Vec<SignalNotification>) {
+        self.deliver_book(event.feed, invoke!(book, event), notes);
+    }
+
+    pub(super) fn multi_book_event(&mut self, event: &FeedMultiLevelBookUpdate<'_>, notes: &mut Vec<SignalNotification>) {
+        if event.feed.subscriptions().book_update_subscribers().is_empty() { return; }
+        // The single-level view owns a copy of the last update. Share it across readers.
+        let single = event.as_book_update();
+        self.deliver_book(event.feed, |table, ptr, frame| {
+            // SAFETY: deliver pairs both handlers with their own graph node.
+            unsafe {
+                if let Some(batch) = table.multi_book { batch(ptr, frame, event) }
+                else if let Some(book) = table.book { book(ptr, frame, &single) }
+                else { 0 }
+            }
+        }, notes);
+    }
+
+    pub(super) fn trade_event(&mut self, event: &FeedTradeUpdate<'_>, notes: &mut Vec<SignalNotification>) {
+        self.deliver_trade(event.feed, invoke!(trade, event), notes);
+    }
 
     pub(super) fn scalar_event(&mut self, event: &FeedScalarUpdate<'_>, notes: &mut Vec<SignalNotification>) {
         let ids = event.feed.subscriptions().scalar_update_subscribers();
