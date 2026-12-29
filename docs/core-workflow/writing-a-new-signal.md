@@ -243,8 +243,8 @@ To read event time, declare `now: Now<'a>` and call `io.now.ns()`.
 Add `#[on(now)]` only if a new timestamp should trigger a calculation.
 
 Use `pricing: BookPricing<'a>` to share the current feed's depth calculations
-between handlers. Call `io.pricing.price_for_size`, `price_for_notional`,
-`resting_quantity` or `price_for_resting_quantity` with `event.feed` and the
+between handlers. Call `io.pricing.price_for_size`, `price_for_notional`
+or `price_for_resting_quantity` with `event.feed` and the
 side to read. See [PricesForSize](../../crates/signals/src/signals/price_for_size.rs).
 
 Use `orders: OwnOrders<'a>` to read this strategy's resting orders with
