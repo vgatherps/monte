@@ -38,6 +38,7 @@ the clock is active. While inactive, the ensemble holds both its last value
 and its validity, even if a feature becomes invalid. For example, with
 `clock=TimeClock(0.1)`, the ensemble evaluates the latest features every 100 ms.
 
+A finite input that overflows to infinity when cast to `f32` counts as missing.
 An evaluation produces an invalid output if any feature is invalid or
 non-finite with `allow_missing=False`, or if the accumulated margin or final
 output after `link(...)` is non-finite.
