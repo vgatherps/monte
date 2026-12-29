@@ -107,6 +107,7 @@ class StrategyDefinitionTests(unittest.TestCase):
                     },
                 ],
                 "signals": [
+                    *(side.to_json() for side in coinbase.dependencies()),
                     coinbase.to_json(),
                     {
                         "id": okx.id,
