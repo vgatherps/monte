@@ -43,6 +43,8 @@ impl Dispatch<'_> {
         let slot = unsafe { self.frame.pending.add(block) };
         let word = unsafe { *slot };
         if word & through == 0 { return; }
+        // Take the word before calling user code: a caught panic must not retry it.
+        unsafe { *slot = 0; }
         let deferred = if BATCH { self.batch.as_ref().unwrap().masks[block] & through } else { 0 };
         let left = if deferred == 0 {
             self.run_word::<LIMITED, false, TIMED>(block, table, word, through)
@@ -51,7 +53,7 @@ impl Dispatch<'_> {
             self.batch.as_mut().unwrap().defer(block, left & deferred);
             left
         };
-        unsafe { *slot = if LIMITED { left & !through } else { 0 }; }
+        if LIMITED { unsafe { *slot = left & !through; } }
     }
 
     #[inline(always)]

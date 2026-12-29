@@ -7,6 +7,38 @@ use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
 use std::collections::BTreeSet;
 
 #[test]
+fn a_caught_panic_does_not_retry_the_handler_on_an_unrelated_event() {
+    #[derive(Default)]
+    struct FailOnce(bool);
+    #[derive(Io)]
+    struct PassIo<'a> { input: Input<'a, f64>, value: Output<'a, f64> }
+    #[signal(name = "FailOnce")]
+    impl FailOnce {
+        #[on(change, ignore_cleanup)]
+        fn update(&mut self, io: PassIo<'_>) {
+            if !std::mem::replace(&mut self.0, true) { panic!("first call"); }
+            io.value.write_or_invalidate(io.input.get());
+        }
+    }
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<FailOnce>();
+    let configs = [
+        signal_config("a", "Midpoint", vec![("instrument", "EX.A".into())]),
+        signal_config("b", "Midpoint", vec![("instrument", "EX.B".into())]),
+        signal_config("reader", "FailOnce", vec![("input", "a".into())]),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        apply_book(&mut graph, "EX.A", 10., 12.);
+    }));
+    assert!(caught.is_err());
+    apply_book(&mut graph, "EX.B", 20., 22.);
+    assert!(!graph.is_valid(&"reader".into()));
+    apply_book(&mut graph, "EX.A", 11., 13.);
+    assert_eq!(graph.signal_value(&"reader".into()), Some(12.0.into()));
+}
+
+#[test]
 fn filtered_diamond_propagates_once_across_multiple_pending_words() {
     use serde_json::json;
 
