@@ -34,37 +34,46 @@ struct Dispatch<'a> {
 }
 
 impl Dispatch<'_> {
-    /// Per node: find and clear the lowest bit, load the function and offset,
-    /// call (node_ptr, &frame), OR the result into the register. One AND in
-    /// the block containing the settle limit. Never reload the current word:
-    /// the writer returns local readers and writes only to later blocks.
     #[inline(always)]
     fn block<const LIMITED: bool, const BATCH: bool, const TIMED: bool>(
         &mut self, block: usize, table: &[Target], through: u64,
     ) {
-        // SAFETY: pending contains only validated node indices. Tables have one
-        // target per node, installed with that node's concrete handler type.
-        unsafe {
-            let slot = self.frame.pending.add(block);
-            let mut word = *slot;
-            if word & through == 0 { return; }
-            let deferred = if BATCH { self.batch.as_ref().unwrap().masks[block] } else { 0 };
-            let allowed = through & !deferred;
-            loop {
-                let next = if LIMITED || BATCH { word & allowed } else { word };
-                if next == 0 { break; }
-                let index = block * 64 + next.trailing_zeros() as usize;
-                if BATCH { word ^= next & next.wrapping_neg(); } else { word &= word - 1; }
+        // SAFETY: pending has one word per block. Handlers return local readers
+        // and write only to later blocks, so the word stays in a register.
+        let slot = unsafe { self.frame.pending.add(block) };
+        let word = unsafe { *slot };
+        if word & through == 0 { return; }
+        let deferred = if BATCH { self.batch.as_ref().unwrap().masks[block] & through } else { 0 };
+        let left = if deferred == 0 {
+            self.run_word::<LIMITED, false, TIMED>(block, table, word, through)
+        } else {
+            let left = self.run_word::<true, true, TIMED>(block, table, word, through & !deferred);
+            self.batch.as_mut().unwrap().defer(block, left & deferred);
+            left
+        };
+        unsafe { *slot = if LIMITED { left & !through } else { 0 }; }
+    }
+
+    #[inline(always)]
+    fn run_word<const LIMITED: bool, const DEFER: bool, const TIMED: bool>(
+        &mut self, block: usize, table: &[Target], mut word: u64, allowed: u64,
+    ) -> u64 {
+        loop {
+            let next = if LIMITED { word & allowed } else { word };
+            if next == 0 { return word; }
+            let index = block * 64 + next.trailing_zeros() as usize;
+            // Only deferred nodes can leave a lower bit set.
+            if DEFER { word ^= next & next.wrapping_neg(); } else { word &= word - 1; }
+            #[cfg(feature = "profiling")]
+            let start = TIMED.then(Instant::now);
+            // SAFETY: every pending index names a node with a matching handler and offset.
+            unsafe {
                 let target = *table.get_unchecked(index);
                 let node = self.frame.nodes.add(target.offset as usize);
-                #[cfg(feature = "profiling")]
-                let start = TIMED.then(Instant::now);
                 word |= (target.handler)(node, &self.frame);
-                #[cfg(feature = "profiling")]
-                if let Some(start) = start { self.record_change(index, table, start); }
             }
-            if BATCH { self.batch.as_mut().unwrap().defer(block, word & through); }
-            *slot = if LIMITED { word & !through } else { 0 };
+            #[cfg(feature = "profiling")]
+            if let Some(start) = start { self.record_change(index, table, start); }
         }
     }
 

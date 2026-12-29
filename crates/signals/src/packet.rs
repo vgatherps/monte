@@ -230,6 +230,33 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_block_feeds_a_deferred_packet_valuation() {
+        let mut configs = vec![signal_config("mid", "Midpoint", vec![("instrument", json!("EX.A"))])];
+        let mut input = String::from("mid");
+        for i in 0..70 {
+            let next = format!("increment:{i}");
+            configs.push(signal_config(&next, "Expression", vec![
+                ("signals", json!([input])), ("expression", json!("s0 + 1")),
+            ]));
+            input = next;
+        }
+        configs.push(signal_config("fair", "LinearCombination", vec![
+            ("signals", json!([input])), ("weights", json!([2.])),
+        ]));
+        let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+        let fair = SignalId::from("fair");
+        graph.configure_packet_valuations([&fair].into_iter(), std::iter::empty());
+        graph.begin_packet_valuations();
+        let mut out = apply_book(&mut graph, "EX.A", 10., 12.);
+        out.extend(apply_book(&mut graph, "EX.A", 12., 14.));
+        assert_eq!(graph.signal_value(&input.as_str().into()), Some(83.0.into()));
+        assert!(!graph.is_valid(&fair));
+        graph.finish_packet_valuations(&mut out);
+        assert_eq!(graph.signal_value(&fair), Some(166.0.into()));
+        assert_eq!(out.iter().filter(|n| n.id == fair).count(), 1);
+    }
+
+    #[test]
     fn batches_a_chain_and_skips_a_round_trip() {
         let mut g = graph(None);
         enable(&mut g);
