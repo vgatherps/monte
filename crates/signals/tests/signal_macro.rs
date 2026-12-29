@@ -467,6 +467,69 @@ fn generic_signals_capture_a_custom_value_only_when_registered() {
 }
 
 #[test]
+fn custom_output_mutation_preserves_storage_and_controls_wakeups() {
+    #[derive(Default)]
+    struct Count(u64);
+    impl Value for Count { const NAME: &'static str = "Count"; }
+    #[derive(Default)]
+    struct Counter;
+    #[derive(Io)]
+    struct CounterIo<'a> { now: Now<'a>, count: Output<'a, Count> }
+    #[signal(name = "Counter")]
+    impl Counter {
+        #[on(now)]
+        fn advance(&mut self, mut io: CounterIo<'_>) {
+            match io.now.ns() {
+                1 | 3 | 6 => io.count.untriggered_mut().0 += 1,
+                2 | 7 => io.count.triggered_mut().0 += 1,
+                4 => {
+                    io.count.untriggered_mut().0 += 1;
+                    io.count.trigger();
+                }
+                5 => io.count.invalidate(),
+                _ => unreachable!(),
+            }
+        }
+    }
+    #[derive(Default)]
+    struct Reader { address: Option<usize> }
+    #[derive(Io)]
+    struct ReadIo<'a> { count: Input<'a, Count>, seen: Output<'a, f64> }
+    #[signal(name = "Reader")]
+    impl Reader {
+        #[on(change, ignore_cleanup)]
+        fn read(&mut self, io: ReadIo<'_>) {
+            if let Some(count) = io.count.get() {
+                let address = std::ptr::from_ref(count).addr();
+                assert_eq!(*self.address.get_or_insert(address), address);
+                io.seen.emit(count.0 as f64);
+            } else {
+                io.seen.invalidate();
+            }
+        }
+    }
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Counter>();
+    registry.register_signal::<Reader>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"counter", "type":"Counter"}, {"id":"reader", "type":"Reader", "count":"counter"}
+    ])).unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    for (now, wake, expected) in [
+        (1, false, None), (2, true, Some(2.)), (3, false, Some(2.)), (4, true, Some(4.)),
+        (5, true, None), (6, false, None), (7, true, Some(6.)),
+    ] {
+        let events = graph.set_now_ns(now);
+        assert_eq!(graph.is_valid(&"counter".into()), expected.is_some());
+        assert_eq!(graph.is_valid(&"reader".into()), expected.is_some());
+        assert_eq!(events.iter().any(|n| n.id.as_str() == "reader"), wake);
+        if let Some(value) = expected {
+            assert_eq!(graph.signal_value(&"reader".into()), Some(SignalValue::Number(value)));
+        }
+    }
+}
+
+#[test]
 fn custom_values_flow_between_signals() {
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<Quotes>();

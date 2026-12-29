@@ -706,6 +706,43 @@ impl<'a, T: ValueKind> Port<'a> for Output<'a, T> {
     }
 }
 
+// A custom output shares its cell with the graph, not with its inputs. Keep
+// ownership of the allocation until the mutable borrow of the port ends.
+struct StoredMut<'a, T: Value> {
+    cell: &'a Cell<Stored>,
+    value: Option<Box<T>>,
+}
+
+impl<T: Value> std::ops::Deref for StoredMut<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T { self.value.as_deref().unwrap() }
+}
+
+impl<T: Value> std::ops::DerefMut for StoredMut<'_, T> {
+    fn deref_mut(&mut self) -> &mut T { self.value.as_deref_mut().unwrap() }
+}
+
+impl<T: Value> Drop for StoredMut<'_, T> {
+    fn drop(&mut self) { self.cell.set(Some(self.value.take().unwrap())); }
+}
+
+impl<T: Value> Output<'_, T> {
+    /// Publish the stored value and wake readers, even if it compares equal.
+    pub fn trigger(self) { self.flags.set(VALID | EMITTED); }
+
+    /// Mutate the stored value in place without publishing or changing validity.
+    pub fn untriggered_mut(&mut self) -> impl std::ops::DerefMut<Target = T> + '_ where T: Default {
+        let value = self.cell.take().map_or_else(Box::<T>::default, |v| v.downcast::<T>().unwrap());
+        StoredMut { cell: self.cell, value: Some(value) }
+    }
+
+    /// Mutate the stored value in place and publish it after this callback.
+    pub fn triggered_mut(&mut self) -> impl std::ops::DerefMut<Target = T> + '_ where T: Default {
+        self.flags.set(VALID | EMITTED);
+        self.untriggered_mut()
+    }
+}
+
 impl<T: ValueKind> Output<'_, T> {
     #[inline(always)]
     pub fn set(self, value: T) where T: PartialEq {

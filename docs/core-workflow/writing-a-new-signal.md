@@ -313,6 +313,12 @@ build time. Only `Input<'a, T>` and `Inputs<'a, T>` of the same type can
 read the value. To sample a field or show it in the runner, publish that
 field as a separate `f64`, `i128` or `String` output.
 
+For a custom value with `Default`, `io.touch.triggered_mut()` gives mutable
+access and wakes readers. `untriggered_mut()` changes neither validity nor
+notifications. Drop the guard, then call `io.touch.trigger()` to publish the
+value or `io.touch.invalidate()` to keep the state without publishing it.
+The first mutable access creates the value. Later calls reuse it.
+
 ## Python Wrapper
 After registering your signal, generate its Python class from the registry.
 The class exposes a typed property for each named output. Numeric inputs
