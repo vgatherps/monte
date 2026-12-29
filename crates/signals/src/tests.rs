@@ -58,7 +58,9 @@ fn equal_zero_changes_sign_only_when_it_becomes_valid_again() {
     let invalid = graph.signal_snapshot(&zero).unwrap();
     assert!(!invalid.is_valid);
     assert_eq!(invalid.value.as_f64().unwrap().to_bits(), 0.0f64.to_bits());
-    apply_book(&mut graph, "EX.A", 2.5, 3.5);
+    assert!(apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]).is_empty());
+    let changes = apply_book(&mut graph, "EX.A", 2.5, 3.5);
+    assert_notification(&changes, "zero", false, true);
     let restored = graph.signal_snapshot(&zero).unwrap();
     assert!(restored.is_valid);
     assert_eq!(restored.value.as_f64().unwrap().to_bits(), (-0.0f64).to_bits());

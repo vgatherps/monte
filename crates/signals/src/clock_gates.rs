@@ -279,6 +279,32 @@ fn probe_registry() -> SignalRegistry {
 }
 
 #[test]
+fn an_already_woken_reader_sees_the_clock_fall() {
+    #[derive(Default)]
+    struct Observe;
+    #[signal(name = "Observe")]
+    impl Observe {
+        #[on(change, while_active(clock))]
+        fn see(&mut self, io: ProbeIo<'_>) {
+            io.calls.set(if io.clock.active() { 1.0 } else { 0.0 });
+        }
+    }
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Observe>();
+    let configs = [
+        config("mid", "Midpoint", json!({"instrument":"EX.A"})),
+        config("clock", "Expression", json!({"signals":["mid"], "expression":"2 - s0"})),
+        config("seen", "Observe", json!({"input":"mid", "clock":"clock"})),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    apply_book(&mut graph, "EX.A", 0.5, 1.5);
+    assert_eq!(graph.signal_value(&"seen".into()), Some(1.0.into()));
+    // The midpoint wakes both readers while the old clock is still active.
+    apply_book(&mut graph, "EX.A", 1.5, 2.5);
+    assert_eq!(graph.signal_value(&"seen".into()), Some(0.0.into()));
+}
+
+#[test]
 fn rejects_a_gating_clock_that_is_not_a_dependency() {
     #[derive(Default)]
     struct Broken;

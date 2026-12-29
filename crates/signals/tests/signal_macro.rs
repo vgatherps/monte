@@ -292,6 +292,7 @@ fn packet_changes_propagate_through_impulses_expressions_and_resets() {
         snapshot.value.as_f64().unwrap()
     };
     assert_eq!(value(&graph, "bare"), 0.0);
+    assert!(graph.on_before_end_of_packet().is_empty());
     graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
     assert_eq!(value(&graph, "sum"), 800.0);
     for time in [2, 3] {
@@ -306,6 +307,38 @@ fn packet_changes_propagate_through_impulses_expressions_and_resets() {
     assert_eq!(value(&graph, "sum"), 0.0);
     assert!(graph.on_after_packet().is_empty());
     assert_eq!(value(&graph, "sum"), 0.0);
+}
+
+#[test]
+fn cleanup_observes_both_after_packet_resets_together() {
+    #[derive(Default)]
+    struct Observe;
+    #[signal(name = "Observe")]
+    impl Observe {
+        #[on(change, cleanup)]
+        fn read(&mut self, io: TotalIo<'_>) {
+            let mut terms = io.terms.iter();
+            let first = terms.next().unwrap();
+            assert_eq!(first, terms.next().unwrap());
+            io.sum.set_or_invalidate(first);
+        }
+    }
+    let mut registry = SignalRegistry::new();
+    registry.register_signal::<Pulse>();
+    registry.register_signal::<Observe>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"a","type":"Pulse","instrument":"EX.A"},
+        {"id":"b","type":"Pulse","instrument":"EX.A"},
+        {"id":"seen","type":"Observe","terms":["a","b"]}
+    ])).unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let mut feed = Feed::new("EX.A");
+    graph.apply_feed_subscriptions(&mut feed);
+    let trade = TradeUpdate::new(1, Side::Buy, 10.0, 2.0);
+    graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
+    assert_eq!(graph.signal_value(&"seen".into()), Some(2.0.into()));
+    graph.on_after_packet();
+    assert_eq!(graph.signal_value(&"seen".into()), Some(0.0.into()));
 }
 
 struct Pair { instrument: InstrumentId }
