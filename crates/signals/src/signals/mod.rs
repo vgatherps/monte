@@ -48,7 +48,7 @@ pub(crate) use aggregate::RunningStatsSignal;
 pub(crate) use aggressor_trade_impulse::AggressorTradeSignal;
 pub(crate) use blockchain_attr::BlockchainSignal;
 pub(crate) use bollinger_band::BollingerBandsSignal;
-pub(crate) use book_field::{BookLevelSignal, BookCurveSignal};
+pub(crate) use book_field::{BookLevelPriceSignal, BookLevelQuantitySignal, BookCurveNearPriceSignal, BookCurveFarPriceSignal};
 pub(crate) use candle_field::CandleSignal;
 pub(crate) use cond::CondSignal;
 pub(crate) use constant::ConstantSignal;

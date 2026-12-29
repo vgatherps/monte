@@ -185,7 +185,7 @@ mod tests {
     fn a_count_of_levels_may_not_pass_what_a_feed_never_trims() {
         let field = |level: usize| {
             json!({
-                "type": "BookLevel", "side": "bid", "instrument": "COINBASE.BTCUSD",
+                "type": "BookLevelPrice", "side": "bid", "instrument": "COINBASE.BTCUSD",
                 "level": level,
             })
         };
@@ -209,7 +209,7 @@ mod tests {
         };
         let field = |level: usize| {
             excluding(json!({
-                "type": "BookLevel", "side": "bid", "level": level,
+                "type": "BookLevelPrice", "side": "bid", "level": level,
             }))
         };
         for kind in ["Midpoint", "Microprice"] {

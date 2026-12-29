@@ -5,7 +5,8 @@ from typing import ClassVar
 
 from monte.fit_signals.base import FitSignal
 from monte.signals import (
-    BookLevel,
+    BookLevelPrice,
+    BookLevelQuantity,
     Cond,
     Expression,
     Invalid,
@@ -68,7 +69,7 @@ class SpreadFilteredMidpointFitSignal(FitSignal):
     def get_signal(self) -> Cond:
         spread_ok = Expression(
             f"(s1 - s0) * 2 / (s1 + s0) <= {self.max_relative_spread}",
-            [BookLevel(self.instrument, "bid").price, BookLevel(self.instrument, "ask").price],
+            [BookLevelPrice(self.instrument, "bid"), BookLevelPrice(self.instrument, "ask")],
         )
         return Cond(spread_ok, Midpoint(self.instrument), Invalid())
 
@@ -165,9 +166,10 @@ class _TopOfBook:
     """Best-level fields of one instrument, and the guard both signals share."""
 
     def __init__(self, instrument: str) -> None:
-        bid, ask = BookLevel(instrument, "bid"), BookLevel(instrument, "ask")
-        self.bid, self.ask = bid.price, ask.price
-        self.bid_quantity, self.ask_quantity = bid.quantity, ask.quantity
+        self.bid = BookLevelPrice(instrument, "bid")
+        self.ask = BookLevelPrice(instrument, "ask")
+        self.bid_quantity = BookLevelQuantity(instrument, "bid")
+        self.ask_quantity = BookLevelQuantity(instrument, "ask")
 
     def usable(self, signal: Expression) -> Cond:
         """`signal`, invalid unless both sides rest and the book is uncrossed.

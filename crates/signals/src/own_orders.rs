@@ -181,11 +181,11 @@ impl CachedSide {
         }
     }
 
-    fn get(&self, index: usize) -> Option<AdjustedLevel> {
+    fn get(&self, index: usize) -> Option<&AdjustedLevel> {
         if self.has_own {
-            self.adjusted.get(index).copied()
+            self.adjusted.get(index)
         } else {
-            self.raw.get(index).copied()
+            self.raw.get(index)
         }
     }
 }
@@ -206,7 +206,7 @@ impl AdjustedBook {
         self.readers.insert(node, [bids, asks]).is_none()
     }
 
-    pub(crate) fn reader_level(&self, node: u32, side: Side, index: usize) -> Option<AdjustedLevel> {
+    pub(crate) fn reader_level(&self, node: u32, side: Side, index: usize) -> Option<&AdjustedLevel> {
         let depth = self.readers.get(&node)?[usize::from(side == Side::Sell)];
         if index >= depth { return None; }
         self.level(side, index)
@@ -235,7 +235,7 @@ impl AdjustedBook {
         self.ask.refresh(Side::Sell, own);
     }
 
-    pub(crate) fn level(&self, side: Side, index: usize) -> Option<AdjustedLevel> {
+    pub(crate) fn level(&self, side: Side, index: usize) -> Option<&AdjustedLevel> {
         match side {
             Side::Buy => self.bid.get(index),
             Side::Sell => self.ask.get(index),
@@ -243,7 +243,7 @@ impl AdjustedBook {
     }
 
     pub(crate) fn best(&self) -> (Option<AdjustedLevel>, Option<AdjustedLevel>) {
-        (self.bid.get(0), self.ask.get(0))
+        (self.bid.get(0).copied(), self.ask.get(0).copied())
     }
 }
 

@@ -19,7 +19,7 @@ from monte.market_data.colo import (
 from monte.signal_sampling import EndSampler, SignalSamplingSpec
 from monte.signal_sampling.historical_research import HistoricalResearchClient, HistoricalResearchConfig
 from monte.signals import (
-    BookLevel,
+    BookLevelPrice,
     Expression,
     MarketDataCounts,
     SidePriceForNotional,
@@ -197,7 +197,7 @@ def market_stats_signals(
     basis points.
     """
     clock = TimeClock(sample_interval_ms / 1000)
-    bid, ask = BookLevel(instrument, "bid").price, BookLevel(instrument, "ask").price
+    bid, ask = BookLevelPrice(instrument, "bid"), BookLevelPrice(instrument, "ask")
 
     def window(signal: Number, sample_signal: Number | None = None) -> RunningStats:
         return RunningStats(signal, sample_signal, start_ns=start_ns)

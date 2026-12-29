@@ -1,7 +1,8 @@
-# BookLevel and BookCurve
+# Book fields
 
-`BookLevel` exposes `price` and `quantity` on one side of the book at one
-depth. `BookCurve` exposes `near_price` and `far_price` there on AMM pools.
+`BookLevelPrice` and `BookLevelQuantity` read the price and total quantity
+at one depth on one side of the book. On AMM pools, `BookCurveNearPrice`
+and `BookCurveFarPrice` read the start and end prices of that range.
 
 - **Feed subscription:** book updates for `instrument`
 - **Impulse:** no
@@ -13,12 +14,12 @@ depth. `BookCurve` exposes `near_price` and `far_price` there on AMM pools.
 | `instrument` | `str` | required | Canonical instrument ID |
 | `side` | `str` | required | `"bid"` or `"ask"` |
 | `level` | `int` | `0` | Zero-based aggregate book level (`>= 0`) |
-| `exclude_own_orders` | `bool` | `false` | If `true`, reads the book without this strategy's own resting orders. `BookLevel` only |
+| `exclude_own_orders` | `bool` | `false` | If `true`, reads the book without this strategy's own resting orders. Price and quantity only |
 
 ## Behavior And Validity
 
 - Starts invalid until the first book update for `instrument`.
-- Updates on every book update for `instrument` and updates each output at
+- Reads the selected field on every book update for `instrument` at
   aggregate level `level`. An aggregate book merges all resting orders sharing
   the same price into one level, sorted best-first: bids from highest price
   down, asks from lowest price up, so `level=0` is always the top of book (best
@@ -42,19 +43,19 @@ depth. `BookCurve` exposes `near_price` and `far_price` there on AMM pools.
   - The requested `level` does not exist on that side.
   - With `exclude_own_orders=true`, reaching the requested level would require
     skipping 16 or more levels occupied entirely by our orders.
-  - For `BookCurve`, the level has no AMM curve range.
+  - For either curve price, the level has no AMM curve range.
 
 ## Python Usage
 
 ```python
-from monte.signals import BookCurve, BookLevel
+from monte.signals import BookLevelPrice, BookLevelQuantity
 
-best_bid = BookLevel("KURU2.MONUSDC", "bid").price
-best_ask_qty = BookLevel("KURU2.MONUSDC", "ask").quantity
+best_bid = BookLevelPrice("KURU2.MONUSDC", "bid")
+best_ask_qty = BookLevelQuantity("KURU2.MONUSDC", "ask")
 ```
 
-`BookField(instrument, "bid", "price")` still returns `BookLevel(instrument, "bid").price`.
-For `"near_price"` or `"far_price"` it selects the corresponding `BookCurve` output.
+`BookField(instrument, "bid", "price")` returns `BookLevelPrice(instrument, "bid")`.
+Pass `"quantity"`, `"near_price"` or `"far_price"` to select a different field.
 You cannot exclude own orders on an AMM curve.
 
 ## FitSignal
@@ -62,8 +63,7 @@ You cannot exclude own orders on an AMM curve.
 See [Fit Signals](fit-signals.md) for what a `FitSignal` is and how it adds
 fitting metadata and a stable feature name.
 
-`BookLevel` has no standalone `FitSignal` wrapper, but it is used as a building
-block in:
+These fit signals use book prices or quantities:
 
 - [`SpreadFilteredMidpointFitSignal`](fit-signals.md#spreadfilteredmidpointfitsignal)
 - [`TopOfBookImbalanceFitSignal`](fit-signals.md#topofbookimbalancefitsignal)
@@ -72,5 +72,5 @@ block in:
 
 - [`Midpoint`](midpoint.md), [`Microprice`](microprice.md): top-of-book
   composite prices.
-- [`Expression`](expression.md): combine multiple `BookLevel` outputs (for
+- [`Expression`](expression.md): combine book fields (for
   example, spread or imbalance).

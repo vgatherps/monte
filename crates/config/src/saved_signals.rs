@@ -166,7 +166,8 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
         if let (Some(ty), Some(id)) = (&s.signal_type, &s.id)
             && matches!(ty.as_str(),
                 "Trade" | "TradePacket" | "AggressorTrade" |
-                "BollingerBands" | "Candle" | "Blockchain" | "BookLevel" | "BookCurve" |
+                "BollingerBands" | "Candle" | "Blockchain" |
+                "BookLevelPrice" | "BookLevelQuantity" | "BookCurveNearPrice" | "BookCurveFarPrice" |
                 "SidePriceForSize" | "SidePriceForNotional" | "SidePriceForRestingQuantity" | "Expression" |
                 "BookDiff" | "OFIAdd" | "OFICancel" | "BookActivity" | "AmountBase" | "AmountNotional" | "AmountNormalized" |
                 "RollingWindow" | "WindowRank" | "WindowQ25" | "WindowMedian" | "WindowQ75" | "WindowLatest" |
@@ -214,12 +215,14 @@ pub fn upgrade_signals(signals: &mut Vec<SignalConfig>) -> Result<SignalAliases,
             }
             if params.get("exclude_own_orders") == Some(&Value::Bool(false)) { params.remove("exclude_own_orders"); }
             let kind = match field.as_str() {
-                "price" | "quantity" => "BookLevel",
+                "price" => "BookLevelPrice",
+                "quantity" => "BookLevelQuantity",
                 "near_price" | "far_price" if params.contains_key("exclude_own_orders") => return Err(invalid("exclude_own_orders")),
-                "near_price" | "far_price" => "BookCurve",
+                "near_price" => "BookCurveNearPrice",
+                "far_price" => "BookCurveFarPrice",
                 _ => return Err(invalid("field")),
             };
-            format!("{}.{field}", share(kind, params)?)
+            share(kind, params)?.to_string()
         } else if let Some(kind) = name.strip_prefix("PriceFor") {
             normalize_numbers(&mut params, &["target_qty", "target_notional", "max_depth_bps", "max_size"]);
             if kind == "RestingQuantity" {

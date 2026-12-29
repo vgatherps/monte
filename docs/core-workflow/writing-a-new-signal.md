@@ -216,7 +216,7 @@ separate node.
 Use a Signal parameter when a value can change during replay or live trading.
 For example, `EMA.length` accepts a Signal so callers can supply either a
 dynamic length or a fixed `20`. Use static configuration for choices
-fixed when the graph is built, such as `BookLevel.level`. Validate static
+fixed when the graph is built, such as `BookLevelPrice.level`. Validate static
 choices at construction and define what happens when a dynamic input becomes
 invalid or falls outside its allowed range.
 
@@ -427,7 +427,7 @@ using your example event sequence. [Measure the baseline](#measuring-efficiency)
   - `TradeSampler(instrument, intra_packet=True)` to inspect individual
     trades, or `EOPSignalSampler` for packet-final behavior. An `Expression`
     such as `signal > X` can sample only meaningful changes.
-  - market context columns: `BookLevel(instrument, "bid")` and `BookLevel(instrument, "ask")`
+  - market context columns: `BookLevelPrice(instrument, "bid")` and `BookLevelPrice(instrument, "ask")`
     each provide `price` and `quantity`. For trades use
     `Trade(instrument).signed_quantity`, and
     `Trade(instrument).price`.

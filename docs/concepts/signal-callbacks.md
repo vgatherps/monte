@@ -107,7 +107,7 @@ Every callback follows the same topological-order rule; they differ only in
 | What the Signal needs | Declare | Implement | Examples |
 | --- | --- | --- | --- |
 | Raw payload before the local `Feed` changes | `#[on(market_data(instrument, MarketDataUpdateFilter::TRADES))]` | `&MarketDataUpdate` | `AggressorTrade` |
-| Updated book | `#[on(book(instrument))]` | `&FeedBookUpdate` | `Midpoint`, `BookLevel`, `BookCurve` |
+| Updated book | `#[on(book(instrument))]` | `&FeedBookUpdate` | `Midpoint`, `BookLevelPrice`, `BookCurveNearPrice` |
 | Multi-level update or snapshot | `#[on(multi_book(instrument))]` | `&FeedMultiLevelBookUpdate` | `BookDiff` |
 | Normalized trade prints | `#[on(trade(instrument))]` | `&FeedTradeUpdate` | `Trade` |
 | Scalar feed values | `#[on(scalar(instrument))]` | Handler taking `&FeedScalarUpdate` | `ExternalScalar` |

@@ -354,7 +354,7 @@ impl<'a> OwnOrders<'a> {
     }
 
     /// The level after removing our resting orders, best first on each side.
-    pub fn level(self, instrument: &InstrumentId, side: monte_core::Side, index: usize) -> Option<crate::AdjustedLevel> {
+    pub fn level(self, instrument: &InstrumentId, side: monte_core::Side, index: usize) -> Option<&'a crate::AdjustedLevel> {
         self.0.adjusted_books.get(instrument)?.reader_level(self.1, side, index)
     }
 }

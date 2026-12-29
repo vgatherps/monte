@@ -6,9 +6,11 @@ from .generated import (
     AmountNotional,
     BookActivity,
     BookAmount,
-    BookCurve,
+    BookCurveFarPrice,
+    BookCurveNearPrice,
     BookDiff,
-    BookLevel,
+    BookLevelPrice,
+    BookLevelQuantity,
     Expression,
     OFIAdd,
     OFICancel,
@@ -27,16 +29,18 @@ def BookField(
     level: int = 0,
     exclude_own_orders: bool = False,
 ) -> Number:
-    """Select a price or quantity from BookLevel or a range endpoint from BookCurve."""
+    """Read one level’s price, quantity or AMM range endpoint."""
     if side not in ("bid", "ask"):
         raise ValueError("side must be 'bid' or 'ask'")
     if field in ("near_price", "far_price"):
         if exclude_own_orders:
             raise ValueError("exclude_own_orders applies to 'price' and 'quantity' only")
-        return getattr(BookCurve(instrument, side, level), field)
+        curve = BookCurveNearPrice if field == "near_price" else BookCurveFarPrice
+        return curve(instrument, side, level)
     if field not in ("price", "quantity"):
         raise ValueError("field must be 'price', 'quantity', 'near_price', or 'far_price'")
-    return getattr(BookLevel(instrument, side, level, exclude_own_orders), field)
+    value = BookLevelPrice if field == "price" else BookLevelQuantity
+    return value(instrument, side, level, exclude_own_orders)
 
 
 def _price(constructor, metric: str, instrument: str, *settings) -> Number:

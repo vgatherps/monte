@@ -1452,8 +1452,8 @@ fn parses_valid_signal_sampling_json() {
               "target_qty": 1000
             },
             {
-              "id": "BookLevel:kuru",
-              "type": "BookLevel", "side": "bid",
+              "id": "BookLevelPrice:kuru",
+              "type": "BookLevelPrice", "side": "bid",
               "instrument": "KURU2.MONUSDC"
             },
             {
@@ -1467,7 +1467,7 @@ fn parses_valid_signal_sampling_json() {
               "instrument": "COINBASE.MONUSD"
             }
           ],
-          "output_signals": ["BookLevel:kuru.price"],
+          "output_signals": ["BookLevelPrice:kuru"],
           "init_ts": 1699999900,
           "start_ts": 1700000000,
           "end_ts": 1700003600,
@@ -1491,7 +1491,7 @@ fn parses_valid_signal_sampling_json() {
     assert_eq!(config.signals.len(), 3);
     assert_eq!(
         config.output_signals,
-        vec![SignalId::from("BookLevel:kuru.price")]
+        vec![SignalId::from("BookLevelPrice:kuru")]
     );
     assert_eq!(
         config.init_ts.as_ref().and_then(Value::as_i64),

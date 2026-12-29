@@ -78,7 +78,7 @@ fn valuation_signals<'a>(
 
 fn counts_own_orders(signal: &SignalConfig, quoted: &BTreeSet<&InstrumentId>) -> bool {
     let param = |name| signal.params.get(name).and_then(Value::as_str);
-    matches!(signal.signal_type.as_deref(), Some("Midpoint" | "Microprice" | "BookLevel"))
+    matches!(signal.signal_type.as_deref(), Some("Midpoint" | "Microprice" | "BookLevelPrice" | "BookLevelQuantity"))
         && signal.params.get("exclude_own_orders") != Some(&Value::Bool(true))
         && param("instrument").is_some_and(|name| quoted.contains(&InstrumentId::from(name)))
 }

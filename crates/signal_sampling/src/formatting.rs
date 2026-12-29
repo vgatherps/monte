@@ -6,14 +6,21 @@ use serde_json::Value as JsonValue;
 use std::fmt::Write as _;
 
 pub(crate) fn signal_column(signal: &SignalConfig, output: Option<&str>) -> String {
+    let field = match signal.signal_type.as_deref() {
+        Some("BookLevelPrice") => Some("price"),
+        Some("BookLevelQuantity") => Some("quantity"),
+        Some("BookCurveNearPrice") => Some("near_price"),
+        Some("BookCurveFarPrice") => Some("far_price"),
+        _ => None,
+    };
+    if let Some(field) = field {
+        let level = signal.params.get("level").and_then(JsonValue::as_u64).unwrap_or(0);
+        let side = signal.params["side"].as_str().unwrap();
+        return format!("best_{side}_{field}_{level}");
+    }
     if let Some(name) = output {
         return match signal.signal_type.as_deref() {
             Some("Blockchain") => name.to_owned(),
-            Some("BookLevel" | "BookCurve") => {
-                let level = signal.params.get("level").and_then(JsonValue::as_u64).unwrap_or(0);
-                let side = signal.params["side"].as_str().unwrap();
-                format!("best_{side}_{name}_{level}")
-            }
             Some("Trade") => format!("trade_{name}"),
             Some("TradePacket") => format!("trade_packet_{name}"),
             _ => format!("{}.{name}", signal.id.as_ref().unwrap()),

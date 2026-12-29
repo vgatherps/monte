@@ -190,15 +190,13 @@ class BookActivity(_Node):
         })
 
 
-class BookCurve(_Node):
-    'AMM price range before fees at one book depth.'
+class BookCurveFarPrice(Number):
+    'AMM price before fees at the end of a level.'
     _defaults = {'level': 0}
 
     instrument = Param[str]()
     side = Param[Literal['bid', 'ask']]()
     level = Param[int]()
-    near_price = Output(Number)
-    far_price = Output(Number)
 
     def __init__(
         self,
@@ -206,7 +204,28 @@ class BookCurve(_Node):
         side: Literal['bid', 'ask'],
         level: int = 0,
     ) -> None:
-        super().__init__('BookCurve', {
+        super().__init__('BookCurveFarPrice', {
+            'instrument': _params.string('instrument', instrument),
+            'side': _params.string('side', side, ('bid', 'ask')),
+            'level': _params.number('level', level, integer=True, min=0),
+        })
+
+
+class BookCurveNearPrice(Number):
+    'AMM price before fees at the start of a level.'
+    _defaults = {'level': 0}
+
+    instrument = Param[str]()
+    side = Param[Literal['bid', 'ask']]()
+    level = Param[int]()
+
+    def __init__(
+        self,
+        instrument: str,
+        side: Literal['bid', 'ask'],
+        level: int = 0,
+    ) -> None:
+        super().__init__('BookCurveNearPrice', {
             'instrument': _params.string('instrument', instrument),
             'side': _params.string('side', side, ('bid', 'ask')),
             'level': _params.number('level', level, integer=True, min=0),
@@ -243,16 +262,14 @@ class BookDiff(BookChange):
         })
 
 
-class BookLevel(_Node):
-    'Price and quantity at one depth on one side, best first.'
+class BookLevelPrice(Number):
+    'Price at one book depth, best first.'
     _defaults = {'level': 0, 'exclude_own_orders': False}
 
     instrument = Param[str]()
     side = Param[Literal['bid', 'ask']]()
     level = Param[int]()
     exclude_own_orders = Param[bool]()
-    price = Output(Number)
-    quantity = Output(Number)
 
     def __init__(
         self,
@@ -261,7 +278,31 @@ class BookLevel(_Node):
         level: int = 0,
         exclude_own_orders: bool = False,
     ) -> None:
-        super().__init__('BookLevel', {
+        super().__init__('BookLevelPrice', {
+            'instrument': _params.string('instrument', instrument),
+            'side': _params.string('side', side, ('bid', 'ask')),
+            'level': _params.number('level', level, integer=True, min=0),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
+class BookLevelQuantity(Number):
+    'Quantity at one book depth, best first.'
+    _defaults = {'level': 0, 'exclude_own_orders': False}
+
+    instrument = Param[str]()
+    side = Param[Literal['bid', 'ask']]()
+    level = Param[int]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        side: Literal['bid', 'ask'],
+        level: int = 0,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('BookLevelQuantity', {
             'instrument': _params.string('instrument', instrument),
             'side': _params.string('side', side, ('bid', 'ask')),
             'level': _params.number('level', level, integer=True, min=0),
@@ -1255,9 +1296,11 @@ _SIGNALS = [
     'Blockchain',
     'BollingerBands',
     'BookActivity',
-    'BookCurve',
+    'BookCurveFarPrice',
+    'BookCurveNearPrice',
     'BookDiff',
-    'BookLevel',
+    'BookLevelPrice',
+    'BookLevelQuantity',
     'Candle',
     'Cond',
     'Constant',

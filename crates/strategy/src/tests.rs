@@ -3618,10 +3618,10 @@ fn market_data_engine_processes_each_update_in_a_packet() {
 #[test]
 fn market_data_engine_cleans_supported_feed_books_on_trade_with_synthetic_book_cycle() {
     let instrument = InstrumentId::from("BYBIT.MONUSDTP");
-    let signal_id = SignalId::from("top.quantity");
+    let signal_id = SignalId::from("top");
     let configs = [SignalConfig {
         id: Some("top".into()),
-        signal_type: Some("BookLevel".to_owned()),
+        signal_type: Some("BookLevelQuantity".to_owned()),
         params: Map::from_iter([("instrument".to_owned(), Value::String(instrument.to_string())), ("side".to_owned(), "ask".into())]),
     }];
     let mut engine = MarketDataEngine::from_signal_configs(

@@ -156,7 +156,7 @@ use signals::{
     AggressorTradeSignal, BollingerBandsSignal, BookDiffSignal, OfiAddSignal,
     OfiCancelSignal, OfiNetSignal, TradePacketSignal,
     AccumulatorSignal, TradeSignal, RunningStatsSignal, BlockchainSignal,
-    BookLevelSignal, BookCurveSignal, CandleSignal, CondSignal, ConstantSignal,
+    BookLevelPriceSignal, BookLevelQuantitySignal, BookCurveNearPriceSignal, BookCurveFarPriceSignal, CandleSignal, CondSignal, ConstantSignal,
     EmaSignal, ExpressionSignal, ImpliedApySignal, ExternalScalarSignal,
     InvalidSignal, LinearCombinationSignal,
     MarketDataCountsSignal, MicropriceSignal, MidpointSignal,
@@ -328,8 +328,10 @@ impl SignalRegistry {
         registry.register_signal::<PreviousPacket<f64>>();
         registry.register_signal::<PreviousPacket<i128>>();
         registry.register_signal::<PreviousPacket<String>>();
-        registry.register_signal::<BookLevelSignal>();
-        registry.register_signal::<BookCurveSignal>();
+        registry.register_signal::<BookLevelPriceSignal>();
+        registry.register_signal::<BookLevelQuantitySignal>();
+        registry.register_signal::<BookCurveNearPriceSignal>();
+        registry.register_signal::<BookCurveFarPriceSignal>();
         registry.register_signal::<CandleSignal>();
         registry.register_signal::<BookDiffSignal>();
         registry.register_signal::<OfiAddSignal>();
