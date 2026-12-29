@@ -40,6 +40,8 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
     let layout = format_ident!("{}Layout", name);
     let vis = item.vis;
     let static_args = item.generics.type_params().map(|ty| &ty.ident);
+    // A const array length cannot depend on a generic parameter. The number
+    // of outputs is fixed by the fields, so count them on the f64 instantiation.
     let layout_types = item.generics.type_params().map(|_| quote!(f64));
     let syn::Fields::Named(fields) = item.fields else {
         return Err(Error::new_spanned(name, "expected named ports"));
