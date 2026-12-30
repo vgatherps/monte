@@ -343,7 +343,6 @@ mod tests {
     fn tick(runtime: &mut SignalGraph, now_ns: u64) {
         runtime.on_time_clock(now_ns, &[SECOND]);
         runtime.on_before_end_of_packet();
-        runtime.on_time_clock_cleanup();
         runtime.on_after_packet();
     }
 

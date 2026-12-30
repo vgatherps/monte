@@ -163,7 +163,6 @@ impl MultiSimulationReplayHandler {
             .on_time_clock(timestamp, &tick.time_clock_intervals_ns);
         self.for_reached(|group, shared| group.run_time_clock(shared, tick, &notifications))?;
         self.activate_reached();
-        self.shared.market_data.on_time_clock_cleanup();
         self.finish_event(timestamp)?;
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.shared.profile.strategy_time_clock, strategy_start);

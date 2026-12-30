@@ -1,5 +1,5 @@
 use monte_core::{
-    BookEvent, BookLevel as AggregateBookLevel, InstrumentId, OrderId, Side, SignalId, Timestamp,
+    BookEvent, BookLevel as AggregateBookLevel, InstrumentId, OrderId, Side, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -342,179 +342,20 @@ impl<const IS_BUY: bool> SideBook<IS_BUY> {
     }
 }
 
-/// The signals a feed notifies, shared between copies of the feed.
-///
-/// The engine copies a feed for every update it applies, and the lists change
-/// only while a strategy is being built, so a copy shares them rather than
-/// allocating its own.
-#[derive(Clone, Default, PartialEq)]
-pub struct FeedSubscriptions(Arc<SubscriberLists>);
+// Graph IDs and slots are local to one engine. Only subscription status
+// matters when comparing or printing feeds from different engines.
+#[derive(Clone, Copy, Default)]
+struct FeedSubscriptions(Option<(u64, usize)>);
 
-#[derive(Clone, Default)]
-struct SubscriberLists {
-    book_update_subscribers: Vec<SignalId>,
-    trade_update_subscribers: Vec<SignalId>,
-    scalar_update_subscribers: Vec<SignalId>,
-    graph_id: Option<u64>,
-    book_update_indices: Vec<usize>,
-    trade_update_indices: Vec<usize>,
-}
-
-impl PartialEq for SubscriberLists {
+impl PartialEq for FeedSubscriptions {
     fn eq(&self, other: &Self) -> bool {
-        self.book_update_subscribers == other.book_update_subscribers
-            && self.trade_update_subscribers == other.trade_update_subscribers
-            && self.scalar_update_subscribers == other.scalar_update_subscribers
-    }
-}
-
-impl FeedSubscriptions {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn subscribe_book_updates(&mut self, signal_id: impl Into<SignalId>) {
-        let signal_id = signal_id.into();
-        if !self.0.book_update_subscribers.contains(&signal_id) {
-            let lists = Arc::make_mut(&mut self.0);
-            lists.book_update_subscribers.push(signal_id);
-            lists.graph_id = None;
-            lists.book_update_indices.clear();
-            lists.trade_update_indices.clear();
-        }
-    }
-
-    pub fn subscribe_book_updates_with_index(
-        &mut self,
-        graph_id: u64,
-        signal_id: impl Into<SignalId>,
-        index: usize,
-    ) {
-        let signal_id = signal_id.into();
-        if !self.0.book_update_subscribers.contains(&signal_id) {
-            let lists = Arc::make_mut(&mut self.0);
-            let same_graph = match lists.graph_id {
-                None if lists.book_update_subscribers.is_empty()
-                    && lists.trade_update_subscribers.is_empty() =>
-                {
-                    lists.graph_id = Some(graph_id);
-                    true
-                }
-                Some(existing) => existing == graph_id,
-                None => false,
-            };
-            let keep_indices =
-                same_graph && lists.book_update_indices.len() == lists.book_update_subscribers.len();
-            lists.book_update_subscribers.push(signal_id);
-            if keep_indices {
-                lists.book_update_indices.push(index);
-            } else {
-                lists.graph_id = None;
-                lists.book_update_indices.clear();
-                lists.trade_update_indices.clear();
-            }
-        }
-    }
-
-    pub fn subscribe_trade_updates(&mut self, signal_id: impl Into<SignalId>) {
-        let signal_id = signal_id.into();
-        if !self.0.trade_update_subscribers.contains(&signal_id) {
-            let lists = Arc::make_mut(&mut self.0);
-            lists.trade_update_subscribers.push(signal_id);
-            lists.graph_id = None;
-            lists.book_update_indices.clear();
-            lists.trade_update_indices.clear();
-        }
-    }
-
-    pub fn subscribe_trade_updates_with_index(
-        &mut self,
-        graph_id: u64,
-        signal_id: impl Into<SignalId>,
-        index: usize,
-    ) {
-        let signal_id = signal_id.into();
-        if !self.0.trade_update_subscribers.contains(&signal_id) {
-            let lists = Arc::make_mut(&mut self.0);
-            let same_graph = match lists.graph_id {
-                None if lists.book_update_subscribers.is_empty()
-                    && lists.trade_update_subscribers.is_empty() =>
-                {
-                    lists.graph_id = Some(graph_id);
-                    true
-                }
-                Some(existing) => existing == graph_id,
-                None => false,
-            };
-            let keep_indices = same_graph
-                && lists.trade_update_indices.len() == lists.trade_update_subscribers.len();
-            lists.trade_update_subscribers.push(signal_id);
-            if keep_indices {
-                lists.trade_update_indices.push(index);
-            } else {
-                lists.graph_id = None;
-                lists.book_update_indices.clear();
-                lists.trade_update_indices.clear();
-            }
-        }
-    }
-
-    pub fn subscribe_scalar_updates(&mut self, signal_id: impl Into<SignalId>) {
-        let signal_id = signal_id.into();
-        if !self.0.scalar_update_subscribers.contains(&signal_id) {
-            Arc::make_mut(&mut self.0)
-                .scalar_update_subscribers
-                .push(signal_id);
-        }
-    }
-
-    pub fn book_update_subscribers(&self) -> &[SignalId] {
-        &self.0.book_update_subscribers
-    }
-
-    pub fn book_update_subscriber_indices_for_graph(&self, graph_id: u64) -> Option<&[usize]> {
-        if self.0.book_update_subscribers.is_empty() {
-            return Some(&[]);
-        }
-        (self.0.graph_id == Some(graph_id)
-            && self.0.book_update_indices.len() == self.0.book_update_subscribers.len())
-            .then_some(self.0.book_update_indices.as_slice())
-    }
-
-    pub fn trade_update_subscribers(&self) -> &[SignalId] {
-        &self.0.trade_update_subscribers
-    }
-
-    pub fn scalar_update_subscribers(&self) -> &[SignalId] {
-        &self.0.scalar_update_subscribers
-    }
-
-    pub fn contains_subscriber(&self, id: &SignalId) -> bool {
-        self.0.book_update_subscribers.contains(id)
-            || self.0.trade_update_subscribers.contains(id)
-            || self.0.scalar_update_subscribers.contains(id)
-    }
-
-    pub fn trade_update_subscriber_indices_for_graph(&self, graph_id: u64) -> Option<&[usize]> {
-        if self.0.trade_update_subscribers.is_empty() {
-            return Some(&[]);
-        }
-        (self.0.graph_id == Some(graph_id)
-            && self.0.trade_update_indices.len() == self.0.trade_update_subscribers.len())
-            .then_some(self.0.trade_update_indices.as_slice())
+        self.0.is_some() == other.0.is_some()
     }
 }
 
 impl fmt::Debug for FeedSubscriptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FeedSubscriptions")
-            .field("book_update_subscribers", &self.0.book_update_subscribers)
-            .field("trade_update_subscribers", &self.0.trade_update_subscribers)
-            .field(
-                "scalar_update_subscribers",
-                &self.0.scalar_update_subscribers,
-            )
-            .finish()
+        self.0.is_some().fmt(f)
     }
 }
 
@@ -692,11 +533,6 @@ impl Feed {
         self
     }
 
-    pub fn with_subscriptions(mut self, subscriptions: FeedSubscriptions) -> Self {
-        self.subscriptions = subscriptions;
-        self
-    }
-
     pub fn instrument(&self) -> &InstrumentId {
         &self.instrument
     }
@@ -713,12 +549,12 @@ impl Feed {
         self.blockchain_attrs.as_ref()
     }
 
-    pub fn subscriptions(&self) -> &FeedSubscriptions {
-        &self.subscriptions
+    pub fn graph_slot(&self) -> Option<(u64, usize)> {
+        self.subscriptions.0
     }
 
-    pub fn subscriptions_mut(&mut self) -> &mut FeedSubscriptions {
-        &mut self.subscriptions
+    pub fn set_graph_slot(&mut self, slot: Option<(u64, usize)>) {
+        self.subscriptions.0 = slot;
     }
 
     pub fn block_number(&self) -> Option<u64> {
@@ -2838,24 +2674,6 @@ mod tests {
         feed.apply_multi_level_book_update(&mut batch);
         assert!(!feed.has_book_data());
         assert!(!feed.is_valid());
-    }
-
-    #[test]
-    fn feed_subscriptions_contains_subscriber_checks_all_update_kinds() {
-        let mut subs = FeedSubscriptions::new();
-        let book_id = SignalId::from("Midpoint:b");
-        let trade_id = SignalId::from("TradeAttrImpulse:t");
-        let scalar_id = SignalId::from("ExternalScalar:s");
-        let other_id = SignalId::from("Midpoint:other");
-
-        subs.subscribe_book_updates(book_id.clone());
-        subs.subscribe_trade_updates(trade_id.clone());
-        subs.subscribe_scalar_updates(scalar_id.clone());
-
-        assert!(subs.contains_subscriber(&book_id));
-        assert!(subs.contains_subscriber(&trade_id));
-        assert!(subs.contains_subscriber(&scalar_id));
-        assert!(!subs.contains_subscriber(&other_id));
     }
 
     #[test]

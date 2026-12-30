@@ -414,28 +414,6 @@ it in `dependencies()` and check it explicitly in `on_signal_update`.
   accumulator or end-of-packet Signal (packet-final computation), a hold
   trigger (copy another Signal only when active).
 
-If the Signal does nothing at all while its trigger is off, also return the
-trigger from `gating_clock()`:
-
-```rust
-fn gating_clock(&self) -> Option<&SignalId> {
-    Some(self.clock.id())
-}
-```
-
-The graph then skips the Signal until the trigger is on. This matters when many
-averages share one slow clock: with a one-second `TimeClock`, every book change
-between ticks would otherwise call each of them for nothing. Keep the check in
-the callbacks too, because the trigger can turn off after the graph has
-scheduled the Signal.
-
-Leave `gating_clock()` out if the Signal reacts to anything while the trigger is
-off. `BollingerBand` republishes when `num_std` changes between ticks, and
-`Aggregate` must see its `sample_signal` turn off to know when it next turns on.
-If you do return a trigger, add the Signal to the configurations in
-[`dependents/tests.rs`](../../crates/signals/src/dependents/tests.rs), which
-compare the graph's results with and without skipping.
-
 ### Packet-Final Signal
 
 Updates once per packet from final dependency state, so end-of-packet

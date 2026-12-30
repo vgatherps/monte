@@ -123,10 +123,6 @@ impl Signal for TreeEnsembleSignal {
         &self.dependencies
     }
 
-    fn gating_clock(&self) -> Option<&SignalId> {
-        self.clock.as_ref().map(Dependency::id)
-    }
-
     fn resolve_dependencies(&mut self, ctx: &SignalContext) {
         for input in &mut self.inputs {
             input.resolve(ctx);
@@ -636,7 +632,7 @@ mod tests {
         runtime.on_time_clock(100_000_000, &[100_000_000]);
         assert!(runtime.is_valid(&id));
         assert_signal_number_close(&runtime, "TreeEnsemble:gated", 1.0);
-        runtime.on_time_clock_cleanup();
+        runtime.on_after_packet();
 
         // Subsequent book update holds previous output until next clock tick.
         apply_book(&mut runtime, "EX.A", 14.0, 16.0); // mid = 15.0
