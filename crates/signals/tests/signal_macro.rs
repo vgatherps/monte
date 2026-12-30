@@ -2,6 +2,7 @@
 
 use monte_core::{Side, SignalId};
 use monte_feed::{Feed, FeedBookLevel, TradeUpdate};
+use monte_signals::prelude::Inputs as Terms;
 use monte_signals::{SignalGraph, prelude::*};
 use serde_json::json;
 
@@ -375,6 +376,52 @@ impl Total {
     #[on(after_packet)]
     fn finish(&mut self, io: TotalIo<'_>) {
         io.sum.write(-1.0);
+    }
+}
+
+#[test]
+fn outputs_publish_when_feed_subscriptions_come_from_another_graph() {
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Quotes>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"quotes", "type":"Quotes"},
+        {"id":"double", "type":"LinearCombination", "signals":["quotes.mid"], "weights":[2.0]}
+    ]))
+    .unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    assert!(graph.is_valid(&"double".into()));
+    assert!(!graph.is_valid(&"quotes.touch".into()));
+
+    let foreign = SignalGraph::from_configs(&configs[..1], &registry).unwrap();
+    let mut feed = Feed::from_levels(
+        "EX.A",
+        vec![FeedBookLevel::aggregate(99.0, 1.0)],
+        vec![FeedBookLevel::aggregate(101.0, 1.0)],
+    );
+    foreign.apply_feed_subscriptions(&mut feed);
+    let notes = graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
+    let mut ids = notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        ["double", "quotes.mid", "quotes.touch", "quotes.width"]
+    );
+    assert_eq!(graph.signal_value(&"double".into()), Some(200.0.into()));
+    assert!(
+        graph
+            .on_book_update(&FeedBookUpdate::synthetic(&feed, 2))
+            .is_empty()
+    );
+
+    // The same handler emits on every trade, including equal ones.
+    graph.apply_feed_subscriptions(&mut feed);
+    for expected in [&["quotes.touch", "quotes.price"][..], &["quotes.touch"]] {
+        let trade = TradeUpdate::new(3, Side::Buy, 101., 1.);
+        let notes = graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
+        assert_eq!(
+            notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            expected
+        );
     }
 }
 
@@ -850,6 +897,311 @@ fn cleanup_runs_even_when_the_handler_publishes_no_changes() {
     }
 }
 
+#[derive(Clone, Default, PartialEq)]
+struct Touch(f64, f64);
+
+impl Value for Touch {
+    const NAME: &'static str = "Touch";
+}
+
+#[derive(Default, PartialEq)]
+struct Print(f64);
+
+impl Value for Print {
+    const NAME: &'static str = "Print";
+}
+
+struct Quotes {
+    instrument: InstrumentId,
+}
+
+#[derive(Io)]
+struct QuotesIo<'a> {
+    mid: Output<'a, f64>,
+    touch: Output<'a, Touch>,
+    price: Output<'a, Print>,
+    width: Output<'a, f64>,
+}
+
+#[signal(name = "Quotes")]
+impl Quotes {
+    #[init]
+    fn init() -> Result<Self, BuildError> {
+        Ok(Self {
+            instrument: "EX.A".into(),
+        })
+    }
+
+    #[on(startup)]
+    fn start(&mut self, io: QuotesIo<'_>) {
+        io.mid.write(0.0);
+    }
+
+    #[on(book(instrument))]
+    fn book(&mut self, io: QuotesIo<'_>, e: &FeedBookUpdate<'_>) {
+        let touch = e
+            .feed
+            .best_bid()
+            .zip(e.feed.best_ask())
+            .map(|(b, a)| Touch(b.price, a.price));
+        io.mid
+            .write_or_invalidate(touch.as_ref().map(|t| (t.0 + t.1) / 2.0));
+        io.width
+            .write_or_invalidate(touch.as_ref().map(|t| t.1 - t.0));
+        io.touch.write_or_invalidate(touch);
+    }
+
+    #[on(trade(instrument))]
+    fn trade(&mut self, io: QuotesIo<'_>, e: &FeedTradeUpdate<'_>) {
+        io.price.write(Print(e.update.price));
+        io.touch.write_noeq(Touch(
+            e.feed.best_bid().unwrap().price,
+            e.feed.best_ask().unwrap().price,
+        ));
+    }
+}
+
+#[derive(Default)]
+struct Spread;
+
+#[derive(Io)]
+struct SpreadIo<'a> {
+    touch: Input<'a, Touch>,
+    others: Terms<'a, Touch>,
+    mid: Input<'a, f64>,
+    spread: Output<'a, f64>,
+}
+
+#[signal(name = "Spread")]
+impl Spread {
+    #[on(change, cleanup)]
+    fn read(&mut self, io: SpreadIo<'_>) {
+        let touch = io.touch.get();
+        assert!(io.others.get(0) == touch);
+        assert!(io.others.get(1).is_none());
+        let mut others = io.others.iter();
+        assert!(others.next().unwrap() == touch);
+        assert!(others.next().is_none());
+        match touch {
+            Some(Touch(bid, ask)) => {
+                assert_eq!(io.mid.get(), Some((bid + ask) / 2.0));
+                io.spread.write_noeq(ask - bid);
+            }
+            None => io.spread.invalidate(),
+        }
+    }
+}
+
+#[test]
+fn validation_and_equality_apply_before_waking_custom_readers() {
+    #[derive(Default)]
+    struct Sample(u64);
+    impl Value for Sample {
+        const NAME: &'static str = "Sample";
+        fn validate(&self) -> bool {
+            self.0 != 3
+        }
+    }
+    impl PartialEq for Sample {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 % 2 == other.0 % 2
+        }
+    }
+    #[derive(Default)]
+    struct Publish;
+    #[derive(Io)]
+    struct PublishIo<'a> {
+        time: Now<'a>,
+        out: Output<'a, Sample>,
+    }
+    #[signal(name = "Publish")]
+    impl Publish {
+        #[on(now)]
+        fn tick(&mut self, io: PublishIo<'_>) {
+            io.out.write(Sample(io.time.ns()));
+        }
+    }
+    #[derive(Default)]
+    struct Read;
+    #[derive(Io)]
+    struct ReadIo<'a> {
+        sample: Input<'a, Sample>,
+        out: Output<'a, i128>,
+    }
+    #[signal(name = "Read")]
+    impl Read {
+        #[on(change, ignore_cleanup)]
+        fn observe(&mut self, io: ReadIo<'_>) {
+            assert!(io.sample.written());
+            io.out
+                .write_or_invalidate_noeq(io.sample.written_valid().map(|s| i128::from(s.0)));
+        }
+    }
+    let mut registry = SignalRegistry::new();
+    registry.register_signal::<Publish>();
+    registry.register_signal::<Read>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"x","type":"Publish"}, {"id":"seen","type":"Read","sample":"x"}
+    ]))
+    .unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    graph.set_now_ns(1);
+    assert!(graph.set_now_ns(5).is_empty());
+    assert_eq!(
+        graph.signal_value(&"seen".into()),
+        Some(SignalValue::Integer(1))
+    );
+    graph.set_now_ns(3);
+    assert!(!graph.is_valid(&"seen".into()));
+    let notes = graph.set_now_ns(7);
+    assert_eq!(
+        notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+        ["x", "seen"]
+    );
+    assert_eq!(
+        graph.signal_value(&"seen".into()),
+        Some(SignalValue::Integer(7))
+    );
+}
+
+#[test]
+fn editing_a_custom_output_in_place_wakes_readers_only_when_triggered() {
+    #[derive(Default)]
+    struct Count(u64);
+    impl Value for Count {
+        const NAME: &'static str = "Count";
+        fn validate(&self) -> bool {
+            self.0 != 5
+        }
+    }
+    #[derive(Default)]
+    struct Counter;
+    #[derive(Io)]
+    struct CounterIo<'a> {
+        now: Now<'a>,
+        count: Output<'a, Count>,
+    }
+    #[signal(name = "Counter")]
+    impl Counter {
+        #[on(now)]
+        fn advance(&mut self, mut io: CounterIo<'_>) {
+            let now = io.now.ns();
+            if matches!(now, 2 | 4 | 5 | 7) {
+                io.count.untriggered_mut().0 = now;
+                io.count.trigger();
+            }
+        }
+    }
+    #[derive(Default)]
+    struct Reader;
+    #[derive(Io)]
+    struct ReadIo<'a> {
+        count: Input<'a, Count>,
+        seen: Output<'a, f64>,
+    }
+    #[signal(name = "Reader")]
+    impl Reader {
+        #[on(change, ignore_cleanup)]
+        fn read(&mut self, io: ReadIo<'_>) {
+            if let Some(count) = io.count.get() {
+                io.seen.write_noeq(count.0 as f64);
+            } else {
+                io.seen.invalidate();
+            }
+        }
+    }
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Counter>();
+    registry.register_signal::<Reader>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"counter", "type":"Counter"}, {"id":"reader", "type":"Reader", "count":"counter"}
+    ]))
+    .unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    for (now, wake, expected) in [
+        (1, false, None),
+        (2, true, Some(2.)),
+        (3, false, Some(2.)),
+        (4, true, Some(4.)),
+        (5, true, None),
+        (6, false, None),
+        (7, true, Some(7.)),
+    ] {
+        let events = graph.set_now_ns(now);
+        assert_eq!(graph.is_valid(&"counter".into()), expected.is_some());
+        assert_eq!(graph.is_valid(&"reader".into()), expected.is_some());
+        assert_eq!(events.iter().any(|n| n.id.as_str() == "reader"), wake);
+        if let Some(value) = expected {
+            assert_eq!(
+                graph.signal_value(&"reader".into()),
+                Some(SignalValue::Number(value))
+            );
+        }
+    }
+}
+
+#[test]
+fn custom_values_flow_between_signals() {
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Quotes>();
+    registry.register_signal::<Spread>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"q", "type":"Quotes"},
+        {"id":"spread", "type":"Spread", "touch":"q.touch", "others":["q.touch"], "mid":"q.mid"}
+    ]))
+    .unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let mut feed = Feed::from_levels(
+        "EX.A",
+        vec![FeedBookLevel::aggregate(99.0, 1.0)],
+        vec![FeedBookLevel::aggregate(101.0, 1.0)],
+    );
+    graph.apply_feed_subscriptions(&mut feed);
+    let touch = SignalId::from("q.touch");
+    assert!(!graph.is_valid(&touch));
+    let notes = graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
+    assert_eq!(
+        notes.iter().filter(|n| n.id.as_str() == "spread").count(),
+        1
+    );
+    assert_eq!(
+        graph.signal_value(&"q.mid".into()),
+        Some(SignalValue::Number(100.0))
+    );
+    assert_eq!(
+        graph.signal_value(&"spread".into()),
+        Some(SignalValue::Number(2.0))
+    );
+    assert!(graph.is_valid(&touch));
+    assert_eq!(
+        graph.signal(&"q.width".into()).unwrap(),
+        monte_signals::ValueRef::Number(2.0)
+    );
+    let error = graph.require_column(&touch, "output_signals").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid field output_signals: q.touch outputs Touch, which has no column representation"
+    );
+    assert!(
+        graph
+            .on_book_update(&FeedBookUpdate::synthetic(&feed, 2))
+            .is_empty()
+    );
+    let trade = TradeUpdate::new(3, Side::Buy, 101.0, 1.0);
+    let notes = graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
+    assert_eq!(
+        notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+        ["q.touch", "q.price", "spread"]
+    );
+    let mut empty = Feed::new("EX.A");
+    graph.apply_feed_subscriptions(&mut empty);
+    graph.on_book_update(&FeedBookUpdate::synthetic(&empty, 4));
+    assert!(!graph.is_valid(&touch));
+    assert!(!graph.is_valid(&"spread".into()));
+    graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 5));
+    assert!(graph.is_valid(&"spread".into()));
+}
+
 #[test]
 fn written_reports_the_clock_fall_only_in_the_reset_round() {
     #[derive(Params)]
@@ -917,6 +1269,65 @@ fn written_reports_the_clock_fall_only_in_the_reset_round() {
 }
 
 #[test]
+fn written_valid_ignores_stale_inputs_even_when_notifications_are_filtered() {
+    #[derive(Default)]
+    struct Tape;
+    #[derive(Io)]
+    struct TapeIo<'a> {
+        seed: Input<'a, f64>,
+        clock: Input<'a, f64>,
+        touch: Input<'a, Touch>,
+        last: Output<'a, f64>,
+    }
+    #[signal(name = "Tape")]
+    impl Tape {
+        #[on(change, ignore_cleanup)]
+        fn record(&mut self, io: TapeIo<'_>) {
+            let price = io
+                .touch
+                .written_valid()
+                .map(|t| t.0)
+                .or_else(|| io.clock.written_valid())
+                .or_else(|| io.seed.written_valid());
+            io.last.write_or_invalidate_noeq(price);
+        }
+    }
+
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Quotes>();
+    registry.register_signal::<Tape>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"start", "type":"Constant", "value":5.0},
+        {"id":"now", "type":"Now"},
+        {"id":"ns", "type":"Expression", "signals":["now"], "expression":"s0"},
+        {"id":"quotes", "type":"Quotes"},
+        {"id":"last", "type":"Tape", "seed":"start", "clock":"ns", "touch":"quotes.touch"}
+    ]))
+    .unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let last = SignalId::from("last");
+    assert_eq!(graph.signal_value(&last), Some(5.0.into()));
+    let mut filter = Some(graph.notification_filter(std::iter::once(&last)));
+    graph.swap_notification_filter(&mut filter);
+    let mut feed = Feed::from_levels(
+        "EX.A",
+        vec![FeedBookLevel::aggregate(99., 1.)],
+        vec![FeedBookLevel::aggregate(101., 1.)],
+    );
+    graph.apply_feed_subscriptions(&mut feed);
+    graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
+    assert_eq!(graph.signal_value(&last), Some(99.0.into()));
+    let print = FeedTradeUpdate::new(&feed, TradeUpdate::new(2, Side::Buy, 101., 1.));
+    assert_eq!(graph.on_trade_update(&print)[0].id, last);
+    graph.set_now_ns(10);
+    assert_eq!(graph.signal_value(&last), Some(10.0.into()));
+    let mut empty = Feed::new("EX.A");
+    graph.apply_feed_subscriptions(&mut empty);
+    graph.on_book_update(&FeedBookUpdate::synthetic(&empty, 2));
+    assert!(!graph.is_valid(&last));
+}
+
+#[test]
 #[should_panic(expected = "scale: default must be greater than 0")]
 fn a_default_must_satisfy_its_own_limits() {
     #[derive(Params)]
@@ -932,6 +1343,138 @@ fn a_default_must_satisfy_its_own_limits() {
         }
     }
     SignalRegistry::new().register_signal::<Scale>();
+}
+
+#[test]
+#[should_panic(expected = "different custom types share the name")]
+fn distinct_custom_types_need_distinct_names() {
+    #[derive(Default)]
+    struct Other;
+    impl Value for Other {
+        const NAME: &'static str = Touch::NAME;
+    }
+    #[derive(Io)]
+    struct OtherIo<'a> {
+        out: Output<'a, Other>,
+    }
+    #[derive(Default)]
+    struct Source;
+    #[signal(name = "Source")]
+    impl Source {
+        #[on(startup)]
+        fn start(&mut self, io: OtherIo<'_>) {
+            io.out.write_noeq(Other);
+        }
+    }
+    let mut registry = SignalRegistry::new();
+    registry.register_signal::<Quotes>();
+    registry.register_signal::<Source>();
+}
+
+#[test]
+fn value_types_are_checked_when_the_graph_is_built() {
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Quotes>();
+    registry.register_signal::<Spread>();
+    registry.register_signal::<Total>();
+    let build = |source, reader| {
+        let configs: Vec<SignalConfig> = serde_json::from_value(json!([source, reader])).unwrap();
+        SignalGraph::from_configs(&configs, &registry)
+    };
+    let quote = json!({"type":"Quotes", "id":"src"});
+    let spread = |reference: &str| json!({"type":"Spread", "id":"dst", "touch":reference, "others":[], "mid":"src.mid"});
+    let total = |reference: &str| json!({"type":"Total", "id":"dst", "terms":[reference]});
+    for (reference, reader, key, expected, actual) in [
+        (
+            "src.touch",
+            total("src.touch"),
+            "terms",
+            "number",
+            Touch::NAME,
+        ),
+        ("src.mid", spread("src.mid"), "touch", Touch::NAME, "number"),
+        (
+            "src.price",
+            spread("src.price"),
+            "touch",
+            Touch::NAME,
+            Print::NAME,
+        ),
+    ] {
+        let err = build(quote.clone(), reader).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "signal dst invalid field {key}: needs {expected}, but {reference} outputs {actual}"
+            )
+        );
+    }
+}
+
+#[test]
+fn an_unknown_or_missing_output_names_the_choices() {
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Quotes>();
+    for reference in ["q.a", "q.a.ask"] {
+        let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+            {"type":"Quotes", "id":"q.a"},
+            {"type":"LinearCombination", "id":"fair", "weights":[1], "signals":[reference]}
+        ]))
+        .unwrap();
+        let error = SignalGraph::from_configs(&configs, &registry)
+            .unwrap_err()
+            .to_string();
+        for part in [
+            "fair",
+            "signals",
+            reference,
+            "q.a.mid",
+            "q.a.touch",
+            "q.a.price",
+        ] {
+            assert!(error.contains(part), "{error}");
+        }
+    }
+}
+
+#[test]
+fn generic_ports_accept_custom_values_and_output_aliases() {
+    type Sink<'a, T> = Output<'a, T>;
+    #[derive(Io)]
+    struct EchoIo<'a, T: Value> {
+        input: Input<'a, T>,
+        out: Sink<'a, T>,
+    }
+    struct Echo<T>(std::marker::PhantomData<T>);
+    #[signal(name = "Echo")]
+    impl<T: Value + Clone> Echo<T> {
+        #[init]
+        fn init() -> Result<Self, BuildError> {
+            Ok(Self(std::marker::PhantomData))
+        }
+        #[on(change, cleanup)]
+        fn echo(&mut self, io: EchoIo<'_, T>) {
+            io.out.write_or_invalidate_noeq(io.input.get().cloned());
+        }
+    }
+    let mut registry = SignalRegistry::new();
+    registry.register_signal::<Quotes>();
+    registry.register_signal::<Echo<Touch>>();
+    registry.register_signal::<Spread>();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"q", "type":"Quotes"}, {"id":"echo", "type":"EchoTouch", "input":"q.touch"},
+        {"id":"spread", "type":"Spread", "touch":"echo", "others":["echo"], "mid":"q.mid"}
+    ]))
+    .unwrap();
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let mut feed = Feed::from_levels(
+        "EX.A",
+        vec![FeedBookLevel::aggregate(99., 1.)],
+        vec![FeedBookLevel::aggregate(101., 1.)],
+    );
+    graph.apply_feed_subscriptions(&mut feed);
+    graph.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
+    assert_eq!(graph.signal_value(&"spread".into()), Some(2.0.into()));
 }
 
 #[test]
@@ -980,3 +1523,40 @@ fn macro_expansions_do_not_depend_on_local_prelude_names() {
     );
 }
 
+#[test]
+fn custom_value_names_cannot_be_blank_or_shadow_python_types() {
+    macro_rules! reject {
+        ($name:literal) => {{
+            #[derive(Default)]
+            struct Reserved;
+            impl Value for Reserved {
+                const NAME: &'static str = $name;
+            }
+            #[derive(Io)]
+            struct Ports<'a> {
+                out: Output<'a, Reserved>,
+            }
+            #[derive(Default)]
+            struct Source;
+            #[signal(name = "Source")]
+            impl Source {
+                #[on(startup)]
+                fn start(&mut self, io: Ports<'_>) {
+                    io.out.write_noeq(Reserved);
+                }
+            }
+            assert!(
+                std::panic::catch_unwind(|| SignalRegistry::new().register_signal::<Source>())
+                    .is_err()
+            );
+        }};
+    }
+    reject!("");
+    reject!(" ");
+    reject!("Number");
+    reject!("Integer");
+    reject!("Text");
+    reject!("Signal");
+    reject!("Param");
+    reject!("Output");
+}

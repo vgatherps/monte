@@ -1303,3 +1303,13 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
         );
     }
 }
+
+#[test]
+fn blank_ids_are_rejected_before_initialization() {
+    for id in ["", "  ", "\t"] {
+        let config = signal_config(id, "Constant", vec![]);
+        let err =
+            SignalGraph::from_configs(&[config], &SignalRegistry::with_builtins()).unwrap_err();
+        assert!(matches!(err, BuildError::InvalidField { field, .. } if field == "id"));
+    }
+}

@@ -162,7 +162,8 @@ pub mod params;
 /// ```
 pub mod prelude {
     pub use crate::author::{
-        AfterPacket, BookPricing, ClockReset, Input, Inputs, Now, Output, OwnOrders, Setup, SignalConfig,
+        AfterPacket, BookPricing, ClockReset, Input, Inputs, Now, Output, OwnOrders, PortValue, Setup, SignalConfig,
+        Value,
     };
     pub use crate::{
         BookReach, BuildError, MarketDataUpdateFilter, OwnOrdersUpdate, SignalRegistry, SignalValue,
@@ -191,7 +192,7 @@ use nodes::{Definition, Edge, Event, Route, add_bit};
 use run::Engine;
 
 pub use adapter::{Dependency, SignalContext};
-use author::{Io, PortType};
+use author::{Io, PortType, Ports};
 use context::SignalIndices;
 use context::SignalSnapshot;
 pub use context::{SignalUpdate, SignalValue, ValueRef, ValueType};
@@ -327,6 +328,7 @@ pub unsafe trait Calculation: Sized + 'static {
     type Layout: 'static;
     type Io<'a>: Io<'a, Layout = Self::Layout>;
     const NAME: &'static str;
+    const VARIANT: Option<PortType> = None;
     const CALLBACKS: &'static [nodes::Callback];
     fn build(setup: &author::Setup<'_>) -> Result<Self, BuildError>;
     fn schema() -> author::SignalSchema;
@@ -589,6 +591,7 @@ enum Constructor {
 #[derive(Clone, Default)]
 pub struct SignalRegistry {
     constructors: BTreeMap<String, Constructor>,
+    custom_types: BTreeMap<&'static str, std::any::TypeId>,
 }
 
 impl SignalRegistry {
@@ -659,6 +662,34 @@ impl SignalRegistry {
 
     pub fn register_signal<C: Calculation>(&mut self) {
         let schema = C::schema();
+        for port in Ports::<C>::PORTS {
+            let PortType::Named(ty) = port.value else {
+                continue;
+            };
+            assert!(!ty.name.trim().is_empty(), "empty value type");
+            assert!(
+                !matches!(
+                    ty.name,
+                    "number"
+                        | "integer"
+                        | "text"
+                        | "Number"
+                        | "Integer"
+                        | "Text"
+                        | "Signal"
+                        | "Param"
+                        | "Output"
+                ),
+                "reserved value type {:?}",
+                ty.name
+            );
+            assert_eq!(
+                *self.custom_types.entry(ty.name).or_insert(ty.id),
+                ty.id,
+                "different custom types share the name {:?}",
+                ty.name
+            );
+        }
         self.constructors.insert(
             schema.name.to_string(),
             Constructor::Typed {
@@ -791,15 +822,19 @@ impl SignalGraph {
         let mut factories = BTreeMap::new();
         let mut definitions = BTreeMap::new();
         for config in configs {
-            let definition = registry.build(config, &mut factories)?;
             let id = config
                 .id
-                .clone()
+                .as_ref()
                 .ok_or_else(|| BuildError::missing(config, "id"))?;
+            if id.as_str().trim().is_empty() {
+                return Err(BuildError::invalid(config, "id", "must not be blank"));
+            }
+            let definition = registry.build(config, &mut factories)?;
             if definitions.insert(id.clone(), definition).is_some() {
-                return Err(BuildError::DuplicateSignal(id));
+                return Err(BuildError::DuplicateSignal(id.clone()));
             }
         }
+
         let mut references = BTreeMap::new();
         let mut ports = BTreeMap::new();
         for (done, (id, definition)) in definitions.iter().enumerate() {
@@ -1042,14 +1077,44 @@ impl SignalGraph {
         (&self.engine.order[node], self.output_names[slot])
     }
 
+    pub fn require_signal(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
+        self.signal_index(id)
+            .ok_or_else(|| BuildError::InvalidField {
+                signal: None,
+                field: field.into(),
+                message: unknown_reference(
+                    id,
+                    self.engine.order.iter(),
+                    self.engine.outputs.iter(),
+                ),
+            })
+    }
+
+    pub fn require_column(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
+        let index = self.require_signal(id, field)?;
+        if let PortType::Named(ty) = self.engine.data.types[index] {
+            return Err(BuildError::InvalidField {
+                signal: None,
+                field: field.into(),
+                message: format!(
+                    "{id} outputs {}, which has no column representation",
+                    ty.name
+                ),
+            });
+        }
+        Ok(index)
+    }
+
     pub fn signal_value_type_by_index(&self, index: usize) -> Option<ValueType> {
         match self.engine.data.types.get(index)? {
             PortType::Number => Some(ValueType::Number),
             PortType::Integer => Some(ValueType::Integer),
             PortType::Text => Some(ValueType::Text),
+            PortType::Named(_) => None,
         }
     }
-    /// Returns `None` for an invalid column or an unknown ID.
+
+    /// Returns `None` for an invalid value, an unknown ID, or a custom type, which has no column.
     pub fn signal(&self, id: &SignalId) -> Option<ValueRef<'_>> {
         self.signal_by_index(self.signal_index(id)?)
     }
@@ -1058,7 +1123,7 @@ impl SignalGraph {
         self.engine.context.signal_index(id)
     }
 
-    /// Returns `None` while the column is invalid.
+    /// Reads a column resolved with [`Self::require_column`], or `None` while invalid.
     ///
     /// # Panics
     ///
@@ -1532,11 +1597,11 @@ impl fmt::Display for BuildError {
                 field,
                 message,
             } => {
-                write!(
-                    f,
-                    "{} invalid field {field}: {message}",
-                    display_signal(signal)
-                )
+                // Without a signal, the field belongs to whoever holds the graph.
+                if let Some(id) = signal {
+                    write!(f, "signal {id} ")?;
+                }
+                write!(f, "invalid field {field}: {message}")
             }
             Self::UnknownSignalType(signal_type) => {
                 write!(f, "unknown signal type {signal_type}")
