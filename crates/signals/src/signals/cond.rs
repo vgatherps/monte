@@ -15,104 +15,41 @@
 //! - Recomputes during after-packet cleanup when any dependency changes during
 //!   that phase.
 
-use monte_config::SignalConfig;
+use crate::prelude::*;
+#[cfg(test)]
 use monte_core::SignalId;
 
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    required_id, required_signal_id_param,
-};
+pub(crate) struct CondSignal<T>(std::marker::PhantomData<T>);
 
-#[derive(Clone, Debug)]
-struct CondSignal {
-    id: SignalId,
-    condition: Dependency,
-    signal_if_true: Dependency,
-    signal_if_false: Dependency,
-    dependencies: Vec<SignalId>,
-    value: SignalValue,
-    is_valid: bool,
-}
-
-impl Signal for CondSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.condition.resolve(ctx);
-        self.signal_if_true.resolve(ctx);
-        self.signal_if_false.resolve(ctx);
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
+impl<T> Default for CondSignal<T> {
+    fn default() -> Self {
+        Self(std::marker::PhantomData)
     }
 }
 
-impl CondSignal {
-    fn recompute(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let Some(condition) = ctx.valid_finite_number(&self.condition) else {
-            return self.set_number_and_validity(None);
-        };
-        let selected = if condition != 0.0 {
-            &self.signal_if_true
-        } else {
-            &self.signal_if_false
-        };
-        self.set_number_and_validity(ctx.valid_finite_number(selected))
-    }
+#[derive(Io)]
+pub(crate) struct CondIo<'a, T: PortValue> {
+    condition: Input<'a, f64>,
+    signal_if_true: Input<'a, T>,
+    signal_if_false: Input<'a, T>,
+    result: Output<'a, T>,
 }
 
-impl MutableSignalState for CondSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
+/// Select between two signals based on a condition signal.
+#[signal(name = "Cond")]
+impl<T: PortValue + PartialEq> CondSignal<T> {
+    #[on(change, cleanup)]
+    fn select(&mut self, io: CondIo<'_, T>) {
+        io.result
+            .write_or_invalidate(io.condition.get().and_then(|condition| {
+                if condition != 0.0 {
+                    io.signal_if_true
+                } else {
+                    io.signal_if_false
+                }
+                .cloned()
+            }));
     }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_cond_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    let condition = required_signal_id_param(config, "condition")?;
-    let signal_if_true = required_signal_id_param(config, "signal_if_true")?;
-    let signal_if_false = required_signal_id_param(config, "signal_if_false")?;
-    let dependencies = vec![
-        condition.clone(),
-        signal_if_true.clone(),
-        signal_if_false.clone(),
-    ];
-
-    Ok(Box::new(CondSignal {
-        id: required_id(config)?,
-        condition: Dependency::new(condition),
-        signal_if_true: Dependency::new(signal_if_true),
-        signal_if_false: Dependency::new(signal_if_false),
-        dependencies,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
 }
 
 #[cfg(test)]
@@ -125,6 +62,79 @@ mod tests {
     use monte_core::Side;
     use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
     use serde_json::Value;
+
+    #[test]
+    fn selected_timestamp_keeps_nanosecond_precision() {
+        let configs =
+            serde_json::from_value::<Vec<monte_config::SignalConfig>>(serde_json::json!([
+                {"id":"time","type":"Now"},
+                {"id":"prev","type":"PreviousPacketInteger","input_signal":"time"},
+                {"id":"condition","type":"ToNumber","input":"time"},
+                {"id":"selected","type":"CondInteger","condition":"condition",
+                 "signal_if_true":"time","signal_if_false":"prev"},
+                {"id":"number","type":"ToNumber","input":"selected"}
+            ]))
+            .unwrap();
+        let mut graph =
+            SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+        let ns = 1_792_421_221_000_000_123;
+        graph.set_now_ns(ns);
+        assert_eq!(
+            graph.signal_value(&"selected".into()),
+            Some(crate::SignalValue::Integer(ns.into()))
+        );
+        assert_eq!(
+            graph.signal_value(&"number".into()),
+            Some((ns as f64).into())
+        );
+    }
+
+    #[test]
+    fn invalid_condition_hides_the_last_integer_and_text() {
+        use crate::test_support::{apply_book, apply_book_from_levels};
+        use monte_feed::{BlockchainAttrs, BookUpdate, FeedBookUpdate};
+
+        let mut configs = vec![
+            signal_config("gate", "Midpoint", vec![("instrument", "EX.A".into())]),
+            signal_config("chain", "Blockchain", vec![("instrument", "EX.B".into())]),
+        ];
+        for (id, kind, input) in [
+            ("block", "CondInteger", "chain.block_number"),
+            ("hash", "CondText", "chain.transaction_hash"),
+        ] {
+            configs.push(signal_config(
+                id,
+                kind,
+                vec![
+                    ("condition", "gate".into()),
+                    ("signal_if_true", input.into()),
+                    ("signal_if_false", input.into()),
+                ],
+            ));
+        }
+        let mut graph =
+            SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+        let mut feed = Feed::new("EX.B");
+        graph.apply_feed_subscriptions(&mut feed);
+        let update = BookUpdate::new(1, Side::Buy, 9., 0., 1.)
+            .with_blockchain_attrs(BlockchainAttrs::new(77, 12, 34).with_transaction_hash("0xabc"));
+        feed.apply_book_update(&update);
+        graph.on_book_update(&FeedBookUpdate::new(&feed, update));
+        apply_book(&mut graph, "EX.A", 10., 12.);
+        assert_eq!(
+            graph.signal_value(&"block".into()),
+            Some(SignalValue::Integer(77))
+        );
+        assert_eq!(
+            graph.signal_value(&"hash".into()),
+            Some(SignalValue::Text("0xabc".into()))
+        );
+
+        apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]);
+        for id in ["block", "hash"] {
+            assert_eq!(graph.signal_value(&id.into()), None);
+        }
+    }
 
     #[test]
     fn cond_selects_branch_from_nonzero_condition() {

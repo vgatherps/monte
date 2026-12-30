@@ -192,65 +192,6 @@ class Aggregate(Number):
 
 
 @dataclass(frozen=True, eq=False)
-class Hold(Number):
-    """Hold the latest input value when an update signal permits a refresh."""
-
-    _inputs = ('input_signal', 'update_signal')
-
-    def __init__(
-        self,
-        input_signal: Signal,
-        update_signal: Signal,
-    ) -> None:
-        _require_signal("input_signal", input_signal)
-        _require_signal("update_signal", update_signal)
-        super().__init__(
-            name="Hold",
-            params={
-                "input_signal": input_signal,
-                "update_signal": update_signal,
-            },
-        )
-
-    @property
-    def input_signal(self) -> Signal:
-        return self.params["input_signal"]
-
-    @property
-    def update_signal(self) -> Signal:
-        return self.params["update_signal"]
-
-    def _readable_str(self) -> str:
-        return (
-            "Hold("
-            f"input={_readable_ref(self.input_signal)}, "
-            f"update={_readable_ref(self.update_signal)}"
-            ")"
-        )
-
-
-@dataclass(frozen=True, eq=False)
-class PreviousPacket(Number):
-    """Emit the input signal's value from the previous packet."""
-
-    _inputs = ('input_signal',)
-
-    def __init__(self, input_signal: Signal) -> None:
-        _require_signal("input_signal", input_signal)
-        super().__init__(
-            name="PreviousPacket",
-            params={"input_signal": input_signal},
-        )
-
-    @property
-    def input_signal(self) -> Signal:
-        return self.params["input_signal"]
-
-    def _readable_str(self) -> str:
-        return f"PreviousPacket(input={_readable_ref(self.input_signal)})"
-
-
-@dataclass(frozen=True, eq=False)
 class Constant(Number):
     """Numeric constant signal used inside signal graphs."""
     _inputs = ()
@@ -310,55 +251,6 @@ class TimeClock(Number):
     @property
     def required_instruments(self) -> set[str]:
         return set()
-
-
-@dataclass(frozen=True, eq=False)
-class Cond(Number):
-    """Select between two signals based on a condition signal."""
-
-    _inputs = ('condition', 'signal_if_true', 'signal_if_false')
-
-    def __init__(
-        self,
-        condition: Signal,
-        signal_if_true: Signal,
-        signal_if_false: Signal,
-    ) -> None:
-        _require_signal("condition", condition)
-        _require_signal("signal_if_true", signal_if_true)
-        _require_signal("signal_if_false", signal_if_false)
-        super().__init__(
-            name="Cond",
-            params={
-                "condition": condition,
-                "signal_if_true": signal_if_true,
-                "signal_if_false": signal_if_false,
-            },
-        )
-
-    @property
-    def condition(self) -> Signal:
-        return self.params["condition"]
-
-    @property
-    def signal_if_true(self) -> Signal:
-        return self.params["signal_if_true"]
-
-    @property
-    def signal_if_false(self) -> Signal:
-        return self.params["signal_if_false"]
-
-    def _readable_str(self) -> str:
-        return (
-            "Cond("
-            f"condition={_readable_ref(self.condition)}, "
-            f"true={_readable_ref(self.signal_if_true)}, "
-            f"false={_readable_ref(self.signal_if_false)}"
-            ")"
-        )
-
-    def _instrument_sources(self) -> Sequence[Signal]:
-        return (self.condition, self.signal_if_true, self.signal_if_false)
 
 
 @dataclass(frozen=True, eq=False)
@@ -1167,15 +1059,12 @@ __all__ = [
     "Accumulator",
     "BollingerBand",
     "RollingRank",
-    "Cond",
     "Constant",
     "EMA",
     "EWCovariance",
     "Expression",
-    "Hold",
     "Invalid",
     "LinearCombination",
-    "PreviousPacket",
     "TimeClock",
     "TimeLag",
     "TreeEnsemble",

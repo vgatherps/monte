@@ -373,6 +373,10 @@ def _input(field: str, value: object, expected: type[_T]) -> _T:
     if expected is not Number:
         return require(field, value, expected)
     number = _numeric(field, value)
+    if isinstance(number, Integer):
+        from .generated import ToNumber
+
+        return ToNumber(number)
     return number
 
 
@@ -407,7 +411,7 @@ def _require_optional_signal(field: str, value: object) -> None:
 
 def _readable_value(value: Any) -> str:
     if isinstance(value, Signal):
-        return value.readable_str()
+        return value.name if value._selected is None else f"{value.name}.{value._selected[1]}"
     if isinstance(value, Mapping):
         items = ", ".join(
             f"{key}: {_readable_value(item)}" for key, item in value.items()

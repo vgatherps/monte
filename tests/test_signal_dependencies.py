@@ -83,6 +83,10 @@ class SignalDependencyTests(unittest.TestCase):
         self.assertEqual(Custom("Custom", values).params, values)
         self.assertEqual(Custom("Custom", Custom._defaults).params, {})
 
+    def test_pickle_preserves_generic_signals(self) -> None:
+        signal = Hold(PreviousPacket(1), 2)
+        self.assertEqual(pickle.loads(pickle.dumps(signal)), signal)
+
     def test_selected_output_uses_its_producers_instruments(self) -> None:
         from monte.signals.signal import Output, _Node
 
@@ -187,7 +191,8 @@ class SignalDependencyTests(unittest.TestCase):
             for field, value in signal.params.items():
                 if isinstance(value, Signal):
                     invalid = value.to_json()
-                    message = rf"{field} must be a Signal"
+                    expected = "Number" if isinstance(signal, (Hold, PreviousPacket, Cond)) else "Signal"
+                    message = rf"{field} must be a {expected}"
                 elif field == "signals":
                     invalid = [price, weight.to_json()]
                     message = r"signals\[1\] must be a Signal"

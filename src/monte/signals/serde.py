@@ -17,15 +17,13 @@ _ConstructorT = TypeVar("_ConstructorT", bound=_Constructor)
 _BUILTINS: dict[str, _Constructor] = {
     name: getattr(component, name, getattr(generated, name)) for name in generated._SIGNALS
 }
+_BUILTINS.update(generated._VARIANTS)
 _BUILTINS.update({
     "Accumulator": component.Accumulator,
     "Aggregate": component.Aggregate,
-    "Hold": component.Hold,
-    "PreviousPacket": component.PreviousPacket,
     "Constant": component.Constant,
     "Invalid": component.Invalid,
     "TimeClock": component.TimeClock,
-    "Cond": component.Cond,
     "Expression": component.Expression,
     "EMA": component.EMA,
     "WeightedEMA": component.WeightedEMA,

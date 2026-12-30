@@ -37,6 +37,18 @@ class SignalCodegenTests(unittest.TestCase):
         self.assertIsInstance(now, namespace["Integer"])
         self.assertNotIsInstance(now, Number)
 
+    def test_generic_signals_name_the_missing_input(self):
+        from monte.signals import Cond, Hold, PreviousPacket
+
+        for call, missing in (
+            (lambda: Cond(1, 2), "signal_if_false"),
+            (lambda: Hold(update_signal=1), "input_signal"),
+            (PreviousPacket, "input_signal"),
+            (lambda: Hold(1), "update_signal"),
+        ):
+            with self.subTest(call=call), self.assertRaisesRegex(TypeError, f"missing .*{missing}"):
+                call()
+
     def test_generic_input_can_have_a_fixed_output_type(self):
         from monte.signals import Now
 
@@ -104,6 +116,76 @@ class SignalCodegenTests(unittest.TestCase):
                     signal[position] = name
                 with self.subTest(name=name, position=position), self.assertRaisesRegex(ValueError, name):
                     generate(schema, module="example")
+
+    def test_extension_registers_a_custom_version_of_a_builtin_family(self):
+        from importlib.util import module_from_spec, spec_from_file_location
+        from tempfile import TemporaryDirectory
+        from monte.signals import Hold, PreviousPacket
+        from monte.signals._codegen import generate
+
+        signals = [{"name": "TouchSource", "outputs": [{"name": "out", "type": "Touch"}]}]
+        for family in ("Hold", "PreviousPacket"):
+            inputs = [{"name": "input_signal", "type": "Touch", "kind": "one"}]
+            if family == "Hold":
+                inputs.append({"name": "update_signal", "type": "number", "kind": "one"})
+            signals.append({"name": family + "Touch", "generic": family, "variant": "Touch", "inputs": inputs,
+                            "outputs": [{"name": "out", "type": "Touch"}]})
+        for signal in signals:
+            self.addCleanup(unregister_signal_type, signal["name"])
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "touch.py"
+            path.write_text(generate({"signals": signals, "custom_types": ["Touch"]}, module="touch"))
+            spec = spec_from_file_location("touch", path)
+            module = module_from_spec(spec)
+            spec.loader.exec_module(module)
+        held = Hold(module.TouchSource(), 1)
+        previous = PreviousPacket(held)
+        self.assertIsInstance(held, module.Touch)
+        self.assertIsInstance(previous, module.Touch)
+        self.assertEqual(held.to_json()["type"], "HoldTouch")
+        self.assertEqual(previous.to_json()["type"], "PreviousPacketTouch")
+        specs = [node.to_json() for node in previous.closure()]
+        self.assertEqual(deserialize_signal(previous.id, specs), previous)
+
+    def test_extension_families_round_trip_each_registered_type(self):
+        from importlib.util import module_from_spec, spec_from_file_location
+        from tempfile import TemporaryDirectory
+        from monte.signals import Integer, Now
+
+        signals = [{"name": "TextSource", "outputs": [{"name": "out", "type": "text"}]}]
+        families = {"ExactCopy": ("integer", "text"), "TextCopy": ("text",),
+                    "FlexibleCopy": ("text", "number")}
+        for family, kinds in families.items():
+            for kind in kinds:
+                suffix = "" if kind == "number" else kind.title()
+                signals.append({
+                    "name": family + suffix, "generic": family, "variant": kind,
+                    "inputs": [{"name": "value", "type": kind, "kind": "one"}],
+                    "outputs": [{"name": "out", "type": kind}],
+                })
+        for signal in signals:
+            self.addCleanup(unregister_signal_type, signal["name"])
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "copies.py"
+            path.write_text(generate({"signals": signals, "custom_types": []}, module="copies"))
+            spec = spec_from_file_location("copies", path)
+            module = module_from_spec(spec)
+            spec.loader.exec_module(module)
+        inputs = {"integer": (Now(), Integer), "number": (2.5, Number), "text": (module.TextSource(), Text)}
+        for family, kinds in families.items():
+            constructor = getattr(module, family)
+            for kind in kinds:
+                with self.subTest(family=family, kind=kind):
+                    source, expected = inputs[kind]
+                    copy = constructor(value=source)
+                    self.assertIsInstance(copy, expected)
+                    self.assertEqual(copy.name, family + ("" if kind == "number" else kind.title()))
+                    specs = [node.to_json() for node in copy.closure()]
+                    self.assertEqual(deserialize_signal(copy.id, specs), copy)
+        with self.assertRaises(TypeError):
+            module.ExactCopy(1.5)
+        with self.assertRaises(TypeError):
+            module.TextCopy(Now())
 
     def test_extension_shares_custom_inputs_and_skips_builtins(self):
         signals = [
