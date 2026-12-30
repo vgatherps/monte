@@ -11,6 +11,7 @@ from monte.signals import Signal, register_signal_type
 @dataclass(frozen=True)
 class SpreadBps(Signal):
     """Top-of-book spread in basis points for `instrument`."""
+    _inputs = ()
 
     def __init__(self, instrument: str) -> None:
         super().__init__(

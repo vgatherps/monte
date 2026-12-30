@@ -1,7 +1,9 @@
 use super::test_support::{apply_book, apply_book_from_levels, assert_notification, signal_config};
 use super::*;
+use crate::prelude::{Output, signal};
 use monte_core::Side;
 use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
+use monte_signals_macros::Io;
 use std::collections::BTreeSet;
 
 #[test]
@@ -698,62 +700,29 @@ fn notification_summary(notifications: &[SignalNotification]) -> Vec<&str> {
 }
 
 #[test]
-fn every_built_in_signal_type_passes_config_validation() {
-    // Configs are validated against `ValidationRegistry::default()` before the
-    // graph is built, so a type registered only here fails to load as
-    // `unknown signal type`, and one listed only there fails to build.
-    let registry = SignalRegistry::with_builtins();
-    let built: BTreeSet<&str> = registry.constructors.keys().map(String::as_str).collect();
-    let validation = monte_config::ValidationRegistry::default();
-    let validated: BTreeSet<&str> = validation.signal_types().collect();
-
-    assert_eq!(
-        built, validated,
-        "SignalRegistry::with_builtins() and ValidationRegistry::default() \
-         (crates/config/src/validation.rs) must list the same signal types"
-    );
-}
-
-#[test]
-fn validation_registry_includes_custom_signal_types() {
-    struct CustomSignal {
-        id: SignalId,
+fn custom_signal_types_build_from_config() {
+    #[derive(Default)]
+    struct CustomSignal;
+    #[derive(Io)]
+    struct CustomIo<'a> {
+        value: Output<'a, f64>,
     }
-    impl Signal for CustomSignal {
-        fn id(&self) -> &SignalId {
-            &self.id
-        }
-        fn dependencies(&self) -> &[SignalId] {
-            &[]
-        }
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(42.0)
-        }
-        fn is_valid(&self) -> bool {
-            true
+    #[signal(name = "PrivateAlpha")]
+    impl CustomSignal {
+        #[on(startup)]
+        fn start(&mut self, io: CustomIo<'_>) {
+            io.value.write(42.0);
         }
     }
-
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("PrivateAlpha", |config| {
-        Ok(Box::new(CustomSignal {
-            id: required_id(config)?,
-        }))
-    });
-
-    let validation = registry.validation_registry();
-    assert!(validation.contains_signal_type("PrivateAlpha"));
-    assert!(validation.contains_signal_type("Midpoint"));
-    assert!(validation.contains_sampler_type("BookSampler"));
+    registry.register_signal::<CustomSignal>();
 
     let json = r#"{
         "samplers": [],
         "signals": [{"id": "PrivateAlpha:0123456789abcdef", "type": "PrivateAlpha"}],
         "output_signals": ["PrivateAlpha:0123456789abcdef"]
     }"#;
-    assert!(monte_config::SignalSamplingConfig::from_json(json).is_err());
-    let parsed =
-        monte_config::SignalSamplingConfig::from_json_with_registry(json, &validation).unwrap();
+    let parsed = monte_config::SignalSamplingConfig::from_json(json).unwrap();
     let graph = SignalGraph::from_configs(&parsed.signals, &registry).unwrap();
     assert_eq!(
         graph.signal_value(&SignalId::from("PrivateAlpha:0123456789abcdef")),

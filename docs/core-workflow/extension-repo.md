@@ -24,8 +24,7 @@ A complete working starter lives in
 Every signal-running entrypoint (`monte_signal_sampling::run_cli`,
 `monte_runtime::strategy_simulation::run_cli`, `monte_runtime::candle_replay::run_cli`,
 and `monte_runtime::bot::run_cli`)
-accepts `&SignalRegistry` and derives its config `ValidationRegistry` directly
-from `registry.validation_registry()`. Registering a Signal once on your
+accepts `&SignalRegistry`. Registering a Signal once on your
 `SignalRegistry` enables it for config validation, signal sampling, strategy
 simulation, dry-run, shadow-live, and live trading.
 
@@ -107,6 +106,12 @@ so they do not need wrappers.
 Subclass `monte.signals.Signal` in your extension repo's Python package and
 decorate it with `@register_signal_type`:
 
+If you write a class by hand, declare which settings refer to other Signals.
+For an input named `source`, add `_inputs = ("source",)` to the class.
+For a Signal with no inputs, add `_inputs = ()`. If you register a function,
+set its `_inputs` attribute before calling `register_signal_type`. The loader
+and signal viewer use these names to follow dependencies in saved graphs.
+
 ```python
 from dataclasses import dataclass
 from monte.signals import Signal, register_signal_type
@@ -115,6 +120,8 @@ from monte.signals import Signal, register_signal_type
 @register_signal_type
 @dataclass(frozen=True)
 class MySignal(Signal):
+    _inputs = ()
+
     def __init__(self, instrument: str, window_s: float) -> None:
         super().__init__(
             name="MySignal",

@@ -1,8 +1,7 @@
 use super::*;
-use std::collections::BTreeSet;
 
 #[test]
-fn baseline_edge_takes_a_number_or_a_known_signal_on_both_actor_types() {
+fn baseline_edge_takes_a_number_or_a_signal_on_both_actor_types() {
     let with_edge = |edge: &str| {
         let json = VALID_STRATEGY
             .replace(r#""baseline_edge_bps": 1"#, &format!(r#""baseline_edge_bps": {edge}"#))
@@ -23,7 +22,7 @@ fn baseline_edge_takes_a_number_or_a_known_signal_on_both_actor_types() {
             assert_eq!(actor.fields().baseline_edge_bps, &expected);
         }
     }
-    for edge in ["-1", r#""Midpoint:missing""#, "true", "null", "[2]"] {
+    for edge in ["-1", "true", "null", "[2]"] {
         let error = with_edge(edge).unwrap_err().to_string();
         assert!(error.contains("baseline_edge_bps"), "{edge}: {error}");
     }
@@ -60,8 +59,8 @@ const VALID_STRATEGY: &str = r#"
       ],
       "signals": [
         {
-          "id": "PriceForSize:coinbase",
-          "type": "PriceForSize",
+          "id": "PricesForSize:coinbase",
+          "type": "PricesForSize",
           "instrument": "COINBASE.MONUSD",
           "target_qty": 10000
         },
@@ -74,7 +73,7 @@ const VALID_STRATEGY: &str = r#"
           "id": "LinearCombination:fair",
           "type": "LinearCombination",
           "weights": [0.8, 0.2],
-          "signals": ["PriceForSize:coinbase", "Midpoint:okx"]
+          "signals": ["PricesForSize:coinbase.mean", "Midpoint:okx"]
         }
       ],
       "feeds": [
@@ -104,13 +103,6 @@ fn parses_valid_strategy_json() {
     assert_eq!(config.signals.len(), 3);
     assert_eq!(config.pnl_mark_signal, None);
     assert_eq!(config.feeds.len(), 3);
-    assert_eq!(
-        config.signals[2].dependencies(),
-        BTreeSet::from([
-            SignalId::from("Midpoint:okx"),
-            SignalId::from("PriceForSize:coinbase")
-        ])
-    );
 }
 
 /// Strategy configs each guard rejects: a label (the test the row replaced),
@@ -178,39 +170,9 @@ fn rejects_invalid_strategy_configs() {
             Validation("instruments and weights must have the same length"),
         ),
         (
-            "rejects_unknown_strategy_pnl_mark_signal",
-            before_pnl_monitor(r#""pnl_mark_signal": "Midpoint:missing""#),
-            Validation("unknown PnL mark signal Midpoint:missing"),
-        ),
-        (
             "rejects_duplicate_signal_ids",
-            VALID_STRATEGY.replace("Midpoint:okx", "PriceForSize:coinbase"),
-            Validation("duplicate signal id PriceForSize:coinbase"),
-        ),
-        (
-            "rejects_unknown_signal_dependency",
-            VALID_STRATEGY.replace(
-                "\"signals\": [\"PriceForSize:coinbase\", \"Midpoint:okx\"]",
-                "\"signals\": [\"PriceForSize:coinbase\", \"Midpoint:missing\"]",
-            ),
-            Validation("unknown signal dependency Midpoint:missing"),
-        ),
-        (
-            "rejects_actor_with_unknown_valuation_signal",
-            VALID_STRATEGY.replace(
-                "\"valuation\": \"LinearCombination:fair\"",
-                "\"valuation\": \"LinearCombination:missing\"",
-            ),
-            Validation("unknown valuation signal LinearCombination:missing"),
-        ),
-        (
-            "rejects_quoter_side_valuation_with_unknown_signal",
-            VALID_STRATEGY.replacen(
-                "\"valuation\": \"LinearCombination:fair\",",
-                "\"valuation\": \"LinearCombination:fair\", \"ask_valuation\": \"Midpoint:missing\",",
-                1,
-            ),
-            Validation("unknown valuation signal Midpoint:missing"),
+            VALID_STRATEGY.replace("Midpoint:okx", "PricesForSize:coinbase"),
+            Validation("duplicate signal id PricesForSize:coinbase"),
         ),
         (
             "rejects_side_valuations_on_an_aggressor",
@@ -454,7 +416,7 @@ fn reads_strategy_files_written_with_the_old_pnl_mark_names() {
 fn rejects_an_old_and_a_new_name_for_the_same_setting() {
     let both = VALID_STRATEGY.replace(
         "      \"pnl_monitor_params\": {",
-        "      \"pnl_mark_signal\": \"Midpoint:okx\",\n      \"pnl_valuation\": \"PriceForSize:coinbase\",\n      \"pnl_monitor_params\": {",
+        "      \"pnl_mark_signal\": \"Midpoint:okx\",\n      \"pnl_valuation\": \"PricesForSize:coinbase.mean\",\n      \"pnl_monitor_params\": {",
     );
 
     assert!(StrategyConfig::from_json(&both).is_err());
@@ -828,55 +790,10 @@ fn rejects_invalid_runtime_and_venue_configs() {
 }
 
 #[test]
-fn rejects_signal_dependency_cycles() {
-    let json = r#"
-        {
-          "actors": [
-            {
-              "id": "Quoter:q1",
-              "type": "Quoter",
-              "valuation": "LinearCombination:a",
-              "instrument": "KURU2.MONUSDC",
-              "quantity": 1000,
-              "iterations_widen": 50,
-              "iterations_max": 100,
-              "prop_skew_entry_widen": 0,
-              "baseline_edge_bps": 2,
-              "prop_skew_entry": 0.5,
-              "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
-            }
-          ],
-          "signals": [
-            {
-              "id": "LinearCombination:a",
-              "type": "LinearCombination",
-              "signals": ["LinearCombination:b"]
-            },
-            {
-              "id": "LinearCombination:b",
-              "type": "LinearCombination",
-              "signals": ["LinearCombination:a"]
-            }
-          ],
-          "pnl_monitor_params": {
-            "drawdown_reduce": 500,
-            "drawdown_shutdown": 1500
-          }
-        }
-        "#;
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(json),
-        "signal dependency cycle detected",
-    );
-}
-
-#[test]
 fn parses_quoter_side_valuations() {
     let json = VALID_STRATEGY.replacen(
         "\"valuation\": \"LinearCombination:fair\",",
-        "\"valuation\": \"LinearCombination:fair\", \"bid_valuation\": \"Midpoint:okx\", \"ask_valuation\": \"PriceForSize:coinbase\",",
+        "\"valuation\": \"LinearCombination:fair\", \"bid_valuation\": \"Midpoint:okx\", \"ask_valuation\": \"PricesForSize:coinbase.mean\",",
         1,
     );
     let config = StrategyConfig::from_json(&json).unwrap();
@@ -887,7 +804,7 @@ fn parses_quoter_side_valuations() {
     );
     assert_eq!(
         config.actors[0].fields().ask_valuation,
-        Some(&SignalId::from("PriceForSize:coinbase"))
+        Some(&SignalId::from("PricesForSize:coinbase.mean"))
     );
     assert_eq!(config.actors[1].fields().bid_valuation, None);
 }
@@ -972,12 +889,7 @@ fn validates_order_reference_price() {
         assert!(config.order_reference_price.is_some());
         assert!(config.pnl_mark_signal.is_none());
     }
-    for value in [
-        r#""Midpoint:unknown""#,
-        r#"{"OKX.MONUSDT":"Midpoint:okx"}"#,
-        "{}",
-        r#"{"KURU2.MONUSDC":"Midpoint:unknown"}"#,
-    ] {
+    for value in [r#"{"OKX.MONUSDT":"Midpoint:okx"}"#, "{}"] {
         let error = StrategyConfig::from_json(&strategy_with(&format!(
             r#""order_reference_price": {value}"#
         )))
@@ -1324,25 +1236,22 @@ fn parses_valid_signal_sampling_json() {
             {
               "id": "EOPSignalSampler:coinbase_move",
               "type": "EOPSignalSampler",
-              "input_signal": "PriceForSize:coinbase",
+              "input_signal": "PricesForSize:coinbase.mean",
               "threshold": "Constant:threshold",
               "mode": "relative"
             }
           ],
           "signals": [
             {
-              "id": "PriceForSize:coinbase",
-              "type": "PriceForSize",
+              "id": "PricesForSize:coinbase",
+              "type": "PricesForSize",
               "instrument": "COINBASE.MONUSD",
               "target_qty": 1000
             },
             {
-              "id": "BookField:kuru_best_bid_price",
-              "type": "BookField",
-              "instrument": "KURU2.MONUSDC",
-              "side": "bid",
-              "field": "price",
-              "level": 0
+              "id": "BookLevel:kuru",
+              "type": "BookLevel",
+              "instrument": "KURU2.MONUSDC"
             },
             {
               "id": "Constant:threshold",
@@ -1355,7 +1264,7 @@ fn parses_valid_signal_sampling_json() {
               "instrument": "COINBASE.MONUSD"
             }
           ],
-          "output_signals": ["BookField:kuru_best_bid_price"],
+          "output_signals": ["BookLevel:kuru.bid_price"],
           "init_ts": 1699999900,
           "start_ts": 1700000000,
           "end_ts": 1700003600,
@@ -1374,12 +1283,12 @@ fn parses_valid_signal_sampling_json() {
     );
     assert_eq!(
         config.signals[0].id,
-        Some(SignalId::from("PriceForSize:coinbase"))
+        Some(SignalId::from("PricesForSize:coinbase"))
     );
     assert_eq!(config.signals.len(), 3);
     assert_eq!(
         config.output_signals,
-        vec![SignalId::from("BookField:kuru_best_bid_price")]
+        vec![SignalId::from("BookLevel:kuru.bid_price")]
     );
     assert_eq!(
         config.init_ts.as_ref().and_then(Value::as_i64),
@@ -1499,24 +1408,6 @@ fn sampling_json(overrides: Value) -> String {
     config.to_string()
 }
 
-#[test]
-fn candles_are_only_available_in_candle_replay() {
-    let signals: Vec<SignalConfig> = serde_json::from_str(
-        r#"[{"type":"CandleField","id":"CandleField:c","instrument":"EX.A","field":"close"}]"#,
-    )
-    .unwrap();
-    let registry = ValidationRegistry::default();
-    registry.validate_candle_signals(&signals).unwrap();
-    let mut errors = Vec::new();
-    validate_signals(&signals, &registry, &mut errors);
-    assert_eq!(errors.len(), 1);
-    assert!(
-        errors[0]
-            .message
-            .contains("requires historical candle replay")
-    );
-}
-
 /// Signal sampling configs each guard rejects: a label (the test the row
 /// replaced), the config, and the error it must report.
 #[test]
@@ -1528,6 +1419,21 @@ fn rejects_invalid_signal_sampling_configs() {
     let threshold = json!({"id": "Constant:threshold", "type": "Constant", "value": 0.01});
     let mut failures = Vec::new();
     for (case, overrides, expected) in [
+        (
+            "rejects_bare_signal_id",
+            json!({"signals":[{"id":"mid","type":"Midpoint","instrument":"EX.A"}]}),
+            Validation("signals[0].id: signal id must have the form SignalName:identifier"),
+        ),
+        (
+            "rejects_output_reference_as_signal_id",
+            json!({"signals":[{"id":"Candle:x.close","type":"Candle","instrument":"EX.A"}]}),
+            Validation("signals[0].id: signal id must have the form SignalName:identifier"),
+        ),
+        (
+            "rejects_mismatched_signal_family",
+            json!({"signals":[{"id":"Midpoint:x","type":"Constant","value":2}]}),
+            Validation("signals[0].id: signal id family Midpoint does not match type Constant"),
+        ),
         (
             "rejects_event_clock_lookahead_without_instrument",
             json!({
@@ -1558,24 +1464,6 @@ fn rejects_invalid_signal_sampling_configs() {
             Validation("samplers[0].mode: must be absolute or relative, got delta"),
         ),
         (
-            "rejects_unknown_eop_signal_sampler_signal_refs",
-            json!({
-                "samplers": [{
-                    "type": "EOPSignalSampler",
-                    "input_signal": "Midpoint:missing",
-                    "threshold": "Constant:threshold",
-                    "mode": "absolute"
-                }],
-                "signals": [threshold]
-            }),
-            Validation("samplers[0].input_signal: unknown signal Midpoint:missing"),
-        ),
-        (
-            "rejects_unknown_impulse_sampler_signal_ref",
-            json!({"samplers": [{"type": "ImpulseSampler", "input_signal": "TradeAttrImpulse:missing"}]}),
-            Validation("samplers[0].input_signal: unknown signal TradeAttrImpulse:missing"),
-        ),
-        (
             "rejects_unknown_signal_sampling_output_format",
             json!({"output_format": "parquet"}),
             Validation("unknown output format parquet"),
@@ -1584,11 +1472,6 @@ fn rejects_invalid_signal_sampling_configs() {
             "rejects_missing_signal_sampling_signal_outputs",
             json!({"output_signals": null}),
             Json("missing field `output_signals`"),
-        ),
-        (
-            "rejects_unknown_signal_sampling_signal_output",
-            json!({"output_signals": ["Midpoint:missing"]}),
-            Validation("output_signals[0]: unknown output signal Midpoint:missing"),
         ),
         (
             "rejects_invalid_clock_sampler_interval",

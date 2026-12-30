@@ -8,6 +8,7 @@ from .signal import Number
 @dataclass(frozen=True, eq=False)
 class BlockchainAttr(Number):
     """Market-update signal exposing blockchain metadata for one instrument."""
+    _inputs = ()
 
     def __init__(self, instrument: str, attr: str) -> None:
         if attr not in {
@@ -43,6 +44,7 @@ class BlockchainAttr(Number):
 @dataclass(frozen=True, eq=False)
 class CandleField(Number):
     """A field of the latest completed candle in historical candle replay."""
+    _inputs = ()
 
     def __init__(self, instrument: str, field: str) -> None:
         if field not in {"open", "high", "low", "close", "volume"}:
@@ -64,6 +66,7 @@ class CandleField(Number):
 @dataclass(frozen=True, eq=False)
 class MarketDataCounter(Number):
     """Signal counting packets or updates observed for one instrument."""
+    _inputs = ()
 
     def __init__(self, instrument: str, mode: str) -> None:
         if mode not in {"packets", "updates"}:
@@ -92,6 +95,7 @@ class MarketDataCounter(Number):
 @dataclass(frozen=True, eq=False)
 class ExternalScalar(Number):
     """Signal reading a keyed numeric scalar from an instrument's market-data feed."""
+    _inputs = ()
 
     def __init__(self, instrument: str, key: str) -> None:
         if not isinstance(instrument, str) or not instrument.strip():

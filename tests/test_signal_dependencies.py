@@ -82,6 +82,22 @@ class SignalDependencyTests(unittest.TestCase):
         self.assertEqual(Custom("Custom", values).params, values)
         self.assertEqual(Custom("Custom", Custom._defaults).params, {})
 
+    def test_selected_output_uses_its_producers_instruments(self) -> None:
+        from monte.signals.signal import Output, _Node
+
+        class Quotes(_Node):
+            _inputs = ()
+            bid = Output(Number)
+            ask = Output(Number)
+
+            @property
+            def required_instruments(self) -> set[str]:
+                return {f"{self.params['venue']}.{self.params['symbol']}"}
+
+        quotes = Quotes("Quotes", {"venue": "EX", "symbol": "A"})
+        self.assertEqual(quotes.bid.required_instruments, {"EX.A"})
+        self.assertEqual((quotes.ask - quotes.bid).required_instruments, {"EX.A"})
+
     def test_expression_without_inputs_needs_no_instruments(self) -> None:
         self.assertEqual(Expression("1 + 2", []).required_instruments, set())
 
@@ -173,6 +189,12 @@ class SignalDependencyTests(unittest.TestCase):
                 with self.subTest(signal=signal.name, field=field):
                     with self.assertRaisesRegex(TypeError, message):
                         type(signal)(**{**signal.params, field: invalid})
+
+    def test_deserialize_tuple_of_signal_ids(self) -> None:
+        left, right = Constant(2), Constant(3)
+        total = Expression("s0 + s1", [left, right])
+        spec = dict(total.to_json(), signals=(left.id, right.id))
+        self.assertEqual(deserialize_signal(total.id, [spec, left.to_json(), right.to_json()]), total)
 
     def test_rejects_mappings_in_place_of_signal_sequences(self) -> None:
         for signals in ({}, {"price": Constant(1)}):

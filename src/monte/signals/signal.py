@@ -184,10 +184,8 @@ class _Node(_Frozen):
 
         def overridden(signal: _Node) -> bool:
             # A subclass calling super() asks for the base result at the root.
-            return (
-                signal is not self
-                and type(signal).required_instruments is not _Node.required_instruments
-            )
+            node = signal._node
+            return node is not self and type(node).required_instruments is not _Node.required_instruments
 
         def inputs(signal: _Node) -> Iterator[_Node]:
             if not overridden(signal):
@@ -197,7 +195,7 @@ class _Node(_Frozen):
 
         for signal in _postorder(self, inputs):
             memo[id(signal)] = (
-                signal.required_instruments
+                signal._node.required_instruments
                 if overridden(signal)
                 else signal._compute_instruments(memo)
             )
