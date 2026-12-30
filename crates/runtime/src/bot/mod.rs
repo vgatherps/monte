@@ -2134,7 +2134,7 @@ mod tests {
                 crystal_strategy_json().replace("\"quantity\":", "\"level_spacing\": 0.0000015, \"quantity\":"),
                 "must be a multiple of the tick size",
             ),
-            (with_signal(r#"{"id":"CandleField:c","type":"CandleField","field":"close","instrument":"CRYSTAL.MONUSDC"}"#), "historical candle replay"),
+            (with_signal(r#"{"id":"Candle:c","type":"Candle","instrument":"CRYSTAL.MONUSDC"}"#), "historical candle replay"),
             (with_signal(r#"{"id":"Midpoint:m","type":"Midpoint","instrument":"EX.MISSING"}"#), "missing feed for EX.MISSING"),
             (without_traded_feed.to_string(), "CRYSTAL.MONUSDC is marked to its own Microprice, but its book is not in feeds"),
         ] {

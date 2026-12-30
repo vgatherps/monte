@@ -2,7 +2,7 @@
 //!
 //! The three OFI signals are packet-level impulses measuring passive (non-trade)
 //! order flow imbalance near the touch. They compose with `EMA`, `Accumulator`,
-//! `Aggregate`, and `EOPSignalSampler`.
+//! `RunningStats`, and `EOPSignalSampler`.
 //!
 //! `BookDiff` parameters:
 //! - `instrument`: feed instrument to observe.

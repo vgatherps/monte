@@ -778,7 +778,6 @@ fn time_clock_drives_signals_on_clock_rows() {
             {"id": "Constant:input", "type": "Constant", "value": 10.0},
             {"id": "Constant:length", "type": "Constant", "value": 3.0},
             {"id": "TimeClock:1s", "type": "TimeClock", "interval_seconds": 1.0},
-            {"id": "PreviousPacket:clock", "type": "PreviousPacket", "input_signal": "TimeClock:1s"},
             {
               "id": "EMA:clocked",
               "type": "EMA",
@@ -849,7 +848,6 @@ fn time_clock_ticks_run_packet_end_signals_before_sampling() {
           ],
           "signals": [
             {"id": "TimeClock:1s", "type": "TimeClock", "interval_seconds": 1.0},
-            {"id": "PreviousPacket:clock", "type": "PreviousPacket", "input_signal": "TimeClock:1s"},
             {
               "id": "Accumulator:clock_count",
               "type": "Accumulator",
@@ -914,12 +912,7 @@ fn eop_sampling(mode: &str, sampler_id: &str) -> (MarketDataEngine, SignalSampli
             }}"#
     );
     let config = SignalSamplingConfig::from_json(&json).unwrap();
-    let market_data = MarketDataEngine::from_signal_configs(
-        &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
-        &SignalRegistry::with_builtins(),
-    )
-    .unwrap();
+    let market_data = sampling_engine(&config);
     let signal_sampling = SignalSamplingProcess::new(&config, &market_data, 0, 1000).unwrap();
     (market_data, signal_sampling)
 }
@@ -973,7 +966,7 @@ fn trade_packet(timestamp_ns: Timestamp, side: Side, size: f64) -> MarketDataPac
 }
 
 /// `EndSampler` writes exactly one row, at `end_ts`, after the last packet.
-/// With an `Aggregate` whose `start_ns` is the window start, that row holds
+/// With `RunningStats` whose `start_ns` is the window start, that row holds
 /// the window's total and leaves out a packet from before it.
 #[test]
 fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
@@ -986,15 +979,14 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
               "instrument": "KURU1.MONUSDC"
             },
             {
-              "id": "Aggregate:volume",
-              "type": "Aggregate",
+              "id": "RunningStats:volume",
+              "type": "RunningStats",
               "input_signal": "TradePacket:a.quantity",
-              "mode": "sum",
               "start_ns": 100
             },
             { "id": "Now:now", "type": "Now" }
           ],
-          "output_signals": ["Aggregate:volume", "Now:now"],
+          "output_signals": ["RunningStats:volume.sum", "Now:now"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 100,
           "end_ts": 1000,
@@ -1017,14 +1009,14 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
     }
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,EndSampler:end,Aggregate:volume,Now:now\n"
+        "timestamp,EndSampler:end,RunningStats:volume.sum,Now:now\n"
     );
 
     signal_sampling.sample_end(&mut market_data);
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,EndSampler:end,Aggregate:volume,Now:now\n1000,1,10,1000\n"
+        "timestamp,EndSampler:end,RunningStats:volume.sum,Now:now\n1000,1,10,1000\n"
     );
 }
 
@@ -1222,14 +1214,14 @@ fn time_lookahead_handles_a_backwards_step_in_replay_order() {
         "signals": [
             {"id": "TradePacket:quantity", "type": "TradePacket",
              "instrument": "KURU1.MONUSDC"},
-            {"id": "Aggregate:volume", "type": "Aggregate",
-             "input_signal": "TradePacket:quantity.quantity", "mode": "sum", "start_ns": 0}
+            {"id": "RunningStats:volume", "type": "RunningStats",
+             "input_signal": "TradePacket:quantity.quantity", "start_ns": 0}
         ],
         "lookaheads": [
             {"id": "TimeLookahead:volume", "type": "TimeLookahead",
-             "signal": "Aggregate:volume", "seconds": 0.0000001}
+             "signal": "RunningStats:volume.sum", "seconds": 0.0000001}
         ],
-        "output_signals": ["Aggregate:volume"],
+        "output_signals": ["RunningStats:volume.sum"],
         "feeds": [{"instrument": "KURU1.MONUSDC"}],
         "start_ts": 0,
         "end_ts": 300,
@@ -1256,7 +1248,7 @@ fn time_lookahead_handles_a_backwards_step_in_replay_order() {
     assert_eq!(
         sampling.to_csv(),
         concat!(
-            "timestamp,TradeSampler:any,Aggregate:volume,TimeLookahead:volume\n",
+            "timestamp,TradeSampler:any,RunningStats:volume.sum,TimeLookahead:volume\n",
             "120,1,1,7\n",
             "100,1,3,3\n",
             "210,1,7,\n",

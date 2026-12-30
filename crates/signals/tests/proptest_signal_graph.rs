@@ -58,7 +58,7 @@ proptest! {
             cfg("SpreadRatio", "Expression", json!({ "expression": "s0 / (s2 - s1)", "signals": ["Mid", "Bid", "Ask"] })),
             cfg("SafeCond", "Cond", json!({ "condition": "SpreadRatio", "signal_if_true": "EmaMid", "signal_if_false": "Micro" })),
             cfg("LinComb", "LinearCombination", json!({ "weights": [0.5, 0.5], "signals": ["Micro", "EmaMid"] })),
-            cfg("BB", "BollingerBand", json!({ "input": "Mid", "clock": "Clock", "length": "Len", "num_std": "NumStd", "output": "percent_b" })),
+            cfg("BB", "BollingerBands", json!({ "input": "Mid", "clock": "Clock", "length": "Len", "num_std": "NumStd" })),
         ];
 
         let registry = SignalRegistry::with_builtins();

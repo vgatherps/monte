@@ -75,18 +75,27 @@ only one observation. After-packet cleanup resets the impulses to zero.
 The Signal ignores that reset because it represents no new trade. The
 output holds between samples, including when the clock is inactive or invalid.
 
-Each output stays invalid until its own minimum is met. A sampled invalid or
-non-finite input clears shared history and restarts warmup for all outputs.
-Zero IQR invalidates
-only `scaled`, which recovers when the spread returns. Non-finite results
+The outputs stay invalid until the window contains `min_periods` samples.
+A sampled invalid or non-finite input clears the window and restarts warmup
+for all outputs. Zero IQR invalidates only `scaled`, which recovers when the
+spread returns. Non-finite results
 are invalid. Always check [Signal validity](../concepts/signals.md).
 
 ## Window size and performance
 
-Outputs with matching input, clock and window share one history,
-even with different `min_periods`. Each requested quartile is calculated at most
-once per sample. The graph picks
-the implementation at construction from the fixed window size.
+`RollingWindow` keeps one history for a given input, clock and window size.
+It becomes valid after two samples. `WindowRank`, `WindowQ25`, `WindowMedian`,
+`WindowQ75` and `WindowLatest` each apply their own `min_periods` to that
+history. For example, a rank that starts at 20 samples and a median that
+waits for all 100 samples can share a 100-sample window.
+If you configure a reader directly and `min_periods` exceeds the window
+size, the reader waits for a full window. The Python `RollingRank` helper
+rejects that setting.
+`RollingRank` uses expressions for the IQR and scaled
+score. The latter reads the last **sampled** value so a change between
+clock ticks cannot change the result.
+
+The window size determines how the observations are stored:
 
 - Below 8,192 observations, a sorted array gives constant-time access to
   quartiles. Inserting and evicting samples can move up to the entire array.
@@ -98,5 +107,5 @@ the implementation at construction from the fixed window size.
 Both implementations use linear storage and give the same exact ranks and
 interpolated quartiles. The tree uses more memory for distinct values.
 
-Use [BollingerBand](bollinger-band.md) for exponentially weighted mean and
+Use [BollingerBands](bollinger-band.md) for exponentially weighted mean and
 standard deviation bands when older observations should fade gradually.

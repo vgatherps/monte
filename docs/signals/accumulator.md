@@ -88,7 +88,7 @@ fitting metadata and a stable feature name.
 
 ## Related Signals
 
-- [`Aggregate`](aggregate.md): run-wide `sum`, `delta`, `min`, `max`, `mean`,
+- [`RunningStats`](aggregate.md): run-wide `sum`, `delta`, `min`, `max`, `mean`,
   `first`, `last` and `count` from an optional `start_ns` (never resets).
 - [`TradePacket`](trade-packet-accumulator-impulse.md):
   packet-local trade totals commonly fed into `Accumulator`.

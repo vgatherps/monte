@@ -349,15 +349,9 @@ fn before_end_of_packet_propagates_non_eop_dependents_before_downstream_eop_subs
             ],
         ),
         signal_config(
-            "Aggregate:last",
-            "Aggregate",
-            vec![
-                (
-                    "input_signal",
-                    Value::String("Expression:doubled".to_owned()),
-                ),
-                ("mode", Value::String("last".to_owned())),
-            ],
+            "stats",
+            "RunningStats",
+            vec![("input_signal", "Expression:doubled".into())],
         ),
     ];
     let mut runtime =
@@ -365,21 +359,23 @@ fn before_end_of_packet_propagates_non_eop_dependents_before_downstream_eop_subs
 
     let first = runtime.on_before_end_of_packet();
     assert_eq!(
-        notification_summary(&first),
-        vec!["Accumulator:acc", "Expression:doubled", "Aggregate:last",]
+        notification_summary(&first)[..2],
+        ["Accumulator:acc", "Expression:doubled"]
     );
+    assert_notification(&first, "stats.last");
     assert_eq!(
-        runtime.signal_value(&SignalId::from("Aggregate:last")),
+        runtime.signal_value(&SignalId::from("stats.last")),
         Some(SignalValue::Number(14.0))
     );
 
     let second = runtime.on_before_end_of_packet();
     assert_eq!(
-        notification_summary(&second),
-        vec!["Accumulator:acc", "Expression:doubled", "Aggregate:last",]
+        notification_summary(&second)[..2],
+        ["Accumulator:acc", "Expression:doubled"]
     );
+    assert_notification(&second, "stats.last");
     assert_eq!(
-        runtime.signal_value(&SignalId::from("Aggregate:last")),
+        runtime.signal_value(&SignalId::from("stats.last")),
         Some(SignalValue::Number(28.0))
     );
 }
@@ -425,12 +421,9 @@ fn before_end_of_packet_diamond_updates_shared_non_eop_dependent_once() {
             ],
         ),
         signal_config(
-            "Aggregate:sum",
-            "Aggregate",
-            vec![
-                ("input_signal", Value::String("Expression:sum".to_owned())),
-                ("mode", Value::String("sum".to_owned())),
-            ],
+            "stats",
+            "RunningStats",
+            vec![("input_signal", "Expression:sum".into())],
         ),
     ];
     let mut runtime =
@@ -438,39 +431,31 @@ fn before_end_of_packet_diamond_updates_shared_non_eop_dependent_once() {
 
     let first = runtime.on_before_end_of_packet();
     assert_eq!(
-        notification_summary(&first),
-        vec![
-            "Accumulator:a",
-            "Accumulator:b",
-            "Expression:sum",
-            "Aggregate:sum",
-        ]
+        notification_summary(&first)[..3],
+        ["Accumulator:a", "Accumulator:b", "Expression:sum"]
     );
     assert_eq!(
         runtime.signal_value(&SignalId::from("Expression:sum")),
         Some(SignalValue::Number(15.0))
     );
+    assert_notification(&first, "stats.sum");
     assert_eq!(
-        runtime.signal_value(&SignalId::from("Aggregate:sum")),
+        runtime.signal_value(&SignalId::from("stats.sum")),
         Some(SignalValue::Number(15.0))
     );
 
     let second = runtime.on_before_end_of_packet();
     assert_eq!(
-        notification_summary(&second),
-        vec![
-            "Accumulator:a",
-            "Accumulator:b",
-            "Expression:sum",
-            "Aggregate:sum",
-        ]
+        notification_summary(&second)[..3],
+        ["Accumulator:a", "Accumulator:b", "Expression:sum"]
     );
     assert_eq!(
         runtime.signal_value(&SignalId::from("Expression:sum")),
         Some(SignalValue::Number(30.0))
     );
+    assert_notification(&second, "stats.sum");
     assert_eq!(
-        runtime.signal_value(&SignalId::from("Aggregate:sum")),
+        runtime.signal_value(&SignalId::from("stats.sum")),
         Some(SignalValue::Number(45.0))
     );
 }

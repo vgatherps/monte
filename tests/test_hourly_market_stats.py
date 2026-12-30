@@ -31,7 +31,7 @@ DAY_START_NS = 1_782_000_000_000_000_000
 WARMUP_NS = DEFAULT_WARMUP_SECONDS * 1_000_000_000
 
 # The fake's row for hour h: each statistic in STAT_NAMES order. An empty
-# string is an invalid Aggregate, as for an hour without trades or a book.
+# string is an invalid statistic, as for an hour without trades or a book.
 FAKE_ROW = {
     "trade_count": "{h}.000000",
     "base_volume": "3.500000",
@@ -125,21 +125,21 @@ class HourlyMarketStatsTests(unittest.TestCase):
                 self.assertEqual(spec["end_ts"], start + HOUR_NS)
                 self.assertEqual(spec["init_ts"], start - WARMUP_NS)
                 self.assertEqual([s["type"] for s in spec["samplers"]], ["EndSampler"])
-                aggregates = [s for s in spec["signals"] if s["type"] == "Aggregate"]
+                aggregates = [s for s in spec["signals"] if s["type"] == "RunningStats"]
                 self.assertEqual(len(aggregates), len(STAT_NAMES))
                 # The warmup stays out of every statistic.
                 self.assertTrue(all(s["start_ns"] == start for s in aggregates))
 
             spec = specs[0]
             by_id = {signal["id"]: signal for signal in spec["signals"]}
-            modes = [by_id[signal_id]["mode"] for signal_id in spec["output_signals"]]
+            outputs = [ref.split(".") for ref in spec["output_signals"]]
             self.assertEqual(
-                modes,
+                [name for _, name in outputs],
                 ["sum"] * 5 + ["mean"] * 7 + ["first", "min", "max", "delta", "delta"],
             )
             clock = next(s for s in spec["signals"] if s["type"] == "TimeClock")
             self.assertEqual(clock["interval_seconds"], 60)
-            clocked = [s for s in spec["signals"] if s["type"] == "Aggregate" and s["sample_signal"]]
+            clocked = [by_id[node] for node, _ in outputs if by_id[node].get("sample_signal")]
             self.assertEqual(len(clocked), 8)
             self.assertTrue(all(s["sample_signal"] == clock["id"] for s in clocked))
             expressions = [s["expression"] for s in spec["signals"] if s["type"] == "Expression"]
@@ -152,11 +152,11 @@ class HourlyMarketStatsTests(unittest.TestCase):
             for target in (100, 1000, 10000, 25000, 50000, 100000):
                 self.assertIn([prices["bid", target], prices["ask", target]],
                               [s["signals"] for s in spec["signals"] if s["type"] == "Expression"])
-            counts, = [s["id"] for s in spec["signals"] if s["type"] == "MarketDataCounts"]
-            self.assertEqual(
-                [by_id[signal_id]["input_signal"] for signal_id in spec["output_signals"][-2:]],
-                [f"{counts}.packets", f"{counts}.updates"],
-            )
+            counts, = [s for s in spec["signals"] if s["type"] == "MarketDataCounts"]
+            for (node, _), field in zip(outputs[-2:], ("packets", "updates"), strict=True):
+                number = by_id[by_id[node]["input_signal"]]
+                self.assertEqual(number["type"], "ToNumber")
+                self.assertEqual(number["input"], f"{counts['id']}.{field}")
 
             self.assertEqual([row.hour for row in result.rows], list(range(24)))
             first, last = result.rows[0], result.rows[23]

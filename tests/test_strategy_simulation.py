@@ -3115,10 +3115,7 @@ class StrategySimulationTests(unittest.TestCase):
         name = "kuru2_monusdc_20261204"
         strategy = json.loads((self.FIXTURES / "simulations" / name / "strategy.json").read_text())
         price = next(s["id"] for s in strategy["signals"] if s["type"] == "MeanPriceForNotional")
-        unread = [
-            {"id": "Aggregate:unread", "type": "Aggregate", "input_signal": price, "mode": "count"},
-            {"id": "Aggregate:unread_last", "type": "Aggregate", "input_signal": price, "mode": "last"},
-        ]
+        unread = [{"id": "RunningStats:unread", "type": "RunningStats", "input_signal": price}]
         self.assert_batch_matches_fixture(name, unread)
 
     def assert_batch_matches_fixture(

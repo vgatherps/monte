@@ -1,31 +1,9 @@
 //! Exact order statistics over the last N clocked observations.
 mod tree;
 
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, VecDeque},
-    rc::Rc,
-};
-
 use self::tree::Tree;
-use super::{PropagationGate, clock_active};
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    optional_usize_param, required_id, required_signal_id_param, required_string_param,
-    required_usize_param,
-};
-use monte_config::SignalConfig;
-use monte_core::SignalId;
-
-#[derive(Clone, Copy)]
-enum Output {
-    Rank,
-    Q25,
-    Median,
-    Q75,
-    Iqr,
-    Scaled,
-}
+use crate::prelude::*;
+use std::collections::VecDeque;
 
 // In release SignalGraph replays, shifting the vector cost more than tree
 // traversal by 8,192 samples, even with mostly distinct inputs and all six
@@ -60,7 +38,19 @@ struct Window {
     size: usize,
     samples: VecDeque<f64>,
     index: Index,
-    quartiles: [Option<f64>; 3],
+}
+
+impl Default for Window {
+    fn default() -> Self {
+        Self::new(0)
+    }
+}
+
+impl Value for Window {
+    const NAME: &'static str = "WindowSamples";
+    fn validate(&self) -> bool {
+        self.samples.len() >= 2
+    }
 }
 
 impl Window {
@@ -74,12 +64,10 @@ impl Window {
             size,
             samples: VecDeque::new(),
             index,
-            quartiles: [None; 3],
         }
     }
 
-    fn sample(&mut self, input: Option<f64>) {
-        self.quartiles = [None; 3];
+    fn update(&mut self, input: Option<f64>) {
         let Some(x) = input else {
             self.samples.clear();
             match &mut self.index {
@@ -111,269 +99,300 @@ impl Window {
         }
     }
 
-    // Sibling outputs can request the same quartile several times per sample.
-    fn quartile(&mut self, quarter: usize) -> f64 {
-        *self.quartiles[quarter - 1].get_or_insert_with(|| {
-            let position = (self.samples.len() - 1) as f64 * (quarter as f64 * 0.25);
-            let a = self.index.select(position.floor() as usize);
-            if position.fract() == 0.0 {
-                return a;
-            }
-            let b = self.index.select(position.ceil() as usize);
-            let t = position.fract();
-            if a.is_sign_negative() == b.is_sign_negative() {
-                a + t * (b - a)
-            } else {
-                (1.0 - t) * a + t * b
-            }
-        })
+    fn latest(&self) -> f64 {
+        *self.samples.back().unwrap()
     }
 
-    fn iqr(&mut self) -> f64 {
-        self.quartile(3) - self.quartile(1)
+    fn rank(&self) -> f64 {
+        let (first, last) = self.index.bounds(self.latest());
+        (first + last) as f64 / (2.0 * (self.samples.len() - 1) as f64)
     }
 
-    fn value(&mut self, output: Output, min_periods: usize) -> Option<f64> {
-        if self.samples.len() < min_periods {
-            return None;
+    fn quartile(&self, quarter: usize) -> f64 {
+        let position = (self.samples.len() - 1) as f64 * (quarter as f64 * 0.25);
+        let a = self.index.select(position.floor() as usize);
+        if position.fract() == 0.0 {
+            return a;
         }
-        let x = *self.samples.back()?;
-        let value = match output {
-            Output::Rank => {
-                let (first, last) = self.index.bounds(x);
-                (first + last) as f64 / (2.0 * (self.samples.len() - 1) as f64)
-            }
-            Output::Q25 => self.quartile(1),
-            Output::Median => self.quartile(2),
-            Output::Q75 => self.quartile(3),
-            Output::Iqr => self.iqr(),
-            Output::Scaled => {
-                let width = self.iqr();
-                if !width.is_finite() || width <= 0.0 {
-                    return None;
-                }
-                (x - self.quartile(2)) / width
-            }
-        };
-        value.is_finite().then_some(value)
-    }
-}
-
-struct History {
-    input: Dependency,
-    clock: Dependency,
-    propagation: PropagationGate,
-    window: Window,
-}
-
-struct RollingRank {
-    id: SignalId,
-    dependencies: [SignalId; 2],
-    history: Rc<RefCell<History>>,
-    output: Output,
-    // Publication can start at different times for siblings sharing one history.
-    min_periods: usize,
-    value: SignalValue,
-    valid: bool,
-}
-
-impl Signal for RollingRank {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        let mut history = self.history.borrow_mut();
-        history.input.resolve(ctx);
-        history.clock.resolve(ctx);
-    }
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let next = {
-            let mut history = self.history.borrow_mut();
-            if !clock_active(ctx, &history.clock) {
-                return SignalUpdate::none();
-            }
-            if history.propagation.enter(ctx) {
-                let input = ctx.valid_finite_number(&history.input);
-                history.window.sample(input);
-            }
-            history.window.value(self.output, self.min_periods)
-        };
-        self.set_number_and_validity(next)
-    }
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.on_signal_update(ctx)
-    }
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-    fn is_valid(&self) -> bool {
-        self.valid
-    }
-}
-
-impl MutableSignalState for RollingRank {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.valid
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct RollingRankFactory {
-    histories: BTreeMap<([SignalId; 2], usize), Rc<RefCell<History>>>,
-}
-
-impl crate::SignalFactory for RollingRankFactory {
-    fn build(&mut self, config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-        let size = required_usize_param(config, "window")?;
-        if size < 2 {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "window".into(),
-                message: "must be at least 2".into(),
-            });
+        let b = self.index.select(position.ceil() as usize);
+        let t = position.fract();
+        if a.is_sign_negative() == b.is_sign_negative() {
+            a + t * (b - a)
+        } else {
+            (1.0 - t) * a + t * b
         }
-        let min_periods = optional_usize_param(config, "min_periods", size)?;
-        if !(2..=size).contains(&min_periods) {
-            return Err(BuildError::InvalidField {
-                signal: config.id.clone(),
-                field: "min_periods".into(),
-                message: "must be between 2 and window inclusive".into(),
-            });
-        }
-        let output = match required_string_param(config, "output")?.as_str() {
-            "rank" => Output::Rank,
-            "q25" => Output::Q25,
-            "median" => Output::Median,
-            "q75" => Output::Q75,
-            "iqr" => Output::Iqr,
-            "scaled" => Output::Scaled,
-            _ => {
-                return Err(BuildError::InvalidField {
-                    signal: config.id.clone(),
-                    field: "output".into(),
-                    message: "expected rank, q25, median, q75, iqr, or scaled".into(),
-                });
-            }
-        };
-        let input = required_signal_id_param(config, "input")?;
-        let clock = required_signal_id_param(config, "clock")?;
-        let dependencies = [input.clone(), clock.clone()];
-        let history = self
-            .histories
-            .entry((dependencies.clone(), size))
-            .or_insert_with(|| {
-                Rc::new(RefCell::new(History {
-                    input: Dependency::new(input),
-                    clock: Dependency::new(clock),
-                    propagation: PropagationGate::default(),
-                    window: Window::new(size),
-                }))
-            });
-        Ok(Box::new(RollingRank {
-            id: required_id(config)?,
-            dependencies,
-            history: Rc::clone(history),
-            output,
-            min_periods,
-            value: SignalValue::default(),
-            valid: false,
-        }))
     }
 }
+
+#[derive(Params)]
+pub(crate) struct RollingWindowSignal {
+    #[param(min = 2)]
+    window: usize,
+}
+
+#[derive(Io)]
+pub(crate) struct WindowIo<'a> {
+    input: Input<'a, f64>,
+    clock: Input<'a, f64>,
+    samples: Output<'a, Window>,
+}
+
+/// Last N clocked observations, valid from the second sample.
+#[signal(name = "RollingWindow", params = Self)]
+impl RollingWindowSignal {
+    #[on(startup)]
+    fn start(&mut self, mut io: WindowIo<'_>) {
+        *io.samples.untriggered_mut() = Window::new(self.window);
+    }
+
+    #[on(change, ignore_cleanup)]
+    fn sample(&mut self, mut io: WindowIo<'_>) {
+        if !io.clock.active() {
+            return;
+        }
+        io.samples.untriggered_mut().update(io.input.get());
+        io.samples.trigger();
+    }
+}
+
+#[derive(Io)]
+pub(crate) struct StatisticIo<'a> {
+    window: Input<'a, Window>,
+    value: Output<'a, f64>,
+}
+
+macro_rules! statistic {
+    ($node:ident, $name:literal, $value:expr) => {
+        #[derive(Params)]
+        pub(crate) struct $node {
+            #[param(min = 2)]
+            min_periods: Option<usize>,
+        }
+
+        /// Wait for min_periods samples, or a full window if min_periods is omitted or exceeds its size.
+        #[signal(name = $name, params = Self)]
+        impl $node {
+            #[on(change, ignore_cleanup)]
+            fn read(&mut self, io: StatisticIo<'_>) {
+                let ready = io
+                    .window
+                    .get()
+                    .filter(|w| w.samples.len() >= self.min_periods.unwrap_or(w.size).min(w.size));
+                io.value.write_or_invalidate(ready.map($value));
+            }
+        }
+    };
+}
+
+statistic!(WindowRankSignal, "WindowRank", Window::rank);
+statistic!(WindowQ25Signal, "WindowQ25", |w| w.quartile(1));
+statistic!(WindowMedianSignal, "WindowMedian", |w| w.quartile(2));
+statistic!(WindowQ75Signal, "WindowQ75", |w| w.quartile(3));
+statistic!(WindowLatestSignal, "WindowLatest", Window::latest);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        SignalFactory, SignalGraph, SignalRegistry,
+        SignalGraph, SignalRegistry,
         test_support::{apply_book, assert_signal_number_close, signal_config},
     };
+    use monte_core::SignalId;
     use proptest::strategy::Strategy;
     use serde_json::json;
 
+    fn readers(window: &str, outputs: &[&str], min_periods: Option<usize>) -> Vec<SignalConfig> {
+        let id = |output| format!("{window}_{output}");
+        let mut configs = Vec::new();
+        let scaled = outputs.contains(&"scaled");
+        let width = scaled || outputs.contains(&"iqr");
+        for (name, kind) in [
+            ("rank", "WindowRank"),
+            ("q25", "WindowQ25"),
+            ("median", "WindowMedian"),
+            ("q75", "WindowQ75"),
+            ("latest", "WindowLatest"),
+        ] {
+            if outputs.contains(&name)
+                || width && matches!(name, "q25" | "q75")
+                || scaled && matches!(name, "median" | "latest")
+            {
+                let mut params = vec![("window", json!(window))];
+                if let Some(min) = min_periods {
+                    params.push(("min_periods", json!(min)));
+                }
+                configs.push(signal_config(&id(name), kind, params));
+            }
+        }
+        if width {
+            configs.push(signal_config(
+                &id("iqr"),
+                "Expression",
+                vec![
+                    ("signals", json!([id("q75"), id("q25")])),
+                    ("expression", json!("s0 - s1")),
+                ],
+            ));
+        }
+        if scaled {
+            configs.push(signal_config(
+                &id("scaled"),
+                "Expression",
+                vec![
+                    ("signals", json!([id("latest"), id("median"), id("iqr")])),
+                    ("expression", json!("(s0 - s1) / s2")),
+                ],
+            ));
+        }
+        configs
+    }
+
+    fn clocked(size: usize, min_periods: usize) -> SignalGraph {
+        let mut window = config("w", size);
+        window.params.insert("clock".into(), json!("tick"));
+        window.params.insert("input".into(), json!("x"));
+        let mut configs = vec![
+            signal_config("tick", "TimeClock", vec![("interval_seconds", json!(1))]),
+            signal_config(
+                "x",
+                "ExternalScalar",
+                vec![("instrument", json!("EXT.MODEL")), ("key", json!("x"))],
+            ),
+            window,
+        ];
+        configs.extend(readers("w", &["rank", "scaled"], Some(min_periods)));
+        configs.push(signal_config(
+            "full",
+            "WindowRank",
+            vec![("window", json!("w"))],
+        ));
+        SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
+    }
+
+    fn tick(graph: &mut SignalGraph, x: Option<f64>) {
+        use monte_feed::{Feed, FeedScalarUpdate, ScalarUpdate};
+        let mut feed = Feed::new("EXT.MODEL");
+        graph.apply_feed_subscriptions(&mut feed);
+        let timestamp = graph.now_ns() + 1_000_000_000;
+        let update = ScalarUpdate {
+            timestamp,
+            instrument: feed.instrument().clone(),
+            key: "x".into(),
+            value: x,
+        };
+        feed.apply_scalar_update(&update);
+        graph.on_scalar_update(&FeedScalarUpdate::new(&feed, update));
+        graph.on_time_clock(timestamp, &[1_000_000_000]);
+        graph.on_after_packet();
+    }
+
     #[test]
     fn flat_window_ties_eviction_and_reset() {
-        let mut window = Window::new(4);
+        let mut graph = clocked(4, 4);
         for _ in 0..4 {
-            window.sample(Some(2.0));
+            tick(&mut graph, Some(2.));
         }
-        assert_eq!(window.value(Output::Rank, 4), Some(0.5));
-        assert_eq!(window.value(Output::Iqr, 4), Some(0.0));
-        assert_eq!(window.value(Output::Scaled, 4), None);
-        window.sample(Some(6.0));
-        assert_eq!(window.value(Output::Q75, 4), Some(3.0));
-        assert_eq!(window.value(Output::Scaled, 4), Some(4.0));
-        window.sample(Some(2.0));
-        assert_eq!(window.value(Output::Rank, 4), Some(1.0 / 3.0));
-        window.sample(None);
+        assert_signal_number_close(&graph, "w_rank", 0.5);
+        assert_signal_number_close(&graph, "w_iqr", 0.);
+        assert!(!graph.is_valid(&"w_scaled".into()));
+        tick(&mut graph, Some(6.));
+        assert_signal_number_close(&graph, "w_q75", 3.);
+        assert_signal_number_close(&graph, "w_scaled", 4.);
+        tick(&mut graph, Some(2.));
+        assert_signal_number_close(&graph, "w_rank", 1. / 3.);
+        tick(&mut graph, None);
         for x in 1..=3 {
-            window.sample(Some(x as f64));
-            assert_eq!(window.value(Output::Rank, 4), None);
+            tick(&mut graph, Some(x as f64));
+            assert!(!graph.is_valid(&"w_rank".into()));
         }
-        window.sample(Some(4.0));
-        assert_eq!(window.value(Output::Median, 4), Some(2.5));
+        tick(&mut graph, Some(4.));
+        assert_signal_number_close(&graph, "w_median", 2.5);
+    }
+
+    #[test]
+    fn minimum_above_capacity_waits_for_a_full_window() {
+        let mut graph = clocked(3, 4);
+        tick(&mut graph, Some(1.));
+        tick(&mut graph, Some(3.));
+        assert!(!graph.is_valid(&"w_rank".into()));
+        tick(&mut graph, Some(2.));
+        assert_signal_number_close(&graph, "w_rank", 0.5);
+        assert_signal_number_close(&graph, "w_median", 2.);
     }
 
     #[test]
     fn partial_windows_use_current_count_and_restart_after_reset() {
         for size in [5, TREE_THRESHOLD] {
-            let mut window = Window::new(size);
+            let mut graph = clocked(size, 2);
             for _ in 0..2 {
-                window.sample(Some(10.0));
-                assert_eq!(window.value(Output::Rank, 2), None);
-                window.sample(Some(10.0));
-                assert_eq!(window.value(Output::Rank, 2), Some(0.5));
-                assert_eq!(window.value(Output::Scaled, 2), None);
-                window.sample(Some(14.0));
-                assert_eq!(window.value(Output::Rank, 3), Some(1.0));
-                assert_eq!(window.value(Output::Scaled, 3), Some(2.0));
-                assert_eq!(window.value(Output::Rank, size), None);
-                window.sample(None);
+                tick(&mut graph, Some(10.));
+                assert!(!graph.is_valid(&"w_rank".into()));
+                tick(&mut graph, Some(10.));
+                assert_signal_number_close(&graph, "w_rank", 0.5);
+                assert!(!graph.is_valid(&"full".into()));
+                assert!(!graph.is_valid(&"w_scaled".into()));
+                tick(&mut graph, Some(14.));
+                assert_signal_number_close(&graph, "w_rank", 1.);
+                assert_signal_number_close(&graph, "w_scaled", 2.);
+                tick(&mut graph, None);
             }
         }
     }
 
-    fn config(output: &str, window: usize) -> SignalConfig {
+    #[test]
+    fn overflowing_width_invalidates_only_width_and_scaled() {
+        let mut graph = clocked(4, 4);
+        for x in [-f64::MAX, -f64::MAX, f64::MAX, f64::MAX] {
+            tick(&mut graph, Some(x));
+        }
+        assert_signal_number_close(&graph, "w_median", 0.);
+        assert_signal_number_close(&graph, "w_rank", 5. / 6.);
+        assert!(!graph.is_valid(&"w_iqr".into()));
+        assert!(!graph.is_valid(&"w_scaled".into()));
+    }
+
+    fn config(id: &str, window: usize) -> SignalConfig {
         signal_config(
-            &format!("RollingRank:{output}"),
-            "RollingRank",
+            id,
+            "RollingWindow",
             vec![
                 ("input", json!("Midpoint:a")),
                 ("clock", json!("Constant:clock")),
                 ("window", json!(window)),
-                ("output", json!(output)),
             ],
         )
     }
 
     #[test]
     fn rejects_invalid_parameters_and_separates_windows() {
-        let mut factory = RollingRankFactory::default();
-        assert!(factory.build(&config("rank", 1)).is_err());
-        assert!(factory.build(&config("unknown", 2)).is_err());
-        for invalid in [json!(1), json!(6), json!(2.5), json!(true)] {
-            let mut cfg = config("rank", 5);
-            cfg.params.insert("min_periods".into(), invalid);
-            assert!(factory.build(&cfg).is_err());
+        let registry = SignalRegistry::with_builtins();
+        assert!(
+            registry
+                .build(&config("rank", 1), &mut Default::default())
+                .is_err()
+        );
+        for invalid in [json!(1), json!(2.5), json!(true)] {
+            let cfg = signal_config(
+                "rank",
+                "WindowRank",
+                vec![("window", json!("w")), ("min_periods", invalid)],
+            );
+            assert!(registry.build(&cfg, &mut Default::default()).is_err());
         }
-        let mut early = config("rank", 5);
-        early.params.insert("min_periods".into(), json!(2));
-        factory.build(&early).unwrap();
-        for size in [2, 5] {
-            for output in ["rank", "median"] {
-                factory.build(&config(output, size)).unwrap();
-            }
+        let mut graph = graph([config("short", 2), config("long", 5)], 1.0, &["median"]);
+        for price in [10., 11., 12.] {
+            apply_book(&mut graph, "EX.A", price - 1., price + 1.);
         }
-        assert_eq!(factory.histories.len(), 2);
+        assert_signal_number_close(&graph, "short_median", 11.5);
+        assert!(graph.is_valid(&"long".into()));
+        assert!(!graph.is_valid(&"long_median".into()));
     }
 
-    fn graph(outputs: &[&str], clock: f64) -> SignalGraph {
+    fn graph<const N: usize>(
+        nodes: [SignalConfig; N],
+        clock: f64,
+        outputs: &[&str],
+    ) -> SignalGraph {
         let mut configs = vec![
             signal_config(
                 "Midpoint:a",
@@ -382,21 +401,24 @@ mod tests {
             ),
             signal_config("Constant:clock", "Constant", vec![("value", json!(clock))]),
         ];
-        configs.extend(outputs.iter().map(|name| config(name, 5)));
+        for node in nodes {
+            configs.extend(readers(node.id.as_ref().unwrap().as_str(), outputs, None));
+            configs.push(node);
+        }
         SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
     }
 
     #[test]
     fn spike_and_eviction_match_with_shared_or_standalone_outputs() {
         let names = ["rank", "q25", "median", "q75", "iqr", "scaled"];
-        let mut shared = graph(&names, 1.0);
-        let mut alone = names.map(|name| graph(&[name], 1.0));
-        let mut inactive = graph(&names, 0.0);
+        let mut shared = graph([config("stats", 5)], 1.0, &names);
+        let mut alone = names.map(|name| graph([config("stats", 5)], 1.0, &[name]));
+        let mut inactive = graph([config("stats", 5)], 0.0, &names);
         for (i, x) in [10., 11., 12., 13., 1000., 11.].into_iter().enumerate() {
             apply_book(&mut shared, "EX.A", x - 1., x + 1.);
             apply_book(&mut inactive, "EX.A", x - 1., x + 1.);
             for (j, name) in names.iter().enumerate() {
-                let id = SignalId::from(format!("RollingRank:{name}"));
+                let id = SignalId::from(format!("stats_{name}"));
                 apply_book(&mut alone[j], "EX.A", x - 1., x + 1.);
                 assert!(!inactive.is_valid(&id));
                 assert_eq!(shared.is_valid(&id), i >= 4);
@@ -405,14 +427,14 @@ mod tests {
                 if i == 4 {
                     assert_signal_number_close(
                         &shared,
-                        &format!("RollingRank:{name}"),
+                        &format!("stats_{name}"),
                         [1., 11., 12., 13., 2., 494.][j],
                     );
                 }
             }
         }
-        assert_signal_number_close(&shared, "RollingRank:rank", 0.125);
-        assert_signal_number_close(&shared, "RollingRank:scaled", -0.5);
+        assert_signal_number_close(&shared, "stats_rank", 0.125);
+        assert_signal_number_close(&shared, "stats_scaled", -0.5);
     }
 
     #[test]
@@ -421,9 +443,10 @@ mod tests {
         use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
 
         let mut configs = crate::test_support::validity_clock_inputs();
-        let mut median = config("median", 2);
+        let mut median = config("stats", 2);
         median.params.insert("clock".into(), json!("Cond:clock"));
         configs.push(median);
+        configs.extend(readers("stats", &["median"], None));
         let mut graph =
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
         let mut feed = Feed::new("EX.A");
@@ -431,33 +454,36 @@ mod tests {
         for (timestamp, price) in [(1, 11.0), (2, 15.0)] {
             apply_book(&mut graph, "EX.B", price - 1.0, price + 1.0);
             graph.on_after_packet();
-            assert!(!graph.is_valid(&SignalId::from("RollingRank:median")));
+            assert!(!graph.is_valid(&SignalId::from("stats_median")));
             graph.on_trade_update(&FeedTradeUpdate::new(
                 &feed,
                 TradeUpdate::new(timestamp, Side::Buy, 100.0, 1.0),
             ));
             graph.on_after_packet();
         }
-        assert_signal_number_close(&graph, "RollingRank:median", 13.0);
+        assert_signal_number_close(&graph, "stats_median", 13.0);
     }
 
     fn compare_backends(size: usize, inputs: impl IntoIterator<Item = Option<f64>>) {
-        let mut sorted = Window::new(size);
-        sorted.index = Index::Sorted(Vec::new());
-        let mut tree = Window::new(size);
-        tree.index = Index::Tree(Tree::new());
+        let mut sorted = Window {
+            size,
+            ..Window::default()
+        };
+        let mut tree = Window {
+            size,
+            index: Index::Tree(Tree::new()),
+            ..Window::default()
+        };
         for input in inputs {
-            sorted.sample(input);
-            tree.sample(input);
-            for output in [
-                Output::Scaled,
-                Output::Iqr,
-                Output::Rank,
-                Output::Median,
-                Output::Q25,
-                Output::Q75,
-            ] {
-                assert_eq!(tree.value(output, 2), sorted.value(output, 2));
+            sorted.update(input);
+            tree.update(input);
+            assert_eq!(sorted.samples.len(), tree.samples.len());
+            if sorted.samples.len() >= 2 {
+                assert_eq!(tree.rank(), sorted.rank());
+                assert_eq!(tree.latest(), sorted.latest());
+                for q in 1..=3 {
+                    assert_eq!(tree.quartile(q), sorted.quartile(q));
+                }
             }
         }
     }
@@ -479,11 +505,10 @@ mod tests {
 
     #[test]
     fn large_window_switches_backend_and_handles_ordered_streams() {
-        assert!(matches!(
-            Window::new(TREE_THRESHOLD - 1).index,
-            Index::Sorted(_)
-        ));
-        assert!(matches!(Window::new(TREE_THRESHOLD).index, Index::Tree(_)));
+        let small = Window::new(TREE_THRESHOLD - 1);
+        assert!(matches!(small.index, Index::Sorted(_)));
+        let large = Window::new(TREE_THRESHOLD);
+        assert!(matches!(large.index, Index::Tree(_)));
         let n = TREE_THRESHOLD;
         let increasing = (0..n + 100).map(|i| Some(i as f64));
         compare_backends(

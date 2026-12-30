@@ -346,31 +346,6 @@ def _signal_list(field: str, values: Sequence[object], expected: type[_T]) -> tu
     return tuple(_input(f"{field}[{i}]", value, expected) for i, value in enumerate(values))
 
 
-def _require_signal(field: str, value: object) -> None:
-    if not isinstance(value, Signal):
-        raise TypeError(f"{field} must be a Signal, got {type(value).__name__}")
-
-
-def _require_optional_signal(field: str, value: object) -> None:
-    if value is not None and not isinstance(value, Signal):
-        raise TypeError(f"{field} must be a Signal or None, got {type(value).__name__}")
-
-
-def _readable_value(value: Any) -> str:
-    if isinstance(value, Signal):
-        return value.readable_str()
-    if isinstance(value, Mapping):
-        items = ", ".join(
-            f"{key}: {_readable_value(item)}" for key, item in value.items()
-        )
-        return f"{{{items}}}"
-    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
-        return "[" + ", ".join(_readable_value(item) for item in value) + "]"
-    if isinstance(value, str):
-        return value
-    return str(value)
-
-
 def _postorder(
     root: _Node, inputs: Callable[[_Node], Iterator[_Node]]
 ) -> Iterator[_Node]:
