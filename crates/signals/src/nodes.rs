@@ -1,6 +1,5 @@
 //! Only construction knows about signal IDs. A handler sees its own typed node and the dispatch frame.
 use crate::author::{Address, Io, PortType, Ports, Spec, Subscriptions, input};
-use crate::context::SignalContext;
 use crate::data::{Arena, OutputBits};
 use crate::*;
 use std::cell::Cell;
@@ -12,7 +11,6 @@ pub type Handler = unsafe fn(*mut u8, &Frame<'_>) -> u64;
 pub enum Route {
     Startup,
     Change,
-    Cleanup,
     AfterPacket,
     BeforeEndOfPacket,
     Now,
@@ -27,7 +25,6 @@ pub enum Route {
     Candle,
 }
 
-#[derive(Clone, Copy)]
 pub struct Callback {
     pub routes: &'static [Route],
     pub handler: Handler,
@@ -195,6 +192,7 @@ pub(crate) struct Definition {
     pub pure: bool,
     /// The input that must be on for a change to reach this signal.
     pub gate: Option<SignalId>,
+    pub callbacks: &'static [Callback],
     pub install: Box<dyn FnOnce(&mut Wiring<'_>, &mut Arena) -> u32>,
 }
 
@@ -211,6 +209,7 @@ impl Definition {
             subs,
             pure: C::PURE,
             gate,
+            callbacks: C::CALLBACKS,
             install: Box::new(move |wiring, arena| {
                 let ports = Ports::<C>::layout(wiring);
                 arena.push(Node { signal, ports })
@@ -218,12 +217,10 @@ impl Definition {
         }
     }
 
-    pub fn visit_inputs(&self, visit: &mut impl FnMut(&'static str, &SignalId, PortType)) {
-        for (spec, ids) in &self.inputs {
-            for id in ids {
-                visit(spec.key, id, spec.value);
-            }
-        }
+    pub fn inputs(&self) -> impl Iterator<Item = (&'static str, &SignalId, PortType)> {
+        self.inputs
+            .iter()
+            .flat_map(|(spec, ids)| ids.iter().map(|id| (spec.key, id, spec.value)))
     }
 }
 

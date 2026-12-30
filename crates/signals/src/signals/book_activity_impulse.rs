@@ -917,7 +917,7 @@ mod tests {
     fn validates_activity_settings() {
         let factory = SignalRegistry::with_builtins();
         let base = signal_config("test", "BookActivity", vec![("instrument", json!(INST))]);
-        assert!(factory.build(&base, &mut Default::default()).is_ok());
+        assert!(factory.build(&base).is_ok());
         for (key, value) in [
             ("levels", json!(3)),
             ("levels", json!(1)),
@@ -926,7 +926,7 @@ mod tests {
         ] {
             let mut config = base.clone();
             config.params.insert(key.into(), value);
-            assert!(factory.build(&config, &mut Default::default()).is_ok());
+            assert!(factory.build(&config).is_ok());
         }
         let mut deepest = base.clone();
         deepest.params.insert("levels".into(), json!(20));
@@ -941,7 +941,7 @@ mod tests {
         ] {
             let mut config = base.clone();
             config.params.insert(key.into(), value);
-            assert!(factory.build(&config, &mut Default::default()).is_err());
+            assert!(factory.build(&config).is_err());
         }
     }
 }
