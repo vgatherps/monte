@@ -1,8 +1,15 @@
-use crate::nodes::{Callback, Frame, Out, Route};
-use monte_core::InstrumentId;
+use crate::context::SignalContext;
+use crate::nodes::Definition;
+pub use crate::nodes::{Callback, Event, Frame, Node, Out, Route, Wiring};
+use crate::{BuildError, Calculation};
+pub use monte_config::SignalConfig;
+use monte_core::{InstrumentId, SignalId};
+use serde::Serialize;
+use std::any::TypeId;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::marker::PhantomData;
+
 #[derive(Clone, Copy)]
 pub enum PortType {
     Number,
@@ -10,13 +17,284 @@ pub enum PortType {
     Text,
 }
 
-pub(crate) struct Spec {
-    pub key: &'static str,
-    pub value: PortType,
+impl PortType {
+    pub(crate) fn id(self) -> TypeId {
+        match self {
+            Self::Number => TypeId::of::<f64>(),
+            Self::Integer => TypeId::of::<i128>(),
+            Self::Text => TypeId::of::<String>(),
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Number => "number",
+            Self::Integer => "integer",
+            Self::Text => "text",
+        }
+    }
+}
+
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct Spec {
+    pub(crate) key: &'static str,
+    pub(crate) value: PortType,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Kind {
+    #[serde(rename = "one")]
+    Required,
+    Optional,
+    List,
+    Context,
+    AfterPacket,
+    Output,
+}
+
+impl Spec {
+    pub(crate) const fn new(kind: Kind, value: PortType) -> Self {
+        Self {
+            key: "",
+            value,
+            kind,
+        }
+    }
+    pub const fn named(self, key: &'static str) -> Self {
+        Self { key, ..self }
+    }
+    fn describe(&self) -> PortSchema {
+        PortSchema {
+            name: self.key,
+            ty: self.value.name(),
+        }
+    }
+    pub const fn is_output(&self) -> bool {
+        matches!(self.kind, Kind::Output)
+    }
+    pub const fn check(mut ports: &[Self], after_packet: bool) {
+        let mut after = false;
+        let mut output = false;
+        while let [port, rest @ ..] = ports {
+            after |= matches!(port.kind, Kind::AfterPacket);
+            output |= port.is_output();
+            ports = rest;
+        }
+        assert!(output, "Io needs at least one output");
+        assert!(
+            after == after_packet,
+            "use an AfterPacket port with #[on(after_packet)]"
+        );
+    }
+}
+
+#[doc(hidden)]
+pub trait Port<'a>: sealed::Port + Sized {
+    type Layout: 'static;
+    const SPEC: Spec;
+    fn layout(wiring: &mut Wiring<'_>, key: &'static str) -> Self::Layout;
+    /// # Safety
+    /// `layout` is the field bound for this port and graph. Outputs must be unique.
+    unsafe fn view(layout: &'a Self::Layout, frame: &'a Frame<'a>, woken: &'a Cell<u64>) -> Self;
+}
+
+/// # Safety
+/// The derive binds and opens each field once, using the identical port type and name.
+#[doc(hidden)]
+pub unsafe trait Io<'a>: Sized {
+    type Layout: 'static;
+    const PORTS: &'static [Spec];
+    fn inputs() -> impl Iterator<Item = &'static Spec> + Clone {
+        Self::PORTS
+            .iter()
+            .filter(|p| matches!(p.kind, Kind::Required | Kind::Optional | Kind::List))
+    }
+    fn outputs() -> impl Iterator<Item = &'static Spec> {
+        Self::PORTS.iter().filter(|p| p.is_output())
+    }
+    fn layout(wiring: &mut Wiring<'_>) -> Self::Layout;
+    /// # Safety
+    /// The caller has exclusive access to the current node's outputs during this callback.
+    unsafe fn view(layout: &'a Self::Layout, frame: &'a Frame<'a>, woken: &'a Cell<u64>) -> Self;
+}
+
+pub(crate) type Ports<C> = <C as Calculation>::Io<'static>;
+
+mod sealed {
+    use super::*;
+    pub trait Port {}
+    pub trait ValueKind: Sized + 'static {
+        type Read<'a>;
+        const TYPE: PortType;
+        fn read(&self) -> Self::Read<'_>;
+        fn accepted(&self) -> bool {
+            true
+        }
+        fn on_invalidate(&mut self) {}
+    }
+}
+use sealed::ValueKind;
+
+/// A value you can read even when invalid. For `f64`, that value is NaN.
+pub trait AlwaysReadable: for<'a> ValueKind<Read<'a> = Self> {}
+impl AlwaysReadable for f64 {}
+
+#[derive(Clone, Serialize)]
+struct PortSchema {
+    name: &'static str,
+    #[serde(rename = "type")]
+    ty: &'static str,
+}
+
+#[derive(Clone, Serialize)]
+struct InputSchema {
+    #[serde(flatten)]
+    port: PortSchema,
+    kind: Kind,
+}
+
+#[derive(Clone, Serialize)]
+pub struct SignalSchema {
+    pub(crate) name: std::borrow::Cow<'static, str>,
+    doc: &'static str,
+    inputs: Vec<InputSchema>,
+    params: Vec<crate::params::ParamSchema>,
+    outputs: Vec<PortSchema>,
+}
+
+impl SignalSchema {
+    pub(crate) fn input_names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.inputs.iter().map(|i| i.port.name)
+    }
+
+    fn fields(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.input_names().chain(self.params.iter().map(|p| p.name))
+    }
+
+    pub(crate) fn check_keys(&self, config: &SignalConfig) -> Result<(), BuildError> {
+        for key in config.params.keys() {
+            if !self.fields().any(|field| field == key) {
+                return Err(BuildError::invalid(config, key, "unknown setting"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[doc(hidden)]
+pub fn schema<C: Calculation, P: crate::params::Params>(doc: &'static str) -> SignalSchema {
+    let inputs = Ports::<C>::inputs()
+        .map(|s| InputSchema {
+            port: s.describe(),
+            kind: s.kind,
+        })
+        .collect();
+    let mut params = Vec::new();
+    P::describe(&mut params);
+    let outputs = Ports::<C>::outputs().map(Spec::describe).collect();
+    let schema = SignalSchema {
+        name: C::NAME.into(),
+        doc,
+        inputs,
+        params,
+        outputs,
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for key in schema.fields() {
+        assert!(
+            !matches!(key, "type" | "id"),
+            "{}: reserved field {key:?}",
+            C::NAME
+        );
+        assert!(seen.insert(key), "{}: duplicate field {key:?}", C::NAME);
+    }
+    schema
+}
+
+fn input<'a>(inputs: &'a [(&Spec, Vec<SignalId>)], key: &str) -> &'a [SignalId] {
+    &inputs.iter().find(|(spec, _)| spec.key == key).unwrap().1
+}
+
+pub struct Setup<'a> {
+    pub config: &'a SignalConfig,
+    inputs: &'a [(&'static Spec, Vec<SignalId>)],
+}
+
+impl Setup<'_> {
+    pub fn count(&self, key: &str) -> usize {
+        input(self.inputs, key).len()
+    }
+
+    pub fn invalid(&self, field: &str, message: impl Into<String>) -> BuildError {
+        BuildError::invalid(self.config, field, message)
+    }
+}
+
+pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<Definition, BuildError> {
+    let parse = |spec: &Spec| -> Result<Vec<SignalId>, BuildError> {
+        let key = spec.key;
+        if matches!(spec.kind, Kind::List) {
+            return crate::params::array(config, key)?
+                .iter()
+                .map(|v| {
+                    v.as_str().map(SignalId::from).ok_or_else(|| {
+                        BuildError::invalid(config, key, "array values must be signal id strings")
+                    })
+                })
+                .collect();
+        }
+        let optional = matches!(spec.kind, Kind::Optional);
+        match config.params.get(key) {
+            None | Some(serde_json::Value::Null) if optional => Ok(Vec::new()),
+            None => Err(BuildError::missing(config, key)),
+            Some(serde_json::Value::String(id)) => Ok(vec![SignalId::from(id.as_str())]),
+            _ => Err(BuildError::invalid(
+                config,
+                key,
+                if optional {
+                    "must be a signal id string or null"
+                } else {
+                    "must be a signal id string"
+                },
+            )),
+        }
+    };
+    let inputs = Ports::<C>::inputs()
+        .map(|spec| Ok((spec, parse(spec)?)))
+        .collect::<Result<Vec<_>, BuildError>>()?;
+    let setup = Setup {
+        config,
+        inputs: &inputs,
+    };
+    let signal = C::build(&setup)?;
+    let mut subscriptions = signal.subscriptions();
+    subscriptions.declared = C::CALLBACKS.into();
+    Ok(Definition::new(signal, inputs, subscriptions))
 }
 
 pub(crate) type OrderDepth = (std::sync::Arc<[InstrumentId]>, [usize; 2]);
 
+#[derive(Clone, Copy)]
+pub struct Now<'a>(&'a SignalContext);
+impl sealed::Port for Now<'_> {}
+impl<'a> Port<'a> for Now<'a> {
+    type Layout = ();
+    const SPEC: Spec = Spec::new(Kind::Context, PortType::Number);
+    fn layout(_: &mut Wiring<'_>, _: &'static str) {}
+    unsafe fn view(_: &'a (), frame: &'a Frame<'a>, _: &'a Cell<u64>) -> Self {
+        Self(frame.ctx)
+    }
+}
+impl Now<'_> {
+    pub fn ns(self) -> u64 {
+        self.0.now_ns()
+    }
+}
+
+#[doc(hidden)]
 #[derive(Default)]
 pub struct Subscriptions {
     pub book: Vec<InstrumentId>,
@@ -34,9 +312,9 @@ pub struct Subscriptions {
 impl Subscriptions {
     pub(crate) fn active(&self, route: Route) -> bool {
         match route {
-            Route::Cleanup => false, // Uses the change bit.
-            Route::BeforeEndOfPacket => self.before,
+            Route::Cleanup => false,
             Route::Clock => self.clock.is_some(),
+            Route::BeforeEndOfPacket => self.before,
             Route::Book | Route::MultiBook => !self.book.is_empty(),
             Route::Trade => !self.trade.is_empty(),
             Route::Scalar => !self.scalar.is_empty(),
@@ -76,24 +354,215 @@ impl Subscriptions {
     }
 }
 
-pub(crate) trait ValueKind: Sized {
-    fn accepted(&self) -> bool {
-        true
+/// Queue this signal's packet-end callback once for this packet.
+pub struct AfterPacket<'a>(&'a [Cell<u64>], u32);
+
+impl AfterPacket<'_> {
+    #[inline(always)]
+    pub fn schedule(&self) {
+        let word = &self.0[self.1 as usize / 64];
+        word.set(word.get() | crate::data::bit(self.1 as usize));
     }
-    fn on_invalidate(&mut self) {}
 }
 
+impl sealed::Port for AfterPacket<'_> {}
+impl<'a> Port<'a> for AfterPacket<'a> {
+    type Layout = u32;
+    const SPEC: Spec = Spec::new(Kind::AfterPacket, PortType::Number);
+    fn layout(wiring: &mut Wiring<'_>, _: &'static str) -> u32 {
+        wiring.subs.bit(Route::AfterPacket).unwrap() as u32
+    }
+    unsafe fn view(index: &'a u32, frame: &'a Frame<'a>, _: &'a Cell<u64>) -> Self {
+        Self(frame.after, *index)
+    }
+}
+
+#[doc(hidden)]
 #[derive(Clone, Copy)]
 pub struct Address {
     pub(crate) slot: u32,
     pub(crate) offset: u32,
 }
 
-pub(crate) struct Output<'a, T: ValueKind> {
+pub struct Input<'a, T: ValueKind> {
+    frame: &'a Frame<'a>,
+    address: Address,
+    value: PhantomData<&'a T>,
+}
+
+impl<'a, T: ValueKind> Input<'a, T> {
+    #[inline(always)]
+    fn raw(self) -> &'a T {
+        // SAFETY: the builder checked the type and initialized every slot.
+        // The graph rejects cycles, so this input cannot be our own output.
+        unsafe { &*self.frame.data.add(self.address.offset as usize).cast() }
+    }
+    #[inline(always)]
+    fn stored(self) -> Option<&'a T> {
+        self.is_valid().then(|| self.raw())
+    }
+    #[inline(always)]
+    pub fn get(self) -> Option<T::Read<'a>> {
+        self.stored().map(T::read)
+    }
+    #[inline(always)]
+    pub fn is_valid(self) -> bool {
+        self.frame.valid(self.address)
+    }
+    /// Whether this round wrote or invalidated the input.
+    #[inline(always)]
+    pub fn written(self) -> bool {
+        let (word, mask) = self.frame.output_bits(self.address);
+        word.get().written & mask != 0
+    }
+    /// The value if this round wrote it and it is valid.
+    #[inline(always)]
+    pub fn written_valid(self) -> Option<T::Read<'a>> {
+        let (word, mask) = self.frame.output_bits(self.address);
+        let bits = word.get();
+        (bits.written & bits.valid & mask != 0).then(|| self.raw().read())
+    }
+}
+
+impl<T: AlwaysReadable> Input<'_, T> {
+    /// Reads the stored value without checking validity.
+    #[inline(always)]
+    pub fn read_raw(self) -> T {
+        self.raw().read()
+    }
+}
+
+impl Input<'_, f64> {
+    /// Valid and nonzero.
+    #[inline(always)]
+    pub fn active(self) -> bool {
+        self.read_raw().abs() > 0.0
+    }
+}
+
+fn addresses(wiring: &Wiring<'_>, key: &str) -> impl Iterator<Item = Address> {
+    input(wiring.inputs, key)
+        .iter()
+        .map(|id| wiring.address(wiring.context.signal_indices[id]))
+}
+
+impl<T: ValueKind> sealed::Port for Input<'_, T> {}
+impl<'a, T: ValueKind> Port<'a> for Input<'a, T> {
+    type Layout = Address;
+    const SPEC: Spec = Spec::new(Kind::Required, T::TYPE);
+    fn layout(wiring: &mut Wiring<'_>, key: &'static str) -> Self::Layout {
+        addresses(wiring, key).next().unwrap()
+    }
+    #[inline(always)]
+    unsafe fn view(layout: &'a Self::Layout, frame: &'a Frame<'a>, _: &'a Cell<u64>) -> Self {
+        Self {
+            frame,
+            address: *layout,
+            value: PhantomData,
+        }
+    }
+}
+
+impl<T: ValueKind> sealed::Port for Option<Input<'_, T>> {}
+impl<'a, T: ValueKind> Port<'a> for Option<Input<'a, T>> {
+    type Layout = Option<Address>;
+    const SPEC: Spec = Spec::new(Kind::Optional, T::TYPE);
+    fn layout(wiring: &mut Wiring<'_>, key: &'static str) -> Self::Layout {
+        addresses(wiring, key).next()
+    }
+    #[inline(always)]
+    unsafe fn view(layout: &'a Self::Layout, frame: &'a Frame<'a>, _: &'a Cell<u64>) -> Self {
+        layout.map(|address| Input {
+            frame,
+            address,
+            value: PhantomData,
+        })
+    }
+}
+
+pub struct Inputs<'a, T: ValueKind> {
+    frame: &'a Frame<'a>,
+    addresses: &'a [Address],
+    value: PhantomData<&'a T>,
+}
+
+impl<T: ValueKind> sealed::Port for Inputs<'_, T> {}
+impl<'a, T: ValueKind> Port<'a> for Inputs<'a, T> {
+    type Layout = Box<[Address]>;
+    const SPEC: Spec = Spec::new(Kind::List, T::TYPE);
+    fn layout(wiring: &mut Wiring<'_>, key: &'static str) -> Self::Layout {
+        addresses(wiring, key).collect()
+    }
+    #[inline(always)]
+    unsafe fn view(addresses: &'a Self::Layout, frame: &'a Frame<'a>, _: &'a Cell<u64>) -> Self {
+        Self {
+            frame,
+            addresses,
+            value: PhantomData,
+        }
+    }
+}
+
+impl<'a, T: ValueKind> Inputs<'a, T> {
+    pub fn len(self) -> usize {
+        self.addresses.len()
+    }
+    pub fn is_empty(self) -> bool {
+        self.addresses.is_empty()
+    }
+    #[inline(always)]
+    fn at(self, address: Address) -> Option<T::Read<'a>> {
+        Input::<T> {
+            frame: self.frame,
+            address,
+            value: PhantomData,
+        }
+        .get()
+    }
+    pub fn get(self, index: usize) -> Option<T::Read<'a>> {
+        self.at(*self.addresses.get(index)?)
+    }
+    pub fn iter(self) -> impl ExactSizeIterator<Item = Option<T::Read<'a>>> {
+        self.addresses.iter().map(move |&s| self.at(s))
+    }
+}
+
+macro_rules! copy_port {
+    ($name:ident) => {
+        impl<T: ValueKind> Copy for $name<'_, T> {}
+        impl<T: ValueKind> Clone for $name<'_, T> {
+            fn clone(&self) -> Self {
+                *self
+            }
+        }
+    };
+}
+copy_port!(Input);
+copy_port!(Inputs);
+
+pub struct Output<'a, T: ValueKind> {
     pub(crate) out: &'a Out,
     pub(crate) frame: &'a Frame<'a>,
     pub(crate) woken: &'a Cell<u64>,
     pub(crate) value: PhantomData<&'a mut T>,
+}
+
+impl<T: ValueKind> sealed::Port for Output<'_, T> {}
+impl<'a, T: ValueKind> Port<'a> for Output<'a, T> {
+    type Layout = Out;
+    const SPEC: Spec = Spec::new(Kind::Output, T::TYPE);
+    fn layout(wiring: &mut Wiring<'_>, key: &'static str) -> Out {
+        wiring.output(key)
+    }
+    #[inline(always)]
+    unsafe fn view(out: &'a Out, frame: &'a Frame<'a>, woken: &'a Cell<u64>) -> Self {
+        Self {
+            out,
+            frame,
+            woken,
+            value: PhantomData,
+        }
+    }
 }
 
 impl<T: ValueKind> Output<'_, T> {
@@ -103,8 +572,17 @@ impl<T: ValueKind> Output<'_, T> {
     }
 
     #[inline(always)]
+    fn stored(&self) -> Option<&T> {
+        // SAFETY: only this port writes the slot.
+        self.frame
+            .valid(self.out.address)
+            .then(|| unsafe { &*self.ptr() })
+    }
+
+    #[inline(always)]
     fn slot(&mut self) -> &mut T {
-        // SAFETY: only this port writes the slot, and no input aliases it.
+        // SAFETY: Io opens each output once per call. No input aliases it,
+        // and &mut self gives exclusive access to that one view.
         unsafe { &mut *self.ptr() }
     }
 
@@ -133,16 +611,54 @@ impl<T: ValueKind> Output<'_, T> {
     }
 
     #[inline(always)]
-    pub fn write_noeq(mut self, value: T) {
+    pub fn write(self, value: T)
+    where
+        T: PartialEq,
+    {
+        if !value.accepted() {
+            self.invalidate();
+        } else if self.stored() != Some(&value) {
+            self.write_valid(value);
+        }
+    }
+    /// Wakes the readers even if the value is the same.
+    #[inline(always)]
+    pub fn write_noeq(self, value: T) {
         if !value.accepted() {
             return self.invalidate();
         }
+        self.write_valid(value);
+    }
+    #[inline(always)]
+    fn write_valid(mut self, value: T) {
         *self.slot() = value;
         self.publish();
+    }
+    #[inline(always)]
+    pub fn write_or_invalidate(self, value: Option<T>)
+    where
+        T: PartialEq,
+    {
+        match value {
+            Some(value) => self.write(value),
+            None => self.invalidate(),
+        }
+    }
+    pub fn write_or_invalidate_noeq(self, value: Option<T>) {
+        match value {
+            Some(value) => self.write_noeq(value),
+            None => self.invalidate(),
+        }
     }
 }
 
 impl ValueKind for f64 {
+    type Read<'a> = f64;
+    const TYPE: PortType = PortType::Number;
+    #[inline(always)]
+    fn read(&self) -> f64 {
+        *self
+    }
     #[inline(always)]
     fn accepted(&self) -> bool {
         self.is_finite()
@@ -153,5 +669,31 @@ impl ValueKind for f64 {
     }
 }
 
-impl ValueKind for i128 {}
-impl ValueKind for String {}
+impl ValueKind for i128 {
+    type Read<'a> = i128;
+    const TYPE: PortType = PortType::Integer;
+    fn read(&self) -> i128 {
+        *self
+    }
+}
+
+impl ValueKind for String {
+    type Read<'a> = &'a str;
+    const TYPE: PortType = PortType::Text;
+    fn read(&self) -> &str {
+        self
+    }
+}
+
+/// Text writes that reuse the output's buffer.
+impl Output<'_, String> {
+    pub fn write_str(self, value: &str) {
+        if self.stored().is_none_or(|old| old != value) {
+            self.write_str_noeq(value);
+        }
+    }
+    pub fn write_str_noeq(mut self, value: &str) {
+        value.clone_into(self.slot());
+        self.publish();
+    }
+}

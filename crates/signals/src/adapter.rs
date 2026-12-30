@@ -1,7 +1,7 @@
 //! Present just the declared inputs to a Signal callback. Its return value
 //! decides whether to publish, including repeated values from impulse signals.
 use super::*;
-use crate::author::{Output, Spec, Subscriptions};
+use crate::author::{Kind, Output, Spec, Subscriptions};
 use crate::book_pricing::{BookPricingCache, BookWithoutOwn};
 use crate::nodes::{Callback, Frame, Out};
 use monte_core::Side;
@@ -193,22 +193,10 @@ impl<'a> SignalContext<'a> {
 }
 
 impl Spec {
-    const INPUT: Self = Self {
-        key: "",
-        value: PortType::Number,
-    };
-    const NUMBER: Self = Self {
-        key: "",
-        value: PortType::Number,
-    };
-    const INTEGER: Self = Self {
-        key: "",
-        value: PortType::Integer,
-    };
-    const TEXT: Self = Self {
-        key: "",
-        value: PortType::Text,
-    };
+    const INPUT: Self = Self::new(Kind::Required, PortType::Number);
+    const NUMBER: Self = Self::new(Kind::Output, PortType::Number);
+    const INTEGER: Self = Self::new(Kind::Output, PortType::Integer);
+    const TEXT: Self = Self::new(Kind::Output, PortType::Text);
 }
 
 macro_rules! handler {
@@ -241,12 +229,70 @@ struct Adapter {
     propagation: u64,
 }
 
-pub(super) struct Source {
-    pub signal: Box<dyn Signal>,
-    pub subs: Subscriptions,
+pub(super) enum Source {
+    Signal(Box<dyn Signal>, Subscriptions),
+    Typed(Definition),
 }
 
-pub(super) fn subscriptions(signal: &dyn Signal) -> Subscriptions {
+impl Source {
+    pub fn signal(signal: Box<dyn Signal>) -> Self {
+        let subs = subscriptions(signal.as_ref());
+        Self::Signal(signal, subs)
+    }
+
+    pub fn subscriptions(&self) -> &Subscriptions {
+        match self {
+            Self::Signal(_, subs) => subs,
+            Self::Typed(definition) => &definition.subs,
+        }
+    }
+
+    pub fn visit_inputs(&self, visit: &mut impl FnMut(&'static str, &SignalId)) {
+        match self {
+            Self::Signal(signal, _) => {
+                for id in signal.dependencies() {
+                    visit("signals", id);
+                }
+            }
+            Self::Typed(definition) => definition.visit_inputs(&mut |key, id, _| visit(key, id)),
+        }
+    }
+
+    pub fn resolve(
+        self,
+        id: &SignalId,
+        services: &context::SignalContext,
+        types: &[PortType],
+    ) -> Result<Definition, BuildError> {
+        match self {
+            Self::Signal(signal, subs) => define(signal, subs, services, types),
+            Self::Typed(definition) => {
+                let mut error = None;
+                definition.visit_inputs(&mut |field, dep, expected| {
+                    let actual = types[services.signal_indices[dep]];
+                    if error.is_none() && expected.id() != actual.id() {
+                        let message = format!(
+                            "needs {}, but {dep} outputs {}",
+                            expected.name(),
+                            actual.name()
+                        );
+                        error = Some(BuildError::InvalidField {
+                            signal: Some(id.clone()),
+                            field: field.into(),
+                            message,
+                        });
+                    }
+                });
+                if let Some(error) = error {
+                    return Err(error);
+                }
+                Ok(definition)
+            }
+        }
+    }
+}
+
+fn subscriptions(signal: &dyn Signal) -> Subscriptions {
     let mut callbacks = vec![
         callback!(Startup, |s, _, _, _| SignalUpdate {
             value_dirty: s.is_valid(),
@@ -343,11 +389,12 @@ pub(super) fn subscriptions(signal: &dyn Signal) -> Subscriptions {
     }
 }
 
-pub(super) fn define(
-    Source { mut signal, subs }: Source,
+fn define(
+    mut signal: Box<dyn Signal>,
+    subs: Subscriptions,
     services: &context::SignalContext,
     types: &[PortType],
-) -> Definition {
+) -> Result<Definition, BuildError> {
     let mut inputs = Vec::new();
     let mut ports = Vec::new();
     for id in signal.dependencies() {
@@ -394,7 +441,7 @@ pub(super) fn define(
     // A gate reads its clock as a float. With any other clock the signal's own check decides.
     let gate =
         gate.filter(|clock| matches!(types[services.signal_indices[clock]], PortType::Number));
-    Definition {
+    Ok(Definition {
         inputs: ports,
         gate,
         outputs,
@@ -423,7 +470,7 @@ pub(super) fn define(
                 propagation: 0,
             })
         }),
-    }
+    })
 }
 
 impl Adapter {
@@ -502,9 +549,9 @@ impl Adapter {
                             self.signal.id()
                         );
                     };
-                    output.write_noeq(value)
+                    output.write_noeq(value);
                 } else {
-                    output.invalidate()
+                    output.invalidate();
                 }
             }};
         }

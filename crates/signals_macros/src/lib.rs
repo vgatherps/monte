@@ -1,0 +1,401 @@
+mod params;
+
+use proc_macro::TokenStream;
+use proc_macro2::TokenStream as Tokens;
+use quote::{format_ident, quote};
+use syn::ext::IdentExt;
+use syn::{
+    Error, Expr, FnArg, Ident, ImplItem, ItemImpl, ItemStruct, LitStr, Result, Type, parenthesized,
+    parse::Parser, parse_macro_input,
+};
+
+#[proc_macro_derive(Params, attributes(param))]
+pub fn derive_params(item: TokenStream) -> TokenStream {
+    params::params(parse_macro_input!(item as syn::ItemStruct))
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
+#[proc_macro_derive(Choice)]
+pub fn derive_choice(item: TokenStream) -> TokenStream {
+    params::choice(parse_macro_input!(item as syn::ItemEnum))
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
+#[proc_macro_attribute]
+pub fn signal(args: TokenStream, item: TokenStream) -> TokenStream {
+    expand(args, parse_macro_input!(item as ItemImpl))
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
+#[proc_macro_derive(Io)]
+pub fn io(item: TokenStream) -> TokenStream {
+    ports(parse_macro_input!(item as ItemStruct))
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
+fn ports(item: ItemStruct) -> Result<Tokens> {
+    let name = item.ident;
+    let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
+    let mut lifetimes = item.generics.lifetimes();
+    let (Some(lifetime), None) = (lifetimes.next(), lifetimes.next()) else {
+        return Err(Error::new_spanned(name, "Io needs one lifetime"));
+    };
+    let lifetime = &lifetime.lifetime;
+    let layout = format_ident!("{}Layout", name);
+    let vis = item.vis;
+    let static_args = item.generics.type_params().map(|ty| &ty.ident);
+    if let Some(param) = item.generics.const_params().next() {
+        return Err(Error::new_spanned(
+            param,
+            "Io does not support const generic parameters",
+        ));
+    }
+    let syn::Fields::Named(fields) = item.fields else {
+        return Err(Error::new_spanned(name, "expected named ports"));
+    };
+    let mut specs = Vec::new();
+    let mut members = Vec::new();
+    let mut bindings = Vec::new();
+    let mut views = Vec::new();
+    let io = quote!(<Self as ::monte_signals::author::Io<#lifetime>>);
+    for field in &fields.named {
+        let id = field.ident.as_ref().unwrap();
+        let ty = &field.ty;
+        let key = id.unraw().to_string();
+        let port = quote!(<#ty as ::monte_signals::author::Port<#lifetime>>);
+        specs.push(quote!(#port::SPEC.named(#key)));
+        members.push(quote!(#id: #port::Layout));
+        bindings.push(quote!(#id: #port::layout(wiring, #key)));
+        views.push(quote!(#id: unsafe { #port::view(&layout.#id, frame, woken) }));
+    }
+    Ok(quote! {
+        #[doc(hidden)]
+        #vis struct #layout #impl_generics #where_clause { #(#members,)* }
+        // SAFETY: one immutable layout field per sealed port, used in the same order and type.
+        unsafe impl #impl_generics ::monte_signals::author::Io<#lifetime> for #name #ty_generics #where_clause {
+            type Layout = #layout<'static #(, #static_args)*>;
+            const PORTS: &'static [::monte_signals::author::Spec] = &[#(#specs),*];
+            fn layout(wiring: &mut ::monte_signals::author::Wiring<'_>) -> #io::Layout {
+                #layout { #(#bindings,)* }
+            }
+            #[inline(always)]
+            unsafe fn view(layout: &#lifetime #io::Layout, frame: &#lifetime ::monte_signals::author::Frame<#lifetime>,
+                           woken: &#lifetime ::core::cell::Cell<u64>) -> Self {
+                // SAFETY: each output appears once; all fields belong to this graph.
+                Self { #(#views,)* }
+            }
+        }
+    })
+}
+
+#[derive(Default)]
+struct Options {
+    name: Option<LitStr>,
+    params: Option<Type>,
+}
+
+impl Options {
+    fn parse(args: TokenStream) -> Result<Self> {
+        let mut options = Self::default();
+        syn::meta::parser(|meta| {
+            if meta.path.is_ident("name") && options.name.is_none() {
+                options.name = Some(meta.value()?.parse()?);
+            } else if meta.path.is_ident("params") && options.params.is_none() {
+                options.params = Some(meta.value()?.parse()?);
+            } else {
+                return Err(meta.error("unknown or duplicate signal option"));
+            }
+            Ok(())
+        })
+        .parse(args)?;
+        Ok(options)
+    }
+}
+
+macro_rules! kinds {
+    ($($key:ident => $variant:ident),*) => {
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+        enum Kind { $($variant),* }
+
+        impl Kind {
+            fn parse(token: &Ident) -> Result<Self> {
+                match token.to_string().as_str() {
+                    $(stringify!($key) => Ok(Self::$variant),)*
+                    _ => Err(Error::new_spanned(token, "unknown handler kind")),
+                }
+            }
+        }
+
+        impl quote::ToTokens for Kind {
+            fn to_tokens(&self, tokens: &mut Tokens) {
+                tokens.extend(match self {
+                    $(Self::$variant => quote!(::monte_signals::author::Route::$variant),)*
+                });
+            }
+        }
+    };
+}
+kinds! {
+    startup => Startup, change => Change, cleanup => Cleanup, ignore_cleanup => IgnoreCleanup,
+    before_end_of_packet => BeforeEndOfPacket, after_packet => AfterPacket, now => Now
+}
+
+fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
+    use Kind::*;
+    let options = Options::parse(args)?;
+    let ty = &block.self_ty;
+    let doc = block
+        .attrs
+        .iter()
+        .filter(|a| a.path().is_ident("doc"))
+        .filter_map(|attr| {
+            if let syn::Meta::NameValue(pair) = &attr.meta
+                && let Expr::Lit(lit) = &pair.value
+                && let syn::Lit::Str(text) = &lit.lit
+            {
+                Some(text.value().trim().to_owned())
+            } else {
+                None
+            }
+        })
+        .take_while(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let (impl_generics, _, where_clause) = block.generics.split_for_impl();
+    let mut io = None;
+    let mut params = options.params;
+    let name = options
+        .name
+        .ok_or_else(|| Error::new_spanned(ty, "expected name = \"...\""))?;
+    let mut init = None;
+    let mut declared = std::collections::BTreeSet::new();
+    let mut methods = Vec::new();
+    let mut feed_fields = Vec::new();
+    for item in &mut block.items {
+        let ImplItem::Fn(method) = item else { continue };
+        let id = &method.sig.ident;
+        if id == "init" && !method.attrs.iter().any(|a| a.path().is_ident("init")) {
+            return Err(Error::new_spanned(id, "mark init with #[init]"));
+        }
+        let mut routes = Vec::new();
+        let mut on = false;
+        for attr in &method.attrs {
+            if attr.path().is_ident("init") {
+                if init.is_some() || params.is_some() {
+                    return Err(Error::new_spanned(attr, "duplicate initializer"));
+                }
+                if let Some(FnArg::Typed(arg)) = method.sig.inputs.first() {
+                    params = Some((*arg.ty).clone());
+                }
+                init = Some((id.clone(), method.sig.inputs.len()));
+            } else if attr.path().is_ident("on") {
+                if on {
+                    return Err(Error::new_spanned(
+                        attr,
+                        "put all handlers in one #[on(...)]",
+                    ));
+                }
+                on = true;
+                attr.parse_nested_meta(|meta| {
+                    let token = meta
+                        .path
+                        .get_ident()
+                        .ok_or_else(|| meta.error("expected handler kind"))?;
+                    let kind = Kind::parse(token)?;
+                    if !declared.insert(kind) {
+                        return Err(meta.error("duplicate handler kind"));
+                    }
+                    match kind {
+                        Startup | Change | Cleanup | Now | AfterPacket => {}
+                        BeforeEndOfPacket => {
+                            let enabled: Expr = if meta.input.peek(syn::token::Paren) {
+                                let arg;
+                                parenthesized!(arg in meta.input);
+                                let condition = arg.parse()?;
+                                if !arg.is_empty() {
+                                    return Err(arg.error("expected one subscription condition"));
+                                }
+                                condition
+                            } else {
+                                syn::parse_quote!(true)
+                            };
+                            feed_fields.push(quote!(before: #enabled,));
+                        }
+                        IgnoreCleanup => return Ok(()),
+                    }
+                    routes.push(kind);
+                    Ok(())
+                })?;
+            }
+        }
+        if !routes.is_empty() {
+            if method.attrs.iter().any(|a| a.path().is_ident("init")) {
+                return Err(Error::new_spanned(id, "an initializer cannot be a handler"));
+            }
+            let view = match method.sig.inputs.len() {
+                1 => None,
+                2 => {
+                    let Some(FnArg::Typed(arg)) = method.sig.inputs.iter().nth(1) else {
+                        return Err(Error::new_spanned(id, "expected an io argument"));
+                    };
+                    let Type::Path(mut path) = (*arg.ty).clone() else {
+                        return Err(Error::new_spanned(arg, "pass io by value"));
+                    };
+                    path.path.segments.last_mut().unwrap().arguments = syn::PathArguments::None;
+                    io.get_or_insert(path);
+                    Some(quote!(io,))
+                }
+                _ => {
+                    return Err(Error::new_spanned(
+                        id,
+                        "expected self, optional io, and the event if any",
+                    ));
+                }
+            };
+            let call = quote!(let () = node.signal.#id(#view););
+            let call = match &view {
+                None => call,
+                Some(_) => quote! {
+                    let io = unsafe {
+                        <<Self as ::monte_signals::Calculation>::Io<'_> as ::monte_signals::author::Io<'_>>::view(&node.ports, frame, &woken)
+                    };
+                    #call
+                },
+            };
+            methods.push((routes, call));
+            if !method.attrs.iter().any(|a| a.path().is_ident("inline")) {
+                method.attrs.push(syn::parse_quote!(#[inline]));
+            }
+        }
+        method
+            .attrs
+            .retain(|a| !a.path().is_ident("on") && !a.path().is_ident("init"));
+    }
+    let has = |kind| declared.contains(&kind);
+    let error = |message| Error::new_spanned(ty, message);
+    if has(Cleanup) && !has(Change) {
+        return Err(error("cleanup requires change"));
+    }
+    if has(IgnoreCleanup) && (!has(Change) || has(Cleanup)) {
+        return Err(error("use ignore_cleanup with change instead of cleanup"));
+    }
+    if has(Change) && !has(Cleanup) && !has(IgnoreCleanup) {
+        return Err(error("change requires cleanup or ignore_cleanup"));
+    }
+    let after = has(AfterPacket);
+    if declared.len() == 1 && after {
+        return Err(error("after_packet needs another handler to schedule it"));
+    }
+    let io = io.ok_or_else(|| error("at least one handler must take io"))?;
+    let group = |route: &Kind| match route {
+        Startup => 0,
+        Change => 1,
+        AfterPacket | Cleanup => 3,
+        _ => 2,
+    };
+    if has(Change)
+        && methods.iter().any(|(routes, _)| {
+            let has = |n| routes.iter().any(|r| group(r) == n);
+            has(0) && !has(1) && has(2)
+        })
+    {
+        return Err(error(
+            "with a separate change handler, startup and events need separate methods",
+        ));
+    }
+    methods.sort_by_key(|(routes, _)| routes.iter().map(group).min());
+    let mut callbacks = Vec::new();
+    let mut cleanup = quote!(::core::option::Option::None);
+    let mut handlers = Vec::new();
+    for (mut routes, call) in methods {
+        let handler = format_ident!("__callback_{}", handlers.len());
+        handlers.push(quote! {
+            unsafe fn #handler(
+                node: *mut u8,
+                frame: &::monte_signals::author::Frame<'_>,
+            ) -> u64 {
+                // SAFETY: the graph passes this signal's own Node<Self>.
+                let node = unsafe { &mut *node.cast::<::monte_signals::author::Node<Self>>() };
+                let woken = ::core::cell::Cell::new(0);
+                { #call }
+                woken.get()
+            }
+        });
+        let version = quote!(Self::#handler);
+        if routes.contains(&Cleanup) {
+            cleanup = quote!(::core::option::Option::Some(#version));
+            routes.retain(|&r| r != Cleanup);
+        }
+        if !routes.is_empty() {
+            callbacks.push((routes, version));
+        }
+    }
+    let callbacks = callbacks.iter().map(|(routes, handler)| {
+        let cleanup = if routes.contains(&Change) {
+            &cleanup
+        } else {
+            &quote!(::core::option::Option::None)
+        };
+        quote!(::monte_signals::author::Callback { routes: &[#(#routes),*], handler: #handler, cleanup: #cleanup })
+    });
+    let make = match init {
+        Some((id, 0)) => quote!(Self::#id()),
+        Some((id, 1)) => quote!(Self::#id(params)),
+        Some((id, 2)) => quote!(Self::#id(params, __setup)),
+        Some((id, _)) => {
+            return Err(Error::new_spanned(
+                id,
+                "init takes params and optionally &Setup",
+            ));
+        }
+        None if params.is_some() => quote!(::core::result::Result::Ok(params)),
+        None => quote!(::core::result::Result::Ok(
+            <Self as ::core::default::Default>::default()
+        )),
+    };
+    let read = params
+        .as_ref()
+        .map(|ty| quote!(let params = <#ty as ::monte_signals::params::Params>::parse(__setup)?;));
+    let params = params.unwrap_or_else(|| syn::parse_quote!(()));
+    let check = block.generics.params.is_empty().then(|| {
+        quote! {
+            const _: () = { let _ = <#ty as ::monte_signals::Calculation>::CALLBACKS; };
+        }
+    });
+    Ok(quote! {
+        #block
+        #[doc(hidden)]
+        impl #impl_generics #ty #where_clause { #(#handlers)* }
+        #check
+        // SAFETY: every wrapper opens exactly Node<Self> with the Io type below.
+        unsafe impl #impl_generics ::monte_signals::Calculation for #ty #where_clause {
+            type Layout = <#io<'static> as ::monte_signals::author::Io<'static>>::Layout;
+            const CALLBACKS: &'static [::monte_signals::author::Callback] = {
+                ::monte_signals::author::Spec::check(
+                    <<Self as ::monte_signals::Calculation>::Io<'static> as ::monte_signals::author::Io<'static>>::PORTS,
+                    #after,
+                );
+                &[#(#callbacks),*]
+            };
+            type Io<'a> = #io<'a>;
+            const NAME: &'static str = #name;
+            fn build(__setup: &::monte_signals::author::Setup<'_>) -> ::core::result::Result<Self, ::monte_signals::BuildError> {
+                #read
+                #make
+            }
+            fn schema() -> ::monte_signals::author::SignalSchema {
+                ::monte_signals::author::schema::<Self, #params>(#doc)
+            }
+            fn subscriptions(&self) -> ::monte_signals::author::Subscriptions {
+                ::monte_signals::author::Subscriptions {
+                    #(#feed_fields)*
+                    ..::core::default::Default::default()
+                }
+            }
+        }
+    })
+}

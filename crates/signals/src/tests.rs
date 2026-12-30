@@ -503,11 +503,8 @@ fn rejects_unknown_signal_dependency() {
     .unwrap_err();
 
     assert_eq!(
-        error,
-        BuildError::UnknownDependency {
-            signal: SignalId::from("LinearCombination:fair"),
-            dependency: SignalId::from("Midpoint:missing")
-        }
+        error.to_string(),
+        "signal LinearCombination:fair invalid field signals: unknown signal Midpoint:missing"
     );
 }
 
