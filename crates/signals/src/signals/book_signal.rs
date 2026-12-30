@@ -56,7 +56,7 @@ impl<R: BookReader, const EXCLUDE_OWN: bool> BookSignal<R, EXCLUDE_OWN> {
     fn update(&mut self, ctx: &SignalContext, feed: &Feed) -> SignalUpdate {
         let next = if EXCLUDE_OWN {
             self.reader
-                .read_adjusted(&ctx.adjusted_books[&self.instrument])
+                .read_adjusted(&ctx.adjusted_books[ctx.adjusted_slots[&self.instrument] as usize])
         } else {
             self.reader.read(feed)
         };
@@ -132,7 +132,10 @@ impl<R: BookReader, const EXCLUDE_OWN: bool> Signal for BookSignal<R, EXCLUDE_OW
         ctx: &SignalContext,
         instrument: &InstrumentId,
     ) -> SignalUpdate {
-        self.set_number(self.reader.read_adjusted(&ctx.adjusted_books[instrument]))
+        self.set_number(
+            self.reader
+                .read_adjusted(&ctx.adjusted_books[ctx.adjusted_slots[instrument] as usize]),
+        )
     }
 
     fn value(&self) -> SignalValue {
@@ -173,7 +176,7 @@ mod tests {
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
-        assert!(graph.context.adjusted_books.is_empty());
+        assert!(graph.engine.context.adjusted_books.is_empty());
         let update = |graph: &mut SignalGraph, bids| {
             apply_book_from_levels(graph, "EX.A", bids, vec![(102., 1.)])
         };

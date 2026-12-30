@@ -93,7 +93,6 @@ pub fn format_profile_ns(ns: u128) -> String {
 pub struct SignalProfile {
     pub feed_callbacks: TimedCounter,
     pub signal_updates: TimedCounter,
-    pub signal_valid_updates: TimedCounter,
     pub after_packet_callbacks: TimedCounter,
     pub after_packet_signal_changes: TimedCounter,
     pub time_clock_callbacks: TimedCounter,
@@ -103,6 +102,7 @@ pub struct SignalProfile {
     last_packet_seq: u64,
 }
 
+#[cfg(feature = "profiling")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SignalEventKind {
     Book,
@@ -114,28 +114,9 @@ pub(crate) enum SignalEventKind {
 #[cfg(feature = "profiling")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SignalEventPhaseProfile {
-    pub subscriber_clone: TimedCounter,
-    pub subscriber_set_build: TimedCounter,
-    pub order_clone: TimedCounter,
-    pub subscriber_scan: TimedCounter,
-    pub context_build: TimedCounter,
     pub feed_callback: TimedCounter,
-    pub feed_context_refresh: TimedCounter,
-    pub feed_record_update: TimedCounter,
-    pub dependency_total: TimedCounter,
-    pub dependency_order_clone: TimedCounter,
-    pub dependency_clone: TimedCounter,
-    pub dependency_dirty_check: TimedCounter,
-    pub dependency_value_context_build: TimedCounter,
     pub dependency_value_callback: TimedCounter,
-    pub dependency_value_context_refresh: TimedCounter,
-    pub dependency_value_record_update: TimedCounter,
-    pub dependency_valid_context_build: TimedCounter,
-    pub dependency_valid_callback: TimedCounter,
-    pub dependency_valid_context_refresh: TimedCounter,
-    pub dependency_valid_record_update: TimedCounter,
 }
-
 #[cfg(feature = "profiling")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SignalGraphProfile {
@@ -147,12 +128,9 @@ pub struct SignalGraphProfile {
     pub after_packets: TimedCounter,
     pub feed_callbacks: TimedCounter,
     pub signal_updates: TimedCounter,
-    pub signal_valid_updates: TimedCounter,
     pub after_packet_callbacks: TimedCounter,
     pub after_packet_signal_changes: TimedCounter,
     pub time_clock_callbacks: TimedCounter,
-    pub context_refresh: TimedCounter,
-    pub context_refresh_skipped: u64,
     pub book_event: SignalEventPhaseProfile,
     pub trade_event: SignalEventPhaseProfile,
     pub scalar_event: SignalEventPhaseProfile,
@@ -219,11 +197,6 @@ impl SignalGraphProfile {
     pub(crate) fn record_signal_update(&mut self, id: &SignalId, elapsed: Duration) {
         self.signal_updates.record(elapsed);
         self.signal_profile(id).signal_updates.record(elapsed);
-    }
-
-    pub(crate) fn record_signal_valid_update(&mut self, id: &SignalId, elapsed: Duration) {
-        self.signal_valid_updates.record(elapsed);
-        self.signal_profile(id).signal_valid_updates.record(elapsed);
     }
 
     pub(crate) fn record_after_packet_callback(&mut self, id: &SignalId, elapsed: Duration) {

@@ -468,6 +468,12 @@ mod tests {
     /// The graph copies no levels for a depth price: it walks the feed.
     #[test]
     fn depth_prices_keep_no_copy_of_the_book() {
-        assert!(graph(&depth_prices()).context.adjusted_books.is_empty());
+        assert!(
+            graph(&depth_prices())
+                .engine
+                .context
+                .adjusted_books
+                .is_empty()
+        );
     }
 }

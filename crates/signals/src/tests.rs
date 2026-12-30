@@ -5,6 +5,76 @@ use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
 use std::collections::BTreeSet;
 
 #[test]
+fn filtered_diamond_propagates_once_across_multiple_pending_words() {
+    use serde_json::json;
+
+    let mut configs = vec![signal_config(
+        "mid",
+        "Midpoint",
+        vec![("instrument", json!("EX.A"))],
+    )];
+    // Each layer fills another mask word. The last signal also reads the root.
+    for i in 0..=130 {
+        let inputs = match i {
+            0..64 => vec!["mid".to_owned()],
+            64 => vec!["node:000".to_owned(), "node:063".to_owned()],
+            65..130 => vec!["node:064".to_owned()],
+            _ => vec!["mid".to_owned(), "node:129".to_owned()],
+        };
+        let expression = if inputs.len() == 2 { "s0+s1" } else { "s0" };
+        configs.push(signal_config(
+            &format!("node:{i:03}"),
+            "Expression",
+            vec![
+                ("signals", json!(inputs)),
+                ("expression", json!(expression)),
+            ],
+        ));
+    }
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let last = SignalId::from("node:130");
+    let mut filter = Some(graph.notification_filter(std::iter::once(&last)));
+    graph.swap_notification_filter(&mut filter);
+    let updates = apply_book(&mut graph, "EX.A", 10., 12.);
+    assert_eq!(notification_summary(&updates), ["node:130"]);
+    assert_eq!(graph.signal_value(&last), Some(33.0.into()));
+    let updates = apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]);
+    assert_eq!(notification_summary(&updates), ["node:130"]);
+}
+
+#[test]
+fn equal_zero_changes_sign_only_when_it_becomes_valid_again() {
+    use serde_json::json;
+
+    let configs = [
+        signal_config("mid", "Midpoint", vec![("instrument", json!("EX.A"))]),
+        signal_config(
+            "zero",
+            "Expression",
+            vec![
+                ("signals", json!(["mid"])),
+                ("expression", json!("(2 - s0) * 0")),
+            ],
+        ),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let zero = SignalId::from("zero");
+    apply_book(&mut graph, "EX.A", 0.5, 1.5);
+    let changes = apply_book(&mut graph, "EX.A", 2.5, 3.5);
+    assert!(changes.iter().all(|note| note.id != zero));
+    let published = graph.signal(&zero).unwrap();
+    assert_eq!(published.as_f64().unwrap().to_bits(), 0.0f64.to_bits());
+    apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]);
+    assert_eq!(graph.signal(&zero), None);
+    assert_eq!(graph.signal_value(&zero), None);
+    assert!(apply_book_from_levels(&mut graph, "EX.A", vec![], vec![]).is_empty());
+    let changes = apply_book(&mut graph, "EX.A", 2.5, 3.5);
+    assert_notification(&changes, "zero");
+    let restored = graph.signal(&zero).unwrap();
+    assert_eq!(restored.as_f64().unwrap().to_bits(), (-0.0f64).to_bits());
+}
+
+#[test]
 fn builds_runtime_in_topological_order() {
     let runtime = sample_runtime();
 
@@ -41,23 +111,10 @@ fn reports_subscribed_and_transitive_required_instruments() {
 }
 
 #[test]
-fn builds_feed_local_book_subscriptions() {
+fn unsubscribed_feeds_deliver_no_book_updates() {
     let mut runtime = sample_runtime();
 
-    assert_eq!(
-        runtime
-            .feed_subscriptions(&InstrumentId::from("EX.A"))
-            .book_update_subscribers(),
-        &[SignalId::from("Midpoint:a")]
-    );
-    assert_eq!(
-        runtime
-            .feed_subscriptions(&InstrumentId::from("EX.B"))
-            .book_update_subscribers(),
-        &[SignalId::from("Midpoint:b")]
-    );
-
-    let unsubscribed_feed = Feed::from_levels(
+    let mut unsubscribed_feed = Feed::from_levels(
         "EX.A",
         vec![FeedBookLevel::aggregate(10.0, 1.0)],
         vec![FeedBookLevel::aggregate(12.0, 1.0)],
@@ -69,6 +126,12 @@ fn builds_feed_local_book_subscriptions() {
 
     assert!(updates.is_empty());
     assert!(!runtime.is_valid(&SignalId::from("Midpoint:a")));
+
+    runtime.apply_feed_subscriptions(&mut unsubscribed_feed);
+    let empty = SignalGraph::from_configs(&[], &SignalRegistry::with_builtins()).unwrap();
+    empty.apply_feed_subscriptions(&mut unsubscribed_feed);
+    let update = FeedBookUpdate::synthetic(&unsubscribed_feed, 2);
+    assert!(runtime.on_book_update(&update).is_empty());
 }
 
 #[test]
@@ -90,7 +153,7 @@ fn propagates_value_and_validity_updates_to_dependent_signals() {
 }
 
 #[test]
-fn propagates_validity_changes_without_value_changes() {
+fn propagates_invalidation_and_clears_the_public_price() {
     let mut runtime = sample_runtime();
     apply_book(&mut runtime, "EX.A", 10.0, 12.0);
     apply_book(&mut runtime, "EX.B", 100.0, 104.0);
@@ -104,7 +167,6 @@ fn propagates_validity_changes_without_value_changes() {
         None
     );
 }
-
 #[test]
 fn propagates_value_changes_when_validity_is_unchanged() {
     let mut runtime = sample_runtime();
@@ -120,9 +182,8 @@ fn propagates_value_changes_when_validity_is_unchanged() {
         Some(SignalValue::Number(57.5))
     );
 }
-
 #[test]
-fn value_dirty_bits_set_during_signal_update_trigger_downstream_signals() {
+fn a_publication_wakes_readers_further_down_the_graph() {
     let configs = [
         signal_config(
             "Midpoint:a",
@@ -206,7 +267,6 @@ fn signal_value_callbacks_run_before_signal_validity_callbacks() {
         notification_summary(&updates),
         vec![
             "Midpoint:a",
-            "PhaseProbe:probe",
             "PhaseProbe:probe",
             "LinearCombination:downstream",
         ]
@@ -480,7 +540,9 @@ fn rejects_signal_dependency_cycle() {
 
     let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
 
-    assert!(matches!(error, BuildError::DependencyCycle(_)));
+    let a = configs[0].id.clone().unwrap();
+    let b = configs[1].id.clone().unwrap();
+    assert_eq!(error, BuildError::DependencyCycle(vec![a.clone(), b, a]));
 }
 
 fn sample_runtime() -> SignalGraph {
@@ -877,32 +939,16 @@ fn after_packet_only_when_updated_runs_when_dirtied_by_dependency_propagation() 
 }
 
 #[test]
-fn feed_subscriptions_from_another_graph_fall_back_safely_by_signal_id() {
-    let mut params_a = serde_json::Map::new();
-    params_a.insert("instrument".to_owned(), serde_json::json!("EX.A"));
-    let configs_a = vec![
-        SignalConfig {
-            id: Some(SignalId::from("c1")),
-            signal_type: Some("Constant".to_owned()),
-            params: serde_json::Map::from_iter([("value".to_owned(), serde_json::json!(1.0))]),
-        },
-        SignalConfig {
-            id: Some(SignalId::from("c2")),
-            signal_type: Some("Constant".to_owned()),
-            params: serde_json::Map::from_iter([("value".to_owned(), serde_json::json!(2.0))]),
-        },
-        SignalConfig {
-            id: Some(SignalId::from("mid")),
-            signal_type: Some("Midpoint".to_owned()),
-            params: params_a.clone(),
-        },
+fn feed_subscriptions_from_another_graph_use_our_readers_for_the_instrument() {
+    let configs_a = [
+        signal_config("first", "Midpoint", vec![("instrument", "EX.0".into())]),
+        signal_config("foreign", "Midpoint", vec![("instrument", "EX.A".into())]),
     ];
-    // Graph B has fewer signals so Graph A's index (2) would be out of bounds if reused blindly.
-    let configs_b = vec![SignalConfig {
-        id: Some(SignalId::from("mid")),
-        signal_type: Some("Midpoint".to_owned()),
-        params: params_a,
-    }];
+    let configs_b = [signal_config(
+        "mid",
+        "Midpoint",
+        vec![("instrument", "EX.A".into())],
+    )];
     let registry = SignalRegistry::with_builtins();
     let graph_a = SignalGraph::from_configs(&configs_a, &registry).unwrap();
     let mut graph_b = SignalGraph::from_configs(&configs_b, &registry).unwrap();
@@ -921,6 +967,19 @@ fn feed_subscriptions_from_another_graph_fall_back_safely_by_signal_id() {
     assert_eq!(
         graph_b.signal_value(&SignalId::from("mid")),
         Some(SignalValue::Number(100.0))
+    );
+
+    let raw = signal_config(
+        "raw",
+        "AggressorTradeImpulse",
+        vec![("instrument", "EX.A".into()), ("attr", "count".into())],
+    );
+    let raw_only = SignalGraph::from_configs(&[raw], &registry).unwrap();
+    raw_only.apply_feed_subscriptions(&mut feed);
+    let mut reader = SignalGraph::from_configs(&configs_b, &registry).unwrap();
+    assert_notification(
+        &reader.on_book_update(&FeedBookUpdate::synthetic(&feed, 2)),
+        "mid",
     );
 }
 
@@ -1149,7 +1208,6 @@ fn profiling_counts_candles_but_not_clock_ticks_for_a_clock_dependent() {
     let mut graph = new_graph();
     for tick in 1..=3 {
         let _ = graph.on_time_clock(tick * INTERVAL_NS, &[INTERVAL_NS]);
-        let _ = graph.on_time_clock_cleanup();
         let _ = graph.on_after_packet();
     }
     assert_eq!(graph.profile().signals[&sum].signal_updates.count, 3);

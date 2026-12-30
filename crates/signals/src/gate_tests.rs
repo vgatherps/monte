@@ -1,7 +1,7 @@
 use crate::test_support::{apply_book, apply_book_from_levels, signal_config};
 use crate::{
     Dependency, Signal, SignalContext, SignalGraph, SignalNotification, SignalRegistry,
-    SignalUpdate, SignalValue, required_id, required_signal_id_param,
+    SignalUpdate, SignalValue, ValueType, required_id, required_signal_id_param,
 };
 use monte_config::SignalConfig;
 use monte_core::{Side, SignalId};
@@ -218,7 +218,6 @@ fn apply(graph: &mut SignalGraph, now_ns: u64, event: &Event) -> Vec<Vec<SignalN
             graph.on_time_clock(now_ns, &[SECOND]),
             graph.on_before_end_of_packet(),
             graph.on_after_packet(),
-            graph.on_time_clock_cleanup(),
         ],
     }
 }
@@ -234,7 +233,7 @@ proptest! {
         let registry = SignalRegistry::with_builtins();
         let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
         let mut reference = SignalGraph::from_configs(&configs, &registry).unwrap();
-        reference.dependents_by_index.iter_mut().for_each(super::Dependents::ungate);
+        reference.engine.ungate();
 
         for (i, event) in events.iter().enumerate() {
             let now_ns = (i as u64 + 1) * SECOND / 2;
@@ -243,7 +242,7 @@ proptest! {
                 apply(&mut reference, now_ns, event),
                 "event {}", i
             );
-            for (index, id) in reference.order.iter().enumerate() {
+            for (index, id) in reference.engine.order.iter().enumerate() {
                 prop_assert_eq!(
                     graph.signal_by_index(index),
                     reference.signal_by_index(index),
@@ -292,8 +291,36 @@ impl Signal for Probe {
     }
 }
 
+/// An active clock whose bits would read as NaN if taken for a float.
+struct MinusOne(SignalId);
+
+impl Signal for MinusOne {
+    fn id(&self) -> &SignalId {
+        &self.0
+    }
+
+    fn dependencies(&self) -> &[SignalId] {
+        &[]
+    }
+
+    fn value_type(&self, _ctx: &SignalContext) -> ValueType {
+        ValueType::Integer
+    }
+
+    fn value(&self) -> SignalValue {
+        SignalValue::Integer(-1)
+    }
+
+    fn is_valid(&self) -> bool {
+        true
+    }
+}
+
 fn probe_registry() -> SignalRegistry {
     let mut registry = SignalRegistry::with_builtins();
+    registry.register("MinusOne", |config| {
+        Ok(Box::new(MinusOne(required_id(config)?)))
+    });
     registry.register("Probe", |config| {
         let input = required_signal_id_param(config, "input")?;
         let clock = required_signal_id_param(config, "clock")?;
@@ -332,7 +359,7 @@ fn wakes_a_gated_signal_only_while_its_clock_is_active() {
     assert_eq!(calls(&graph), Some(SignalValue::Number(2.0)));
 
     // Turning the clock off does not.
-    graph.on_time_clock_cleanup();
+    graph.on_after_packet();
     apply_book(&mut graph, "EX.A", 12.0, 14.0);
     assert_eq!(calls(&graph), Some(SignalValue::Number(2.0)));
 }
@@ -350,4 +377,64 @@ fn rejects_a_gating_clock_that_is_not_a_dependency() {
         ),
     ];
     let _ = SignalGraph::from_configs(&configs, &probe_registry());
+}
+
+#[test]
+fn an_integer_clock_does_not_block_its_signals() {
+    let configs = [
+        config("a", "Midpoint", json!({"instrument": "EX.A"})),
+        config("clock", "MinusOne", json!({})),
+        config("probe", "Probe", json!({"input": "a", "clock": "clock"})),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &probe_registry()).unwrap();
+    let before = graph.signal_value(&"probe".into());
+    apply_book(&mut graph, "EX.A", 9.0, 11.0);
+    assert_ne!(graph.signal_value(&"probe".into()), before);
+}
+
+#[cfg(feature = "profiling")]
+#[test]
+fn profiles_do_not_count_the_gate_as_a_call_of_its_clock() {
+    let configs = [
+        config("a", "Midpoint", json!({"instrument": "EX.A"})),
+        config("clock", "TimeClock", json!({"interval_seconds": 1.0})),
+        config("probe", "Probe", json!({"input": "a", "clock": "clock"})),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &probe_registry()).unwrap();
+    graph.set_profiling_enabled(true);
+    let _ = graph.on_time_clock(SECOND, &[SECOND]);
+    let profile = graph.profile();
+    assert_eq!(
+        profile.signals[&SignalId::from("clock")]
+            .signal_updates
+            .count,
+        0
+    );
+    assert_eq!(
+        profile.signals[&SignalId::from("probe")]
+            .signal_updates
+            .count,
+        1
+    );
+}
+
+#[test]
+fn a_signals_callbacks_share_a_word() {
+    // Two callbacks, then four per midpoint, so one would cross each word boundary.
+    let mut configs = vec![config("first", "Constant", json!({"value": 1.0}))];
+    configs.extend((0..100).map(|i| {
+        config(
+            &format!("mid{i:03}"),
+            "Midpoint",
+            json!({"instrument": "EX.A"}),
+        )
+    }));
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let callbacks = graph.subscriptions.iter().map(|subs| subs.callbacks.len());
+    assert_eq!((callbacks.clone().next(), callbacks.sum()), (Some(2), 402));
+    for subs in &graph.subscriptions {
+        let words: Vec<_> = subs.callbacks.iter().map(|&(i, _)| i / 64).collect();
+        assert!(words.iter().all(|&word| word == words[0]), "{words:?}");
+    }
+    assert_eq!(apply_book(&mut graph, "EX.A", 9.0, 11.0).len(), 100);
 }

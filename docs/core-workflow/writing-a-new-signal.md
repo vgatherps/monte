@@ -426,14 +426,13 @@ fn gating_clock(&self) -> Option<&SignalId> {
 The graph then skips the Signal until the trigger is on. This matters when many
 averages share one slow clock: with a one-second `TimeClock`, every book change
 between ticks would otherwise call each of them for nothing. Keep the check in
-the callbacks too, because the trigger can turn off after the graph has
-scheduled the Signal.
+the callbacks too, so that tests can compare results with and without skipping.
 
 Leave `gating_clock()` out if the Signal reacts to anything while the trigger is
 off. `BollingerBand` republishes when `num_std` changes between ticks, and
 `Aggregate` must see its `sample_signal` turn off to know when it next turns on.
 If you do return a trigger, add the Signal to the configurations in
-[`dependents/tests.rs`](../../crates/signals/src/dependents/tests.rs), which
+[`gate_tests.rs`](../../crates/signals/src/gate_tests.rs), which
 compare the graph's results with and without skipping.
 
 ### Packet-Final Signal

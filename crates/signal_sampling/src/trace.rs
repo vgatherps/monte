@@ -360,9 +360,7 @@ impl HistoricalSignalTraceRun {
             *frame_index += 1;
         }
 
-        let mut cleanup_notifications = self.market_data.on_time_clock_cleanup();
-        cleanup_notifications.extend(self.market_data.on_after_packet());
-        drop(cleanup_notifications);
+        self.market_data.on_after_packet();
     }
 
     fn trace_frame(
