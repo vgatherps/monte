@@ -7,6 +7,8 @@ import unittest
 from monte.signals import (
     Constant,
     Midpoint,
+    LinearCombination,
+    TreeEnsemble,
     Number,
     Signal,
     Text,
@@ -48,6 +50,27 @@ class SignalCodegenTests(unittest.TestCase):
         ):
             with self.subTest(call=call), self.assertRaisesRegex(TypeError, f"missing .*{missing}"):
                 call()
+
+    def test_integer_operators_convert_only_the_expression_inputs(self):
+        from monte.signals import Expression, Hold, Integer, MarketDataCounts, Now, ToNumber
+
+        count = MarketDataCounts("EX.A").updates
+        held = Hold(Now(), count)
+        self.assertIsInstance(held, Integer)
+        self.assertNotIsInstance(held, Number)
+        self.assertEqual(held.update_signal, ToNumber(count))
+        for result, inputs in (
+            (Now() - held, (ToNumber(Now()), ToNumber(held))),
+            (-count, (ToNumber(count),)),
+            (abs(count), (ToNumber(count),)),
+            (2 * count, (Constant(2), ToNumber(count))),
+        ):
+            self.assertIsInstance(result, Expression)
+            self.assertIsInstance(result, Number)
+            self.assertEqual(result.signals, inputs)
+        for value in (1, Constant(1)):
+            with self.assertRaisesRegex(TypeError, "input.*Integer"):
+                ToNumber(value)
 
     def test_generic_input_can_have_a_fixed_output_type(self):
         from monte.signals import Now
@@ -220,6 +243,8 @@ class SignalCodegenTests(unittest.TestCase):
         namespace = {"__name__": __name__}
         exec(source, namespace)
         self.assertNotIn("Midpoint", namespace)
+        self.assertIn("Changes", namespace["__all__"])
+        self.assertNotIn("Changes", registered_signal_types())
         changes = namespace["OrderChanges"]("KURU.MONUSDC", "EX.B")
         self.assertEqual(changes.left, "KURU1.MONUSDC")
         self.assertEqual(changes.required_instruments, {"KURU1.MONUSDC", "EX.B"})
@@ -273,6 +298,48 @@ class SignalCodegenTests(unittest.TestCase):
                 ],
             }]})
 
+    def test_large_floats_keep_their_json_representation(self):
+        for value in (1e300, -1e300, float(2**53), -float(2**53)):
+            with self.subTest(value=value):
+                self.assertEqual(json.dumps(Constant(value).to_json()["value"]), json.dumps(value))
+        self.assertIsInstance(Constant(float(2**53 - 1)).value, int)
+
+    def test_model_constructors_validate_during_build_and_deserialization(self):
+        with self.assertRaisesRegex(ValueError, "same length"):
+            LinearCombination([0.5], [1, 2])
+        for model in (LinearCombination([1], [2]), TreeEnsemble([1], [])):
+            with self.subTest(model=model.name):
+                self.assertIs(registered_signal_types()[model.name], type(model))
+                specs = [node.to_json() for node in model.closure()]
+                self.assertIsInstance(deserialize_signal(model.id, specs), type(model))
+                if isinstance(model, TreeEnsemble):
+                    specs[-1]["trees"] = [{
+                        "split_indices": [0], "split_conditions": [0], "default_left": [True],
+                        "left_children": [0], "right_children": [0],
+                    }]
+                    with self.assertRaisesRegex(ValueError, "contains a cycle"):
+                        deserialize_signal(model.id, specs)
+                    error = "split_index 0 out of range"
+                else:
+                    error = "same length"
+                specs[-1]["signals"] = []
+                with self.assertRaisesRegex(ValueError, error):
+                    deserialize_signal(model.id, specs)
+
+    def test_model_constructors_accept_iterables_but_not_mappings(self):
+        inputs = [Constant(1)]
+        tree = {"split_indices": [0], "split_conditions": [2.0], "left_children": [-1],
+                "right_children": [-1], "default_left": [False]}
+        self.assertEqual(LinearCombination(iter([2]), inputs), LinearCombination([2], inputs))
+        model = TreeEnsemble(inputs, iter([tree, tree]))
+        self.assertEqual(model, TreeEnsemble(inputs, [tree, tree]))
+        self.assertIn("trees=2", model.readable_str())
+        self.assertIn("weights=5", LinearCombination([2] * 5, inputs * 5).readable_str())
+        for invalid in ("", {}):
+            with self.assertRaises(ValueError):
+                LinearCombination(invalid, [])
+            with self.assertRaises(ValueError):
+                TreeEnsemble([], invalid)
     def test_mixed_extension_round_trips_both_outputs(self):
         source = generate({"custom_types": [], "signals": [{
             "name": "Mixed", "outputs": [

@@ -7,6 +7,7 @@ from monte._hashing import canonical_json_digest
 from monte.strategy import Aggressor
 from monte.signals import (
     Accumulator,
+    AggressorTrade,
     Aggregate,
     BollingerBand,
     RollingRank,
@@ -21,13 +22,14 @@ from monte.signals import (
     RealizedApy,
     LinearCombination,
     Midpoint,
+    Number,
     PreviousPacket,
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
-    Number,
     Signal,
     TimeClock,
+    TimeLag,
     TreeEnsemble,
     VolumeClockedEMA,
     WeightedEMA,
@@ -36,6 +38,22 @@ from monte.signals import (
 
 
 class SignalDependencyTests(unittest.TestCase):
+    def test_custom_values_do_not_become_numbers(self) -> None:
+        price = Midpoint("KURU2.MONUSDC")
+        diff = Signal("Changes")
+        self.assertIsInstance(Number("Raw") + price, Number)
+        self.assertIs(price.__add__(object()), NotImplemented)
+        for invalid in (
+            lambda: diff * 2,
+            lambda: price < diff,
+            lambda: Accumulator(price, price, diff),
+            lambda: EMA(diff, price, price),
+            lambda: Expression("s0", [diff]),
+            lambda: PreviousPacket(diff),
+        ):
+            with self.subTest(line=invalid.__code__.co_firstlineno):
+                self.assertRaises(TypeError, invalid)
+
     def test_long_chain_does_not_recurse(self) -> None:
         price = Midpoint("KURU2.MONUSDC")
         chain = sum([price] * 2000)
@@ -51,16 +69,7 @@ class SignalDependencyTests(unittest.TestCase):
             "monte.signals.signal.canonical_json_digest", wraps=canonical_json_digest
         ) as digest:
             closure = [signal.id for signal in root.closure()]
-        self.assertEqual(
-            closure,
-            [
-                "Midpoint:35b86228c032ee0b",
-                "Constant:49c987621f206f09",
-                "Expression:982630e255a6cc41",
-                "Expression:9e820a269592cb18",
-                root.id,
-            ],
-        )
+        self.assertEqual(closure, [price.id, left.signals[1].id, left.id, right.id, root.id])
         self.assertEqual(digest.call_count, 6)
 
     def test_signal_keys_distinguish_types_and_values(self) -> None:
@@ -82,6 +91,14 @@ class SignalDependencyTests(unittest.TestCase):
         values = {"level": False, "enabled": 1, "scale": 1.0}
         self.assertEqual(Custom("Custom", values).params, values)
         self.assertEqual(Custom("Custom", Custom._defaults).params, {})
+
+    def test_numbers_are_constants_in_required_optional_and_list_inputs(self) -> None:
+        signal = Accumulator(PreviousPacket(2), 1.0, 3)
+        self.assertEqual(signal, Accumulator(PreviousPacket(Constant(2)), Constant(1.0), Constant(3)))
+        self.assertEqual(Expression("s0+s1", [signal, 1]), signal + 1)
+        for invalid in (True, float("nan"), float("inf")):
+            with self.subTest(value=invalid), self.assertRaises((TypeError, ValueError)):
+                EMA(signal, 1, invalid)
 
     def test_pickle_preserves_generic_signals(self) -> None:
         signal = Hold(PreviousPacket(1), 2)
@@ -125,6 +142,12 @@ class SignalDependencyTests(unittest.TestCase):
             if Constant(1):
                 self.fail("signal chose a branch while building the graph")
 
+    def test_text_is_not_numeric(self) -> None:
+        key = AggressorTrade("EX.A").aggressor_key
+        with self.assertRaises(TypeError):
+            key + 1
+        with self.assertRaisesRegex(TypeError, "input.*Number.*Text"):
+            EMA(key, TimeClock(1), Constant(2))
 
     def test_valuation_must_be_numeric(self) -> None:
         with self.assertRaisesRegex(TypeError, "valuation.*Changes"):
@@ -159,7 +182,7 @@ class SignalDependencyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "'price' and 'quantity' only"):
             BookField(name, "bid", "near_price", exclude_own_orders=True)
 
-    def test_dependencies_require_signal_instances(self) -> None:
+    def test_inputs_reject_serialized_signals(self) -> None:
         price = Midpoint("KURU2.MONUSDC")
         clock = TimeClock(1)
         length = Constant(10)
@@ -168,6 +191,7 @@ class SignalDependencyTests(unittest.TestCase):
             Accumulator(price, clock, clock),
             Aggregate(price, "sum", clock),
             Hold(price, clock),
+            TimeLag(price, 1),
             PreviousPacket(price),
             Cond(clock, price, weight),
             EMA(price, clock, length),
@@ -191,16 +215,16 @@ class SignalDependencyTests(unittest.TestCase):
             for field, value in signal.params.items():
                 if isinstance(value, Signal):
                     invalid = value.to_json()
-                    expected = "Number" if isinstance(signal, (Hold, PreviousPacket, Cond)) else "Signal"
+                    expected = "Number" if isinstance(signal, (Accumulator, Hold, PreviousPacket, TimeLag, Cond, EMA, WeightedEMA, VolumeClockedEMA, TreeEnsemble)) else "Signal"
                     message = rf"{field} must be a {expected}"
                 elif field == "signals":
                     invalid = [price, weight.to_json()]
-                    message = r"signals\[1\] must be a Signal"
+                    message = r"signals\[1\] must be a Number"
                 else:
                     continue
                 with self.subTest(signal=signal.name, field=field):
                     with self.assertRaisesRegex(TypeError, message):
-                        type(signal)(**{**signal.params, field: invalid})
+                        type(signal._node)(**{**signal.params, field: invalid})
 
     def test_deserialize_tuple_of_signal_ids(self) -> None:
         left, right = Constant(2), Constant(3)
@@ -221,5 +245,5 @@ class SignalDependencyTests(unittest.TestCase):
         clock = TimeClock(1)
         self.assertIsNone(Accumulator(price, clock, None).reset_signal)
         self.assertIsNone(Aggregate(price, "sum", None).sample_signal)
-        with self.assertRaisesRegex(TypeError, "clock must be a Signal"):
+        with self.assertRaisesRegex(TypeError, "clock must be a Number"):
             EMA(price, None, Constant(10))

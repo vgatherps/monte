@@ -1,19 +1,6 @@
-//! Defer pure formula suffixes only when every reader accepts packet-final values.
+//! Run pure formulas once per packet when every reader accepts packet-final values.
 use super::{SignalGraph, SignalId, SignalNotification};
-use crate::{MutableSignalState, SignalContext};
 use crate::{data::bit, nodes::Route};
-/// A dependency-only formula whose entire state is its number and validity.
-/// Both dependency callbacks must recompute from the context's numeric cache
-/// alone. No clocks, direct subscriptions, history, cleanup or side effects.
-pub trait PacketFormula: MutableSignalState {
-    /// Reductions benefit from batching. Cheap transforms only join a
-    /// batch when needed to carry a reduction to an Actor.
-    fn starts_batch(&self) -> bool {
-        false
-    }
-
-    fn evaluate(&self, context: &SignalContext) -> Option<f64>;
-}
 
 pub(super) struct PacketPlan {
     pub batching: bool,
@@ -51,24 +38,15 @@ impl SignalGraph {
             eager[node] |= !selected;
         }
         // A reader that needs every update keeps all its inputs eager.
+        let mut masks = vec![0; self.engine.pending.len()];
         for (node, inputs) in self.dependencies.iter().enumerate().rev() {
-            eager[node] |= self.formulas[node].is_none();
-            if eager[node] {
+            if self.pure[node] && !eager[node] {
+                let callback = self.subscriptions[node].bit(Route::Change).unwrap();
+                masks[callback / 64] |= bit(callback);
+            } else {
                 for &input in inputs {
                     eager[self.producers[input]] = true;
                 }
-            }
-        }
-        let mut batched = eager;
-        // Only batch reductions and the formulas downstream of them.
-        let mut masks = vec![0; self.engine.pending.len()];
-        for (node, inputs) in self.dependencies.iter().enumerate() {
-            batched[node] = !batched[node]
-                && (self.formulas[node] == Some(true)
-                    || inputs.iter().any(|&slot| batched[self.producers[slot]]));
-            if batched[node] {
-                let callback = self.subscriptions[node].bit(Route::Change).unwrap();
-                masks[callback / 64] |= bit(callback);
             }
         }
         if masks.iter().any(|&word| word != 0) {
@@ -148,7 +126,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_block_feeds_a_deferred_packet_valuation() {
+    fn a_long_formula_chain_runs_once_at_the_packet_end() {
         let mut configs = vec![
             signal_config(
                 "count",
@@ -179,12 +157,13 @@ mod tests {
         graph.begin_packet_valuations();
         let mut out = apply_book(&mut graph, "EX.A", 10., 12.);
         out.extend(apply_book(&mut graph, "EX.A", 12., 14.));
+        assert_eq!(graph.signal_value(&input.as_str().into()), None);
+        assert!(!graph.is_valid(&fair));
+        graph.finish_packet_valuations(&mut out);
         assert_eq!(
             graph.signal_value(&input.as_str().into()),
             Some(83.0.into())
         );
-        assert!(!graph.is_valid(&fair));
-        graph.finish_packet_valuations(&mut out);
         assert_eq!(graph.signal_value(&fair), Some(166.0.into()));
         assert_eq!(out.iter().filter(|n| n.id == fair).count(), 1);
     }
@@ -303,7 +282,53 @@ mod tests {
     }
 
     #[test]
-    fn stateful_consumers_unobserved_leaves_and_marks_block_batching() {
+    fn an_unlisted_output_keeps_its_sibling_and_inputs_eager() {
+        use crate::prelude::*;
+
+        #[derive(Default)]
+        struct Pair;
+        #[derive(Io)]
+        struct PairIo<'a> {
+            input: Input<'a, f64>,
+            bid: Output<'a, f64>,
+            ask: Output<'a, f64>,
+        }
+        #[signal(name = "Pair", pure)]
+        impl Pair {
+            #[on(change, cleanup)]
+            fn update(&mut self, io: PairIo<'_>) {
+                io.bid.write_or_invalidate(io.input.get().map(|v| v - 1.));
+                io.ask.write_or_invalidate(io.input.get().map(|v| v + 1.));
+            }
+        }
+        let mut registry = SignalRegistry::with_builtins();
+        registry.register_signal::<Pair>();
+        let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+            {"id":"mid","type":"Midpoint","instrument":"EX.A"},
+            {"id":"price","type":"Expression","signals":["mid"],"expression":"2*s0"},
+            {"id":"pair","type":"Pair","input":"price"}
+        ]))
+        .unwrap();
+        let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+        let bid = SignalId::from("pair.bid");
+        let ask = SignalId::from("pair.ask");
+        graph.configure_packet_valuations([&bid].into_iter(), std::iter::empty());
+        graph.begin_packet_valuations();
+        let mut notes = apply_book(&mut graph, "EX.A", 10., 12.);
+        assert_eq!(graph.signal_value(&ask), Some(23.0.into()));
+        assert_eq!(graph.signal_value(&bid), Some(21.0.into()));
+        graph.finish_packet_valuations(&mut notes);
+
+        graph.configure_packet_valuations([&bid, &ask].into_iter(), std::iter::empty());
+        graph.begin_packet_valuations();
+        let mut notes = apply_book(&mut graph, "EX.A", 12., 14.);
+        assert_eq!(graph.signal_value(&bid), Some(21.0.into()));
+        graph.finish_packet_valuations(&mut notes);
+        assert_eq!(graph.signal_value(&bid), Some(25.0.into()));
+    }
+
+    #[test]
+    fn stateful_consumers_unobserved_leaves_and_marks_stay_eager() {
         let sum = SignalId::from("LinearCombination:sum");
         let fair = SignalId::from("Expression:fair");
         for extra in [
@@ -326,12 +351,20 @@ mod tests {
         ] {
             let mut g = graph(Some(extra));
             enable(&mut g);
-            assert!(g.engine.packet_plan.is_none());
+            g.begin_packet_valuations();
+            let mut notes = apply_book(&mut g, "EX.A", 12., 14.);
+            assert_eq!(g.signal_value(&sum), Some(34.0.into()));
+            assert_eq!(g.signal_value(&fair), Some(10.5.into()));
+            g.finish_packet_valuations(&mut notes);
+            assert_eq!(g.signal_value(&fair), Some(5.25.into()));
         }
-        let mut g = graph(None);
-        for mark in [&sum, &fair] {
+        for (mark, expected) in [(&sum, 34.), (&fair, 5.25)] {
+            let mut g = graph(None);
             g.configure_packet_valuations([&fair].into_iter(), [mark].into_iter());
-            assert!(g.engine.packet_plan.is_none());
+            g.begin_packet_valuations();
+            let mut notes = apply_book(&mut g, "EX.A", 12., 14.);
+            assert_eq!(g.signal_value(mark), Some(expected.into()));
+            g.finish_packet_valuations(&mut notes);
         }
     }
 

@@ -739,19 +739,25 @@ impl<'a, T: ValueKind> Inputs<'a, T> {
         self.addresses.is_empty()
     }
     #[inline(always)]
-    fn at(self, address: Address) -> Option<T::Read<'a>> {
-        Input::<T> {
+    fn at(self, address: Address) -> Input<'a, T> {
+        Input {
             hot: self.hot,
             address,
             value: PhantomData,
         }
-        .get()
     }
     pub fn get(self, index: usize) -> Option<T::Read<'a>> {
-        self.at(*self.addresses.get(index)?)
+        self.at(*self.addresses.get(index)?).get()
     }
     pub fn iter(self) -> impl ExactSizeIterator<Item = Option<T::Read<'a>>> {
-        self.addresses.iter().map(move |&s| self.at(s))
+        self.addresses.iter().map(move |&s| self.at(s).get())
+    }
+}
+
+impl<T: AlwaysReadable> Inputs<'_, T> {
+    /// Reads each stored value without checking validity.
+    pub fn iter_raw(self) -> impl ExactSizeIterator<Item = T> {
+        self.addresses.iter().map(move |&s| self.at(s).read_raw())
     }
 }
 

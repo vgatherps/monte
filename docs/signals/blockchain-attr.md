@@ -12,6 +12,8 @@ instrument. It has four outputs:
 
 Each output starts invalid and stays invalid whenever the feed lacks that
 attribute. The outputs hold their values between book updates.
+Sample the three integer outputs directly to keep their exact values.
+Python inserts `ToNumber` when you use one in arithmetic.
 
 ## Python Usage
 

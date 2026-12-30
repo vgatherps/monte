@@ -1292,3 +1292,24 @@ fn blank_ids_are_rejected_before_initialization() {
         assert!(matches!(err, BuildError::InvalidField { field, .. } if field == "id"));
     }
 }
+
+#[test]
+fn numeric_readers_reject_held_text() {
+    let mut configs: Vec<SignalConfig> = serde_json::from_value(serde_json::json!([
+        {"id":"chain", "type":"Blockchain", "instrument":"EX.A"},
+        {"id":"one", "type":"Constant", "value":1},
+        {"id":"held", "type":"Hold", "input_signal":"chain.transaction_hash", "update_signal":"one"},
+        {"id":"value", "type":"Expression", "expression":"s0", "signals":["held"]}
+    ])).unwrap();
+    let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "signal held invalid field input_signal: needs number, but chain.transaction_hash outputs text"
+    );
+    configs[2].signal_type = Some("HoldText".into());
+    let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "signal value invalid field signals: needs number, but held outputs text"
+    );
+}

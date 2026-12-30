@@ -182,6 +182,26 @@ class SignalSerializationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 select(inst, "unknown")
 
+    def test_formulas_share_integer_conversions(self):
+        from monte.signals import Blockchain, Now, ToNumber
+
+        now, one = Now(), Constant(1)
+        held = Hold(now, one)
+        previous = PreviousPacket(held)
+        counts = MarketDataCounts("COINBASE.MONUSD")
+        chain = Blockchain("KURU2.MONUSDC")
+        values = [now, one, held, previous, counts.updates, chain.transaction_index]
+        total = LinearCombination([1] * len(values), values)
+        formula = total + now
+        self.assertEqual(held.name, "HoldInteger")
+        self.assertEqual(held.input_signal, now)
+        self.assertEqual(total.signals[2], ToNumber(held))
+        self.assertEqual(formula.signals[1], ToNumber(now))
+        self.assertEqual([n for n in formula.closure() if n == ToNumber(now)], [ToNumber(now)])
+
+        specs = [node.to_json() for node in reversed(formula.closure())]
+        self.assertEqual(deserialize_signal(formula.id, specs), formula)
+
     def test_only_inputs_resolve_signal_references(self) -> None:
         trade = Trade("EX.A")
         for key in (trade.price.id, Constant(1).id):

@@ -191,7 +191,7 @@ pub(crate) struct Definition {
     pub outputs: Vec<&'static Spec>,
     pub inputs: Vec<(&'static Spec, Vec<SignalId>)>,
     pub subs: Subscriptions,
-    pub ty: Option<bool>,
+    pub pure: bool,
     pub install: Box<dyn FnOnce(&mut Wiring<'_>, &mut Arena) -> u32>,
 }
 
@@ -205,7 +205,7 @@ impl Definition {
             outputs: Ports::<C>::outputs().collect(),
             inputs,
             subs,
-            ty: None,
+            pure: C::PURE,
             install: Box::new(move |wiring, arena| {
                 let ports = Ports::<C>::layout(wiring);
                 arena.push(Node { signal, ports })

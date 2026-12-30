@@ -20,7 +20,7 @@ same effect as many same-price smaller updates with the same total volume.
 | --- | --- | --- | --- |
 | `input` | `Signal` | required | Numeric Signal to average |
 | `weight` | `Signal` | required | Numeric Signal; must be non-negative when sampled. Updates occur only when `weight` is valid, finite, and positive |
-| `half_life` | `Signal` | required | Numeric Signal (typically [`Constant`](constant.md)); must be positive when sampled, in the same units as `weight` |
+| `half_life` | `Signal` | required | Number or numeric Signal; must be positive when sampled, in the same units as `weight` |
 | `bias_corrected` | `bool` | `false` | If `true`, starts from zero and divides by the accumulated decay weight |
 
 ## Behavior And Validity
@@ -40,7 +40,7 @@ same effect as many same-price smaller updates with the same total volume.
 ## Python Usage
 
 ```python
-from monte.signals import Constant, Trade, VolumeClockedEMA
+from monte.signals import Trade, VolumeClockedEMA
 
 trade = Trade("COINBASE.MONUSD")
 
@@ -48,14 +48,14 @@ trade = Trade("COINBASE.MONUSD")
 vc_price = VolumeClockedEMA(
     input=trade.price,
     weight=trade.quantity,
-    half_life=Constant(10_000),
+    half_life=10_000,
 )
 
 # Bias-corrected trade flow imbalance in [-1, 1]:
 tfi = VolumeClockedEMA(
     input=trade.side,
     weight=trade.quantity,
-    half_life=Constant(10_000),
+    half_life=10_000,
     bias_corrected=True,
 )
 ```

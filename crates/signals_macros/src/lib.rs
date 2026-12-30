@@ -115,6 +115,7 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
 struct Options {
     name: Option<LitStr>,
     params: Option<Type>,
+    pure: bool,
 }
 
 impl Options {
@@ -125,6 +126,8 @@ impl Options {
                 options.name = Some(meta.value()?.parse()?);
             } else if meta.path.is_ident("params") && options.params.is_none() {
                 options.params = Some(meta.value()?.parse()?);
+            } else if meta.path.is_ident("pure") && !options.pure {
+                options.pure = true;
             } else {
                 return Err(meta.error("unknown or duplicate signal option"));
             }
@@ -248,6 +251,9 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                     let kind = Kind::parse(token)?;
                     if !declared.insert(kind) {
                         return Err(meta.error("duplicate handler kind"));
+                    }
+                    if options.pure && !matches!(kind, Startup | Change | Cleanup) {
+                        return Err(meta.error(format!("a pure signal depends only on its inputs, so it cannot handle {token}")));
                     }
                     let event = match kind {
                         Startup | Change | Cleanup | Now | ClockReset | AfterPacket => None,
@@ -402,6 +408,10 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     if reset && !has(Clock) {
         return Err(error("clock_reset requires clock"));
     }
+    let pure = options.pure;
+    if pure && !has(Change) {
+        return Err(error("a pure signal needs a change method"));
+    }
     let group = |route: &Kind| match route {
         Startup => 0,
         Change => 1,
@@ -511,6 +521,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             type Io<'a> = #io<'a #io_type>;
             #variant
             const NAME: &'static str = #name;
+            const PURE: bool = #pure;
             fn build(__setup: &::monte_signals::author::Setup<'_>) -> ::core::result::Result<Self, ::monte_signals::BuildError> {
                 #read
                 #make
