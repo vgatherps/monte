@@ -261,15 +261,15 @@ mod tests {
 
     #[test]
     fn signals_with_their_own_window_report_it() {
-        let ofi = |key: &str, value: f64| {
-            let mut signal = json!({"type": "PassiveOFIImpulse", "instrument": "COINBASE.BTCUSD"});
-            signal[key] = json!(value);
+        let ofi = |key: &str, value: Value| {
+            let mut signal = json!({"type": "BookDiff", "instrument": "COINBASE.BTCUSD"});
+            signal[key] = value;
             check(signal, json!({}))
         };
-        assert_eq!(ofi("band_bps", 15.0), Ok(()));
-        assert!(ofi("band_bps", 300.0).is_err());
-        assert_eq!(ofi("levels", 5.0), Ok(()));
-        assert!(ofi("levels", 21.0).is_err());
+        assert_eq!(ofi("band_bps", json!(15)), Ok(()));
+        assert!(ofi("band_bps", json!(300)).is_err());
+        assert_eq!(ofi("levels", json!(5)), Ok(()));
+        assert!(ofi("levels", json!(21)).is_err());
         let resting = |levels: usize, bps: f64| {
             let signal = json!({
                 "type": "PriceForRestingQuantity", "instrument": "COINBASE.BTCUSD",

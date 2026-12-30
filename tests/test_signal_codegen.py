@@ -5,6 +5,7 @@ import sys
 import unittest
 
 from monte.signals import (
+    BookDiff,
     Constant,
     Midpoint,
     LinearCombination,
@@ -39,18 +40,6 @@ class SignalCodegenTests(unittest.TestCase):
         self.assertIsInstance(now, namespace["Integer"])
         self.assertNotIsInstance(now, Number)
 
-    def test_generic_signals_name_the_missing_input(self):
-        from monte.signals import Cond, Hold, PreviousPacket
-
-        for call, missing in (
-            (lambda: Cond(1, 2), "signal_if_false"),
-            (lambda: Hold(update_signal=1), "input_signal"),
-            (PreviousPacket, "input_signal"),
-            (lambda: Hold(1), "update_signal"),
-        ):
-            with self.subTest(call=call), self.assertRaisesRegex(TypeError, f"missing .*{missing}"):
-                call()
-
     def test_integer_operators_convert_only_the_expression_inputs(self):
         from monte.signals import Expression, Hold, Integer, MarketDataCounts, Now, ToNumber
 
@@ -71,30 +60,6 @@ class SignalCodegenTests(unittest.TestCase):
         for value in (1, Constant(1)):
             with self.assertRaisesRegex(TypeError, "input.*Integer"):
                 ToNumber(value)
-
-    def test_generic_input_can_have_a_fixed_output_type(self):
-        from monte.signals import Now
-
-        versions = []
-        for name, kind in (("Present", "number"), ("PresentInteger", "integer")):
-            self.addCleanup(unregister_signal_type, name)
-            versions.append({
-                "name": name, "generic": "Present", "variant": kind,
-                "inputs": [{"name": "value", "type": kind, "kind": "one"}],
-                "outputs": [{"name": "out", "type": "number"}],
-            })
-        namespace = {"__name__": __name__}
-        exec(generate({"signals": versions, "custom_types": []}, module="present"), namespace)
-        with self.assertRaisesRegex(TypeError, "missing .*value"):
-            namespace["Present"]()
-        for source, name in ((Constant(1), "Present"), (Now(), "PresentInteger")):
-            with self.subTest(name=name):
-                result = namespace["Present"](source)
-                self.assertIsInstance(result, Number)
-                self.assertEqual(result.name, name)
-                self.assertEqual(result.value, source)
-                specs = [node.to_json() for node in result.closure()]
-                self.assertEqual(deserialize_signal(result.id, specs), result)
 
     def test_extension_family_can_share_a_nonfamily_builtin_name(self):
         from monte.signals import Now
@@ -126,6 +91,20 @@ class SignalCodegenTests(unittest.TestCase):
         require_reference("price", "ExtendedChain:x.price", Number)
         with self.assertRaisesRegex(TypeError, "price"):
             require_reference("price", "Blockchain:x.price", Number)
+
+    def test_extension_shares_only_builtin_value_types(self):
+        source = generate({"custom_types": ["Midpoint", "BookChange"], "signals": [{
+            "name": "CustomOutputs", "outputs": [
+                {"name": "price", "type": "Midpoint"}, {"name": "change", "type": "BookChange"},
+            ],
+        }]}, module="prices")
+        self.addCleanup(unregister_signal_type, "CustomOutputs")
+        namespace = {"__name__": __name__}
+        exec(source, namespace)
+        outputs = namespace["CustomOutputs"]()
+        self.assertIsInstance(outputs.change, generated.BookChange)
+        self.assertNotIsInstance(outputs.price, Number)
+        self.assertIsInstance(outputs.price, namespace["Midpoint"])
 
     def test_wrapper_names_cannot_shadow_runtime_symbols(self):
         for name in ("Number", "Signal", "Param", "Any", "overload", "register_signal_type", "super"):
@@ -169,6 +148,67 @@ class SignalCodegenTests(unittest.TestCase):
         self.assertEqual(previous.to_json()["type"], "PreviousPacketTouch")
         specs = [node.to_json() for node in previous.closure()]
         self.assertEqual(deserialize_signal(previous.id, specs), previous)
+
+    def test_extension_cond_uses_both_branches_and_unregisters(self):
+        from monte.signals import Cond
+
+        version = {
+            "generic": "Cond", "name": "CondBookChange", "variant": "BookChange",
+            "inputs": [
+                {"name": "condition", "kind": "one", "type": "number"},
+                {"name": "signal_if_true", "kind": "one", "type": "BookChange"},
+                {"name": "signal_if_false", "kind": "one", "type": "BookChange"},
+            ],
+            "outputs": [{"name": "result", "type": "BookChange"}],
+        }
+        self.addCleanup(unregister_signal_type, "CondBookChange")
+        namespace = {"__name__": __name__}
+        exec(generate({"signals": [version], "custom_types": ["BookChange"]}, module="changes"), namespace)
+        changes = BookDiff("EX.A", levels=1)
+        selected = Cond(1, changes, changes)
+        self.assertIsInstance(selected, generated.BookChange)
+        self.assertEqual(selected.name, "CondBookChange")
+        with self.assertRaisesRegex(TypeError, "signal_if_false"):
+            Cond(1, changes, 0)
+        unregister_signal_type("CondBookChange")
+        with self.assertRaisesRegex(TypeError, "signal_if_true"):
+            Cond(1, changes, changes)
+
+    def test_generic_signals_name_the_missing_input(self):
+        from monte.signals import Cond, Hold, PreviousPacket
+
+        for call, missing in (
+            (lambda: Cond(1, 2), "signal_if_false"),
+            (lambda: Hold(update_signal=1), "input_signal"),
+            (PreviousPacket, "input_signal"),
+            (lambda: Hold(1), "update_signal"),
+        ):
+            with self.subTest(call=call), self.assertRaisesRegex(TypeError, f"missing .*{missing}"):
+                call()
+
+    def test_generic_input_can_have_a_fixed_output_type(self):
+        from monte.signals import Now
+
+        versions = []
+        for name, kind in (("Present", "number"), ("PresentInteger", "integer")):
+            self.addCleanup(unregister_signal_type, name)
+            versions.append({
+                "name": name, "generic": "Present", "variant": kind,
+                "inputs": [{"name": "value", "type": kind, "kind": "one"}],
+                "outputs": [{"name": "out", "type": "number"}],
+            })
+        namespace = {"__name__": __name__}
+        exec(generate({"signals": versions, "custom_types": []}, module="present"), namespace)
+        with self.assertRaisesRegex(TypeError, "missing .*value"):
+            namespace["Present"]()
+        for source, name in ((Constant(1), "Present"), (Now(), "PresentInteger")):
+            with self.subTest(name=name):
+                result = namespace["Present"](source)
+                self.assertIsInstance(result, Number)
+                self.assertEqual(result.name, name)
+                self.assertEqual(result.value, source)
+                specs = [node.to_json() for node in result.closure()]
+                self.assertEqual(deserialize_signal(result.id, specs), result)
 
     def test_extension_families_round_trip_each_registered_type(self):
         from importlib.util import module_from_spec, spec_from_file_location
@@ -272,6 +312,10 @@ class SignalCodegenTests(unittest.TestCase):
                     "name": "Scale", "params": [{"type": "float", **field}], "outputs": [{"name": "out", "type": "number"}],
                 }]})
 
+    def test_integer_limits_are_reported_as_integers(self):
+        with self.assertRaisesRegex(ValueError, "^levels must be at least 1$"):
+            BookDiff("EX.A", levels=0)
+
     def test_constructor_arguments_cannot_hide_an_input_type(self):
         for kind, field in (("number", "Number"), ("text", "Text"), ("Changes", "Changes")):
             for is_input in (True, False):
@@ -297,6 +341,28 @@ class SignalCodegenTests(unittest.TestCase):
                     {"name": "Text", "type": "number"}, {"name": "key", "type": "text"},
                 ],
             }]})
+
+    def test_mixed_extension_round_trips_both_outputs(self):
+        source = generate({"custom_types": [], "signals": [{
+            "name": "Mixed", "outputs": [
+                {"name": "count", "type": "number"}, {"name": "key", "type": "text"},
+            ],
+        }]}, module="mixed")
+        self.addCleanup(unregister_signal_type, "Mixed")
+        namespace = {"__name__": __name__}
+        exec(source, namespace)
+        mixed = namespace["Mixed"]()
+        for signal in (Midpoint("EX.A"), mixed, mixed.count):
+            with self.subTest(signal=signal.name):
+                with self.assertRaises(AttributeError):
+                    signal.foo = 1
+                with self.assertRaises(AttributeError):
+                    del signal.__dict__
+        for output, expected in (("count", Number), ("key", Text)):
+            value = getattr(mixed, output)
+            with self.assertRaisesRegex(TypeError, r"id.*closure\(\)"):
+                value.to_json()
+            self.assertIsInstance(deserialize_signal(value.id, [mixed.to_json()]), expected)
 
     def test_large_floats_keep_their_json_representation(self):
         for value in (1e300, -1e300, float(2**53), -float(2**53)):
@@ -340,25 +406,3 @@ class SignalCodegenTests(unittest.TestCase):
                 LinearCombination(invalid, [])
             with self.assertRaises(ValueError):
                 TreeEnsemble([], invalid)
-    def test_mixed_extension_round_trips_both_outputs(self):
-        source = generate({"custom_types": [], "signals": [{
-            "name": "Mixed", "outputs": [
-                {"name": "count", "type": "number"}, {"name": "key", "type": "text"},
-            ],
-        }]}, module="mixed")
-        self.addCleanup(unregister_signal_type, "Mixed")
-        namespace = {"__name__": __name__}
-        exec(source, namespace)
-        mixed = namespace["Mixed"]()
-        for signal in (Midpoint("EX.A"), mixed, mixed.count):
-            with self.subTest(signal=signal.name):
-                with self.assertRaises(AttributeError):
-                    signal.foo = 1
-                with self.assertRaises(AttributeError):
-                    del signal.__dict__
-        for output, expected in (("count", Number), ("key", Text)):
-            value = getattr(mixed, output)
-            with self.assertRaisesRegex(TypeError, r"id.*closure\(\)"):
-                value.to_json()
-            self.assertIsInstance(deserialize_signal(value.id, [mixed.to_json()]), expected)
-
