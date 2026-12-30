@@ -6,7 +6,8 @@ use crate::context::SignalContext;
 use crate::{BuildError, Calculation};
 use std::borrow::Cow;
 pub use monte_config::SignalConfig;
-use monte_core::{InstrumentId, SignalId};
+use monte_core::{InstrumentId, Side, SignalId};
+use monte_feed::Feed;
 use serde::Serialize;
 use std::any::TypeId;
 use std::cell::Cell;
@@ -54,6 +55,7 @@ pub(crate) enum Kind {
     List,
     Context,
     AfterPacket,
+    ClockReset,
     Output,
 }
 
@@ -86,11 +88,13 @@ impl Spec {
     pub const fn is_output(&self) -> bool {
         matches!(self.kind, Kind::Output)
     }
-    pub const fn check(mut ports: &[Self], after_packet: bool) {
+    pub const fn check(mut ports: &[Self], after_packet: bool, clock_reset: bool) {
         let mut after = false;
+        let mut reset = false;
         let mut output = false;
         while let [port, rest @ ..] = ports {
             after |= matches!(port.kind, Kind::AfterPacket);
+            reset |= matches!(port.kind, Kind::ClockReset);
             output |= port.is_output();
             ports = rest;
         }
@@ -98,6 +102,10 @@ impl Spec {
         assert!(
             after == after_packet,
             "use an AfterPacket port with #[on(after_packet)]"
+        );
+        assert!(
+            reset == clock_reset,
+            "use a ClockReset port with #[on(clock_reset)]"
         );
     }
 }
@@ -300,7 +308,114 @@ pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<Definition,
     Ok(Definition::new(signal, inputs, subscriptions))
 }
 
+/// Shared depth calculations for the current book update.
+#[derive(Clone, Copy)]
+pub struct BookPricing<'a> {
+    context: &'a SignalContext,
+    exclude_own_orders: bool,
+}
+impl sealed::Port for BookPricing<'_> {}
+impl<'a> Port<'a> for BookPricing<'a> {
+    type Layout = ();
+    const SPEC: Spec = Spec::new(Kind::Context, PortType::Number);
+    fn layout(_: &mut Wiring<'_>, _: &'static str) {}
+    unsafe fn view(_: &'a (), hot: Hot<'a>, _: &'a Cell<bool>) -> Self {
+        Self {
+            context: hot.frame.ctx,
+            exclude_own_orders: false,
+        }
+    }
+}
+
+// Static dispatch keeps the cursor walk specialized for each book view.
+macro_rules! pricing_method {
+    ($name:ident, $($arg:ident: $ty:ty),+) => {
+        pub fn $name(self, feed: &Feed, $($arg: $ty),+) -> Option<f64> {
+            if self.exclude_own_orders && let Some(own) = self.context.own_resting_orders(feed.instrument()) {
+                let book = crate::book_pricing::BookWithoutOwn { feed, own };
+                self.context.adjusted_pricing_cache.borrow_mut().$name(&book, $($arg),+)
+            } else {
+                self.context.book_pricing_cache.borrow_mut().$name(feed, $($arg),+)
+            }
+        }
+    };
+}
+
+impl BookPricing<'_> {
+    pub fn excluding_own_orders(self, exclude_own_orders: bool) -> Self {
+        Self {
+            exclude_own_orders,
+            ..self
+        }
+    }
+
+    pricing_method!(price_for_size, side: Side, target_qty: f64,
+        invalid_if_out_of_size: bool, max_depth_bps: Option<f64>);
+    pricing_method!(price_for_notional, side: Side, target_notional: f64,
+        invalid_if_out_of_size: bool, max_depth_bps: Option<f64>);
+    pricing_method!(price_for_resting_quantity, resting_side: Side, levels: usize,
+        max_size: Option<f64>, max_depth_bps: f64);
+}
+
+#[derive(Clone, Copy)]
+pub struct OwnOrders<'a>(&'a SignalContext, Option<&'a BookLayout>);
+
 pub(crate) type OrderDepth = (std::sync::Arc<[InstrumentId]>, [usize; 2]);
+
+#[doc(hidden)]
+pub struct BookLayout {
+    instruments: std::sync::Arc<[InstrumentId]>,
+    slots: Box<[u32]>,
+    depth: [usize; 2],
+}
+
+impl sealed::Port for OwnOrders<'_> {}
+impl<'a> Port<'a> for OwnOrders<'a> {
+    type Layout = Option<BookLayout>;
+    const SPEC: Spec = Spec::new(Kind::Context, PortType::Number);
+    fn layout(wiring: &mut Wiring<'_>, _: &'static str) -> Self::Layout {
+        let (instruments, depth) = wiring.subs.own_orders.as_ref()?;
+        if *depth == [0, 0] {
+            return None;
+        }
+        let slots = instruments
+            .iter()
+            .map(|id| wiring.context.request_book(id, *depth))
+            .collect();
+        Some(BookLayout {
+            instruments: instruments.clone(),
+            slots,
+            depth: *depth,
+        })
+    }
+    unsafe fn view(layout: &'a Self::Layout, hot: Hot<'a>, _: &'a Cell<bool>) -> Self {
+        Self(hot.frame.ctx, layout.as_ref())
+    }
+}
+impl<'a> OwnOrders<'a> {
+    pub fn get(self, instrument: &InstrumentId) -> Option<&'a crate::OwnRestingOrders> {
+        self.0.own_resting_orders(instrument)
+    }
+
+    /// The level after removing our resting orders, best first on each side.
+    pub fn level(
+        self,
+        instrument: &InstrumentId,
+        side: monte_core::Side,
+        index: usize,
+    ) -> Option<&'a crate::AdjustedLevel> {
+        if index >= self.1?.depth[usize::from(side == Side::Sell)] {
+            return None;
+        }
+        self.book(instrument)?.level(side, index)
+    }
+
+    fn book(self, instrument: &InstrumentId) -> Option<&'a crate::own_orders::AdjustedBook> {
+        let layout = self.1?;
+        let i = layout.instruments.iter().position(|id| id == instrument)?;
+        Some(&self.0.adjusted_books[layout.slots[i] as usize])
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Now<'a>(&'a SignalContext);
@@ -319,6 +434,20 @@ impl Now<'_> {
     }
 }
 
+#[doc(hidden)]
+pub trait Instruments {
+    fn instruments(&self) -> &[InstrumentId];
+}
+impl Instruments for InstrumentId {
+    fn instruments(&self) -> &[InstrumentId] {
+        std::slice::from_ref(self)
+    }
+}
+impl Instruments for Option<InstrumentId> {
+    fn instruments(&self) -> &[InstrumentId] {
+        self.as_slice()
+    }
+}
 #[doc(hidden)]
 #[derive(Default)]
 pub struct Subscriptions {
@@ -399,6 +528,29 @@ impl<'a> Port<'a> for AfterPacket<'a> {
     }
     unsafe fn view(index: &'a u32, hot: Hot<'a>, _: &'a Cell<bool>) -> Self {
         Self(hot.frame.after, *index)
+    }
+}
+
+/// Queue this signal's clock reset once for this packet.
+pub struct ClockReset<'a>(&'a [Cell<u64>], u32);
+
+impl ClockReset<'_> {
+    #[inline(always)]
+    pub fn schedule(&self) {
+        let word = &self.0[self.1 as usize / 64];
+        word.set(word.get() | crate::data::bit(self.1 as usize));
+    }
+}
+
+impl sealed::Port for ClockReset<'_> {}
+impl<'a> Port<'a> for ClockReset<'a> {
+    type Layout = u32;
+    const SPEC: Spec = Spec::new(Kind::ClockReset, PortType::Number);
+    fn layout(wiring: &mut Wiring<'_>, _: &'static str) -> u32 {
+        wiring.subs.bit(Route::ClockReset).unwrap() as u32
+    }
+    unsafe fn view(index: &'a u32, hot: Hot<'a>, _: &'a Cell<bool>) -> Self {
+        Self(hot.frame.resets, *index)
     }
 }
 
