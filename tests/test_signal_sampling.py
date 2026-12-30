@@ -139,7 +139,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
             with self.subTest(expression=expression):
                 self.assertIsInstance(signal, Expression)
                 self.assertEqual(signal.expression, expression)
-                self.assertEqual(signal.signals, inputs)
+                self.assertEqual(signal.signals, tuple(inputs))
 
     def test_signal_readable_str_expands_dependencies(self) -> None:
         expression = Midpoint("COINBASE.MONUSD") + Constant(1.0)

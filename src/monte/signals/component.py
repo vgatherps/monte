@@ -6,6 +6,7 @@ import struct
 from typing import Any, Mapping, Sequence
 
 from .signal import (
+    Number,
     Signal,
     _readable_value,
     _require_optional_signal,
@@ -19,7 +20,7 @@ def _readable_ref(value: Any) -> str:
         if value.name == "Constant" and "value" in value.params:
             return _readable_value(value.params["value"])
         if value.name == "TimeClock":
-            return value.readable_str()
+            return value._compact_readable_str()
         return value.name
     if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
         return "[" + ", ".join(_readable_ref(item) for item in value) + "]"
@@ -66,8 +67,8 @@ def _readable_weight(value: int | float) -> str:
     return f"{sign}{label}"
 
 
-@dataclass(frozen=True)
-class Accumulator(Signal):
+@dataclass(frozen=True, eq=False)
+class Accumulator(Number):
     """Accumulate input values, snapshot on a signal, and optionally reset."""
 
     def __init__(
@@ -126,8 +127,8 @@ class Accumulator(Signal):
 AGGREGATE_MODES = ("sum", "delta", "min", "max", "mean", "first", "last", "count")
 
 
-@dataclass(frozen=True)
-class Aggregate(Signal):
+@dataclass(frozen=True, eq=False)
+class Aggregate(Number):
     """Aggregate an input's samples over a run, from ``start_ns`` on.
 
     Samples at every end of packet, or each time ``sample_signal`` turns
@@ -186,8 +187,8 @@ class Aggregate(Signal):
         return f"{label})"
 
 
-@dataclass(frozen=True)
-class Hold(Signal):
+@dataclass(frozen=True, eq=False)
+class Hold(Number):
     """Hold the latest input value when an update signal permits a refresh."""
 
     def __init__(
@@ -222,8 +223,8 @@ class Hold(Signal):
         )
 
 
-@dataclass(frozen=True)
-class PreviousPacket(Signal):
+@dataclass(frozen=True, eq=False)
+class PreviousPacket(Number):
     """Emit the input signal's value from the previous packet."""
 
     def __init__(self, input_signal: Signal) -> None:
@@ -241,8 +242,8 @@ class PreviousPacket(Signal):
         return f"PreviousPacket(input={_readable_ref(self.input_signal)})"
 
 
-@dataclass(frozen=True)
-class Constant(Signal):
+@dataclass(frozen=True, eq=False)
+class Constant(Number):
     """Numeric constant signal used inside signal graphs."""
 
     def __init__(self, value: int | float) -> None:
@@ -263,8 +264,8 @@ class Constant(Signal):
         return set()
 
 
-@dataclass(frozen=True)
-class Invalid(Signal):
+@dataclass(frozen=True, eq=False)
+class Invalid(Number):
     """Signal that is always invalid."""
 
     def __init__(self) -> None:
@@ -278,8 +279,8 @@ class Invalid(Signal):
         return set()
 
 
-@dataclass(frozen=True)
-class TimeClock(Signal):
+@dataclass(frozen=True, eq=False)
+class TimeClock(Number):
     """Time-based clock signal that ticks at a fixed second interval."""
 
     def __init__(self, interval_seconds: int | float) -> None:
@@ -300,8 +301,8 @@ class TimeClock(Signal):
         return set()
 
 
-@dataclass(frozen=True)
-class Now(Signal):
+@dataclass(frozen=True, eq=False)
+class Now(Number):
     """Timestamp in integer nanoseconds of the packet or clock event being applied."""
 
     def __init__(self) -> None:
@@ -315,8 +316,8 @@ class Now(Signal):
         return set()
 
 
-@dataclass(frozen=True)
-class Cond(Signal):
+@dataclass(frozen=True, eq=False)
+class Cond(Number):
     """Select between two signals based on a condition signal."""
 
     def __init__(
@@ -362,8 +363,8 @@ class Cond(Signal):
         return (self.condition, self.signal_if_true, self.signal_if_false)
 
 
-@dataclass(frozen=True)
-class Expression(Signal):
+@dataclass(frozen=True, eq=False)
+class Expression(Number):
     """Evaluate an expression over positional child signals."""
 
     def __init__(
@@ -373,7 +374,7 @@ class Expression(Signal):
     ) -> None:
         super().__init__(
             name="Expression",
-            params={"expression": expression, "signals": _signal_list(signals)},
+            params={"expression": expression, "signals": _signal_list("signals", signals, Signal)},
         )
 
     @property
@@ -424,8 +425,8 @@ class Expression(Signal):
         return self.signals
 
 
-@dataclass(frozen=True)
-class EMA(Signal):
+@dataclass(frozen=True, eq=False)
+class EMA(Number):
     """Exponential moving average driven by an explicit clock signal."""
 
     def __init__(
@@ -467,8 +468,8 @@ class EMA(Signal):
         return (self.input, self.clock, self.length)
 
 
-@dataclass(frozen=True)
-class WeightedEMA(Signal):
+@dataclass(frozen=True, eq=False)
+class WeightedEMA(Number):
     """Weighted exponential moving average over an input signal."""
 
     def __init__(
@@ -532,8 +533,8 @@ class WeightedEMA(Signal):
         return (self.input, self.weight, self.clock, self.length)
 
 
-@dataclass(frozen=True)
-class EWCovariance(Signal):
+@dataclass(frozen=True, eq=False)
+class EWCovariance(Number):
     """Online continuous-time exponentially-weighted covariance, correlation, beta, R^2, or residual."""
 
     VALID_OUTPUTS = frozenset({"beta", "corr", "cov", "residual", "r2"})
@@ -624,8 +625,8 @@ class EWCovariance(Signal):
         return self.params["min_w_sum"]
 
 
-@dataclass(frozen=True)
-class RollingRank(Signal):
+@dataclass(frozen=True, eq=False)
+class RollingRank(Number):
     """Rank or robust scale of the latest sample in a clocked window."""
 
     def __init__(
@@ -676,8 +677,8 @@ class RollingRank(Signal):
 _BOLLINGER_BAND_OUTPUTS = ("middle", "upper", "lower", "percent_b")
 
 
-@dataclass(frozen=True)
-class BollingerBand(Signal):
+@dataclass(frozen=True, eq=False)
+class BollingerBand(Number):
     """One output of exponentially weighted Bollinger bands on an explicit clock.
 
     Samples ``input`` exactly when ``EMA(input, clock, length)`` would, so
@@ -755,8 +756,8 @@ class BollingerBand(Signal):
         return f"{label})"
 
 
-@dataclass(frozen=True)
-class VolumeClockedEMA(Signal):
+@dataclass(frozen=True, eq=False)
+class VolumeClockedEMA(Number):
     """Exponential moving average whose decay advances by observed volume.
 
     By default the first input seeds the average. With `bias_corrected`, the
@@ -816,8 +817,8 @@ class VolumeClockedEMA(Signal):
         return (self.input, self.weight, self.half_life)
 
 
-@dataclass(frozen=True)
-class LinearCombination(Signal):
+@dataclass(frozen=True, eq=False)
+class LinearCombination(Number):
     """Weighted sum of child signals."""
 
     def __init__(
@@ -825,7 +826,7 @@ class LinearCombination(Signal):
         weights: Sequence[int | float],
         signals: Sequence[Signal],
     ) -> None:
-        signal_list = _signal_list(signals)
+        signal_list = _signal_list("signals", signals, Signal)
         if len(weights) != len(signal_list):
             raise ValueError("weights and signals must have the same length")
         super().__init__(
@@ -1018,8 +1019,8 @@ def _normalize_tree(tree: Mapping[str, Any], num_features: int, tree_index: int)
     }
 
 
-@dataclass(frozen=True)
-class TreeEnsemble(Signal):
+@dataclass(frozen=True, eq=False)
+class TreeEnsemble(Number):
     """Gradient-boosted decision tree ensemble over ordered child signals."""
 
     def __init__(
@@ -1044,7 +1045,7 @@ class TreeEnsemble(Signal):
             raise ValueError("allow_missing must be a bool")
 
         _require_optional_signal("clock", clock)
-        signal_list = _signal_list(signals)
+        signal_list = _signal_list("signals", signals, Signal)
         normalized_trees = [
             _normalize_tree(tree, len(signal_list), idx) for idx, tree in enumerate(trees)
         ]
@@ -1106,8 +1107,8 @@ class TreeEnsemble(Signal):
         return {"signals": self.signals, "clock": self.clock}
 
 
-@dataclass(frozen=True)
-class TimeLag(Signal):
+@dataclass(frozen=True, eq=False)
+class TimeLag(Number):
     """Event-time lagged value of another numeric signal."""
 
     def __init__(

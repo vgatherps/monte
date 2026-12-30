@@ -10,6 +10,8 @@ from .book import (
     PriceForRestingQuantity,
     PriceForSize,
 )
+from .generated import *  # noqa: F403
+from .generated import __all__ as _generated_names
 from .component import (
     Accumulator,
     Aggregate,
@@ -41,7 +43,7 @@ from .serde import (
     registered_signal_types,
     unregister_signal_type,
 )
-from .signal import JsonObject, Signal
+from .signal import Column, Integer, JsonObject, Number, NumberInput, Numeric, Signal, Text
 from .trade import (
     AggressorTradeImpulse,
     TradeAttrImpulse,
@@ -50,14 +52,16 @@ from .trade import (
 )
 
 __all__ = [
+    *_generated_names,
     "Accumulator",
     "Aggregate",
+    "AggressorTradeImpulse",
     "BlockchainAttr",
     "BollingerBand",
-    "RollingRank",
     "BookActivityImpulse",
     "BookField",
     "CandleField",
+    "Column",
     "Cond",
     "Constant",
     "EMA",
@@ -66,7 +70,7 @@ __all__ = [
     "ExternalScalar",
     "Hold",
     "ImpliedApy",
-    "RealizedApy",
+    "Integer",
     "Invalid",
     "JsonObject",
     "LinearCombination",
@@ -74,17 +78,22 @@ __all__ = [
     "Microprice",
     "Midpoint",
     "Now",
+    "Number",
+    "NumberInput",
+    "Numeric",
     "PassiveOFIImpulse",
+    "PreviousPacket",
     "PriceForNotional",
     "PriceForRestingQuantity",
     "PriceForSize",
-    "PreviousPacket",
+    "RealizedApy",
+    "RollingRank",
     "SIGNAL_MODULES_ENV",
     "Signal",
+    "Text",
     "TimeClock",
     "TimeLag",
     "TimeToExpiry",
-    "AggressorTradeImpulse",
     "TradeAttrImpulse",
     "TradeImpactImpulse",
     "TradePacketAccumulatorImpulse",
