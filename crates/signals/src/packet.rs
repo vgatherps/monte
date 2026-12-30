@@ -152,8 +152,8 @@ mod tests {
         let mut configs = vec![
             signal_config(
                 "count",
-                "MarketDataCounter",
-                vec![("instrument", json!("EX.A")), ("mode", json!("updates"))],
+                "MarketDataCounts",
+                vec![("instrument", json!("EX.A"))],
             ),
             signal_config("mid", "Midpoint", vec![("instrument", json!("EX.A"))]),
         ];

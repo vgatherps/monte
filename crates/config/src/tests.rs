@@ -1344,10 +1344,9 @@ fn parses_valid_signal_sampling_lookahead_json() {
               "instrument": "COINBASE.MONUSD"
             },
             {
-              "id": "MarketDataCounter:coinbase_packets",
-              "type": "MarketDataCounter",
-              "instrument": "COINBASE.MONUSD",
-              "mode": "packets"
+              "id": "MarketDataCounts:coinbase",
+              "type": "MarketDataCounts",
+              "instrument": "COINBASE.MONUSD"
             },
             {
               "id": "Constant:threshold",
@@ -1394,7 +1393,7 @@ fn parses_valid_signal_sampling_lookahead_json() {
               "id": "SignalLookahead:mid_packets",
               "type": "SignalLookahead",
               "observation_signal": "Midpoint:coinbase",
-              "clock_signal": "MarketDataCounter:coinbase_packets",
+              "clock_signal": "MarketDataCounts:coinbase.packets",
               "threshold_signal": "Constant:threshold"
             }
           ],

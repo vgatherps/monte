@@ -40,11 +40,15 @@ mod tree_ensemble;
 mod volume_clocked_ema;
 mod weighted_ema;
 
+pub(crate) use aggressor_trade_impulse::AggressorTradeSignal;
 pub(crate) use blockchain_attr::BlockchainSignal;
+pub(crate) use market_data_counter::MarketDataCountsSignal;
 pub(crate) use now::NowSignal;
+pub(crate) use trade_attr_impulse::TradeSignal;
+pub(crate) use trade_impact_impulse::{SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal};
+pub(crate) use trade_packet_accumulator_impulse::TradePacketSignal;
 pub(crate) use accumulator::build_accumulator_signal;
 pub(crate) use aggregate::build_aggregate_signal;
-pub(crate) use aggressor_trade_impulse::AggressorTradeFactory;
 pub(crate) use bollinger_band::BollingerBandFactory;
 pub(crate) use book_activity_impulse::BookActivityFactory;
 pub(crate) use book_field::build_book_field_signal;
@@ -59,7 +63,6 @@ pub(crate) use hold::build_hold_signal;
 pub(crate) use implied_apy::build_implied_apy_signal;
 pub(crate) use invalid::build_invalid_signal;
 pub(crate) use linear_combination::build_linear_combination_signal;
-pub(crate) use market_data_counter::build_market_data_counter_signal;
 pub(crate) use microprice::build_microprice_signal;
 pub(crate) use midpoint::build_midpoint_signal;
 pub(crate) use passive_ofi_impulse::PassiveOfiFactory;
@@ -72,9 +75,6 @@ pub(crate) use rolling_rank::RollingRankFactory;
 pub(crate) use time_clock::build_time_clock_signal;
 pub(crate) use time_lag::build_time_lag_signal;
 pub(crate) use time_to_expiry::build_time_to_expiry_signal;
-pub(crate) use trade_attr_impulse::build_trade_attr_impulse_signal;
-pub(crate) use trade_impact_impulse::build_trade_impact_impulse_signal;
-pub(crate) use trade_packet_accumulator_impulse::TradePacketFactory;
 pub(crate) use tree_ensemble::build_tree_ensemble_signal;
 pub(crate) use volume_clocked_ema::build_volume_clocked_ema_signal;
 pub(crate) use weighted_ema::build_weighted_ema_signal;
@@ -102,6 +102,14 @@ impl PropagationGate {
 /// Returns `true` when `clock` is valid, finite, and nonzero.
 fn clock_active(ctx: &crate::SignalContext, clock: &crate::Dependency) -> bool {
     crate::context::is_active_clock(ctx.numeric_or_nan(clock))
+}
+
+#[inline]
+fn side_sign(side: monte_core::Side) -> f64 {
+    match side {
+        monte_core::Side::Buy => 1.0,
+        monte_core::Side::Sell => -1.0,
+    }
 }
 
 /// Standard EMA smoothing factor `2 / (max(length, 2) + 1)`.

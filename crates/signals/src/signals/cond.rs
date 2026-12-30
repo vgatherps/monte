@@ -130,14 +130,7 @@ mod tests {
     fn cond_selects_branch_from_nonzero_condition() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:signed_quantity",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("signed_quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:true",
                     "Constant",
@@ -154,7 +147,7 @@ mod tests {
                     vec![
                         (
                             "condition",
-                            Value::String("TradeAttrImpulse:signed_quantity".to_owned()),
+                            Value::String("trade.signed_quantity".to_owned()),
                         ),
                         ("signal_if_true", Value::String("Constant:true".to_owned())),
                         (
@@ -200,14 +193,7 @@ mod tests {
     fn cond_validity_follows_selected_branch() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                signal_config(
-                    "TradeAttrImpulse:signed_quantity",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("signed_quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:selected",
                     "Constant",
@@ -220,7 +206,7 @@ mod tests {
                     vec![
                         (
                             "condition",
-                            Value::String("TradeAttrImpulse:signed_quantity".to_owned()),
+                            Value::String("trade.signed_quantity".to_owned()),
                         ),
                         (
                             "signal_if_true",

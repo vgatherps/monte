@@ -14,45 +14,13 @@ pub(crate) fn signal_column(signal: &SignalConfig, output: Option<&str>) -> Stri
             return format!("best_{side}_{field}_{level}");
         }
     }
-    if signal.signal_type.as_deref() == Some("TradeAttrImpulse") {
-        if let Some(attr) = signal.params.get("attr").and_then(JsonValue::as_str) {
-            return match attr {
-                "side" => "trade_side".to_owned(),
-                "price" => "trade_price".to_owned(),
-                "quantity" => "trade_quantity".to_owned(),
-                "signed_quantity" => "trade_signed_quantity".to_owned(),
-                _ => signal
-                    .id
-                    .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| "signal".to_owned()),
-            };
-        }
-    }
-    if signal.signal_type.as_deref() == Some("TradePacketAccumulatorImpulse") {
-        if let Some(attr) = signal.params.get("attr").and_then(JsonValue::as_str) {
-            return match attr {
-                "count" => "trade_packet_count".to_owned(),
-                "quantity" => "trade_packet_quantity".to_owned(),
-                "signed_quantity" => "trade_packet_signed_quantity".to_owned(),
-                "average_price" => "trade_packet_average_price".to_owned(),
-                "notional" => "trade_packet_notional".to_owned(),
-                "buy_notional" => "trade_packet_buy_notional".to_owned(),
-                "sell_notional" => "trade_packet_sell_notional".to_owned(),
-                "min_price" => "trade_packet_min_price".to_owned(),
-                "max_price" => "trade_packet_max_price".to_owned(),
-                _ => signal
-                    .id
-                    .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| "signal".to_owned()),
-            };
-        }
-    }
-
     if let Some(name) = output {
-        if signal.signal_type.as_deref() == Some("Blockchain") { return name.to_owned(); }
-        return format!("{}.{name}", signal.id.as_ref().unwrap());
+        return match signal.signal_type.as_deref() {
+            Some("Blockchain") => name.to_owned(),
+            Some("Trade") => format!("trade_{name}"),
+            Some("TradePacket") => format!("trade_packet_{name}"),
+            _ => format!("{}.{name}", signal.id.as_ref().unwrap()),
+        };
     }
     signal
         .id
@@ -111,6 +79,7 @@ fn json_label_value(value: &JsonValue) -> String {
         JsonValue::Array(_) | JsonValue::Object(_) => value.to_string(),
     }
 }
+
 pub(crate) fn timestamp_iso(timestamp_ns: Timestamp) -> String {
     let seconds = (timestamp_ns / 1_000_000_000) as i64;
     let nanos = (timestamp_ns % 1_000_000_000) as u32;

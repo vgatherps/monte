@@ -272,7 +272,7 @@ mod tests {
     fn overflow_invalidates_ema_instead_of_emitting_infinity() {
         let mut runtime = SignalGraph::from_configs(
             &[
-                crate::test_support::trade_attr_input("price"),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Expression:scaled",
                     "Expression",
@@ -280,7 +280,7 @@ mod tests {
                         ("expression", Value::String("s0 * 1e307".to_owned())),
                         (
                             "signals",
-                            Value::Array(vec![Value::String("TradeAttrImpulse:price".to_owned())]),
+                            Value::Array(vec![Value::String("trade.price".to_owned())]),
                         ),
                     ],
                 ),
@@ -335,7 +335,7 @@ mod tests {
 
         let mut runtime = SignalGraph::from_configs(
             &[
-                crate::test_support::trade_attr_input("price"),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Constant:clock",
                     "Constant",
@@ -350,7 +350,7 @@ mod tests {
                     "EMA:a",
                     "EMA",
                     vec![
-                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        ("input", Value::String("trade.price".to_owned())),
                         ("clock", Value::String("Constant:clock".to_owned())),
                         ("length", Value::String("Constant:length".to_owned())),
                     ],

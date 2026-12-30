@@ -8,11 +8,11 @@ or `scaled` to retain the size of an unusual move.
 ## Python example
 
 ```python
-from monte.signals import RollingRank, TradeAttrImpulse
+from monte.signals import RollingRank, Trade
 
 instrument = "BINANCE.MONUSDTP"
-quantity = TradeAttrImpulse(instrument, "signed_quantity")
-trade = TradeAttrImpulse(instrument, "price")
+quantity = Trade(instrument).signed_quantity
+trade = Trade(instrument).price
 rank = RollingRank(quantity, trade, window=100, min_periods=20)
 scaled = RollingRank(quantity, trade, window=100, output="scaled")
 ```

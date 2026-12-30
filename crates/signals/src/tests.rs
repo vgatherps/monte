@@ -931,11 +931,7 @@ fn feed_subscriptions_from_another_graph_use_our_readers_for_the_instrument() {
         Some(SignalValue::Number(100.0))
     );
 
-    let raw = signal_config(
-        "raw",
-        "AggressorTradeImpulse",
-        vec![("instrument", "EX.A".into()), ("attr", "count".into())],
-    );
+    let raw = signal_config("raw", "AggressorTrade", vec![("instrument", "EX.A".into())]);
     let raw_only = SignalGraph::from_configs(&[raw], &registry).unwrap();
     raw_only.apply_feed_subscriptions(&mut feed);
     let mut reader = SignalGraph::from_configs(&configs_b, &registry).unwrap();
@@ -1203,13 +1199,6 @@ fn profiling_counts_candles_but_not_clock_ticks_for_a_clock_dependent() {
 #[test]
 fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
     let string = |value: &str| Value::String(value.to_owned());
-    let attr = |id: &str, signal_type: &str, attr: &str| {
-        signal_config(
-            id,
-            signal_type,
-            vec![("instrument", string("EX.A")), ("attr", string(attr))],
-        )
-    };
     let copy = |id: &str, input: &str| {
         signal_config(id, "PreviousPacket", vec![("input_signal", string(input))])
     };
@@ -1222,15 +1211,10 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
             ),
             signal_config("Now:n", "Now", vec![]),
             signal_config("chain", "Blockchain", vec![("instrument", string("EX.A"))]),
-            attr(
-                "AggressorTradeImpulse:count",
-                "AggressorTradeImpulse",
-                "count",
-            ),
-            attr(
-                "AggressorTradeImpulse:key",
-                "AggressorTradeImpulse",
-                "aggressor_key",
+            signal_config(
+                "trades",
+                "AggressorTrade",
+                vec![("instrument", string("EX.A"))],
             ),
             copy("PreviousPacket:number", "Constant:one"),
             copy("PreviousPacket:a", "Hold:hash"),
@@ -1252,8 +1236,8 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
         ("Now:n", ValueType::Integer),
         ("chain.block_number", ValueType::Integer),
         ("chain.transaction_hash", ValueType::Text),
-        ("AggressorTradeImpulse:count", ValueType::Number),
-        ("AggressorTradeImpulse:key", ValueType::Text),
+        ("trades.count", ValueType::Number),
+        ("trades.aggressor_key", ValueType::Text),
         ("PreviousPacket:number", ValueType::Number),
         ("PreviousPacket:a", ValueType::Text),
         ("Hold:hash", ValueType::Text),

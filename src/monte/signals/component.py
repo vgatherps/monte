@@ -21,7 +21,7 @@ def _readable_ref(value: Any) -> str:
             return _readable_value(value.params["value"])
         if value.name == "TimeClock":
             return value._compact_readable_str()
-        return value.name
+        return value.name if value._selected is None else f"{value.name}.{value._selected[1]}"
     if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
         return "[" + ", ".join(_readable_ref(item) for item in value) + "]"
     if isinstance(value, Mapping):

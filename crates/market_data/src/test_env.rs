@@ -778,22 +778,19 @@ pub(crate) fn parity_signals(instrument: &str) -> Vec<monte_config::SignalConfig
             "exclude_own_orders": true
         },
         {
-            "id": "MarketDataCounter:updates",
-            "type": "MarketDataCounter",
-            "instrument": instrument,
-            "mode": "updates"
+            "id": "MarketDataCounts:feed",
+            "type": "MarketDataCounts",
+            "instrument": instrument
         },
         {
-            "id": "TradePacketAccumulatorImpulse:flow",
-            "type": "TradePacketAccumulatorImpulse",
-            "instrument": instrument,
-            "attr": "signed_quantity"
+            "id": "TradePacket:flow",
+            "type": "TradePacket",
+            "instrument": instrument
         },
         {
-            "id": "AggressorTradeImpulse:count",
-            "type": "AggressorTradeImpulse",
-            "instrument": instrument,
-            "attr": "count"
+            "id": "AggressorTrade:count",
+            "type": "AggressorTrade",
+            "instrument": instrument
         }
     ]))
     .unwrap()
@@ -811,7 +808,7 @@ pub(crate) fn assert_live_matches_archive(
     assert_live_replay_equivalence(instrument.into(), live, replay, &parity_signals(instrument));
 }
 
-/// Check that `AggressorTradeImpulse` counts the trades in `packets` as one
+/// Check that `AggressorTrade` counts the trades in `packets` as one
 /// taker order with `fills` fills. One order can fill both Retail Price
 /// Improvement (RPI) and ordinary orders.
 pub(crate) fn assert_one_aggressor_order(
@@ -822,10 +819,9 @@ pub(crate) fn assert_one_aggressor_order(
     use monte_signals::{SignalGraph, SignalRegistry, SignalValue};
 
     let config = serde_json::from_value(serde_json::json!({
-        "id": "count",
-        "type": "AggressorTradeImpulse",
-        "instrument": instrument.as_str(),
-        "attr": "count"
+        "id": "aggressor",
+        "type": "AggressorTrade",
+        "instrument": instrument.as_str()
     }))
     .unwrap();
     let mut graph = SignalGraph::from_configs(&[config], &SignalRegistry::with_builtins()).unwrap();
@@ -833,7 +829,7 @@ pub(crate) fn assert_one_aggressor_order(
         graph.on_market_data_update(update);
     }
     assert_eq!(
-        graph.signal_value(&monte_core::SignalId::from("count")),
+        graph.signal_value(&monte_core::SignalId::from("aggressor.count")),
         Some(SignalValue::Number(fills as f64)),
         "fills of one taker order"
     );
@@ -913,8 +909,7 @@ pub(crate) fn assert_live_replay_equivalence(
             b.sell_book().levels(),
             "packet {i} asks"
         );
-        for signal in signals {
-            let id = signal.id.as_ref().unwrap();
+        for id in live_engine.signal_graph.topological_order() {
             assert_eq!(
                 live_engine.signal(id),
                 replay_engine.signal(id),

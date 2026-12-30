@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, overload
 
-from .generated import Blockchain
+from .generated import Blockchain, MarketDataCounts
 from .signal import Integer, Number, Text
 
 
@@ -50,33 +50,11 @@ class CandleField(Number):
         return f"CandleField({self.instrument}, {self.field})"
 
 
-@dataclass(frozen=True, eq=False)
-class MarketDataCounter(Number):
-    """Signal counting packets or updates observed for one instrument."""
-    _inputs = ()
-
-    def __init__(self, instrument: str, mode: str) -> None:
-        if mode not in {"packets", "updates"}:
-            raise ValueError("mode must be 'packets' or 'updates'")
-        super().__init__(
-            name="MarketDataCounter",
-            params={"instrument": instrument, "mode": mode},
-        )
-
-    @property
-    def instrument(self) -> str:
-        return str(self.params["instrument"])
-
-    @property
-    def mode(self) -> str:
-        return str(self.params["mode"])
-
-    def _readable_str(self) -> str:
-        return f"MarketDataCounter({self.instrument}, {self.mode})"
-
-    @property
-    def required_instruments(self) -> set[str]:
-        return {self.instrument}
+def MarketDataCounter(instrument: str, mode: str) -> Integer:
+    """Read the cumulative packet or update count for one instrument."""
+    if mode not in MarketDataCounts._outputs:
+        raise ValueError("mode must be 'packets' or 'updates'")
+    return getattr(MarketDataCounts(instrument), mode)
 
 
 @dataclass(frozen=True, eq=False)

@@ -2,7 +2,7 @@
 
 Think of the `SignalGraph` as a **reactive DAG (like a spreadsheet)** of
 streaming computations over market events. Each **Signal** node consumes market
-data or other Signals and publishes a value or becomes invalid when its inputs
+data or other Signals and outputs a `(value, is_valid)` pair whenever its inputs
 change. You wire Signals together in Python, serialize them to JSON, and Rust
 runs the exact same graph in signal sampling, simulation, and live trading.
 
@@ -100,7 +100,7 @@ Examples of invalid Signals:
 ## Impulses
 
 An impulse Signal carries a value only within the packet that produced it.
-`TradeAttrImpulse` and `TradePacketAccumulatorImpulse` are impulses.
+`Trade` and `TradePacket` are impulses.
 
 - **They update during a packet,** so downstream consumers observe the packet
   value.

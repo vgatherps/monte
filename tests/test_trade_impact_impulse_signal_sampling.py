@@ -1,4 +1,4 @@
-"""Sample `TradeImpactImpulse` on real KURU2 MON/USDC data.
+"""Sample signed flow and trade impact on real KURU2 MON/USDC data.
 
 Verifies `signed_power_notional` (concave `power=0.5`) and `impact_bps`
 (`power=0.0`, measured against pre-trade midpoint) across trade packets, plus
@@ -17,7 +17,10 @@ from monte.signal_sampling import (
     SignalSamplingSpec,
     TradeSampler,
 )
-from monte.signals import Midpoint, TradeImpactImpulse
+from monte.signals import (
+    Midpoint, SignedPowerNotionalImpulse,
+    TradeImpactBpsImpulse, TradeImpactImpulse,
+)
 from tests.signal_sampling_fixture import assert_matches_fixture
 from tests.venue_sampling import book_level_fields, trade_fields
 
@@ -32,8 +35,8 @@ def sampling_spec(output_path):
         *book_level_fields(INSTRUMENT),
         *trade_fields(INSTRUMENT),
         Midpoint(INSTRUMENT),
-        TradeImpactImpulse(INSTRUMENT, metric="signed_power_notional", power=0.5),
-        TradeImpactImpulse(INSTRUMENT, metric="impact_bps", power=0.0),
+        SignedPowerNotionalImpulse(INSTRUMENT),
+        TradeImpactBpsImpulse(INSTRUMENT, power=0.0),
     ]
     return SignalSamplingSpec(
         signals=fields,
@@ -50,8 +53,14 @@ def sampling_spec(output_path):
 
 
 class TradeImpactImpulseSignalSamplingTests(unittest.TestCase):
-    def test_rejects_nonfinite_power(self):
-        for power in (math.nan, math.inf, -math.inf):
+    def test_trade_impact_selects_the_calculation_and_forwards_power(self):
+        self.assertEqual(TradeImpactImpulse(INSTRUMENT), SignedPowerNotionalImpulse(INSTRUMENT))
+        self.assertEqual(TradeImpactImpulse(INSTRUMENT, "impact_bps", 0), TradeImpactBpsImpulse(INSTRUMENT, 0))
+        with self.assertRaisesRegex(ValueError, "metric"):
+            TradeImpactImpulse(INSTRUMENT, "notional")
+
+    def test_rejects_invalid_power(self):
+        for power in (math.nan, math.inf, -math.inf, -1, True):
             with self.subTest(power=power), self.assertRaisesRegex(ValueError, "power"):
                 TradeImpactImpulse(INSTRUMENT, power=power)
 
@@ -71,9 +80,8 @@ class TradeImpactImpulseSignalSamplingTests(unittest.TestCase):
             rows = list(csv.DictReader(handle))
         self.assertGreaterEqual(len(rows), 200)
 
-        imp_cols = [c for c in rows[0] if c.startswith("TradeImpactImpulse")]
-        self.assertEqual(len(imp_cols), 2)
-        spn_c, ibps_c = imp_cols[0], imp_cols[1]
+        spn_c = SignedPowerNotionalImpulse(INSTRUMENT).id
+        ibps_c = TradeImpactBpsImpulse(INSTRUMENT, power=0).id
         clk_c = next(c for c in rows[0] if c.startswith("ClockSampler"))
         trd_c = next(c for c in rows[0] if c.startswith("TradeSampler"))
 
