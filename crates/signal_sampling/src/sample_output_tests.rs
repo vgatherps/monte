@@ -17,19 +17,19 @@ fn spec(format: &str, attr: &str) -> String {
         "start_ts": "2026-06-29T01:00:00Z", "end_ts": "2026-06-29T01:01:00Z",
         "feeds": [{"instrument": "KURU1.MONUSDC"}],
         "signals": [
-            {"id": "BookField:bid", "type": "BookField", "instrument": "KURU1.MONUSDC",
-             "side": "bid", "field": "price", "level": 0},
+            {"id": "BookLevelPrice:bid", "type": "BookLevelPrice", "instrument": "KURU1.MONUSDC",
+             "side": "bid"},
             {"id": "Blockchain:a", "type": "Blockchain", "instrument": "KURU1.MONUSDC"},
             {"id": "Now:n", "type": "Now"}
         ],
-        "output_signals": ["Now:n", output, "BookField:bid"],
+        "output_signals": ["Now:n", output, "BookLevelPrice:bid"],
         "samplers": [
             {"id": "ClockSampler:s", "type": "ClockSampler", "interval_ms": 1000},
             {"id": "TradeSampler:t", "type": "TradeSampler", "instrument": "KURU1.MONUSDC"}
         ],
         "lookaheads": [
-            {"id": "TimeLookahead:10", "type": "TimeLookahead", "signal": "BookField:bid", "seconds": 10},
-            {"id": "TradeCountLookahead:2", "type": "TradeCountLookahead", "signal": "BookField:bid",
+            {"id": "TimeLookahead:10", "type": "TimeLookahead", "signal": "BookLevelPrice:bid", "seconds": 10},
+            {"id": "TradeCountLookahead:2", "type": "TradeCountLookahead", "signal": "BookLevelPrice:bid",
              "instrument": "KURU1.MONUSDC", "length": 2},
             {"id": "TimeLookahead:attr", "type": "TimeLookahead", "signal": output, "seconds": 5}
         ],
@@ -187,7 +187,7 @@ fn shared_replay_writes_each_spec_in_its_own_format() {
     }
     // Even a numeric run owns optional files because it removes stale arrays.
     let mut numeric: serde_json::Value = serde_json::from_str(&spec("npy", "block_number")).unwrap();
-    numeric["output_signals"] = json!(["BookField:bid"]);
+    numeric["output_signals"] = json!(["BookLevelPrice:bid"]);
     numeric["lookaheads"] = json!([]);
     fs::write(&npy_spec, numeric.to_string()).unwrap();
     for name in [INTEGERS_FILENAME].into_iter().chain(TEXT_FILENAMES) {

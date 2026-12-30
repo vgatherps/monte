@@ -94,17 +94,16 @@ class SignalViewerTests(unittest.TestCase):
             try:
                 self.assertIsNotNone(server._trace_store)
                 self.assertIsNotNone(server._trace_store._index)
-                expected_title = (
-                    "Signal viewer: KURU1.MONUSDC "
-                    "PriceForSize(instrument=KURU1.MONUSDC, target_qty=10000, metric=mean, invalid_if_out_of_size=True)"
-                )
+                label = "MeanPriceForSize(instrument=KURU1.MONUSDC, target_qty=10000)"
+                expected_title = f"Signal viewer: KURU1.MONUSDC {label}"
                 self.assertEqual(server.title, expected_title)
                 spec = json.loads(server.trace_path.with_name("spec.json").read_text())
-                price_signal = next(
-                    item for item in spec["signals"] if item["type"] == "PriceForSize"
-                )
-                self.assertEqual(price_signal["target_qty"], 10000)
-                self.assertNotIn("size", price_signal)
+                self.assertEqual(spec["signals"], [{
+                    "id": signal.id,
+                    "type": "MeanPriceForSize",
+                    "instrument": "KURU1.MONUSDC",
+                    "target_qty": 10000,
+                }])
                 self.assertEqual(spec["start_ts"], "2026-06-29T01:00:00Z")
                 self.assertEqual(spec["end_ts"], "2026-06-29T01:01:00Z")
 
@@ -135,18 +134,14 @@ class SignalViewerTests(unittest.TestCase):
 
                 with urlopen(f"{server.url}trace.json", timeout=2) as response:
                     served_trace = json.loads(response.read())
-                self.assertEqual(served_trace["signals"][0]["id"], signal.id)
+                self.assertIn(signal.id, [node["id"] for node in served_trace["signals"]])
                 self.assertEqual(
                     served_trace["top_level_signals"],
-                    [{"id": signal.id, "label": signal.readable_str()}],
-                )
-                self.assertEqual(
-                    signal.readable_str(),
-                    "PriceForSize(instrument=KURU1.MONUSDC, target_qty=10000, metric=mean, invalid_if_out_of_size=True)",
+                    [{"id": signal.id, "label": label}],
                 )
                 self.assertEqual(
                     served_trace["signal_tree"],
-                    [{"id": signal.id, "label": signal.readable_str(), "children": []}],
+                    [{"id": signal.id, "label": label, "children": []}],
                 )
                 with urlopen(f"{server.url}trace-manifest.json", timeout=2) as response:
                     manifest = json.loads(response.read())
@@ -1508,7 +1503,7 @@ class SignalViewerTests(unittest.TestCase):
                     self,
                     html,
                     "Signal viewer: KURU2.MONUSDC "
-                    "PriceForSize(instrument=KURU2.MONUSDC, target_qty=10000, metric=mean, invalid_if_out_of_size=True)",
+                    f"{signal.readable_str()}",
                 )
                 self.assertIn('data-panel="actions"', html)
 

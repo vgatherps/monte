@@ -109,11 +109,9 @@ class StrategyDefinitionTests(unittest.TestCase):
                 "signals": [
                     {
                         "id": coinbase.id,
-                        "type": "PriceForSize",
+                        "type": "MeanPriceForSize",
                         "instrument": "COINBASE.MONUSD",
                         "target_qty": 10000,
-                        "metric": "mean",
-                        "invalid_if_out_of_size": True,
                     },
                     {
                         "id": okx.id,

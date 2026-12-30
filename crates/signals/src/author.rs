@@ -442,6 +442,14 @@ impl<'a> OwnOrders<'a> {
         self.0.own_resting_orders(instrument)
     }
 
+    pub(crate) fn best(
+        self,
+        instrument: &InstrumentId,
+    ) -> (Option<crate::AdjustedLevel>, Option<crate::AdjustedLevel>) {
+        self.book(instrument)
+            .map_or((None, None), crate::own_orders::AdjustedBook::best)
+    }
+
     /// The level after removing our resting orders, best first on each side.
     pub fn level(
         self,

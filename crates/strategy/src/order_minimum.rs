@@ -170,8 +170,8 @@ mod tests {
     #[test]
     fn an_actor_is_reported_once_when_its_order_falls_under_the_minimum_and_once_when_it_recovers()
     {
-        let fair_value = SignalId::from("PriceForNotional:fv");
-        let bid_fair_value = SignalId::from("PriceForNotional:bid");
+        let fair_value = SignalId::from("MeanPriceForNotional:fv");
+        let bid_fair_value = SignalId::from("SidePriceForNotional:bid");
         let slot = |id: &str| {
             ActorSlot::new(
                 Box::new(Idle(ActorId::from(id))),

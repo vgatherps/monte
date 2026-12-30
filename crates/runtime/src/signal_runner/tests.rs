@@ -245,14 +245,14 @@ fn validate_only_validates_config_and_signal_graph_without_nats() {
             "group": "fair_values",
             "signals": [
                 {
-                    "id": "PriceForSize:bad",
-                    "type": "PriceForSize",
+                    "id": "MeanPriceForSize:bad",
+                    "type": "MeanPriceForSize",
                     "instrument": "BINANCE.BTCUSDT",
                     "target_qty": -1.0
                 }
             ],
             "outputs": [
-                {"name": "bad", "signal_id": "PriceForSize:bad"}
+                {"name": "bad", "signal_id": "MeanPriceForSize:bad"}
             ],
             "sink": {"type": "stdout"}
         })

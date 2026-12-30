@@ -51,6 +51,12 @@ from monte.signals import (
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
+    MeanPriceForNotional,
+    MeanPriceForRestingQuantity,
+    MeanPriceForSize,
+    SidePriceForNotional,
+    SidePriceForRestingQuantity,
+    SidePriceForSize,
     PreviousPacket,
     Signal,
     TimeClock,
@@ -265,16 +271,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
                     "          length: Constant(value=5)",
                     "      +0.143167 * Midpoint(instrument=BYBIT.MONUSDT)",
                     "      +0.057591 * Midpoint(instrument=BYBIT.MONUSDTP)",
-                    (
-                        "      +0.065553 * "
-                        "PriceForNotional(instrument=COINBASE.MONUSD, target_notional=10000, "
-                        "metric=mean, invalid_if_out_of_size=False)"
-                    ),
-                    (
-                        "      +0.007078 * "
-                        "PriceForNotional(instrument=COINBASE.MONUSD, target_notional=250000, "
-                        "metric=mean, invalid_if_out_of_size=False)"
-                    ),
+                    "      +0.065553 * MeanPriceForNotional(instrument=COINBASE.MONUSD, target_notional=10000, invalid_if_out_of_size=False)",
+                    "      +0.007078 * MeanPriceForNotional(instrument=COINBASE.MONUSD, target_notional=250000, invalid_if_out_of_size=False)",
                     (
                         "      +0.042247 * WeightedEMA("
                         "input=Trade.price, "
@@ -319,23 +317,11 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 [
                     "LinearCombination(",
                     "  +0.5 * Expression(s0 + s1 * (s2 - s3))",
-                    (
-                        "      s0: PriceForNotional(instrument=COINBASE.ETHUSD, "
-                        "target_notional=10000, "
-                        "metric=mean, invalid_if_out_of_size=False)"
-                    ),
+                    "      s0: MeanPriceForNotional(instrument=COINBASE.ETHUSD, target_notional=10000, invalid_if_out_of_size=False)",
                     "      s1: Constant(value=2)",
-                    (
-                        "      s2: PriceForNotional(instrument=BINANCE.ETHUSDTP, "
-                        "target_notional=10000, "
-                        "metric=mean, invalid_if_out_of_size=False)"
-                    ),
-                    "      s3: PreviousPacket(input_signal=PriceForNotional)",
-                    (
-                        "        input: PriceForNotional(instrument=BINANCE.ETHUSDTP, "
-                        "target_notional=10000, "
-                        "metric=mean, invalid_if_out_of_size=False)"
-                    ),
+                    "      s2: MeanPriceForNotional(instrument=BINANCE.ETHUSDTP, target_notional=10000, invalid_if_out_of_size=False)",
+                    "      s3: PreviousPacket(input_signal=MeanPriceForNotional)",
+                    "        input: MeanPriceForNotional(instrument=BINANCE.ETHUSDTP, target_notional=10000, invalid_if_out_of_size=False)",
                     ")",
                 ]
             ),
@@ -415,13 +401,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
             ),
             (
                 PriceForNotional(instrument="COINBASE.MONUSD", target_notional=1000, metric="bid"),
-                "PriceForNotional",
-                {
-                    "instrument": "COINBASE.MONUSD",
-                    "target_notional": 1000,
-                    "metric": "bid",
-                    "invalid_if_out_of_size": True,
-                },
+                "SidePriceForNotional",
+                {"instrument": "COINBASE.MONUSD", "side": "bid", "target_notional": 1000},
                 [],
                 {"COINBASE.MONUSD"},
             ),
@@ -429,11 +410,11 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 PriceForRestingQuantity(
                     "COINBASE.MONUSD", max_depth_bps=25, metric="ask", levels=3, max_size=1000
                 ),
-                "PriceForRestingQuantity",
+                "SidePriceForRestingQuantity",
                 {
                     "instrument": "COINBASE.MONUSD",
-                    "metric": "ask",
                     "levels": 3,
+                    "side": "ask",
                     "max_depth_bps": 25,
                     "max_size": 1000,
                 },
@@ -501,35 +482,32 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 self.assertEqual(signal.dependencies(), dependencies)
                 self.assertEqual(signal.required_instruments, instruments)
 
-    def test_samplers_and_lookaheads_reject_text_thresholds(self) -> None:
-        text = BlockchainAttr("KURU1.MONUSDC", "TransactionHash")
-        with self.assertRaisesRegex(TypeError, "threshold.*Text"):
-            EOPSignalSampler(Now(), text, "absolute")
-        with self.assertRaisesRegex(TypeError, "threshold_signal.*Text"):
-            SignalLookahead(Now(), Now(), text)
+    def test_mean_prices_read_the_book_directly(self) -> None:
+        for make, side, mean in (
+            (PriceForNotional, SidePriceForNotional, MeanPriceForNotional),
+            (PriceForSize, SidePriceForSize, MeanPriceForSize),
+            (PriceForRestingQuantity, SidePriceForRestingQuantity, MeanPriceForRestingQuantity),
+        ):
+            price = make("EX.A", 25)
+            self.assertIsInstance(price, mean)
+            self.assertEqual(price.dependencies(), [])
+            self.assertNotIn("side", price.params)
+            for name in ("bid", "ask"):
+                quote = make("EX.A", 25, name)
+                self.assertIsInstance(quote, side)
+                self.assertEqual(quote.side, name)
+            with self.assertRaises(ValueError):
+                side("EX.A", "mean", 25)
 
     def test_signals_accept_and_default_optional_params(self) -> None:
         cb = "COINBASE.MONUSD"
         # (signal constructor, attribute, expected value)
         cases = [
-            (partial(PriceForSize, cb, 1000, metric="bid"), "metric", "bid"),
-            (partial(PriceForSize, cb, 1000, metric="ask"), "metric", "ask"),
-            (partial(PriceForSize, cb, 1000), "metric", "mean"),
-            (partial(PriceForSize, cb, 1000), "invalid_if_out_of_size", True),
-            (
-                partial(PriceForSize, cb, 1000, invalid_if_out_of_size=False),
-                "invalid_if_out_of_size",
-                False,
-            ),
-            (partial(PriceForNotional, cb, 1000), "metric", "mean"),
-            (
-                partial(PriceForNotional, cb, 1000, invalid_if_out_of_size=False),
-                "invalid_if_out_of_size",
-                False,
-            ),
-            (partial(PriceForRestingQuantity, cb, max_depth_bps=25), "metric", "mean"),
-            (partial(PriceForRestingQuantity, cb, max_depth_bps=25), "levels", 1),
-            (partial(PriceForRestingQuantity, cb, max_depth_bps=25), "max_size", None),
+            (partial(SidePriceForSize, cb, "bid", 1000), "invalid_if_out_of_size", True),
+            (partial(SidePriceForSize, cb, "bid", 1000, False), "invalid_if_out_of_size", False),
+            (partial(SidePriceForNotional, cb, "bid", 1000, False), "invalid_if_out_of_size", False),
+            (partial(SidePriceForRestingQuantity, cb, "bid", 25), "levels", 1),
+            (partial(SidePriceForRestingQuantity, cb, "bid", 25), "max_size", None),
         ]
 
         for construct, attr, expected in cases:
@@ -603,21 +581,21 @@ class SignalSamplingSpecTests(unittest.TestCase):
 
     def test_signal_id_is_deterministic_for_same_params(self) -> None:
         first = Signal(
-            name="PriceForSize",
+            name="MeanPriceForSize",
             params={"instrument": "COINBASE.MONUSD", "target_qty": 1000},
         )
         second = Signal(
-            name="PriceForSize",
+            name="MeanPriceForSize",
             params={"target_qty": 1000, "instrument": "COINBASE.MONUSD"},
         )
         different = Signal(
-            name="PriceForSize",
+            name="MeanPriceForSize",
             params={"instrument": "COINBASE.MONUSD", "target_qty": 5000},
         )
 
         self.assertEqual(first.id, second.id)
         self.assertNotEqual(first.id, different.id)
-        self.assertTrue(first.id.startswith("PriceForSize:"))
+        self.assertTrue(first.id.startswith("MeanPriceForSize:"))
 
     def test_sampler_id_is_deterministic_for_same_params(self) -> None:
         first = BookSampler(instrument="COINBASE.MONUSD", bbo_price_only=True)
@@ -898,35 +876,14 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 ],
                 "signals": [
                     {
-                        "id": signals[0].id,
-                        "type": "PriceForSize",
+                        "id": signal.id,
+                        "type": "MeanPriceForSize",
                         "instrument": "COINBASE.MONUSD",
-                        "target_qty": 1000,
-                        "metric": "mean",
-                        "invalid_if_out_of_size": True,
-                    },
-                    {
-                        "id": signals[1].id,
-                        "type": "PriceForSize",
-                        "instrument": "COINBASE.MONUSD",
-                        "target_qty": 5000,
-                        "metric": "mean",
-                        "invalid_if_out_of_size": True,
-                    },
-                    {
-                        "id": signals[2].id,
-                        "type": "PriceForSize",
-                        "instrument": "COINBASE.MONUSD",
-                        "target_qty": 10000,
-                        "metric": "mean",
-                        "invalid_if_out_of_size": True,
-                    },
+                        "target_qty": size,
+                    }
+                    for signal, size in zip(signals, sizes, strict=True)
                 ],
-                "output_signals": [
-                    signals[0].id,
-                    signals[1].id,
-                    signals[2].id,
-                ],
+                "output_signals": [signal.id for signal in signals],
                 "feeds": [{"instrument": "COINBASE.MONUSD"}],
                 "init_ts": 1_699_999_900,
                 "start_ts": 1_700_000_000,
@@ -937,7 +894,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
     def test_literal_dicts_must_declare_required_instruments(self) -> None:
         signals = [
             {
-                "type": "PriceForSize",
+                "type": "MeanPriceForSize",
                 "instrument": "COINBASE.MONUSD",
                 "target_qty": size,
             }
@@ -995,7 +952,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
 
         signal_ids = [signal["id"] for signal in payload["signals"]]
         self.assertEqual(signal_ids, [coinbase.id, okx.id, fair_value.id])
-        self.assertEqual(payload["signals"][2]["signals"], [coinbase.id, okx.id])
+        self.assertEqual(payload["signals"][-1]["signals"], [coinbase.id, okx.id])
         self.assertEqual(payload["output_signals"], [fair_value.id])
         self.assertEqual(
             payload["feeds"],
@@ -1176,6 +1133,13 @@ class SignalSamplingSpecTests(unittest.TestCase):
         self.assertEqual((sampler["input_signal"], sampler["threshold"]), (now.id, now.id))
         for key in ("observation_signal", "clock_signal", "threshold_signal"):
             self.assertEqual(lookahead[key], now.id)
+
+    def test_samplers_and_lookaheads_reject_text_thresholds(self) -> None:
+        text = BlockchainAttr("KURU1.MONUSDC", "TransactionHash")
+        with self.assertRaisesRegex(TypeError, "threshold.*Text"):
+            EOPSignalSampler(Now(), text, "absolute")
+        with self.assertRaisesRegex(TypeError, "threshold_signal.*Text"):
+            SignalLookahead(Now(), Now(), text)
 
     def test_timestamp_trigger_keeps_the_held_value_numeric(self) -> None:
         from monte.signals import Number, deserialize_signal

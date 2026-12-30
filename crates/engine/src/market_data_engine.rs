@@ -2573,12 +2573,14 @@ mod packet_signal_notifications_tests {
 
     fn engine() -> MarketDataEngine {
         let signals: Vec<SignalConfig> = serde_json::from_value(json!([
-            {"id": "Bid", "type": "BookField", "instrument": BYBIT,
-             "side": "bid", "field": "price", "level": 0},
-            {"id": "AskQty", "type": "BookField", "instrument": BYBIT,
-             "side": "ask", "field": "quantity", "level": 0},
-            {"id": "Pfn", "type": "PriceForNotional", "instrument": BYBIT,
-             "target_notional": 50, "metric": "mean", "invalid_if_out_of_size": false},
+            {"id": "Top", "type": "BookLevelPrice", "side": "bid", "instrument": BYBIT},
+            {"id": "AskQuantity", "type": "BookLevelQuantity", "side": "ask", "instrument": BYBIT},
+            {"id": "Bid", "type": "SidePriceForNotional", "side": "bid", "instrument": BYBIT,
+             "target_notional": 50, "invalid_if_out_of_size": false},
+            {"id": "Ask", "type": "SidePriceForNotional", "side": "ask", "instrument": BYBIT,
+             "target_notional": 50, "invalid_if_out_of_size": false},
+            {"id": "Pfn", "type": "MeanPriceForNotional", "instrument": BYBIT,
+             "target_notional": 50, "invalid_if_out_of_size": false},
         ]))
         .expect("signals");
         let feeds: Vec<FeedConfig> =
