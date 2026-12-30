@@ -31,6 +31,70 @@ class SignalCodegenTests(unittest.TestCase):
         expected = generate(json.loads(dump))
         self.assertEqual(Path(generated.__file__).read_text(), expected)
 
+    def test_public_signal_types_include_exact_integers(self):
+        from monte.signals import Now
+
+        namespace = {}
+        exec("from monte.signals.signal import *", namespace)
+        now = Now()
+        self.assertIsInstance(now, namespace["Integer"])
+        self.assertNotIsInstance(now, Number)
+
+    def test_generic_input_can_have_a_fixed_output_type(self):
+        from monte.signals import Now
+
+        versions = []
+        for name, kind in (("Present", "number"), ("PresentInteger", "integer")):
+            self.addCleanup(unregister_signal_type, name)
+            versions.append({
+                "name": name, "generic": "Present", "variant": kind,
+                "inputs": [{"name": "value", "type": kind, "kind": "one"}],
+                "outputs": [{"name": "out", "type": "number"}],
+            })
+        namespace = {"__name__": __name__}
+        exec(generate({"signals": versions, "custom_types": []}, module="present"), namespace)
+        with self.assertRaisesRegex(TypeError, "missing .*value"):
+            namespace["Present"]()
+        for source, name in ((Constant(1), "Present"), (Now(), "PresentInteger")):
+            with self.subTest(name=name):
+                result = namespace["Present"](source)
+                self.assertIsInstance(result, Number)
+                self.assertEqual(result.name, name)
+                self.assertEqual(result.value, source)
+                specs = [node.to_json() for node in result.closure()]
+                self.assertEqual(deserialize_signal(result.id, specs), result)
+
+    def test_extension_family_can_share_a_nonfamily_builtin_name(self):
+        from monte.signals import Now
+
+        version = {
+            "generic": "Midpoint", "name": "MidpointInteger", "variant": "integer",
+            "inputs": [{"name": "value", "kind": "one", "type": "integer"}],
+            "outputs": [{"name": "result", "type": "integer"}],
+        }
+        self.addCleanup(unregister_signal_type, "MidpointInteger")
+        namespace = {"__name__": __name__}
+        exec(generate({"signals": [version], "custom_types": []}, module="copy"), namespace)
+        copied = namespace["Midpoint"](Now())
+        self.assertEqual(copied.name, "MidpointInteger")
+        self.assertIs(registered_signal_types()["Midpoint"], Midpoint)
+        self.assertEqual(deserialize_signal(copied.id, [n.to_json() for n in copied.closure()]), copied)
+
+    def test_output_in_a_subclass_keeps_inherited_outputs(self):
+        from monte.signals import Blockchain, register_signal_type
+        from monte.signals.serde import require_reference
+        from monte.signals.signal import Output
+
+        @register_signal_type
+        class ExtendedChain(Blockchain):
+            price = Output(Number)
+
+        self.addCleanup(unregister_signal_type, "ExtendedChain")
+        require_reference("hash", "ExtendedChain:x.transaction_hash", Text)
+        require_reference("price", "ExtendedChain:x.price", Number)
+        with self.assertRaisesRegex(TypeError, "price"):
+            require_reference("price", "Blockchain:x.price", Number)
+
     def test_wrapper_names_cannot_shadow_runtime_symbols(self):
         for name in ("Number", "Signal", "Param", "Any", "overload", "register_signal_type", "super"):
             for position in ("name", "generic", "custom_type"):

@@ -307,6 +307,20 @@ class StrategyDefinitionTests(unittest.TestCase):
             for price in ("nonsense", {"EX.A": "nonsense"}):
                 with self.subTest(field=field, price=price), self.assertRaisesRegex(ValueError, field):
                     Strategy(actors=[], pnl_monitor_params={}, **{field: price})
+            with self.assertRaisesRegex(TypeError, field):
+                Strategy(actors=[], pnl_monitor_params={}, **{field: "Blockchain:x.transaction_hash"})
+
+    def test_numeric_references_preserve_integer_ids(self) -> None:
+        from monte.signals import Now
+
+        now = Now()
+        payload = Strategy(
+            actors=[_quoter(now, baseline_edge_bps=now)], pnl_monitor_params={},
+            pnl_mark_signal=now, order_reference_price={"EX.A": now.id},
+        ).to_dict()
+        self.assertEqual(payload["signals"], [now.to_json()])
+        self.assertEqual(payload["pnl_mark_signal"], now.id)
+        self.assertEqual(payload["order_reference_price"], {"EX.A": now.id})
 
     def test_order_reference_aliases_must_agree(self) -> None:
         reference = Midpoint("OKX.MONUSDT")

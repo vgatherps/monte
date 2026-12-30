@@ -215,13 +215,13 @@ pub use profile::{
 };
 pub use signals::PropagationGate;
 use signals::{
-    AggressorTradeFactory, BollingerBandFactory, PassiveOfiFactory, TradePacketFactory,
-    build_accumulator_signal, build_aggregate_signal, build_blockchain_attr_signal,
-    build_book_field_signal, build_candle_field_signal, build_cond_signal, build_constant_signal,
-    build_ema_signal, build_expression_signal, build_external_scalar_signal, build_hold_signal,
+    AggressorTradeFactory, BlockchainSignal, BollingerBandFactory, NowSignal, PassiveOfiFactory,
+    TradePacketFactory, build_accumulator_signal, build_aggregate_signal, build_book_field_signal,
+    build_candle_field_signal, build_cond_signal, build_constant_signal, build_ema_signal,
+    build_expression_signal, build_external_scalar_signal, build_hold_signal,
     build_implied_apy_signal, build_invalid_signal, build_linear_combination_signal,
     build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
-    build_now_signal, build_previous_packet_signal, build_price_for_notional_signal,
+    build_previous_packet_signal, build_price_for_notional_signal,
     build_price_for_resting_quantity_signal, build_price_for_size_signal,
     build_realized_apy_signal, build_time_clock_signal, build_time_lag_signal,
     build_time_to_expiry_signal, build_trade_attr_impulse_signal,
@@ -619,6 +619,8 @@ impl SignalRegistry {
 
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
+        registry.register_signal::<BlockchainSignal>();
+        registry.register_signal::<NowSignal>();
         registry.register("Midpoint", build_midpoint_signal);
         registry.register("Microprice", build_microprice_signal);
         registry.register("PriceForSize", build_price_for_size_signal);
@@ -647,13 +649,11 @@ impl SignalRegistry {
         registry.register("CandleField", build_candle_field_signal);
         registry.register_factory::<signals::BookActivityFactory>("BookActivityImpulse");
         registry.register_factory::<PassiveOfiFactory>("PassiveOFIImpulse");
-        registry.register("BlockchainAttr", build_blockchain_attr_signal);
         registry.register("ExternalScalar", build_external_scalar_signal);
         registry.register("TradeAttrImpulse", build_trade_attr_impulse_signal);
         registry.register_factory::<TradePacketFactory>("TradePacketAccumulatorImpulse");
         registry.register_factory::<AggressorTradeFactory>("AggressorTradeImpulse");
         registry.register("MarketDataCounter", build_market_data_counter_signal);
-        registry.register("Now", build_now_signal);
         registry.register("TimeToExpiry", build_time_to_expiry_signal);
         registry.register("ImpliedApy", build_implied_apy_signal);
         registry.register("RealizedApy", build_realized_apy_signal);

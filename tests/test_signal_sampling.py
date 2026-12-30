@@ -501,6 +501,13 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 self.assertEqual(signal.dependencies(), dependencies)
                 self.assertEqual(signal.required_instruments, instruments)
 
+    def test_samplers_and_lookaheads_reject_text_thresholds(self) -> None:
+        text = BlockchainAttr("KURU1.MONUSDC", "TransactionHash")
+        with self.assertRaisesRegex(TypeError, "threshold.*Text"):
+            EOPSignalSampler(Now(), text, "absolute")
+        with self.assertRaisesRegex(TypeError, "threshold_signal.*Text"):
+            SignalLookahead(Now(), Now(), text)
+
     def test_signals_accept_and_default_optional_params(self) -> None:
         cb, kuru = "COINBASE.MONUSD", "KURU1.MONUSDC"
         # (signal constructor, attribute, expected value)
