@@ -1,4 +1,3 @@
-use crate::context::SignalContext;
 use crate::data::{Data, OutputBits, bit};
 use crate::event_scope::EventScopes;
 use crate::nodes::{Frame, Handler, Nodes};

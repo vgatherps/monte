@@ -1,6 +1,5 @@
 //! Only construction knows about signal IDs. A handler sees its own typed node and the dispatch frame.
 use crate::author::{Address, Io, PortType, Ports, Spec, Subscriptions};
-use crate::context::SignalContext;
 use crate::data::{Arena, OutputBits};
 use crate::*;
 use std::cell::Cell;
@@ -13,7 +12,6 @@ pub type Handler = unsafe fn(*mut u8, *mut u8, *const Cell<OutputBits>, &Frame<'
 pub enum Route {
     Startup,
     Change,
-    Cleanup,
     AfterPacket,
     BeforeEndOfPacket,
     Now,
@@ -32,7 +30,6 @@ pub enum Route {
 /// `None` is for a callback in an earlier word, which has no local readers.
 pub type Version = fn(Option<u8>) -> Handler;
 
-#[derive(Clone, Copy)]
 pub struct Callback {
     pub routes: &'static [Route],
     pub handler: Version,
@@ -192,6 +189,7 @@ pub(crate) struct Definition {
     pub inputs: Vec<(&'static Spec, Vec<SignalId>)>,
     pub subs: Subscriptions,
     pub pure: bool,
+    pub callbacks: &'static [Callback],
     pub install: Box<dyn FnOnce(&mut Wiring<'_>, &mut Arena) -> u32>,
 }
 
@@ -206,6 +204,7 @@ impl Definition {
             inputs,
             subs,
             pure: C::PURE,
+            callbacks: C::CALLBACKS,
             install: Box::new(move |wiring, arena| {
                 let ports = Ports::<C>::layout(wiring);
                 arena.push(Node { signal, ports })
@@ -213,12 +212,10 @@ impl Definition {
         }
     }
 
-    pub fn visit_inputs(&self, visit: &mut impl FnMut(&'static str, &SignalId, PortType)) {
-        for (spec, ids) in &self.inputs {
-            for id in ids {
-                visit(spec.key, id, spec.value);
-            }
-        }
+    pub fn inputs(&self) -> impl Iterator<Item = (&'static str, &SignalId, PortType)> {
+        self.inputs
+            .iter()
+            .flat_map(|(spec, ids)| ids.iter().map(|id| (spec.key, id, spec.value)))
     }
 }
 

@@ -3,9 +3,7 @@ use crate::data::Arena;
 pub use crate::data::OutputBits;
 use crate::nodes::Definition;
 pub use crate::nodes::{Callback, Event, Frame, Hot, Node, Out, Route, Wiring};
-use crate::context::SignalContext;
-use crate::{BuildError, Calculation};
-use std::borrow::Cow;
+use crate::{BuildError, Calculation, SignalContext};
 pub use monte_config::SignalConfig;
 use monte_core::{InstrumentId, Side, SignalId};
 use monte_feed::Feed;
@@ -68,7 +66,7 @@ pub struct Spec {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Kind {
+enum Kind {
     #[serde(rename = "one")]
     Required,
     Optional,
@@ -80,7 +78,7 @@ pub(crate) enum Kind {
 }
 
 impl Spec {
-    pub(crate) const fn new(kind: Kind, value: PortType) -> Self {
+    const fn new(kind: Kind, value: PortType) -> Self {
         Self {
             key: "",
             value,
@@ -348,8 +346,10 @@ pub(crate) fn build<C: Calculation>(config: &SignalConfig) -> Result<Definition,
         inputs: &inputs,
     };
     let signal = C::build(&setup)?;
-    let mut subscriptions = signal.subscriptions();
-    subscriptions.declared = C::CALLBACKS.into();
+    let subscriptions = signal.subscriptions();
+    if subscriptions.clock == Some(0) {
+        return Err(setup.invalid("clock", "interval must be positive"));
+    }
     Ok(Definition::new(signal, inputs, subscriptions))
 }
 
@@ -510,8 +510,7 @@ pub struct Subscriptions {
     pub scalar: Vec<InstrumentId>,
     pub market_data: Option<(Vec<InstrumentId>, crate::MarketDataUpdateFilter)>,
     pub own_orders: Option<OrderDepth>,
-    pub declared: Cow<'static, [Callback]>,
-    pub callbacks: Vec<(usize, Callback)>,
+    pub callbacks: Vec<(usize, &'static Callback)>,
     pub candle: Vec<InstrumentId>,
     pub clock: Option<u64>,
     pub before: bool,
@@ -519,8 +518,6 @@ pub struct Subscriptions {
 impl Subscriptions {
     pub(crate) fn active(&self, route: Route) -> bool {
         match route {
-            Route::Cleanup => false,
-            Route::Clock => self.clock.is_some(),
             Route::BeforeEndOfPacket => self.before,
             Route::Book | Route::MultiBook => !self.book.is_empty(),
             Route::Trade => !self.trade.is_empty(),
@@ -538,6 +535,7 @@ impl Subscriptions {
             | Route::Change
             | Route::Now
             | Route::AfterPacket
+            | Route::Clock
             | Route::ClockReset => true,
         }
     }
@@ -783,10 +781,10 @@ copy_port!(Input);
 copy_port!(Inputs);
 
 pub struct Output<'a, T: ValueKind> {
-    pub(crate) out: &'a Out,
-    pub(crate) hot: Hot<'a>,
-    pub(crate) fired: &'a Cell<bool>,
-    pub(crate) value: PhantomData<&'a mut T>,
+    out: &'a Out,
+    hot: Hot<'a>,
+    fired: &'a Cell<bool>,
+    value: PhantomData<&'a mut T>,
 }
 
 impl<T: ValueKind> sealed::Port for Output<'_, T> {}

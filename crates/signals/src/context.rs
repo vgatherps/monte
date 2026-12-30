@@ -60,7 +60,6 @@ impl From<ValueRef<'_>> for SignalValue {
     }
 }
 
-
 /// The [`SignalValue`] variant a signal publishes while valid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ValueType {
@@ -70,25 +69,9 @@ pub enum ValueType {
     Text,
 }
 
-impl ValueType {
-    pub fn of(value: &SignalValue) -> Self {
-        match value {
-            SignalValue::Number(_) => Self::Number,
-            SignalValue::Integer(_) => Self::Integer,
-            SignalValue::Text(_) => Self::Text,
-        }
-    }
-}
-
 impl From<f64> for SignalValue {
     fn from(value: f64) -> Self {
         Self::Number(value)
-    }
-}
-
-impl Default for SignalValue {
-    fn default() -> Self {
-        Self::Number(0.0)
     }
 }
 
@@ -111,37 +94,6 @@ impl TryFrom<ValueRef<'_>> for monte_core::signal_envelope::SignalOutputValue {
             ValueRef::Text(v) => Ok(Self::Text(v.to_owned())),
         }
     }
-}
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SignalUpdate {
-    /// Marks the signal's value path dirty for downstream consumers.
-    ///
-    /// Most signals set this when their stored value changes. Impulse signals
-    /// may also set it when a same-valued event should still be observed.
-    pub value_dirty: bool,
-    /// Marks the signal's validity path dirty for downstream consumers.
-    pub validity_changed: bool,
-}
-
-impl SignalUpdate {
-    pub fn none() -> Self {
-        Self::default()
-    }
-
-    pub fn has_changes(&self) -> bool {
-        self.value_dirty || self.validity_changed
-    }
-
-    pub fn combine(&mut self, other: Self) {
-        self.value_dirty |= other.value_dirty;
-        self.validity_changed |= other.validity_changed;
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct SignalSnapshot {
-    pub value: SignalValue,
-    pub is_valid: bool,
 }
 
 #[derive(Debug)]
