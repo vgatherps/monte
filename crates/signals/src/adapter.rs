@@ -403,6 +403,13 @@ fn define(
             PortType::Number => ValueType::Number,
             PortType::Text => ValueType::Text,
             PortType::Integer => ValueType::Integer,
+            PortType::Named(_) => {
+                return Err(BuildError::InvalidField {
+                    signal: Some(signal.id().clone()),
+                    field: "signals".into(),
+                    message: format!("{id} does not publish a column"),
+                });
+            }
         };
         ports.push((&Spec::INPUT, vec![id.clone()]));
         inputs.push(Input {

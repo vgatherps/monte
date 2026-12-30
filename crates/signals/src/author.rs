@@ -1,4 +1,5 @@
 use crate::context::SignalContext;
+use crate::data::Arena;
 use crate::nodes::Definition;
 pub use crate::nodes::{Callback, Event, Frame, Node, Out, Route, Wiring};
 use crate::{BuildError, Calculation};
@@ -11,11 +12,28 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::marker::PhantomData;
 
+/// A named value travels between signals, never to a sampled column.
+/// Its output holds the default until a signal writes it, but reads as invalid.
+pub trait Value: Default + 'static {
+    const NAME: &'static str;
+    fn validate(&self) -> bool {
+        true
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum PortType {
     Number,
     Integer,
     Text,
+    Named(&'static NamedType),
+}
+
+#[doc(hidden)]
+pub struct NamedType {
+    pub(crate) id: TypeId,
+    pub(crate) allocate: fn(&mut Arena) -> u32,
+    pub(crate) name: &'static str,
 }
 
 impl PortType {
@@ -24,6 +42,7 @@ impl PortType {
             Self::Number => TypeId::of::<f64>(),
             Self::Integer => TypeId::of::<i128>(),
             Self::Text => TypeId::of::<String>(),
+            Self::Named(ty) => ty.id,
         }
     }
 
@@ -32,6 +51,7 @@ impl PortType {
             Self::Number => "number",
             Self::Integer => "integer",
             Self::Text => "text",
+            Self::Named(ty) => ty.name,
         }
     }
 }
@@ -146,6 +166,13 @@ mod sealed {
 }
 use sealed::ValueKind;
 
+/// A signal value that can be captured by a generic calculation.
+pub trait PortValue: ValueKind + Clone {
+    #[doc(hidden)]
+    const PORT_TYPE: PortType = Self::TYPE;
+}
+impl<T: ValueKind + Clone> PortValue for T {}
+
 /// A value you can read even when invalid. For `f64`, that value is NaN.
 pub trait AlwaysReadable: for<'a> ValueKind<Read<'a> = Self> {}
 impl AlwaysReadable for f64 {}
@@ -167,6 +194,8 @@ struct InputSchema {
 #[derive(Clone, Serialize)]
 pub struct SignalSchema {
     pub(crate) name: std::borrow::Cow<'static, str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generic: Option<&'static str>,
     doc: &'static str,
     inputs: Vec<InputSchema>,
     params: Vec<crate::params::ParamSchema>,
@@ -203,8 +232,21 @@ pub fn schema<C: Calculation, P: crate::params::Params>(doc: &'static str) -> Si
     let mut params = Vec::new();
     P::describe(&mut params);
     let outputs = Ports::<C>::outputs().map(Spec::describe).collect();
+    let suffix = match C::VARIANT {
+        None | Some(PortType::Number) => "",
+        Some(PortType::Integer) => "Integer",
+        Some(PortType::Text) => "Text",
+        Some(PortType::Named(ty)) => ty.name,
+    };
+    let name = if suffix.is_empty() {
+        C::NAME.into()
+    } else {
+        format!("{}{suffix}", C::NAME).into()
+    };
+    let generic = C::VARIANT.map(|_| C::NAME);
     let schema = SignalSchema {
-        name: C::NAME.into(),
+        name,
+        generic,
         doc,
         inputs,
         params,
@@ -557,6 +599,12 @@ impl<'a, T: ValueKind> Input<'a, T> {
     pub fn get(self) -> Option<T::Read<'a>> {
         self.stored().map(T::read)
     }
+    pub fn cloned(self) -> Option<T>
+    where
+        T: PortValue,
+    {
+        self.stored().cloned()
+    }
     #[inline(always)]
     pub fn is_valid(self) -> bool {
         self.frame.valid(self.address)
@@ -847,5 +895,36 @@ impl Output<'_, String> {
     pub fn write_str_noeq(mut self, value: &str) {
         value.clone_into(self.slot());
         self.publish();
+    }
+}
+
+impl<T: Value> ValueKind for T {
+    type Read<'a> = &'a T;
+    const TYPE: PortType = PortType::Named(&NamedType {
+        id: TypeId::of::<T>(),
+        name: T::NAME,
+        allocate: |arena| arena.push(T::default()),
+    });
+    fn read(&self) -> &T {
+        self
+    }
+    fn accepted(&self) -> bool {
+        self.validate()
+    }
+}
+
+impl<T: Value> Output<'_, T> {
+    /// The stored value, to edit in place. Readers wake only on `trigger`,
+    /// so call that after any change they should see.
+    pub fn untriggered_mut(&mut self) -> &mut T {
+        self.slot()
+    }
+    /// Publishes the stored value, or invalidates it if `validate` refuses it.
+    pub fn trigger(mut self) {
+        if self.slot().validate() {
+            self.publish();
+        } else {
+            self.invalidate();
+        }
     }
 }

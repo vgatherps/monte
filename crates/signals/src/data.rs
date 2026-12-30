@@ -89,6 +89,7 @@ impl Data {
                 PortType::Number => arena.push(f64::NAN),
                 PortType::Integer => arena.push(0i128),
                 PortType::Text => arena.push(String::new()),
+                PortType::Named(ty) => (ty.allocate)(&mut arena),
             })
             .collect();
         let words = types.len().div_ceil(64);
@@ -118,6 +119,7 @@ impl Data {
                 .cast::<u8>()
                 .add(self.offsets[i] as usize);
             match self.types[i] {
+                PortType::Named(_) => None,
                 PortType::Number => Some(ValueRef::Number(*ptr.cast::<f64>())),
                 PortType::Integer => Some(ValueRef::Integer(*ptr.cast::<i128>())),
                 PortType::Text => Some(ValueRef::Text(&*ptr.cast::<String>())),
