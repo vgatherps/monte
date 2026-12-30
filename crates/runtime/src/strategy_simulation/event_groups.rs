@@ -57,9 +57,6 @@ impl CaseEvents {
             registry,
         )?;
         let graph = &engine.signal_graph;
-        let unshareable = graph.event_sensitive_nodes().map(|(node, inputs)| {
-            (node.clone(), inputs.cloned().collect())
-        }).collect::<BTreeMap<_, _>>();
         Ok(Self {
             events: GroupEvents {
                 feeds: (instruments.iter())
@@ -70,7 +67,10 @@ impl CaseEvents {
                     .time_clock_intervals()
                     .to_vec(),
             },
-            unshareable,
+            unshareable: graph
+                .event_sensitive_nodes()
+                .map(|(node, inputs)| (node.clone(), inputs.cloned().collect()))
+                .collect(),
         })
     }
 }
@@ -124,17 +124,13 @@ impl EventGroups {
             let unshareable = &cases[case].unshareable;
             let copies: BTreeMap<_, _> = unshareable
                 .keys()
-                .map(|id| {
-                    (
-                        id.clone(),
-                        SignalId::from(format!("{id}{COPY_SEPARATOR}{group}")),
-                    )
-                })
+                .map(|id| (id.clone(), format!("{id}{COPY_SEPARATOR}{group}").into()))
                 .collect();
             // A signal with a copied input is itself copied, so its inputs are here.
-            strategy.rename_signals(&copies, |signal, input| {
-                (unshareable.get(signal)).is_some_and(|inputs| inputs.contains(input))
-            });
+            strategy.rename_signals(
+                |id| renamed(&copies, id),
+                |signal, input| unshareable.get(signal).is_some_and(|inputs| inputs.contains(input)),
+            );
             groups.copies[group].extend(copies.into_iter().map(|(id, copy)| (copy, id)));
         }
         Ok(groups)
@@ -169,10 +165,18 @@ impl EventGroups {
     }
 }
 
+fn renamed(renames: &BTreeMap<SignalId, SignalId>, id: &SignalId) -> Option<SignalId> {
+    let Some((node, output)) = id.as_str().split_once('.') else {
+        return renames.get(id).cloned();
+    };
+    let new = renames.get(&SignalId::from(node))?;
+    Some(format!("{new}.{output}").into())
+}
+
 /// The ID the strategy gave a signal.
 pub(super) fn original_id(originals: &OriginalIds, id: &mut SignalId) {
-    if let Some(original) = originals.get(id) {
-        *id = original.clone();
+    if let Some(original) = renamed(originals, id) {
+        *id = original;
     }
 }
 
