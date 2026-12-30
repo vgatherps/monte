@@ -297,6 +297,29 @@ class SignalViewerTests(unittest.TestCase):
             )
             self.assertFalse(_enrich_viewer_trace_signal_tree_from_strategy(trace_path))
 
+    def test_running_stats_tree_labels_the_clock_and_input(self) -> None:
+        with TemporaryDirectory() as root:
+            strategy = {
+                "actors": [{"valuation": "running.sum"}],
+                "signals": [
+                    {"id": "count", "type": "MarketDataCounts", "instrument": "EX.A"},
+                    {"id": "updates", "type": "ToNumber", "input": "count.updates"},
+                    {"id": "tick", "type": "TimeClock", "interval_seconds": 1},
+                    {"id": "running", "type": "RunningStats",
+                     "input_signal": "updates", "sample_signal": "tick"},
+                ],
+            }
+            (Path(root) / "strategy.json").write_text(json.dumps(strategy), encoding="utf-8")
+            trace = Path(root) / "trace.json"
+            trace.write_text(json.dumps({"signals": [{"id": "count.updates", "label": "Updates"}]}), encoding="utf-8")
+            self.assertTrue(_enrich_viewer_trace_signal_tree_from_strategy(trace))
+            tree, = json.loads(trace.read_text(encoding="utf-8"))["signal_tree"]
+            number, clock = tree["children"]
+            self.assertEqual([number["role"], clock["role"]], ["input_signal", "sample_signal"])
+            count, = number["children"]
+            self.assertEqual(count["role"], "input")
+            self.assertEqual(count["label"], "Updates")
+
     def test_serve_signal_viewer_trace_enriches_signal_tree_from_strategy_json(self) -> None:
         with TemporaryDirectory() as root:
             root_path = Path(root)

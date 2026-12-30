@@ -143,12 +143,6 @@ pub struct SignalSnapshot {
     pub is_valid: bool,
 }
 
-/// Whether a clock signal with this number, NaN when invalid or not numeric,
-/// tells the signals it gates to act.
-pub(crate) fn is_active_clock(number: f64) -> bool {
-    number.is_finite() && number != 0.0
-}
-
 #[derive(Debug)]
 pub struct SignalContext {
     pub(super) signal_indices: SignalIndices,

@@ -221,7 +221,7 @@ fn a_signals_callbacks_share_a_word() {
     // Three callbacks each, so a word boundary would fall inside a signal.
     let mut configs = vec![midpoint()];
     configs.extend((0..100).map(
-        |i| json!({"id": format!("stats{i:03}"), "type": "Aggregate", "input_signal": "a", "mode": "count"}),
+        |i| json!({"id": format!("stats{i:03}"), "type": "RunningStats", "input_signal": "a"}),
     ));
     let mut g = graph(configs);
     let mut used = 0;
@@ -235,7 +235,7 @@ fn a_signals_callbacks_share_a_word() {
     book(&mut g, 10.0);
     g.on_before_end_of_packet();
     for i in 0..100 {
-        assert_eq!(number(&g, &format!("stats{i:03}")), Some(1.0), "{i}");
+        assert_eq!(number(&g, &format!("stats{i:03}.count")), Some(1.0), "{i}");
     }
 }
 
@@ -252,8 +252,7 @@ fn every_clock() -> Vec<Json> {
         json!({"id": "one", "type": "Constant", "value": 1.0}),
         json!({"id": "off", "type": "Invalid"}),
         // Updates at the end of the packet.
-        json!({"id": "mean", "type": "Aggregate", "input_signal": "a", "mode": "mean"}),
-        json!({"id": "count", "type": "Aggregate", "input_signal": "a", "mode": "count"}),
+        json!({"id": "stats", "type": "RunningStats", "input_signal": "a"}),
         json!({"id": "time", "type": "TimeClock", "interval_seconds": 1.0}),
         json!({"id": "always", "type": "Constant", "value": 1.0}),
         json!({"id": "never", "type": "Constant", "value": 0.0}),
@@ -261,7 +260,7 @@ fn every_clock() -> Vec<Json> {
         json!({"id": "validity", "type": "Cond", "condition": "trade.quantity",
                "signal_if_true": "one", "signal_if_false": "off"}),
         formula("impulse", "s0", &["trade.quantity"]),
-        formula("packet", "mod(s0, 2) == 0", &["count"]),
+        formula("packet", "mod(s0, 2) == 0", &["stats.count"]),
         // Moves with the input, and is invalid while either book is empty.
         formula("price", "s0 > s1", &["a", "b"]),
         // Turned on by a gated signal, so one event crosses two gates.
@@ -273,7 +272,7 @@ fn every_clock() -> Vec<Json> {
         for (name, input) in [
             ("a", "a"),
             ("qty", "trade.quantity"),
-            ("mean", "mean"),
+            ("mean", "stats.mean"),
             ("self", clock),
         ] {
             for kind in ["Gated", "Checked", "GatedCleanup", "CheckedCleanup"] {

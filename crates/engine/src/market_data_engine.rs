@@ -2655,6 +2655,23 @@ mod scalar_feed_tests {
     use serde_json::json;
 
     #[test]
+    fn tick_feeds_must_supply_the_subscribed_events() {
+        for (signal, reason) in [
+            (json!({"id":"close", "type":"Candle", "instrument":"EX.A"}),
+             "historical candle replay"),
+            (json!({"id":"price", "type":"ExternalScalar", "instrument":"EX.B", "key":"price"}),
+             "missing feed for EX.B"),
+        ] {
+            let config: SignalConfig = serde_json::from_value(signal).unwrap();
+            let id = config.id.as_ref().unwrap().as_str();
+            let error = MarketDataEngine::from_signal_configs(
+                std::slice::from_ref(&config), ["EX.A".into()], &SignalRegistry::with_builtins(),
+            ).err().unwrap().to_string();
+            assert!(error.contains(id) && error.contains(reason), "{error}");
+        }
+    }
+
+    #[test]
     fn snapshots_keep_invalid_columns_but_skip_unknown_ids() {
         let id = SignalId::from("price");
         let unknown = SignalId::from("unknown");
@@ -2665,7 +2682,7 @@ mod scalar_feed_tests {
         let mut engine = MarketDataEngine::from_signal_configs(
             &[config], [instrument.clone()], &SignalRegistry::with_builtins(),
         ).unwrap();
-        let index = engine.signal_index(&id).unwrap();
+        let index = engine.signal_graph.require_column(&id, "price").unwrap();
         let mut values = engine.signal_snapshots_for([&id, &unknown]);
         assert_eq!(values, BTreeMap::from([(id.clone(), None)]));
         values.insert(unknown.clone(), Some(SignalValue::Number(5.0)));

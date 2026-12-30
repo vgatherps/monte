@@ -9,7 +9,8 @@ from monte.signals import (
     Accumulator,
     AggressorTrade,
     Aggregate,
-    BollingerBand,
+    RunningStats,
+    BollingerBands,
     RollingRank,
     BookField,
     Cond,
@@ -73,12 +74,15 @@ class SignalDependencyTests(unittest.TestCase):
         self.assertEqual(closure, [price.id, left.signals[1].id, left.id, right.id, root.id])
         self.assertEqual(digest.call_count, 6)
 
-    def test_signal_keys_distinguish_types_and_values(self) -> None:
+    def test_signal_keys_distinguish_types_values_and_selected_outputs(self) -> None:
         raw = [Signal("Raw", {"value": value}) for value in (1, 1.0, True)]
         self.assertNotEqual(raw[0], raw[1])
         self.assertNotEqual(raw[0], raw[2])
         self.assertNotEqual(raw[0], Number("Raw", {"value": 1}))
-        self.assertEqual(len(set(raw)), 3)
+        bands = BollingerBands(1, 1, 10, 2)
+        keys = {*raw, bands.upper, bands.lower}
+        self.assertEqual(len(keys), 5)
+        self.assertIn(BollingerBands(1, 1, 10, 2).upper, keys)
 
     def test_equal_graphs_can_be_used_as_dictionary_keys(self) -> None:
         price = Midpoint("EX.A")
@@ -190,16 +194,16 @@ class SignalDependencyTests(unittest.TestCase):
         weight = Constant(2)
         signals = [
             Accumulator(price, clock, clock),
-            Aggregate(price, "sum", clock),
+            RunningStats(price, clock).sum,
             Hold(price, clock),
             TimeLag(price, 1),
+            BollingerBands(price, clock, length, weight).upper,
             PreviousPacket(price),
             Cond(clock, price, weight),
             EMA(price, clock, length),
             EWCovariance(price, weight, clock),
             WeightedEMA(price, weight, clock, length),
-            BollingerBand(price, clock, length, weight, "upper"),
-            BollingerBand(price, clock, length, weight, "percent_b", min_std=weight),
+            BollingerBands(price, clock, length, weight, min_std=weight).percent_b,
             RollingRank(price, clock, 20),
             VolumeClockedEMA(price, weight, length),
             ImpliedApy(price, expiry_s=1_900_000_000),
@@ -216,7 +220,7 @@ class SignalDependencyTests(unittest.TestCase):
             for field, value in signal.params.items():
                 if isinstance(value, Signal):
                     invalid = value.to_json()
-                    expected = "Number" if isinstance(signal, (Accumulator, Hold, PreviousPacket, TimeLag, Cond, EMA, WeightedEMA, VolumeClockedEMA, TreeEnsemble)) else "Signal"
+                    expected = {"moments": "CovarianceMoments", "window": "WindowSamples"}.get(field, "Number")
                     message = rf"{field} must be a {expected}"
                 elif field == "signals":
                     invalid = [price, weight.to_json()]
@@ -253,10 +257,18 @@ class SignalDependencyTests(unittest.TestCase):
                 with self.assertRaisesRegex(TypeError, "signals must be a sequence"):
                     LinearCombination([1] * len(signals), signals)
 
+    def test_aggregate_selects_a_running_stat_and_keeps_the_window(self) -> None:
+        price, clock = Midpoint("KURU2.MONUSDC"), TimeClock(1)
+        self.assertEqual(Aggregate(price, "mean", clock, 42), RunningStats(price, clock, 42).mean)
+        with self.assertRaisesRegex(ValueError, "mode"):
+            Aggregate(price, "median")
+        with self.assertRaisesRegex(ValueError, "start_ns"):
+            RunningStats(price, start_ns=-1)
+
     def test_only_optional_dependencies_accept_none(self) -> None:
         price = Midpoint("KURU2.MONUSDC")
         clock = TimeClock(1)
         self.assertIsNone(Accumulator(price, clock, None).reset_signal)
-        self.assertIsNone(Aggregate(price, "sum", None).sample_signal)
+        self.assertIsNone(RunningStats(price, None).sample_signal)
         with self.assertRaisesRegex(TypeError, "clock must be a Number"):
             EMA(price, None, Constant(10))

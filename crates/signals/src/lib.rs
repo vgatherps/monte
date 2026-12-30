@@ -284,19 +284,20 @@ pub use profile::{
     format_profile_duration, format_profile_ns, profile_start, record_profile_counter,
     write_indented_profile_counter_line, write_profile_counter_line,
 };
-pub use signals::PropagationGate;
 use signals::{
     AccumulatorSignal, AggressorTradeSignal, AmountBaseSignal, AmountNormalizedSignal,
-    AmountNotionalSignal, BlockchainSignal, BollingerBandFactory, BookActivitySignal,
+    AmountNotionalSignal, BlockchainSignal, BollingerBandsSignal, BookActivitySignal,
     BookCurveFarPriceSignal, BookCurveNearPriceSignal, BookDiffSignal, BookLevelPriceSignal,
-    BookLevelQuantitySignal, CondSignal, ConstantSignal, EmaSignal, ExpressionSignal,
-    ExternalScalarSignal, InvalidSignal, LinearCombinationSignal, MarketDataCountsSignal,
-    MicropriceSignal, MidpointSignal, NowSignal, OfiAddSignal, OfiCancelSignal, OfiNetSignal,
-    PriceForNotionalSignal, PriceForRestingQuantitySignal, PriceForSizeSignal,
+    BookLevelQuantitySignal, CandleSignal, CondSignal, ConstantSignal, EmaSignal, EwBetaSignal,
+    EwCorrSignal, EwCovSignal, EwMomentsSignal, EwResidualSignal, ExpressionSignal,
+    ExternalScalarSignal, ImpliedApySignal, InvalidSignal, LinearCombinationSignal,
+    MarketDataCountsSignal, MicropriceSignal, MidpointSignal, NowSignal, OfiAddSignal,
+    OfiCancelSignal, OfiNetSignal, PriceForNotionalSignal, PriceForRestingQuantitySignal,
+    PriceForSizeSignal, RealizedApySignal, RollingWindowSignal, RunningStatsSignal,
     SignedPowerNotionalImpulseSignal, TimeClockSignal, TimeLagSignal, TimeToExpirySignal,
     ToNumberSignal, TradeImpactBpsImpulseSignal, TradePacketSignal, TradeSignal,
-    TreeEnsembleSignal, VolumeClockedEmaSignal, WeightedEmaSignal, build_aggregate_signal,
-    build_candle_field_signal, build_implied_apy_signal, build_realized_apy_signal,
+    TreeEnsembleSignal, VolumeClockedEmaSignal, WeightedEmaSignal, WindowLatestSignal,
+    WindowMedianSignal, WindowQ25Signal, WindowQ75Signal, WindowRankSignal,
 };
 pub use signals::{Hold, PreviousPacket};
 
@@ -700,6 +701,18 @@ impl SignalRegistry {
         registry.register_signal::<AmountBaseSignal>();
         registry.register_signal::<AmountNotionalSignal>();
         registry.register_signal::<AmountNormalizedSignal>();
+        registry.register_signal::<RollingWindowSignal>();
+        registry.register_signal::<WindowRankSignal>();
+        registry.register_signal::<WindowQ25Signal>();
+        registry.register_signal::<WindowMedianSignal>();
+        registry.register_signal::<WindowQ75Signal>();
+        registry.register_signal::<WindowLatestSignal>();
+        registry.register_signal::<EwMomentsSignal>();
+        registry.register_signal::<EwCovSignal>();
+        registry.register_signal::<EwBetaSignal>();
+        registry.register_signal::<EwCorrSignal>();
+        registry.register_signal::<EwResidualSignal>();
+        registry.register_signal::<RealizedApySignal>();
         registry.register_signal::<MidpointSignal>();
         registry.register_signal::<MicropriceSignal>();
         registry.register_signal::<PriceForSizeSignal>();
@@ -714,9 +727,11 @@ impl SignalRegistry {
         registry.register_signal::<TimeClockSignal>();
         registry.register_signal::<EmaSignal>();
         registry.register_signal::<WeightedEmaSignal>();
+        registry.register_signal::<BollingerBandsSignal>();
         registry.register_signal::<VolumeClockedEmaSignal>();
         registry.register_signal::<ExpressionSignal>();
         registry.register_signal::<AccumulatorSignal>();
+        registry.register_signal::<RunningStatsSignal>();
         registry.register_signal::<Hold<f64>>();
         registry.register_signal::<Hold<i128>>();
         registry.register_signal::<Hold<String>>();
@@ -727,6 +742,7 @@ impl SignalRegistry {
         registry.register_signal::<BookLevelQuantitySignal>();
         registry.register_signal::<BookCurveNearPriceSignal>();
         registry.register_signal::<BookCurveFarPriceSignal>();
+        registry.register_signal::<CandleSignal>();
         registry.register_signal::<BookDiffSignal>();
         registry.register_signal::<OfiAddSignal>();
         registry.register_signal::<OfiCancelSignal>();
@@ -740,17 +756,11 @@ impl SignalRegistry {
         registry.register_signal::<NowSignal>();
         registry.register_signal::<ToNumberSignal>();
         registry.register_signal::<TimeToExpirySignal>();
+        registry.register_signal::<ImpliedApySignal>();
         registry.register_signal::<TreeEnsembleSignal>();
         registry.register_signal::<TimeLagSignal>();
         registry.register_signal::<SignedPowerNotionalImpulseSignal>();
         registry.register_signal::<TradeImpactBpsImpulseSignal>();
-        registry.register_factory::<signals::EwCovarianceFactory>("EWCovariance");
-        registry.register_factory::<BollingerBandFactory>("BollingerBand");
-        registry.register_factory::<signals::RollingRankFactory>("RollingRank");
-        registry.register("Aggregate", build_aggregate_signal);
-        registry.register("CandleField", build_candle_field_signal);
-        registry.register("ImpliedApy", build_implied_apy_signal);
-        registry.register("RealizedApy", build_realized_apy_signal);
         registry
     }
 

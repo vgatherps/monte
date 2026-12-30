@@ -1410,15 +1410,18 @@ fn written_valid_ignores_stale_inputs_even_when_notifications_are_filtered() {
 
 #[test]
 fn unknown_settings_are_refused() {
-    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
-        {"type":"Constant", "id":"flow", "value":1, "powr":3}
-    ]))
-    .unwrap();
-    let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "signal flow invalid field powr: unknown setting"
-    );
+    let registry = SignalRegistry::with_builtins();
+    for config in [
+        json!({"type":"Constant", "id":"flow", "value":1, "powr":3}),
+        json!({"type":"RunningStats", "id":"flow", "input_signal":"x", "powr":3}),
+    ] {
+        let config = serde_json::from_value(config).unwrap();
+        let error = SignalGraph::from_configs(&[config], &registry).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "signal flow invalid field powr: unknown setting"
+        );
+    }
 }
 
 #[test]

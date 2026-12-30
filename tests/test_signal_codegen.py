@@ -6,6 +6,7 @@ import unittest
 
 from monte._cargo import SIGNAL_SAMPLING_BINARY_ENV, prebuilt_binary_override
 from monte.signals import (
+    BollingerBands,
     BookDiff,
     Constant,
     Midpoint,
@@ -14,6 +15,7 @@ from monte.signals import (
     Number,
     Signal,
     Text,
+    TimeClock,
     generated,
     deserialize_signal,
     registered_signal_types,
@@ -355,7 +357,7 @@ class SignalCodegenTests(unittest.TestCase):
         namespace = {"__name__": __name__}
         exec(source, namespace)
         mixed = namespace["Mixed"]()
-        for signal in (Midpoint("EX.A"), mixed, mixed.count):
+        for signal in (Midpoint("EX.A"), BollingerBands(1, 1, 10, 2), mixed, mixed.count):
             with self.subTest(signal=signal.name):
                 with self.assertRaises(AttributeError):
                     signal.foo = 1
@@ -409,3 +411,10 @@ class SignalCodegenTests(unittest.TestCase):
                 LinearCombination(invalid, [])
             with self.assertRaises(ValueError):
                 TreeEnsemble([], invalid)
+
+    def test_labels_omit_defaults_and_keep_selected_output(self):
+        band = BollingerBands(Midpoint("OKX.MONUSDT"), TimeClock(1), Constant(10), Constant(2)).lower
+        self.assertEqual(
+            band.readable_str(),
+            "BollingerBands(input=Midpoint, clock=TimeClock, length=10, num_std=2).lower",
+        )

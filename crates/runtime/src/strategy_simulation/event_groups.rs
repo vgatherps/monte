@@ -205,9 +205,10 @@ mod tests {
         let mut signals = vec![
             json!({"id": "Midpoint:m", "type": "Midpoint", "instrument": REFERENCE}),
             json!({"id": "TimeLag:l", "type": "TimeLag", "input": "Midpoint:m", "lag_seconds": 1.0}),
+            json!({"id": "RunningStats:r", "type": "RunningStats", "input_signal": "TimeLag:l"}),
             json!({
                 "id": "Sum:s", "type": "LinearCombination",
-                "weights": [0.5, 0.5], "signals": ["Midpoint:m", "TimeLag:l"],
+                "weights": [0.5, 0.5], "signals": ["Midpoint:m", "RunningStats:r.mean"],
             }),
         ];
         if let Some(interval) = clock_s {
@@ -256,15 +257,18 @@ mod tests {
         };
         assert_eq!(
             ids(&strategies[0]),
-            ["Midpoint:m", "TimeLag:l#0", "Sum:s#0"]
+            ["Midpoint:m", "TimeLag:l#0", "RunningStats:r#0", "Sum:s#0"]
         );
         assert_eq!(ids(&strategies[2]), ids(&strategies[0]));
         assert_eq!(
             ids(&strategies[1]),
-            ["Midpoint:m", "TimeLag:l#1", "Sum:s#1", "TimeClock:c"]
+            ["Midpoint:m", "TimeLag:l#1", "RunningStats:r#1", "Sum:s#1", "TimeClock:c"]
         );
-        let mut id = "Sum:s#1".into();
-        original_id(&groups.copies[1], &mut id);
-        assert_eq!(id, "Sum:s".into());
+        assert_eq!(strategies[1].signals[3].params["signals"][1], "RunningStats:r#1.mean");
+        for (copy, original) in [("Sum:s#1", "Sum:s"), ("RunningStats:r#1.mean", "RunningStats:r.mean")] {
+            let mut id = copy.into();
+            original_id(&groups.copies[1], &mut id);
+            assert_eq!(id.as_str(), original);
+        }
     }
 }

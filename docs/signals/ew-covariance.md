@@ -10,27 +10,21 @@ fitted value.
 The slope has units of `y` per unit of `x`, the residual has units of `y`,
 and covariance has units of `x` times `y`. Correlation and R² are dimensionless.
 
-## Subscriptions, Callbacks, And Skip Logic
+## Sampling and state
 
-- **Signal dependencies:** `x`, `y`, and `clock` (deduplicated if any share an
-  ID). `x` and `y` must be declared in `dependencies()` so `EWCovariance` can
-  read their latest snapshots from `SignalContext` on clock ticks.
-- **Feed subscriptions:** None (derived signal; never subscribes to raw book or
-  trade feeds, `on_after_packet`, or global `now` — `now_subscribed() == false`).
-- **Clock behavior** — On a value or validity change to any dependency,
-  the signal checks whether `clock` is valid, finite and nonzero. If it is
-  inactive, the callback returns before reading `x` or `y` or borrowing shared
-  state. A clock that stays nonzero allows subsequent input changes to trigger
-  samples. A nonzero clock becoming valid can also trigger a sample without
-  changing its value.
-- **One sample per tick** — Use a pulse clock such as `TimeClock`. Its cleanup
-  resets it to zero, so input changes between ticks do no work beyond the
-  clock check. The output holds its level between samples and across
-  after-packet impulse resets.
-- **Shared state** — Siblings with the same `(x, y, clock, half_life_s, demean)`
-  share moments even when output thresholds differ. `PropagationGate` runs
-  the update once per propagation. After a valid sample, callbacks with
-  `now <= last_ts` leave the state unchanged.
+`EWMoments` reads `x`, `y` and `clock`. A change in value or validity
+on any input can trigger a sample while `clock` is valid, finite and nonzero.
+After a valid sample, the next timestamp must be later than the previous one.
+
+Use a pulse such as `TimeClock` for one sample per tick. The output holds
+when the pulse returns to zero and between ticks. If the clock stays nonzero,
+changes to `x` or `y` can trigger more samples.
+
+`EWCovariance` builds one `EWMoments` node for each combination of `x`,
+`y`, `clock`, `half_life_s` and `demean`. `EWCov`, `EWBeta`, `EWCorr` and
+`EWResidual` read those same moments, even when their thresholds differ.
+`min_samples` and `min_w_sum` apply to each reader. `min_var` applies to all
+except `EWCov`. The `r2` output squares `EWCorr` with an `Expression`.
 
 ## Parameters
 
@@ -61,7 +55,8 @@ EWCovariance(
 | `demean` | `bool` | `True` | When `True`, estimates EW means online (Finch central moments). When `False`, fixes `mean_x = mean_y = 0` and computes uncentered EW second moments (`residual = y - beta * x`), reducing variance for zero-mean short-horizon returns. |
 | `min_w_sum` | `int \| float` | `0.0` | Minimum decayed weight required for valid output (finite, `>= 0`). Only values above 1 can require re-warming after a gap. |
 
-Python raises `TypeError` if `x`, `y`, or `clock` is not a Signal. Invalid
+`x`, `y` and `clock` take a Signal or a plain number. Anything else raises
+`TypeError`. Invalid
 keyword parameter types or out-of-range values raise `ValueError`. Rust
 reports invalid configuration through `BuildError`.
 
@@ -154,4 +149,4 @@ print(beta.id, corr.id, resid.id)
 
 - [TimeClock](time-clock.md) supplies regular sampling pulses.
 - [EMA](ema.md) smooths a single input.
-- [BollingerBand](bollinger-band.md) measures dispersion around a moving average.
+- [BollingerBands](bollinger-band.md) measures dispersion around a moving average.
