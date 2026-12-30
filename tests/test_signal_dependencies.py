@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from monte._hashing import canonical_json_digest
+from monte.strategy import Aggressor
 from monte.signals import (
     Accumulator,
     Aggregate,
@@ -120,6 +121,12 @@ class SignalDependencyTests(unittest.TestCase):
             if Constant(1):
                 self.fail("signal chose a branch while building the graph")
 
+
+    def test_valuation_must_be_numeric(self) -> None:
+        with self.assertRaisesRegex(TypeError, "valuation.*Changes"):
+            Aggressor(Signal("Changes"), "EX.A", 1, 1, 1, 0, 0)
+        with self.assertRaisesRegex(TypeError, r"valuation.*Constant\(100\)"):
+            Aggressor(100, "EX.A", 1, 1, 1, 0, 0)
 
     def test_exclude_own_orders_is_a_different_signal_only_when_set(self) -> None:
         name = "BINANCE.BTCUSDTP"

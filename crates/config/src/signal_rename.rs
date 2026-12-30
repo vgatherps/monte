@@ -3,30 +3,28 @@
 use crate::{ActorConfig, EdgeConfig, PriceSignalConfig, StrategyConfig};
 use monte_core::SignalId;
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 impl StrategyConfig {
-    /// Give each Signal in `renames` its new ID, where it is defined and
-    /// everywhere the strategy refers to it.
+    /// Rename Signals where they are defined and everywhere they are read.
     ///
     /// `reads` says whether the first Signal takes the second as an input. A
     /// param can also hold plain text that matches an ID, such as the `key` of
     /// an `ExternalScalar`, which must stay as it is.
     pub fn rename_signals(
         &mut self,
-        renames: &BTreeMap<SignalId, SignalId>,
+        renamed: impl Fn(&SignalId) -> Option<SignalId>,
         reads: impl Fn(&SignalId, &SignalId) -> bool,
     ) {
         let rename = |id: &mut SignalId| {
-            if let Some(new) = renames.get(id) {
-                *id = new.clone();
+            if let Some(new) = renamed(id) {
+                *id = new;
             }
         };
         for signal in &mut self.signals {
             let Some(id) = &mut signal.id else {
                 continue;
             };
-            let new_input = |input: &SignalId| renames.get(input).filter(|_| reads(id, input));
+            let new_input = |input: &SignalId| if reads(id, input) { renamed(input) } else { None };
             for value in signal.params.values_mut() {
                 rename_inputs(value, &new_input);
             }
@@ -62,7 +60,7 @@ impl StrategyConfig {
 }
 
 /// A Signal's params name its inputs by ID, at any depth.
-fn rename_inputs<'a>(value: &mut Value, new_input: &impl Fn(&SignalId) -> Option<&'a SignalId>) {
+fn rename_inputs(value: &mut Value, new_input: &impl Fn(&SignalId) -> Option<SignalId>) {
     match value {
         Value::String(id) => {
             if let Some(new) = new_input(&SignalId::from(id.as_str())) {
@@ -119,7 +117,7 @@ mod tests {
         };
         let mut renamed = config("TimeLag:l");
         renamed.rename_signals(
-            &BTreeMap::from([("TimeLag:l".into(), "TimeLag:other".into())]),
+            |id| (id.as_str() == "TimeLag:l").then(|| "TimeLag:other".into()),
             |signal, input| *signal == "Sum:s".into() && *input == "TimeLag:l".into(),
         );
         assert_eq!(renamed, config("TimeLag:other"));
