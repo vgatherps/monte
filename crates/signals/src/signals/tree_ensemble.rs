@@ -198,10 +198,10 @@ impl TreeEnsembleSignal {
             }
         }
         for (slot, input) in self.feature_buf.iter_mut().zip(&self.inputs) {
-            match ctx.valid_finite_number(input) {
-                Some(value) => *slot = Some(value as f32),
-                None if self.allow_missing => *slot = None,
-                None => return self.set_number_and_validity(None),
+            let value = ctx.numeric_or_nan(input) as f32;
+            *slot = value.is_finite().then_some(value);
+            if slot.is_none() && !self.allow_missing {
+                return self.set_number_and_validity(None);
             }
         }
         let next = self.evaluate_features(&self.feature_buf);
@@ -809,6 +809,35 @@ mod tests {
         let updates = apply_book(&mut runtime, "EX.B", 24.0, 26.0);
         assert_notification(&updates, "TreeEnsemble:m", true, false);
         assert_signal_number_close(&runtime, "TreeEnsemble:m", 4.25);
+    }
+
+    #[test]
+    fn feature_overflow_in_f32_counts_as_missing() {
+        let ensemble = |id, allow_missing| {
+            signal_config(
+                id,
+                "TreeEnsemble",
+                vec![
+                    ("signals", json!(["Constant:large", "Constant:other"])),
+                    ("trees", sample_two_tree_param()),
+                    ("allow_missing", json!(allow_missing)),
+                ],
+            )
+        };
+        let runtime = SignalGraph::from_configs(
+            &[
+                signal_config("Constant:large", "Constant", vec![("value", json!(1e40))]),
+                signal_config("Constant:other", "Constant", vec![("value", json!(25.))]),
+                ensemble("TreeEnsemble:strict", false),
+                ensemble("TreeEnsemble:missing", true),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        assert!(!runtime.is_valid(&SignalId::from("TreeEnsemble:strict")));
+        // Missing f0 goes right in tree 0 (3.5) but left in tree 1 (-0.5).
+        assert_signal_number_close(&runtime, "TreeEnsemble:missing", 3.);
     }
 
     #[test]
