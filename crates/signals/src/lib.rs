@@ -136,12 +136,43 @@ pub mod params;
 /// ```
 /// ```compile_fail
 /// use monte_signals::prelude::*;
+/// #[derive(Params)] struct Pulse { interval: u64 }
+/// #[derive(Io)] struct Ports<'a> { out: Output<'a, f64> }
+/// #[signal(name = "Pulse", params = Self)]
+/// impl Pulse {
+///     #[on(clock(interval))]
+///     fn update(&mut self, io: Ports<'_>) { io.out.write(1.); }
+///     #[on(clock_reset)]
+///     fn reset(&mut self, io: Ports<'_>) { io.out.write(0.); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
 /// #[derive(Io)] struct Ports<'a, const N: usize> { out: Output<'a, f64> }
 /// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct Ports<'a> { reset: ClockReset<'a>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(now)]
+///     fn sample(&mut self, io: Ports<'_>) { io.reset.schedule(); io.out.write(1.); }
+/// }
+/// ```
 pub mod prelude {
-    pub use crate::author::{AfterPacket, Input, Inputs, Now, Output, Setup, SignalConfig};
-    pub use crate::{BuildError, SignalRegistry, SignalValue};
-    pub use monte_core::InstrumentId;
+    pub use crate::author::{
+        AfterPacket, BookPricing, ClockReset, Input, Inputs, Now, Output, OwnOrders, Setup,
+        SignalConfig,
+    };
+    pub use crate::{
+        BookReach, BuildError, MarketDataUpdateFilter, OwnOrdersUpdate, SignalRegistry, SignalValue,
+    };
+    pub use monte_core::{Candle, InstrumentId};
+    pub use monte_feed::{
+        FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate,
+        MarketDataUpdate,
+    };
     pub use monte_signals_macros::{Choice, Io, Params, signal};
 }
 
@@ -172,7 +203,7 @@ impl Default for BookReach {
     }
 }
 
-pub use own_orders::{OwnLevel, OwnOrdersUpdate, OwnRestingOrders};
+pub use own_orders::{AdjustedLevel, OwnLevel, OwnOrdersUpdate, OwnRestingOrders};
 #[cfg(feature = "profiling")]
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
@@ -182,6 +213,7 @@ pub use profile::{
     format_profile_duration, format_profile_ns, profile_start, record_profile_counter,
     write_indented_profile_counter_line, write_profile_counter_line,
 };
+pub use signals::PropagationGate;
 use signals::{
     AggressorTradeFactory, BollingerBandFactory, PassiveOfiFactory, TradePacketFactory,
     build_accumulator_signal, build_aggregate_signal, build_blockchain_attr_signal,
@@ -196,7 +228,6 @@ use signals::{
     build_trade_impact_impulse_signal, build_tree_ensemble_signal, build_volume_clocked_ema_signal,
     build_weighted_ema_signal,
 };
-pub use signals::{PropagationGate, time_clock_interval_ns};
 
 /// Bitmask of [`monte_feed::MarketDataUpdatePayload`] kinds a signal wants
 /// delivered via [`Signal::on_market_data_update`].
@@ -266,6 +297,18 @@ impl BookReach {
         Self {
             levels,
             ..Self::BEST
+        }
+    }
+
+    pub fn adjusted(levels: usize, exclude_own: bool) -> Self {
+        let raw = if exclude_own {
+            own_orders::raw_depth(levels)
+        } else {
+            levels
+        };
+        Self {
+            own_levels: raw - levels,
+            ..Self::levels(raw)
         }
     }
 
@@ -1042,6 +1085,13 @@ impl SignalGraph {
         self.engine.profile.set_enabled(enabled);
     }
 
+    /// The node and, for a multiple-output node, the name of the selected output.
+    pub fn output_source(&self, slot: usize) -> (&SignalId, Option<&str>) {
+        let node = &self.engine.order[self.producers[slot]];
+        let name = self.engine.outputs[slot].as_str()[node.as_str().len()..].strip_prefix('.');
+        (node, name)
+    }
+
     pub fn signal_value_type_by_index(&self, index: usize) -> Option<ValueType> {
         match self.engine.data.types.get(index)? {
             PortType::Number => Some(ValueType::Number),
@@ -1482,9 +1532,8 @@ impl SignalGraph {
         self.clocks.keys().copied()
     }
 
-    /// A time-clock tick at `now_ns` on which the clocks with
-    /// `intervals_ns` fire. Only the subscribers to one of those intervals
-    /// get `on_time_clock`; the rest are not called.
+    /// Advance time to `now_ns` and run `#[on(clock(...))]` handlers
+    /// subscribed to the intervals in `intervals_ns`.
     pub fn on_time_clock(&mut self, now_ns: u64, intervals_ns: &[u64]) -> Vec<SignalNotification> {
         let mut notifications = Vec::new();
         #[cfg(feature = "profiling")]

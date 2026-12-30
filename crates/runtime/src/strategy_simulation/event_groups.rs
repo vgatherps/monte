@@ -66,7 +66,7 @@ impl CaseEvents {
                     .filter(|instrument| engine.feeds.contains_key(instrument))
                     .cloned()
                     .collect(),
-                clock_intervals_ns: EventLoopClockConfig::from_signal_configs(&strategy.signals)?
+                clock_intervals_ns: EventLoopClockConfig::from_graph(graph)
                     .time_clock_intervals()
                     .to_vec(),
             },

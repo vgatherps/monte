@@ -141,7 +141,9 @@ macro_rules! kinds {
 }
 kinds! {
     startup => Startup, change => Change, cleanup => Cleanup, ignore_cleanup => IgnoreCleanup,
-    before_end_of_packet => BeforeEndOfPacket, after_packet => AfterPacket, now => Now
+    before_end_of_packet => BeforeEndOfPacket, after_packet => AfterPacket, now => Now,
+    clock => Clock, clock_reset => ClockReset, book => Book, multi_book => MultiBook,
+    trade => Trade, scalar => Scalar, own_orders => OwnOrders, candle => Candle, market_data => MarketData
 }
 
 fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
@@ -175,6 +177,8 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let mut declared = std::collections::BTreeSet::new();
     let mut methods = Vec::new();
     let mut feed_fields = Vec::new();
+    let mut book = None;
+    let mut reach_declared = false;
     for item in &mut block.items {
         let ImplItem::Fn(method) = item else { continue };
         let id = &method.sig.ident;
@@ -182,6 +186,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             return Err(Error::new_spanned(id, "mark init with #[init]"));
         }
         let mut routes = Vec::new();
+        let mut payload = None;
         let mut on = false;
         for attr in &method.attrs {
             if attr.path().is_ident("init") {
@@ -201,31 +206,75 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 }
                 on = true;
                 attr.parse_nested_meta(|meta| {
-                    let token = meta
-                        .path
-                        .get_ident()
-                        .ok_or_else(|| meta.error("expected handler kind"))?;
+                    let token = meta.path.get_ident().ok_or_else(|| meta.error("expected handler kind"))?;
                     let kind = Kind::parse(token)?;
                     if !declared.insert(kind) {
                         return Err(meta.error("duplicate handler kind"));
                     }
-                    match kind {
-                        Startup | Change | Cleanup | Now | AfterPacket => {}
+                    let event = match kind {
+                        Startup | Change | Cleanup | Now | ClockReset | AfterPacket => None,
                         BeforeEndOfPacket => {
                             let enabled: Expr = if meta.input.peek(syn::token::Paren) {
                                 let arg;
                                 parenthesized!(arg in meta.input);
                                 let condition = arg.parse()?;
-                                if !arg.is_empty() {
-                                    return Err(arg.error("expected one subscription condition"));
-                                }
+                                if !arg.is_empty() { return Err(arg.error("expected one subscription condition")); }
                                 condition
-                            } else {
-                                syn::parse_quote!(true)
-                            };
+                            } else { syn::parse_quote!(true) };
                             feed_fields.push(quote!(before: #enabled,));
+                            None
                         }
                         IgnoreCleanup => return Ok(()),
+                        Clock => {
+                            let arg;
+                            parenthesized!(arg in meta.input);
+                            let key: Ident = arg.parse()?;
+                            if !arg.is_empty() { return Err(arg.error("expected one clock interval field")); }
+                            feed_fields.push(quote!(clock: ::core::option::Option::Some(self.#key),));
+                            None
+                        }
+                        Book => Some(quote!(Book(event) | Event::Books { last: event, .. })),
+                        MultiBook => Some(quote!(Books { batch: event, .. })),
+                        Trade => Some(quote!(Trade(event))),
+                        Scalar => Some(quote!(Scalar(event))),
+                        OwnOrders => Some(quote!(Orders(event))),
+                        Candle => Some(quote!(Candle(event))),
+                        MarketData => Some(quote!(Raw(event))),
+                    };
+                    if event.is_some() {
+                        payload = event;
+                        let arg;
+                        parenthesized!(arg in meta.input);
+                        let key: Ident = arg.parse()?;
+                        let ids = quote!(::monte_signals::author::Instruments::instruments(&self.#key).to_vec());
+                        if kind == MarketData {
+                            arg.parse::<syn::Token![,]>()?;
+                            let filter: Expr = arg.parse()?;
+                            feed_fields.push(quote!(market_data: ::core::option::Option::Some((#ids, #filter)),));
+                        } else if kind == OwnOrders {
+                            arg.parse::<syn::Token![,]>()?;
+                            let depth: Expr = arg.parse()?;
+                            feed_fields.push(quote!(own_orders: <::core::option::Option<[usize; 2]> as ::core::convert::From<_>>::from(#depth).map(|depth| (::monte_signals::author::Instruments::instruments(&self.#key).into(), depth)),));
+                        } else if matches!(kind, Book | MultiBook) {
+                            if !arg.is_empty() {
+                                if reach_declared { return Err(arg.error("declare book reach only once")); }
+                                reach_declared = true;
+                                arg.parse::<syn::Token![,]>()?;
+                                let reach: Expr = arg.parse()?;
+                                feed_fields.push(quote!(book_reach: #reach,));
+                            }
+                            match &book {
+                                Some(previous) if previous != &key => return Err(arg.error("book and multi_book must use the same instrument field")),
+                                Some(_) => {}
+                                None => {
+                                    feed_fields.push(quote!(book: #ids,));
+                                    book = Some(key);
+                                }
+                            }
+                        } else {
+                            feed_fields.push(quote!(#token: #ids,));
+                        }
+                        if !arg.is_empty() { return Err(arg.error("unexpected subscription argument")); }
                     }
                     routes.push(kind);
                     Ok(())
@@ -236,7 +285,21 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             if method.attrs.iter().any(|a| a.path().is_ident("init")) {
                 return Err(Error::new_spanned(id, "an initializer cannot be a handler"));
             }
-            let view = match method.sig.inputs.len() {
+            if payload.is_some() && routes.len() != 1 {
+                return Err(Error::new_spanned(
+                    id,
+                    "a callback taking an event cannot handle another route",
+                ));
+            }
+            if payload.is_some()
+                && !matches!(method.sig.inputs.last(), Some(FnArg::Typed(arg)) if matches!(*arg.ty, Type::Reference(_)))
+            {
+                return Err(Error::new_spanned(
+                    id,
+                    "feed callbacks take the event by reference as their last argument",
+                ));
+            }
+            let view = match method.sig.inputs.len() - usize::from(payload.is_some()) {
                 1 => None,
                 2 => {
                     let Some(FnArg::Typed(arg)) = method.sig.inputs.iter().nth(1) else {
@@ -256,7 +319,13 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                     ));
                 }
             };
-            let call = quote!(let () = node.signal.#id(#view););
+            let event = payload.map(|pattern| {
+                quote!({
+                    use ::monte_signals::author::Event;
+                    match frame.event { Event::#pattern => event, _ => ::core::unreachable!() }
+                })
+            });
+            let call = quote!(let () = node.signal.#id(#view #event););
             let call = match &view {
                 None => call,
                 Some(_) => quote! {
@@ -287,14 +356,18 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         return Err(error("change requires cleanup or ignore_cleanup"));
     }
     let after = has(AfterPacket);
+    let reset = has(ClockReset);
     if declared.len() == 1 && after {
         return Err(error("after_packet needs another handler to schedule it"));
     }
     let io = io.ok_or_else(|| error("at least one handler must take io"))?;
+    if reset && !has(Clock) {
+        return Err(error("clock_reset requires clock"));
+    }
     let group = |route: &Kind| match route {
         Startup => 0,
         Change => 1,
-        AfterPacket | Cleanup => 3,
+        AfterPacket | ClockReset | Cleanup => 3,
         _ => 2,
     };
     if has(Change)
@@ -377,7 +450,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             const CALLBACKS: &'static [::monte_signals::author::Callback] = {
                 ::monte_signals::author::Spec::check(
                     <<Self as ::monte_signals::Calculation>::Io<'static> as ::monte_signals::author::Io<'static>>::PORTS,
-                    #after,
+                    #after, #reset,
                 );
                 &[#(#callbacks),*]
             };
