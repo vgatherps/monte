@@ -286,15 +286,16 @@ pub use profile::{
 };
 pub use signals::PropagationGate;
 use signals::{
-    AccumulatorSignal, AggressorTradeFactory, BlockchainSignal, BollingerBandFactory, CondSignal,
-    ConstantSignal, EmaSignal, ExpressionSignal, ExternalScalarSignal, InvalidSignal,
-    LinearCombinationSignal, NowSignal, PassiveOfiFactory, TimeClockSignal, TimeLagSignal,
-    TimeToExpirySignal, ToNumberSignal, TradePacketFactory, TreeEnsembleSignal,
-    VolumeClockedEmaSignal, WeightedEmaSignal, build_aggregate_signal, build_book_field_signal,
-    build_candle_field_signal, build_implied_apy_signal, build_market_data_counter_signal,
-    build_microprice_signal, build_midpoint_signal, build_price_for_notional_signal,
-    build_price_for_resting_quantity_signal, build_price_for_size_signal,
-    build_realized_apy_signal, build_trade_attr_impulse_signal, build_trade_impact_impulse_signal,
+    AccumulatorSignal, AggressorTradeFactory, BlockchainSignal, BollingerBandFactory,
+    BookDiffSignal, CondSignal, ConstantSignal, EmaSignal, ExpressionSignal, ExternalScalarSignal,
+    InvalidSignal, LinearCombinationSignal, NowSignal, OfiAddSignal, OfiCancelSignal, OfiNetSignal,
+    TimeClockSignal, TimeLagSignal, TimeToExpirySignal, ToNumberSignal, TradePacketFactory,
+    TreeEnsembleSignal, VolumeClockedEmaSignal, WeightedEmaSignal, build_aggregate_signal,
+    build_book_field_signal, build_candle_field_signal, build_implied_apy_signal,
+    build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
+    build_price_for_notional_signal, build_price_for_resting_quantity_signal,
+    build_price_for_size_signal, build_realized_apy_signal, build_trade_attr_impulse_signal,
+    build_trade_impact_impulse_signal,
 };
 pub use signals::{Hold, PreviousPacket};
 
@@ -705,6 +706,10 @@ impl SignalRegistry {
         registry.register_signal::<PreviousPacket<f64>>();
         registry.register_signal::<PreviousPacket<i128>>();
         registry.register_signal::<PreviousPacket<String>>();
+        registry.register_signal::<BookDiffSignal>();
+        registry.register_signal::<OfiAddSignal>();
+        registry.register_signal::<OfiCancelSignal>();
+        registry.register_signal::<OfiNetSignal>();
         registry.register_signal::<BlockchainSignal>();
         registry.register_signal::<ExternalScalarSignal>();
         registry.register_signal::<NowSignal>();
@@ -727,7 +732,6 @@ impl SignalRegistry {
         registry.register("BookField", build_book_field_signal);
         registry.register("CandleField", build_candle_field_signal);
         registry.register_factory::<signals::BookActivityFactory>("BookActivityImpulse");
-        registry.register_factory::<PassiveOfiFactory>("PassiveOFIImpulse");
         registry.register("TradeAttrImpulse", build_trade_attr_impulse_signal);
         registry.register_factory::<TradePacketFactory>("TradePacketAccumulatorImpulse");
         registry.register_factory::<AggressorTradeFactory>("AggressorTradeImpulse");

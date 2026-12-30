@@ -22,8 +22,8 @@ mod market_data_counter;
 mod microprice;
 mod midpoint;
 mod now;
+mod ofi;
 mod passive_flow;
-mod passive_ofi_impulse;
 mod previous_packet;
 mod price_for_notional;
 mod price_for_resting_quantity;
@@ -63,7 +63,7 @@ pub(crate) use market_data_counter::build_market_data_counter_signal;
 pub(crate) use microprice::build_microprice_signal;
 pub(crate) use midpoint::build_midpoint_signal;
 pub(crate) use now::NowSignal;
-pub(crate) use passive_ofi_impulse::PassiveOfiFactory;
+pub(crate) use ofi::{BookDiffSignal, OfiAddSignal, OfiCancelSignal, OfiNetSignal};
 pub use previous_packet::PreviousPacket;
 pub(crate) use price_for_notional::build_price_for_notional_signal;
 pub(crate) use price_for_resting_quantity::build_price_for_resting_quantity_signal;
@@ -80,6 +80,14 @@ pub(crate) use trade_packet_accumulator_impulse::TradePacketFactory;
 pub(crate) use tree_ensemble::TreeEnsembleSignal;
 pub(crate) use volume_clocked_ema::VolumeClockedEmaSignal;
 pub(crate) use weighted_ema::WeightedEmaSignal;
+
+#[inline]
+fn side_sign(side: monte_core::Side) -> f64 {
+    match side {
+        monte_core::Side::Buy => 1.0,
+        monte_core::Side::Sell => -1.0,
+    }
+}
 
 /// Deduplicates `on_signal_update` and `on_signal_valid_update` calls within a
 /// single dependency propagation pass.

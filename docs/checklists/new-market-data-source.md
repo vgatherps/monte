@@ -441,7 +441,7 @@ clock samples. Exclude warm-up and check counter baselines at hour boundaries.
   - top-of-book & imbalance: `Midpoint`, `Microprice`
     (`exclude_own_orders=True`), and `TopOfBookImbalanceFitSignal`;
   - depth walk: `PriceForNotionalFitSignal` (e.g. `max_depth_bps=25`);
-  - book-change order flow: `PassiveOFIImpulse`;
+  - book-change order flow: `OFINet`;
   - trade flow: `TradeFlowImbalanceFitSignal` and
     `EventWeightedEMATradePriceFitSignal` (or `CumulativeTradeVolumeFitSignal`),
   sampled on a lightweight `ClockSampler` (e.g. 1s) so CSV serialization does

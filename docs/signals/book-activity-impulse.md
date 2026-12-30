@@ -119,7 +119,7 @@ holding 10 units. Total notional depth is 4,020.
 
 ## Related Signals
 
-- [PassiveOFIImpulse](passive-ofi-impulse.md) measures directional pressure.
+- [PassiveOFIImpulse](ofi.md) measures directional pressure.
   Its top-level mode weights prices by inverse rank and publishes provisional
   trade deductions. The two Signals share price comparison and matching code.
 - [TradePacketAccumulatorImpulse](trade-packet-accumulator-impulse.md) measures

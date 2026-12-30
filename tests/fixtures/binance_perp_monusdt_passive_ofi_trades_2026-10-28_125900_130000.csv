@@ -1,4 +1,4 @@
-timestamp,TradeSampler:84e825bcd6d568eb,best_bid_price_0,best_ask_price_0,trade_signed_quantity,trade_price,PassiveOFIImpulse:94c2d7199e25d3cf,PassiveOFIImpulse:1d42efad3a4dc573,PassiveOFIImpulse:8b13e4850af3fee7
+timestamp,TradeSampler:84e825bcd6d568eb,best_bid_price_0,best_ask_price_0,trade_signed_quantity,trade_price,OFICancel:52c579544f2a1d7e.total,OFICancel:52c579544f2a1d7e.queue,OFICancel:52c579544f2a1d7e.reprice
 1793192347922456045,1,0.02119,0.0212,490,0.0212,0,0,0
 1793192351036043722,1,0.02119,0.0212,238,0.0212,0,0,0
 1793192351036079972,1,0.02119,0.0212,6402,0.0212,0,0,0

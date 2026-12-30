@@ -111,7 +111,7 @@ Rank performance improvements by the size and reach of the improvement.
   by commas when there are several. Follow this example from the changelog.
 
   ```md
-  - **[`PassiveOFIImpulse`](signals/passive-ofi-impulse.md)** now matches trades to book reductions at the execution price ([#901](https://github.com/monad-xyz/monte/pull/901)).
+  - **[`PassiveOFIImpulse`](signals/ofi.md)** now matches trades to book reductions at the execution price ([#901](https://github.com/monad-xyz/monte/pull/901)).
   ```
 
 - Check versions, dates, heading order, bullet priority, and links. Review the

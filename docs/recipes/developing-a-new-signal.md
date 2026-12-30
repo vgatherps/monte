@@ -1,8 +1,8 @@
-# Developing a New Signal: PassiveOFIImpulse
+# Developing a New Signal: Order Flow Imbalance
 
 [Writing A New Signal](../core-workflow/writing-a-new-signal.md) covers the
 Rust and Python APIs for adding a Signal. This walkthrough shows how we
-researched and built [`PassiveOFIImpulse`](../signals/passive-ofi-impulse.md)
+researched and built [`OFINet`](../signals/ofi.md)
 on real market data.
 
 Sometimes a price move up happens because of a buy trade. Other times it
@@ -61,15 +61,15 @@ genuinely useful.
 Here is an illustrative 200 ms sequence on a liquid centralized exchange when
 true value ticks up by 1–2 bps:
 
-| Time | Book event | `Midpoint` (`lead_mids`) | `Trade` impulse | `PassiveOFI` (`queue_cancel`) |
+| Time | Book event | `Midpoint` (`lead_mids`) | `Trade` impulse | Passive OFI |
 | --- | --- | ---: | ---: | ---: |
 | `0 ms` | BBO is `3000.00 × 50` / `3000.01 × 40` (bid price × size / ask price × size) | `3000.005` (`0 bps`) | `0` | `0` |
 | `40 ms` | Fast market makers spot an outside move and pull `32` off the `3000.01` ask to avoid getting sniped (filled at a stale price by a faster taker) | `3000.005` (`0 bps`) | `0` | **`+32`** |
-| `110 ms` | Another market maker adds `20` to the `3000.00` bid | `3000.005` (`0 bps`) | `0` | `+20` (`queue_add`) |
+| `110 ms` | Another market maker adds `20` to the `3000.00` bid | `3000.005` (`0 bps`) | `0` | `+20` (`OFIAdd.queue`) |
 | `180 ms` | A taker sweeps (aggressively fills all remaining size at) the last `8` at `3000.01`; BBO ticks to `3000.01 / 3000.02` | **`3000.015`** (`+0.33 bps`) | `+8` | `0` (trade excluded) |
 
 At `40 ms`, `lead_mids` is still flat because the ask level has not broken
-(been completely cleared) yet. `TradePacketAccumulatorImpulse` is still zero
+(been completely cleared) yet. `TradePacket` is still zero
 because no trade has printed. `Microprice` sees a thin ask, though it cannot
 tell whether that ask has been thin for ten seconds or five market makers just
 pulled their quotes at once.
@@ -121,42 +121,34 @@ additions). We started with two spatial scopes and two units:
 
 ### Keep the Rust Primitive Small and Compose in Python
 
-Instead of putting bucketing and smoothing inside Rust, we emit this
-packet-level impulse (`PassiveOFIImpulse`) and compose it with existing
-Signals in Python (`Accumulator`, `EMA`, `WeightedEMA`, `Expression`,
-`LinearCombination`, `EOPSignalSampler`). That lets you sweep decay horizons
-and compare parameterizations without recompiling Rust.
-
-```mermaid
-flowchart LR
-    MU["Book & trade updates in packet"] --> Imp["PassiveOFIImpulse\n(accumulates packet_ofi)"]
-    Imp --> EOP["Before-EOP consumers\n(Accumulator, EOPSignalSampler)"]
-    EOP --> AP["on_after_packet\n(resets impulse to 0.0)"]
-```
+`BookDiff` compares successive books. `OFINet` sums the signed changes in each
+packet. Keeping the clock and smoothing in Python lets us compare horizons
+without recompiling Rust.
 
 To turn the impulse into a time-decayed EMA at any horizon in Python, wire
 `Accumulator`, `TimeClock`, and `EMA` together:
 
 ```python
 import math
-from monte.signals import Accumulator, Constant, EMA, PassiveOFIImpulse, TimeClock
+from monte.signals import Accumulator, BookDiff, EMA, OFINet, TimeClock
 
 def passive_ofi_ema(
     instrument: str,
     horizon_s: float,
     dt_s: float = 0.1,
-    **ofi_kwargs,
+    power: float = 1.0,
+    **book_settings,
 ) -> EMA:
     clock = TimeClock(dt_s)
-    impulse = PassiveOFIImpulse(instrument, **ofi_kwargs)
+    impulse = OFINet(BookDiff(instrument, **book_settings), power=power)
     bucket = Accumulator(
         input_signal=impulse,
-        snap_signal=Constant(1.0),  # always nonzero: accumulate every packet's impulse
+        snap_signal=1.0,  # always nonzero: accumulate every packet's impulse
         reset_signal=clock,
     )
     alpha = 1.0 - math.exp(-dt_s / horizon_s)
     length = max(2.0, round(2.0 / alpha - 1.0, 2))  # EMA uses alpha = 2 / (length + 1)
-    return EMA(input=bucket, clock=clock, length=Constant(length))
+    return EMA(input=bucket, clock=clock, length=length)
 ```
 
 On each `TimeClock` tick, `on_time_clock` updates `EMA` while `bucket` still
@@ -218,7 +210,7 @@ Here is the full sequence of changes we made in this loop:
 
 | Problem we saw | What it looked like in the data | What we changed |
 | --- | --- | --- |
-| Aggressive fills | Double-counted `TradePacketAccumulatorImpulse` | Subtract same-packet trades with the leading-trade identity |
+| Aggressive fills | Double-counted `TradePacket` | Subtract same-packet trades with the leading-trade identity |
 | Target bounce | Inverted `t = -18` to `-46` weights | Target `Microprice(t + h) - Midpoint(t)` instead of `ΔMicroprice` |
 | Thin-book spikes | `10,000+` outliers blew up OOS MSE | Normalize by `max(prev_depth, new_depth)` |
 | Passive adds diluted cancels | 40–55% contemporaneous R², weak forward R² | Split `add` and `cancel` into separate components |
@@ -238,10 +230,10 @@ either the code has a bug or the hypothesis is wrong.
 
 Across 48 hours of MON recordings (`2026-12-05` and `2026-12-06`,
 `N = 17,218` non-overlapping 10-second windows per venue),
-`PassiveOFIImpulse` explained 2.5×–15× more contemporaneous variance than
+`OFINet` explained 2.5×–15× more contemporaneous variance than
 aggressive trade flow:
 
-| Venue | Trade Flow R² | `PassiveOFI` (notional, 15 bps) | `PassiveOFI` (normalized, 15 bps) |
+| Venue | Trade Flow R² | passive OFI (notional, 15 bps) | passive OFI (normalized, 15 bps) |
 | --- | ---: | ---: | ---: |
 | `BINANCE.MONUSDTP` | 16.5% | **54.6%** | 44.9% |
 | `BYBIT.MONUSDTP` | 11.8% | **52.7%** | 29.1% |
@@ -292,17 +284,14 @@ On an order book, cancels and adds come from different motives:
 - **Passive adds** mix real buying interest with slow spread-capture quotes
   and transient orders that often mean-revert when price does not follow.
 
-Summing them into `component="net"` forced both to share one weight and let
-adds dilute cancels. Splitting into `component="add"` (only passive joins —
-adding size at an existing price level — and price improvements — posting a new
-order inside the current BBO) and `component="cancel"` (only passive pulls,
-excluding trades) let the regression weight them separately.
+`OFINet` gives both the same weight. Using `OFIAdd(diff).total` and
+`OFICancel(diff).total` lets the regression weight them separately.
 
 Here is the 1-second Day 1 → Day 2 OOS R² lift over the baseline
 (`own_imb + lead_mids`), using `BINANCE.MONUSDTP`, `BYBIT.MONUSDTP`, and
 `OKX.MONUSDT` as leaders with `1s` / `2s` / `5s` EMAs:
 
-| Target (1s horizon) | Baseline (`own_imb + lead_mids`) | + Leader Trades | + Leader `PassiveOFI` |
+| Target (1s horizon) | Baseline (`own_imb + lead_mids`) | + Leader Trades | + Leader passive OFI |
 | --- | ---: | ---: | ---: |
 | `COINBASE.MONUSD` | 2.50% | 3.91% (+1.41%) | **6.38% (+3.88%)** |
 | `BYBIT.MONUSDTP` | 61.88% | 61.89% (+0.01%) | **63.31% (+1.43%)** |
@@ -321,11 +310,11 @@ delivered 2.7×–7× the incremental lift of aggressive trade flow.
   [basis](../trading-primer.md#7-quant-jargon-cheat-sheet) (a persistent price
   gap between perpetuals and spot driven by funding rates and USDT/USD
   differences); a Day 1 midpoint offset overfits that drift and drops to
-  `-0.78%` OOS at 2s. Because `PassiveOFIImpulse` is a zero-mean flow immune
+  `-0.78%` OOS at 2s. Because passive OFI is a zero-mean flow immune
   to basis drift, it adds its biggest lift (`+3.88%` / `+3.77%`) on Coinbase.
 - **KURU2:** On-chain books update at block cadence with wider spreads, so
   fast CEX queue flickers partially wash out before the next block lands.
-  `PassiveOFIImpulse` still beats leader trades by more than 3× (`+0.20%` vs.
+  Passive OFI still beats leader trades by more than 3× (`+0.20%` vs.
   `+0.06%`).
 - **Bybit standalone:** Splitting `add` and `cancel` jumped standalone Day 2
   OOS R² on `BYBIT.MONUSDTP` from `1.92%` to `8.99%` at 1s because passive
@@ -358,13 +347,13 @@ Three changes held up across all four assets:
    `add`/`cancel` stayed nearly flat on tight-spread majors (`BYBIT.ETHUSDTP`
    `+0.03%`, `BYBIT.SOLUSDTP` `-0.003%`). So we split `add` and `cancel` one
    step further by whether a price level already existed before the packet:
-   - `queue_add` / `queue_cancel`: size increases or decreases at price levels
+   - `OFIAdd.queue` / `OFICancel.queue`: size increases or decreases at price levels
      that were already on the book (`40 ms` in the Section 1 trace).
-   - `reprice_add` / `reprice_cancel`: size at newly quoted price levels or
+   - `OFIAdd.reprice` / `OFICancel.reprice`: size at newly quoted price levels or
      levels that were completely cleared (`180 ms` in the trace).
 
    When a touch level breaks (`reprice`), `lead_mids` just moved, so `reprice`
-   overlaps heavily with the baseline. `queue_cancel` and `queue_add` fire
+   overlaps heavily with the baseline. `OFICancel.queue` and `OFIAdd.queue` fire
    *before* the BBO ticks, where the baseline is blind. Because that lead time
    is hundreds of milliseconds, a 5-second EMA smears a 200 ms warning across
    25× too much stale history, so we paired the 4-way split with `100ms` and
@@ -410,7 +399,7 @@ tunable geometric rank decay `r^rank` (tied parameter-free `1 / (1 + rank)`).
 
 ### 3.5 Aggregating the Impulse for Fits
 
-Because `PassiveOFIImpulse` resets to `0.0` at the end of every packet, you
+Because `OFINet` resets to `0.0` at the end of every packet, you
 cannot feed it directly into a valuation fit — a model sampling on a clock or
 quoting on live updates needs a continuous summary of recent passive flow.
 
@@ -492,7 +481,7 @@ every venue archetype in `monte`.
 
 ### Spatial Modes and Allocation-Free Diffs
 
-`PassiveOFIImpulse` supports three spatial modes:
+`BookDiff` supports three spatial modes:
 
 - **BBO mode (`band_bps = 0`, Cont–Kukanov–Stoikov 2014):** tracks best
   bid/ask price and quantity transitions `(P_b, q_b, P_a, q_a)`:
@@ -522,7 +511,7 @@ Two implementation details prevent subtle bugs:
 ### Isolate Passive Flow Across Venue Archetypes
 
 A naive book diff counts every aggressive buy trade that eats resting ask
-depth as positive book OFI, double-counting `TradePacketAccumulatorImpulse`.
+depth as positive book OFI, double-counting `TradePacket`.
 Venues also deliver trades and book updates in different orders (see
 [Handling Leading Trades](../analysis/leading-trades.md)):
 
@@ -537,46 +526,17 @@ Venues also deliver trades and book updates in different orders (see
 3. **Non-leading-trade aggregate venues (`BINANCE`, `COINBASE`, `LIGHTER`):**
    `apply_trade_impact` is off; book updates and trade prints arrive independently.
 
-Blindly subtracting `trade_ofi` in `on_trade_update` while ignoring synthetic
-book callbacks double-subtracts trades on leading-trade venues. Instead,
-handle all three paths with one identity in `on_trade_update`:
-
-1. Measure `synthetic_delta = compute_delta(prev_book, event.feed)`. On
-   leading-trade venues this equals the depth `apply_trade_impact` just
-   removed; on other venues it is `0`.
-2. Sync `prev_book` to `event.feed` so the venue's delayed book delta later
-   emits `0`.
-3. Subtract only the unmatched remainder `trade_ofi - synthetic_delta.cancel`
-   from `packet_ofi`.
-
-Across every venue archetype:
-
-```text
-(raw_book_ofi - synthetic_cancel) - (trade_ofi - synthetic_cancel)
-  == raw_book_ofi - trade_ofi
-```
-
-- On leading-trade venues, `synthetic_cancel` cancels `trade_ofi` at the trade
-  timestamp and the later venue book delta sees `new_qty == prev_qty`.
-- On order-by-order venues, `on_book_update` adds `+trade_ofi` and
-  `on_trade_update` subtracts `trade_ofi` in the same packet, leaving `0.0` at
-  end of packet.
-- On `BookSnapshot` (`is_snapshot = true`) or post-invalidation recovery,
-  reset `prev_book` without emitting an impulse.
+`BookDiff` compares the book before and after each update. `OFICancel` and
+`OFINet` match removals to trades at the same price in either order. A later
+match revises the original contribution, using its original depth and rank.
+Apply the power to the residual, not to the two sides of the match separately.
+A snapshot replaces the reference book and clears pending matches.
 
 ### Wire Into Rust and Python
 
-See [Writing A New Signal](../core-workflow/writing-a-new-signal.md) for the
-full checklist:
-
-1. Implement `Signal` in `crates/signals/src/signals/passive_ofi_impulse.rs`
-   and export `build_passive_ofi_impulse_signal` in `signals/mod.rs`.
-2. Register `"PassiveOFIImpulse"` in `SignalRegistry::with_builtins()`
-   (`crates/signals/src/lib.rs`) and `ValidationRegistry::default()`
-   (`crates/config/src/validation.rs`).
-3. Add the frozen dataclass wrapper in `src/monte/signals/book.py` and export
-   it from `src/monte/signals/__init__.py` (`serde.py` auto-discovers `Signal`
-   subclasses).
+The Rust signals in `crates/signals/src/signals/ofi.rs` declare their inputs,
+settings and outputs. Register them in `SignalRegistry::with_builtins()` and
+[generate the Python classes](../core-workflow/writing-a-new-signal.md#python-wrapper).
 
 ---
 
@@ -584,13 +544,13 @@ full checklist:
 
 Finally, pin the behavior with unit tests and a real-data sampling fixture:
 
-1. **Rust unit tests** (`crates/signals/src/signals/passive_ofi_impulse.rs`):
+1. **Rust unit tests** (`crates/signals/src/signals/ofi.rs`):
    - Band-mode, BBO-mode, and rank-mode (`levels`) signs for bid add/cancel,
      ask add/cancel, and BBO price steps.
    - Trade exclusion on both leading-trade (`apply_trade_impact` + synthetic
      callback + delayed venue delta) and non-leading / order-by-order paths.
-   - Snapshot reseeds, feed invalidation, and recovery emit `0.0`.
-   - `unit`, `component` (including `queue_*` / `reprice_*`), `power`,
+   - Invalid books invalidate the outputs. A fresh book seeds them at zero.
+   - `unit`, `queue` and `reprice` outputs, `power`,
      `decay_bps`, `levels`, and invalid parameter rejection.
 2. **200+ row signal sampling test**
    (`tests/test_passive_ofi_signal_sampling.py`):
@@ -598,7 +558,7 @@ Finally, pin the behavior with unit tests and a real-data sampling fixture:
      319 non-zero packets.
    - Includes BBO context (`best_bid_price_0`, `best_bid_quantity_0`,
      `best_ask_quantity_0`, `best_ask_price_0`),
-     `TradeAttrImpulse(signed_quantity)`, and `TradeAttrImpulse(price)`.
+     `Trade(instrument).signed_quantity`, and `Trade(instrument).price`.
    - Hand-check sample rows against BBO deltas (for example, a BBO bid drop of
      `-38,541` at `0.02119` produces `-816.68379` in both band and BBO
      notional columns, `0` in `add`, and `-816.68379` in `cancel`).
@@ -612,22 +572,9 @@ Finally, pin the behavior with unit tests and a real-data sampling fixture:
 
 ## 6. The Final Signal: What We Shipped and How to Aggregate It
 
-After all those iterations, here is the finished product we shipped in
-[`PassiveOFIImpulse`](../signals/passive-ofi-impulse.md):
-
-- **What it measures per packet:** diffs the top `levels = 3` book levels on
-  each side with parameter-free harmonic weights `1 / (1 + rank)`, strips out
-  same-packet aggressive trades (`passive_only = True`) across every venue
-  archetype, normalizes by `max(prev_depth_notional, new_depth_notional)` so
-  every packet transition stays bounded in `[-1, 1]`, and applies concave
-  compression `power = 0.5` (`sign(x) * sqrt(|x|)`) to dampen whale tails.
-- **How it splits passive flow:** exposes four orthogonal components —
-  `queue_add`, `queue_cancel`, `reprice_add`, and `reprice_cancel` — so a
-  valuation fit can weight pre-tick defensive cancels separately from passive
-  adds and post-tick reprices.
-- **Safety and resets:** stays invalid until the first valid book snapshot
-  (and across feed invalidations/reseeds), then emits the packet's passive
-  delta and resets to `0.0` in `on_after_packet`.
+We used `BookDiff` with three levels and normalized units. `OFIAdd` and
+`OFICancel` each expose `queue` and `reprice`, so the fit can weight all
+four flows separately. We used `power=0.5` to reduce the effect of large orders.
 
 ### Recommended Aggregation for Valuation Fits
 
@@ -638,30 +585,27 @@ features per leader (`4 components × 2 horizons`):
 
 ```python
 import math
-from monte.signals import Accumulator, Constant, EMA, PassiveOFIImpulse, TimeClock
-
-COMPONENTS = ("queue_add", "queue_cancel", "reprice_add", "reprice_cancel")
+from monte.signals import Accumulator, BookDiff, EMA, OFIAdd, OFICancel, TimeClock
 
 def passive_ofi_features(
     instrument: str,
     horizons_s: tuple[float, ...] = (0.1, 0.5),
     dt_s: float = 0.05,
 ) -> dict[str, EMA]:
-    """Build fit-ready time-decayed PassiveOFI features for one leader instrument."""
     clock = TimeClock(dt_s)
+    diff = BookDiff(instrument, levels=3, unit="normalized")
+    adds = OFIAdd(diff, power=0.5)
+    cancels = OFICancel(diff, power=0.5)
     features: dict[str, EMA] = {}
-    for comp in COMPONENTS:
-        impulse = PassiveOFIImpulse(
-            instrument,
-            levels=3,
-            unit="normalized",
-            component=comp,
-            passive_only=True,
-            power=0.5,
-        )
+    for comp, impulse in {
+        "queue_add": adds.queue,
+        "queue_cancel": cancels.queue,
+        "reprice_add": adds.reprice,
+        "reprice_cancel": cancels.reprice,
+    }.items():
         bucket = Accumulator(
             input_signal=impulse,
-            snap_signal=Constant(1.0),
+            snap_signal=1.0,
             reset_signal=clock,
         )
         for h_s in horizons_s:
@@ -671,14 +615,14 @@ def passive_ofi_features(
             features[f"pofi_{comp}_{label}"] = EMA(
                 input=bucket,
                 clock=clock,
-                length=Constant(length),
+                length=length,
             )
     return features
 ```
 
 For the full list of parameters (including BBO mode `band_bps = 0` and band
 mode `band_bps > 0`), see the
-[`PassiveOFIImpulse` reference](../signals/passive-ofi-impulse.md).
+[`BookDiff` reference](../signals/ofi.md).
 
 ### Next Step: Fit, Simulate, and Re-Optimize
 
