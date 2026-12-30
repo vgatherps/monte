@@ -221,6 +221,8 @@ pub struct SignalSchema {
     pub(crate) name: std::borrow::Cow<'static, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     generic: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    variant: Option<&'static str>,
     doc: &'static str,
     inputs: Vec<InputSchema>,
     params: Vec<crate::params::ParamSchema>,
@@ -272,6 +274,7 @@ pub fn schema<C: Calculation, P: crate::params::Params>(doc: &'static str) -> Si
     let schema = SignalSchema {
         name,
         generic,
+        variant: C::VARIANT.map(PortType::name),
         doc,
         inputs,
         params,
