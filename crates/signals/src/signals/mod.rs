@@ -40,6 +40,7 @@ mod tree_ensemble;
 mod volume_clocked_ema;
 mod weighted_ema;
 
+pub(crate) use book_activity_impulse::{BookActivitySignal, AmountBaseSignal, AmountNotionalSignal, AmountNormalizedSignal};
 pub(crate) use accumulator::AccumulatorSignal;
 pub(crate) use aggressor_trade_impulse::AggressorTradeSignal;
 pub(crate) use blockchain_attr::BlockchainSignal;
@@ -73,7 +74,6 @@ pub(crate) use volume_clocked_ema::VolumeClockedEmaSignal;
 pub(crate) use weighted_ema::WeightedEmaSignal;
 pub(crate) use aggregate::build_aggregate_signal;
 pub(crate) use bollinger_band::BollingerBandFactory;
-pub(crate) use book_activity_impulse::BookActivityFactory;
 pub(crate) use candle_field::build_candle_field_signal;
 pub(crate) use ew_covariance::EwCovarianceFactory;
 pub(crate) use implied_apy::build_implied_apy_signal;

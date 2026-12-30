@@ -7,7 +7,7 @@ import re
 from types import UnionType
 from typing import Any, Callable, TypeVar, overload
 
-from . import book, component, generated, market_update, rates
+from . import component, generated, market_update, rates
 from monte._hashing import canonical_json_digest
 from .signal import Integer, Number, Signal, Text, _Node, require
 
@@ -26,7 +26,6 @@ _BUILTINS.update({
     "ImpliedApy": rates.ImpliedApy,
     "RealizedApy": rates.RealizedApy,
     "CandleField": market_update.CandleField,
-    "BookActivityImpulse": book.BookActivityImpulse,
 })
 _CUSTOM_SIGNAL_TYPES: dict[str, _Constructor] = {}
 _IMPORTED_SIGNAL_MODULES: set[str] = set()

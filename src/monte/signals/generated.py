@@ -7,6 +7,10 @@ from monte.signals import _params
 from monte.signals.signal import Integer, Number, NumberInput, Output, Param, Signal, Text, _Node, _input, _signal_list, _variant
 
 
+class BookAmount(Signal):
+    pass
+
+
 class BookChange(Signal):
     pass
 
@@ -62,6 +66,48 @@ class AggressorTrade(_Node):
         })
 
 
+class AmountBase(Number):
+    _inputs = ('amounts',)
+
+    amounts = Param[Sequence[BookAmount]]()
+
+    def __init__(
+        self,
+        amounts: Sequence[BookAmount],
+    ) -> None:
+        super().__init__('AmountBase', {
+            'amounts': _signal_list('amounts', amounts, BookAmount),
+        })
+
+
+class AmountNormalized(Number):
+    _inputs = ('amounts',)
+
+    amounts = Param[Sequence[BookAmount]]()
+
+    def __init__(
+        self,
+        amounts: Sequence[BookAmount],
+    ) -> None:
+        super().__init__('AmountNormalized', {
+            'amounts': _signal_list('amounts', amounts, BookAmount),
+        })
+
+
+class AmountNotional(Number):
+    _inputs = ('amounts',)
+
+    amounts = Param[Sequence[BookAmount]]()
+
+    def __init__(
+        self,
+        amounts: Sequence[BookAmount],
+    ) -> None:
+        super().__init__('AmountNotional', {
+            'amounts': _signal_list('amounts', amounts, BookAmount),
+        })
+
+
 class Blockchain(_Node):
     'Blockchain metadata on the latest book update for an instrument.'
     _inputs = ()
@@ -78,6 +124,32 @@ class Blockchain(_Node):
     ) -> None:
         super().__init__('Blockchain', {
             'instrument': _params.string('instrument', instrument),
+        })
+
+
+class BookActivity(_Node):
+    'Packet additions and cancellations across a uniform top-of-book window.'
+    _defaults = {'levels': 3, 'passive_only': True}
+    _inputs = ()
+
+    instrument = Param[str]()
+    levels = Param[int]()
+    passive_only = Param[bool]()
+    bid_add = Output(BookAmount)
+    ask_add = Output(BookAmount)
+    bid_cancel = Output(BookAmount)
+    ask_cancel = Output(BookAmount)
+
+    def __init__(
+        self,
+        instrument: str,
+        levels: int = 3,
+        passive_only: bool = True,
+    ) -> None:
+        super().__init__('BookActivity', {
+            'instrument': _params.string('instrument', instrument),
+            'levels': _params.number('levels', levels, integer=True, min=1, lt=21),
+            'passive_only': _params.boolean('passive_only', passive_only),
         })
 
 
@@ -1116,7 +1188,11 @@ _VARIANTS = {
 _SIGNALS = [
     'Accumulator',
     'AggressorTrade',
+    'AmountBase',
+    'AmountNormalized',
+    'AmountNotional',
     'Blockchain',
+    'BookActivity',
     'BookCurveFarPrice',
     'BookCurveNearPrice',
     'BookDiff',
@@ -1157,4 +1233,4 @@ _SIGNALS = [
     'WeightedEMA',
 ]
 
-__all__ = [*_SIGNALS, 'BookChange']
+__all__ = [*_SIGNALS, 'BookAmount', 'BookChange']

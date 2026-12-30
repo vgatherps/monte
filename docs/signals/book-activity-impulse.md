@@ -100,7 +100,14 @@ holding 10 units. Total notional depth is 4,020.
 
 ## Callbacks and validity
 
-- There are no Signal dependencies. Book callbacks supply displayed depth.
+- `BookActivity` reads the book and produces four `BookAmount` values:
+  `bid_add`, `ask_add`, `bid_cancel` and `ask_cancel`. `AmountBase`,
+  `AmountNotional` and `AmountNormalized` accept a nonempty list of these
+  amounts. They clamp each amount to zero if negative, then sum in the chosen
+  unit. An invalid amount invalidates the sum. `BookActivityImpulse` passes
+  one amount for a single side and both sides for a gross total. Net liquidity
+  subtracts gross cancellations from gross additions.
+- Book callbacks supply displayed depth.
   A change strictly behind a full window can skip the comparison when it
   affects only that price. Moving an order or removing crossed quotes can
   change other prices too, so the Signal checks both sides in those cases.
