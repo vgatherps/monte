@@ -7,7 +7,7 @@ import re
 from types import UnionType
 from typing import Any, Callable, TypeVar, overload
 
-from . import book, component, generated, market_update, rates, trade
+from . import book, component, generated, market_update, rates
 from monte._hashing import canonical_json_digest
 from .signal import Integer, Number, Signal, Text, _Node, require
 
@@ -26,11 +26,6 @@ _BUILTINS.update({
     "ImpliedApy": rates.ImpliedApy,
     "RealizedApy": rates.RealizedApy,
     "CandleField": market_update.CandleField,
-    "MarketDataCounter": market_update.MarketDataCounter,
-    "TradeAttrImpulse": trade.TradeAttrImpulse,
-    "TradePacketAccumulatorImpulse": trade.TradePacketAccumulatorImpulse,
-    "AggressorTradeImpulse": trade.AggressorTradeImpulse,
-    "TradeImpactImpulse": trade.TradeImpactImpulse,
     "Midpoint": book.Midpoint,
     "Microprice": book.Microprice,
     "BookField": book.BookField,

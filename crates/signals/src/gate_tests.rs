@@ -148,10 +148,9 @@ fn a_tick_opens_the_gate_until_its_cleanup() {
 #[test]
 fn a_clock_that_turns_on_partway_through_an_event_gives_one_call_with_both_new_values() {
     let mut g = graph(vec![
-        json!({"id": "quantity", "type": "TradeAttrImpulse", "instrument": "EX.A", "attr": "quantity"}),
-        json!({"id": "print", "type": "TradeAttrImpulse", "instrument": "EX.A", "attr": "price"}),
-        formula("big", "s0 * (s0 > 100)", &["quantity"]),
-        probe("p", "Gated", "print", "big"),
+        json!({"id": "trade", "type": "Trade", "instrument": "EX.A"}),
+        formula("big", "s0 * (s0 > 100)", &["trade.quantity"]),
+        probe("p", "Gated", "trade.price", "big"),
     ]);
     trade(&mut g, 10.0, 5.0);
     assert_eq!(number(&g, "p.calls"), None);
@@ -249,8 +248,7 @@ fn every_clock() -> Vec<Json> {
     let mut configs = vec![
         midpoint(),
         json!({"id": "b", "type": "Midpoint", "instrument": "EX.B"}),
-        json!({"id": "quantity", "type": "TradeAttrImpulse", "instrument": "EX.A", "attr": "quantity"}),
-        json!({"id": "print", "type": "TradeAttrImpulse", "instrument": "EX.A", "attr": "price"}),
+        json!({"id": "trade", "type": "Trade", "instrument": "EX.A"}),
         json!({"id": "one", "type": "Constant", "value": 1.0}),
         json!({"id": "off", "type": "Invalid"}),
         // Updates at the end of the packet.
@@ -260,9 +258,9 @@ fn every_clock() -> Vec<Json> {
         json!({"id": "always", "type": "Constant", "value": 1.0}),
         json!({"id": "never", "type": "Constant", "value": 0.0}),
         // Turns on by becoming valid, always at the same value.
-        json!({"id": "validity", "type": "Cond", "condition": "quantity",
+        json!({"id": "validity", "type": "Cond", "condition": "trade.quantity",
                "signal_if_true": "one", "signal_if_false": "off"}),
-        formula("impulse", "s0", &["quantity"]),
+        formula("impulse", "s0", &["trade.quantity"]),
         formula("packet", "mod(s0, 2) == 0", &["count"]),
         // Moves with the input, and is invalid while either book is empty.
         formula("price", "s0 > s1", &["a", "b"]),
@@ -274,7 +272,7 @@ fn every_clock() -> Vec<Json> {
     for clock in CLOCKS {
         for (name, input) in [
             ("a", "a"),
-            ("qty", "quantity"),
+            ("qty", "trade.quantity"),
             ("mean", "mean"),
             ("self", clock),
         ] {

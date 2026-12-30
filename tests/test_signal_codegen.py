@@ -44,9 +44,9 @@ class SignalCodegenTests(unittest.TestCase):
         self.assertNotIsInstance(now, Number)
 
     def test_integer_operators_convert_only_the_expression_inputs(self):
-        from monte.signals import Expression, Hold, Integer, MarketDataCounter, Now, ToNumber
+        from monte.signals import Expression, Hold, Integer, MarketDataCounts, Now, ToNumber
 
-        count = MarketDataCounter("EX.A", "updates")
+        count = MarketDataCounts("EX.A").updates
         held = Hold(Now(), count)
         self.assertIsInstance(held, Integer)
         self.assertNotIsInstance(held, Number)

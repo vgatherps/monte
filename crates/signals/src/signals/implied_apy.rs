@@ -291,18 +291,15 @@ mod tests {
         let mut graph = SignalGraph::from_configs(
             &[
                 signal_config(
-                    "TradeAttrImpulse:px",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("PENDLE.143.PT".to_owned())),
-                        ("attr", Value::String("price".to_owned())),
-                    ],
+                    "trade",
+                    "Trade",
+                    vec![("instrument", "PENDLE.143.PT".into())],
                 ),
                 signal_config(
                     "ImpliedApy:trd",
                     "ImpliedApy",
                     vec![
-                        ("input", Value::String("TradeAttrImpulse:px".to_owned())),
+                        ("input", Value::String("trade.price".to_owned())),
                         ("expiry_s", Value::from(SUSDE_EXPIRY_S)),
                     ],
                 ),
@@ -328,7 +325,7 @@ mod tests {
         graph.set_now_ns(ts);
 
         // Trade impulse produces a valid ImpliedApy during the packet and invalidates on cleanup
-        // when TradeAttrImpulse resets to 0.0.
+        // when trade.price resets to 0.0.
         let mut feed = Feed::new("PENDLE.143.PT");
         graph.apply_feed_subscriptions(&mut feed);
         graph.on_trade_update(&FeedTradeUpdate::new(

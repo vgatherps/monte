@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from monte.signal_sampling import BookSampler, SignalSampling, SignalSamplingSpec, TradeSampler
-from monte.signals import BookField, Microprice, TradeAttrImpulse
+from monte.signals import BookField, Microprice, Trade
 from tests.signal_sampling_fixture import assert_matches_fixture
 
 
@@ -17,8 +17,8 @@ class EdgeXSignalSamplingTests(unittest.TestCase):
             BookField(instrument, "bid", "price", 0),
             BookField(instrument, "ask", "price", 0),
             Microprice(instrument, exclude_own_orders=True),
-            TradeAttrImpulse(instrument, "signed_quantity"),
-            TradeAttrImpulse(instrument, "price"),
+            Trade(instrument).signed_quantity,
+            Trade(instrument).price,
         ]
         with TemporaryDirectory() as tmp:
             def replay(filename):

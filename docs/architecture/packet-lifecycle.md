@@ -378,8 +378,8 @@ The graph handles these cleanup changes together:
 4. Recompute dependents of changed cleanup signals. The graph calls
    `on_after_packet_signal_changed` so readers can refresh without resampling.
 
-- After consumers have seen the packet's trades, `TradeAttrImpulse` resets to
-  `0.0`. `TradePacketAccumulatorImpulse` invalidates `min_price` and `max_price`
+- After consumers have seen the packet's trades, `Trade` resets to
+  `0.0`. `TradePacket` invalidates `min_price` and `max_price`
   and resets the other outputs to `0.0`.
 - Strategy actors are not called.
 - Signal sampling records after-packet notifications for lookahead

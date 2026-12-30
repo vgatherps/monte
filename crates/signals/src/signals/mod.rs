@@ -43,7 +43,7 @@ mod weighted_ema;
 
 pub(crate) use accumulator::AccumulatorSignal;
 pub(crate) use aggregate::build_aggregate_signal;
-pub(crate) use aggressor_trade_impulse::AggressorTradeFactory;
+pub(crate) use aggressor_trade_impulse::AggressorTradeSignal;
 pub(crate) use blockchain_attr::BlockchainSignal;
 pub(crate) use bollinger_band::BollingerBandFactory;
 pub(crate) use book_activity_impulse::BookActivityFactory;
@@ -59,7 +59,7 @@ pub use hold::Hold;
 pub(crate) use implied_apy::build_implied_apy_signal;
 pub(crate) use invalid::InvalidSignal;
 pub(crate) use linear_combination::LinearCombinationSignal;
-pub(crate) use market_data_counter::build_market_data_counter_signal;
+pub(crate) use market_data_counter::MarketDataCountsSignal;
 pub(crate) use microprice::build_microprice_signal;
 pub(crate) use midpoint::build_midpoint_signal;
 pub(crate) use now::NowSignal;
@@ -74,20 +74,14 @@ pub(crate) use time_clock::TimeClockSignal;
 pub(crate) use time_lag::TimeLagSignal;
 pub(crate) use time_to_expiry::TimeToExpirySignal;
 pub(crate) use to_number::ToNumberSignal;
-pub(crate) use trade_attr_impulse::build_trade_attr_impulse_signal;
-pub(crate) use trade_impact_impulse::build_trade_impact_impulse_signal;
-pub(crate) use trade_packet_accumulator_impulse::TradePacketFactory;
+pub(crate) use trade_attr_impulse::TradeSignal;
+pub(crate) use trade_impact_impulse::{
+    SignedPowerNotionalImpulseSignal, TradeImpactBpsImpulseSignal,
+};
+pub(crate) use trade_packet_accumulator_impulse::TradePacketSignal;
 pub(crate) use tree_ensemble::TreeEnsembleSignal;
 pub(crate) use volume_clocked_ema::VolumeClockedEmaSignal;
 pub(crate) use weighted_ema::WeightedEmaSignal;
-
-#[inline]
-fn side_sign(side: monte_core::Side) -> f64 {
-    match side {
-        monte_core::Side::Buy => 1.0,
-        monte_core::Side::Sell => -1.0,
-    }
-}
 
 /// Deduplicates `on_signal_update` and `on_signal_valid_update` calls within a
 /// single dependency propagation pass.
@@ -112,6 +106,14 @@ impl PropagationGate {
 /// Returns `true` when `clock` is valid, finite, and nonzero.
 fn clock_active(ctx: &crate::SignalContext, clock: &crate::Dependency) -> bool {
     crate::context::is_active_clock(ctx.numeric_or_nan(clock))
+}
+
+#[inline]
+fn side_sign(side: monte_core::Side) -> f64 {
+    match side {
+        monte_core::Side::Buy => 1.0,
+        monte_core::Side::Sell => -1.0,
+    }
 }
 
 /// Standard EMA smoothing factor `2 / (max(length, 2) + 1)`.

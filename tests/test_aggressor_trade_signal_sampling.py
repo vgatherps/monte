@@ -1,9 +1,9 @@
-"""Signal sampling test for AggressorTradeImpulse on BINANCE.MONUSDTP.
+"""Signal sampling test for AggressorTrade on BINANCE.MONUSDTP.
 
-Samples every trade fill via ImpulseSampler on AggressorTradeImpulse("notional")
-alongside sibling AggressorTradeImpulse attributes (count, quantity,
+Samples every trade fill via ImpulseSampler on AggressorTrade(INSTRUMENT).notional
+alongside sibling AggressorTrade attributes (count, quantity,
 signed_quantity, average_price, buy_notional, sell_notional, side,
-aggressor_key) and market context (top-of-book bid/ask and TradeAttrImpulse),
+aggressor_key) and market context (top-of-book bid/ask and Trade),
 verifying both running multi-fill accumulation and sibling-signal sampling
 consistency.
 """
@@ -13,13 +13,15 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from monte.signal_sampling import (
+    BookSampler,
     ImpulseSampler,
     SignalSampling,
     SignalSamplingSpec,
+    TradeSampler,
 )
 from monte.signals import (
-    AggressorTradeImpulse,
-    TradeAttrImpulse,
+    AggressorTrade,
+    Trade,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture, trades_lead
 from tests.venue_sampling import book_level_fields
@@ -34,8 +36,8 @@ END_TS = "2026-06-23T09:05:00Z"
 
 context = [
     *book_level_fields(INSTRUMENT),
-    TradeAttrImpulse(INSTRUMENT, "price"),
-    TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
+    Trade(INSTRUMENT).price,
+    Trade(INSTRUMENT).signed_quantity,
 ]
 
 agg_attrs = (
@@ -51,7 +53,8 @@ agg_attrs = (
     "min_price",
     "max_price",
 )
-agg = {attr: AggressorTradeImpulse(INSTRUMENT, attr) for attr in agg_attrs}
+sweep = AggressorTrade(INSTRUMENT)
+agg = {attr: getattr(sweep, attr) for attr in agg_attrs}
 sampler = ImpulseSampler(agg["notional"])
 
 
@@ -72,6 +75,41 @@ def sampling_spec(output_path: Path) -> SignalSamplingSpec:
 
 
 class AggressorTradeSignalSamplingTest(unittest.TestCase):
+    def test_aggressor_outputs_at_packet_end(self) -> None:
+        trade = TradeSampler(INSTRUMENT)
+        outputs = list(agg.values())
+        totals = {"count", "quantity", "signed_quantity", "notional", "buy_notional", "sell_notional"}
+        reset = ["0" if attr in totals else "" for attr in agg_attrs]
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "packets.csv"
+            spec = SignalSamplingSpec(
+                signals=outputs,
+                output_signals=outputs,
+                samplers=[BookSampler(INSTRUMENT), trade],
+                init_ts=INIT_TS,
+                start_ts=START_TS,
+                end_ts=END_TS,
+                output_path=str(path),
+                output_format="csv",
+            )
+            SignalSampling.run(spec, env={"MARKET_DATA_ROOT": FIXTURES / "market_data"})
+            with path.open(newline="") as f, (FIXTURES / f"{STEM}.csv").open(newline="") as ref:
+                prints = csv.DictReader(ref)
+                quiet_after_trade = False
+                printed = False
+                for row in csv.DictReader(f):
+                    if row[trade.id] == "1":
+                        fill = next(prints)
+                        self.assertEqual(row["timestamp"], fill["timestamp"])
+                        expected = [fill[s.id] for s in outputs]
+                        printed = True
+                    else:
+                        expected = reset
+                        quiet_after_trade |= printed
+                    self.assertEqual([row[s.id] for s in outputs], expected, row["timestamp"])
+                self.assertIsNone(next(prints, None))
+                self.assertTrue(quiet_after_trade)
+
     def test_aggressor_trade_impulse_sampling_and_multi_fill_grouping(self) -> None:
         with TemporaryDirectory() as tmp:
             out_csv = Path(tmp) / f"{STEM}.csv"

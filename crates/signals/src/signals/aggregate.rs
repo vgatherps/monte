@@ -277,8 +277,8 @@ mod tests {
     use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
     use serde_json::Value;
 
-    const PRICE: &str = "TradePacketAccumulatorImpulse:price";
-    const COUNTER: &str = "MarketDataCounter:packets";
+    const PRICE: &str = "packet.min_price";
+    const COUNTER: &str = "counts.packets";
     const CLOCK: &str = "TimeClock:1s";
     const SECOND: u64 = 1_000_000_000;
 
@@ -298,21 +298,11 @@ mod tests {
 
     fn graph(aggregates: Vec<monte_config::SignalConfig>) -> SignalGraph {
         let mut configs = vec![
+            signal_config("packet", "TradePacket", vec![("instrument", "EX.A".into())]),
             signal_config(
-                PRICE,
-                "TradePacketAccumulatorImpulse",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("attr", Value::String("min_price".to_owned())),
-                ],
-            ),
-            signal_config(
-                COUNTER,
-                "MarketDataCounter",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("mode", Value::String("packets".to_owned())),
-                ],
+                "counts",
+                "MarketDataCounts",
+                vec![("instrument", "EX.A".into())],
             ),
             signal_config(
                 CLOCK,

@@ -19,7 +19,7 @@ from monte.signals import (
     Microprice,
     Midpoint,
     PriceForNotional,
-    TradeAttrImpulse,
+    Trade,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
 
@@ -41,8 +41,8 @@ class AsterSignalSamplingTests(unittest.TestCase):
         bid_100k_sig = PriceForNotional(INSTRUMENT, 100_000.0, metric="bid")
         ask_10k_sig = PriceForNotional(INSTRUMENT, 10_000.0, metric="ask")
         ask_100k_sig = PriceForNotional(INSTRUMENT, 100_000.0, metric="ask")
-        trade_qty_sig = TradeAttrImpulse(INSTRUMENT, "signed_quantity")
-        trade_px_sig = TradeAttrImpulse(INSTRUMENT, "price")
+        trade_qty_sig = Trade(INSTRUMENT).signed_quantity
+        trade_px_sig = Trade(INSTRUMENT).price
         pkts_sig = MarketDataCounter(INSTRUMENT, "packets")
         upds_sig = MarketDataCounter(INSTRUMENT, "updates")
         signals = [

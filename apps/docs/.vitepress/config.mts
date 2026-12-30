@@ -356,20 +356,20 @@ const config = withMermaid({
             text: "Trade and Metadata",
             collapsed: true,
             items: [
-              { text: "TradeAttrImpulse", link: "/signals/trade-attr-impulse" },
+              { text: "Trade", link: "/signals/trade-attr-impulse" },
               {
-                text: "TradePacketAccumulatorImpulse",
+                text: "TradePacket",
                 link: "/signals/trade-packet-accumulator-impulse",
               },
               {
-                text: "AggressorTradeImpulse",
+                text: "AggressorTrade",
                 link: "/signals/aggressor-trade-impulse",
               },
-              { text: "TradeImpactImpulse", link: "/signals/trade-impact-impulse" },
+              { text: "Signed flow and trade impact", link: "/signals/trade-impact-impulse" },
               { text: "CandleField", link: "/signals/candle-field" },
-              { text: "BlockchainAttr", link: "/signals/blockchain-attr" },
+              { text: "Blockchain", link: "/signals/blockchain-attr" },
               { text: "ExternalScalar", link: "/signals/external-scalar" },
-              { text: "MarketDataCounter", link: "/signals/market-data-counter" },
+              { text: "MarketDataCounts", link: "/signals/market-data-counter" },
             ],
           },
           {

@@ -109,7 +109,7 @@ impl TradeExtra for KucoinTradeExtra {
 
     /// Every trade goes out whole, not just RPI ones, so that each keeps its
     /// own match time. One taker order can fill both kinds, and
-    /// `AggressorTradeImpulse` groups its fills by that time.
+    /// `AggressorTrade` groups its fills by that time.
     fn live_public_trade(
         &self,
         trade: monte_feed::TradeUpdate,

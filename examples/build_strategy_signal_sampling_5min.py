@@ -21,7 +21,7 @@ if str(SRC_DIR) not in sys.path:
 from monte.deployment.research_files import research_deploy_files
 from monte.signal_sampling import BookSampler, SignalSamplingSpec, TimeLookahead, TradeSampler
 from monte.signal_sampling.historical_research import RemoteHistoricalResearchClient, RemoteHistoricalResearchConfig
-from monte.signals import EMA, Expression, Midpoint, PriceForSize, TradeAttrImpulse
+from monte.signals import EMA, Expression, Midpoint, PriceForSize, Trade
 
 
 REFERENCE_INSTRUMENTS = {
@@ -54,12 +54,11 @@ def build_reference_signals(
         for qty in PRICE_FOR_QUANTITIES
     ]
 
-    ema_input = TradeAttrImpulse(instrument, "price")
-    trade_signed_quantity = TradeAttrImpulse(instrument, "signed_quantity")
-    trade_clock = Expression("!(s0 == 0)", [trade_signed_quantity])
+    trade = Trade(instrument)
+    trade_clock = Expression("!(s0 == 0)", [trade.signed_quantity])
     trade_emas = [
         EMA(
-            input=ema_input,
+            input=trade.price,
             clock=trade_clock,
             length=length,
         )

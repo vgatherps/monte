@@ -788,12 +788,12 @@ mod tests {
         }]);
         let mut runtime = SignalGraph::from_configs(
             &[
-                crate::test_support::trade_attr_input("quantity"),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "TreeEnsemble:imp",
                     "TreeEnsemble",
                     vec![
-                        ("signals", json!(["TradeAttrImpulse:quantity"])),
+                        ("signals", json!(["trade.quantity"])),
                         ("trees", impulse_tree),
                     ],
                 ),

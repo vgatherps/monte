@@ -18,7 +18,7 @@ import unittest
 from monte.signals import (
     Accumulator,
     Aggregate,
-    AggressorTradeImpulse,
+    AggressorTrade,
     Constant,
     EMA,
     Expression,
@@ -334,7 +334,7 @@ class BatchCaseIsolationTest(unittest.TestCase):
             "aggregate": Aggregate(TimeLag(midpoint, 0.7), "mean"),
             "accumulator": near(
                 Accumulator(
-                    AggressorTradeImpulse(COINBASE, "notional"), PreviousPacket(midpoint)
+                    AggressorTrade(COINBASE).notional, PreviousPacket(midpoint)
                 ),
                 1e-7,
             ),
@@ -472,7 +472,7 @@ class BatchCaseIsolationTest(unittest.TestCase):
             peer=ExternalScalar(self.SCALARS, "fair"),
             fair=LinearCombination(
                 [1.0, 1e-9],
-                [Midpoint(self.SCALARS_TRADED), AggressorTradeImpulse(self.SCALARS, "notional")],
+                [Midpoint(self.SCALARS_TRADED), AggressorTrade(self.SCALARS).notional],
             ),
         )
         self.assertEqual(changed, {})

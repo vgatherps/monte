@@ -144,14 +144,7 @@ mod tests {
             &[
                 constant("Constant:input", 7.0),
                 constant("Constant:snap", 1.0),
-                signal_config(
-                    "TradeAttrImpulse:reset",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("signed_quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
                 signal_config(
                     "Accumulator:x",
                     "Accumulator",
@@ -160,7 +153,7 @@ mod tests {
                         ("snap_signal", Value::String("Constant:snap".to_owned())),
                         (
                             "reset_signal",
-                            Value::String("TradeAttrImpulse:reset".to_owned()),
+                            Value::String("trade.signed_quantity".to_owned()),
                         ),
                     ],
                 ),
@@ -274,27 +267,20 @@ mod tests {
     #[test]
     fn overflow_stays_invalid_until_reset_even_with_invalid_as_zero() {
         let impulse = |id, instrument: &str| {
-            signal_config(
-                id,
-                "TradeAttrImpulse",
-                vec![
-                    ("instrument", Value::from(instrument)),
-                    ("attr", Value::from("quantity")),
-                ],
-            )
+            signal_config(id, "Trade", vec![("instrument", Value::from(instrument))])
         };
         let mut runtime = SignalGraph::from_configs(
             &[
                 constant("Constant:input", 1e308),
-                impulse("TradeAttrImpulse:snap", "EX.A"),
-                impulse("TradeAttrImpulse:reset", "EX.R"),
+                impulse("Trade:snap", "EX.A"),
+                impulse("Trade:reset", "EX.R"),
                 signal_config(
                     "Accumulator:x",
                     "Accumulator",
                     vec![
                         ("input_signal", Value::from("Constant:input")),
-                        ("snap_signal", Value::from("TradeAttrImpulse:snap")),
-                        ("reset_signal", Value::from("TradeAttrImpulse:reset")),
+                        ("snap_signal", Value::from("Trade:snap.quantity")),
+                        ("reset_signal", Value::from("Trade:reset.quantity")),
                     ],
                 ),
             ],
@@ -416,32 +402,15 @@ mod tests {
                     "Midpoint",
                     vec![("instrument", Value::String("EX.A".to_owned()))],
                 ),
-                signal_config(
-                    "TradeAttrImpulse:snap",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.A".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
-                signal_config(
-                    "TradeAttrImpulse:reset",
-                    "TradeAttrImpulse",
-                    vec![
-                        ("instrument", Value::String("EX.R".to_owned())),
-                        ("attr", Value::String("quantity".to_owned())),
-                    ],
-                ),
+                signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
+                signal_config("reset", "Trade", vec![("instrument", "EX.R".into())]),
                 signal_config(
                     "Accumulator:no_reset",
                     "Accumulator",
                     vec![
                         ("invalid_as_zero", Value::Bool(false)),
                         ("input_signal", Value::String("Midpoint:m".to_owned())),
-                        (
-                            "snap_signal",
-                            Value::String("TradeAttrImpulse:snap".to_owned()),
-                        ),
+                        ("snap_signal", Value::String("trade.quantity".to_owned())),
                     ],
                 ),
                 signal_config(
@@ -450,14 +419,8 @@ mod tests {
                     vec![
                         ("invalid_as_zero", Value::Bool(false)),
                         ("input_signal", Value::String("Midpoint:m".to_owned())),
-                        (
-                            "snap_signal",
-                            Value::String("TradeAttrImpulse:snap".to_owned()),
-                        ),
-                        (
-                            "reset_signal",
-                            Value::String("TradeAttrImpulse:reset".to_owned()),
-                        ),
+                        ("snap_signal", Value::String("trade.quantity".to_owned())),
+                        ("reset_signal", Value::String("reset.quantity".to_owned())),
                     ],
                 ),
             ],

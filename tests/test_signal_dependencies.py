@@ -7,10 +7,10 @@ from monte._hashing import canonical_json_digest
 from monte.strategy import Aggressor
 from monte.signals import (
     Accumulator,
+    AggressorTrade,
     Aggregate,
     BollingerBand,
     RollingRank,
-    Blockchain,
     BookField,
     Cond,
     Constant,
@@ -144,7 +144,7 @@ class SignalDependencyTests(unittest.TestCase):
                 self.fail("signal chose a branch while building the graph")
 
     def test_text_is_not_numeric(self) -> None:
-        key = Blockchain("EX.A").transaction_hash
+        key = AggressorTrade("EX.A").aggressor_key
         with self.assertRaises(TypeError):
             key + 1
         with self.assertRaisesRegex(TypeError, "input.*Number.*Text"):

@@ -429,7 +429,7 @@ mod tests {
         );
     }
 
-    /// Without its own venue time, `AggressorTradeImpulse` merges the orders of
+    /// Without its own venue time, `AggressorTrade` merges the orders of
     /// one socket read and splits an order that arrives in two.
     #[test]
     fn live_trade_with_a_venue_time_is_the_update_replay_builds() {

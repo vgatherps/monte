@@ -20,7 +20,7 @@ from monte.signal_sampling import (
 )
 from monte.signals import (
     Accumulator, Constant, Expression, Midpoint, PreviousPacket,
-    TimeClock, TimeLag, TradeImpactImpulse,
+    SignedPowerNotionalImpulse, TimeClock, TimeLag, TradeImpactBpsImpulse,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
 from tests.venue_sampling import book_level_fields, trade_fields
@@ -72,11 +72,11 @@ class TimeLagSignalSamplingTests(unittest.TestCase):
     def test_packet_history(self):
         """Cover linked fills, cleanup publications, impulse resets and warm-up."""
         mid = Midpoint(INSTRUMENT)
-        flow = TradeImpactImpulse(INSTRUMENT)
+        flow = SignedPowerNotionalImpulse(INSTRUMENT)
         total = Accumulator(flow, Constant(1.0))
         fields = [
             mid,
-            TradeImpactImpulse(INSTRUMENT, metric="impact_bps", power=0.0),
+            TradeImpactBpsImpulse(INSTRUMENT, power=0.0),
             flow,
             TimeLag(flow, 1.0),
             TimeLag(PreviousPacket(mid), 1.0),
