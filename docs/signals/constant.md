@@ -19,7 +19,7 @@ Always emits a fixed numeric value.
 - Commonly passed as a parameter Signal (such as `length`, `half_life`, or
   `num_std`) to [`EMA`](ema.md), [`WeightedEMA`](weighted-ema.md),
   [`VolumeClockedEMA`](volume-clocked-ema.md), or
-  [`BollingerBand`](bollinger-band.md), or as a constant valuation in tests.
+  [`BollingerBands`](bollinger-band.md), or as a constant valuation in tests.
 
 ## Python Usage
 

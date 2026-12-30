@@ -17,8 +17,8 @@ supporting arithmetic, comparisons, standard math functions, and lazy
 
 ## Behavior And Validity
 
-Expression starts invalid. The graph schedules evaluation at initialization
-if any child is valid. There is no additional warm-up.
+Expression evaluates at initialization, even if no child is valid.
+For example, `Expression("1 + 2", [])` starts at `3`.
 Each child in `signals` supplies a positional input. A value update or a
 change in validity can change the result, so either triggers evaluation.
 Between updates, the result stays unchanged. Unrelated feed events require

@@ -146,6 +146,78 @@ pub mod params;
 ///     fn reset(&mut self, io: Ports<'_>) { io.out.write(0.); }
 /// }
 /// ```
+/// ```
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Gated;
+/// #[derive(Io)] struct GatedIo<'a> { clock: Option<Input<'a, f64>>, out: Output<'a, f64> }
+/// #[signal(name = "Gated")]
+/// impl Gated {
+///     #[on(startup, change, cleanup, gate = clock)]
+///     fn read(&mut self, io: GatedIo<'_>) { io.out.write(1.0); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { clock: Input<'a, String>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(change, cleanup, gate = clock)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write(1.0); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { clock: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(change, cleanup, gate = clokc)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write(1.0); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { clock: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(change, cleanup, now, gate = clock)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write(1.0); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { clock: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(now, gate = clock)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write(1.0); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { clock: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad", pure)]
+/// impl Bad {
+///     #[on(change, cleanup, gate = clock)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write(1.0); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { clock: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(change, gate = clock)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write(1.0); }
+///     #[on(cleanup)]
+///     fn reset(&mut self, io: BadIo<'_>) { io.out.write(0.0); }
+/// }
+/// ```
 /// ```compile_fail
 /// use monte_signals::prelude::*;
 /// #[derive(Io)] struct Ports<'a, const N: usize> { out: Output<'a, f64> }
@@ -196,7 +268,6 @@ use author::{Io, PortType, Ports};
 use context::SignalIndices;
 use context::SignalSnapshot;
 pub use context::{SignalUpdate, SignalValue, ValueRef, ValueType};
-pub use packet::PacketFormula;
 impl Default for BookReach {
     fn default() -> Self {
         Self::BEST
@@ -215,17 +286,15 @@ pub use profile::{
 };
 pub use signals::PropagationGate;
 use signals::{
-    AggressorTradeFactory, BlockchainSignal, BollingerBandFactory, CondSignal, NowSignal,
-    PassiveOfiFactory, ToNumberSignal, TradePacketFactory, build_accumulator_signal,
-    build_aggregate_signal, build_book_field_signal, build_candle_field_signal,
-    build_constant_signal, build_ema_signal, build_expression_signal, build_external_scalar_signal,
-    build_implied_apy_signal, build_invalid_signal, build_linear_combination_signal,
-    build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
-    build_price_for_notional_signal, build_price_for_resting_quantity_signal,
-    build_price_for_size_signal, build_realized_apy_signal, build_time_clock_signal,
-    build_time_lag_signal, build_time_to_expiry_signal, build_trade_attr_impulse_signal,
-    build_trade_impact_impulse_signal, build_tree_ensemble_signal, build_volume_clocked_ema_signal,
-    build_weighted_ema_signal,
+    AccumulatorSignal, AggressorTradeFactory, BlockchainSignal, BollingerBandFactory, CondSignal,
+    ConstantSignal, EmaSignal, ExpressionSignal, ExternalScalarSignal, InvalidSignal,
+    LinearCombinationSignal, NowSignal, PassiveOfiFactory, TimeClockSignal, TimeLagSignal,
+    TimeToExpirySignal, ToNumberSignal, TradePacketFactory, TreeEnsembleSignal,
+    VolumeClockedEmaSignal, WeightedEmaSignal, build_aggregate_signal, build_book_field_signal,
+    build_candle_field_signal, build_implied_apy_signal, build_market_data_counter_signal,
+    build_microprice_signal, build_midpoint_signal, build_price_for_notional_signal,
+    build_price_for_resting_quantity_signal, build_price_for_size_signal,
+    build_realized_apy_signal, build_trade_attr_impulse_signal, build_trade_impact_impulse_signal,
 };
 pub use signals::{Hold, PreviousPacket};
 
@@ -329,6 +398,10 @@ pub unsafe trait Calculation: Sized + 'static {
     type Io<'a>: Io<'a, Layout = Self::Layout>;
     const NAME: &'static str;
     const VARIANT: Option<PortType> = None;
+    /// The outputs depend only on the current inputs, so extra runs can be skipped.
+    const PURE: bool = false;
+    /// The input that must be on for a change to reach the signal.
+    const GATE: Option<&'static str> = None;
     const CALLBACKS: &'static [nodes::Callback];
     fn build(setup: &author::Setup<'_>) -> Result<Self, BuildError>;
     fn schema() -> author::SignalSchema;
@@ -336,11 +409,6 @@ pub unsafe trait Calculation: Sized + 'static {
 }
 
 pub trait Signal {
-    /// Opt in only when the full PacketFormula contract holds.
-    fn packet_formula(&mut self) -> Option<&mut dyn PacketFormula> {
-        None
-    }
-
     fn id(&self) -> &SignalId;
     fn dependencies(&self) -> &[SignalId];
 
@@ -619,9 +687,31 @@ impl SignalRegistry {
 
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
+        registry.register_signal::<LinearCombinationSignal>();
+        registry.register_signal::<ConstantSignal>();
+        registry.register_signal::<InvalidSignal>();
+        registry.register_signal::<CondSignal<f64>>();
+        registry.register_signal::<CondSignal<i128>>();
+        registry.register_signal::<CondSignal<String>>();
+        registry.register_signal::<TimeClockSignal>();
+        registry.register_signal::<EmaSignal>();
+        registry.register_signal::<WeightedEmaSignal>();
+        registry.register_signal::<VolumeClockedEmaSignal>();
+        registry.register_signal::<ExpressionSignal>();
+        registry.register_signal::<AccumulatorSignal>();
+        registry.register_signal::<Hold<f64>>();
+        registry.register_signal::<Hold<i128>>();
+        registry.register_signal::<Hold<String>>();
+        registry.register_signal::<PreviousPacket<f64>>();
+        registry.register_signal::<PreviousPacket<i128>>();
+        registry.register_signal::<PreviousPacket<String>>();
         registry.register_signal::<BlockchainSignal>();
+        registry.register_signal::<ExternalScalarSignal>();
         registry.register_signal::<NowSignal>();
         registry.register_signal::<ToNumberSignal>();
+        registry.register_signal::<TimeToExpirySignal>();
+        registry.register_signal::<TreeEnsembleSignal>();
+        registry.register_signal::<TimeLagSignal>();
         registry.register("Midpoint", build_midpoint_signal);
         registry.register("Microprice", build_microprice_signal);
         registry.register("PriceForSize", build_price_for_size_signal);
@@ -630,42 +720,20 @@ impl SignalRegistry {
             "PriceForRestingQuantity",
             build_price_for_resting_quantity_signal,
         );
-        registry.register("LinearCombination", build_linear_combination_signal);
-        registry.register("Constant", build_constant_signal);
-        registry.register("Invalid", build_invalid_signal);
-        registry.register_signal::<CondSignal<f64>>();
-        registry.register_signal::<CondSignal<i128>>();
-        registry.register_signal::<CondSignal<String>>();
-        registry.register("TimeClock", build_time_clock_signal);
-        registry.register("EMA", build_ema_signal);
-        registry.register("WeightedEMA", build_weighted_ema_signal);
         registry.register_factory::<signals::EwCovarianceFactory>("EWCovariance");
         registry.register_factory::<BollingerBandFactory>("BollingerBand");
         registry.register_factory::<signals::RollingRankFactory>("RollingRank");
-        registry.register("VolumeClockedEMA", build_volume_clocked_ema_signal);
-        registry.register("Expression", build_expression_signal);
-        registry.register("Accumulator", build_accumulator_signal);
         registry.register("Aggregate", build_aggregate_signal);
-        registry.register_signal::<Hold<f64>>();
-        registry.register_signal::<Hold<i128>>();
-        registry.register_signal::<Hold<String>>();
-        registry.register_signal::<PreviousPacket<f64>>();
-        registry.register_signal::<PreviousPacket<i128>>();
-        registry.register_signal::<PreviousPacket<String>>();
         registry.register("BookField", build_book_field_signal);
         registry.register("CandleField", build_candle_field_signal);
         registry.register_factory::<signals::BookActivityFactory>("BookActivityImpulse");
         registry.register_factory::<PassiveOfiFactory>("PassiveOFIImpulse");
-        registry.register("ExternalScalar", build_external_scalar_signal);
         registry.register("TradeAttrImpulse", build_trade_attr_impulse_signal);
         registry.register_factory::<TradePacketFactory>("TradePacketAccumulatorImpulse");
         registry.register_factory::<AggressorTradeFactory>("AggressorTradeImpulse");
         registry.register("MarketDataCounter", build_market_data_counter_signal);
-        registry.register("TimeToExpiry", build_time_to_expiry_signal);
         registry.register("ImpliedApy", build_implied_apy_signal);
         registry.register("RealizedApy", build_realized_apy_signal);
-        registry.register("TreeEnsemble", build_tree_ensemble_signal);
-        registry.register("TimeLag", build_time_lag_signal);
         registry.register("TradeImpactImpulse", build_trade_impact_impulse_signal);
         registry
     }
@@ -798,7 +866,7 @@ pub struct SignalGraph {
     id: u64,
     producers: Vec<usize>,
     subscriptions: Vec<author::Subscriptions>,
-    formulas: Vec<Option<bool>>,
+    pure: Vec<bool>,
     dependencies: Vec<Vec<usize>>,
     before: Vec<Edge>,
     clocks: BTreeMap<u64, Vec<Edge>>,
@@ -979,7 +1047,7 @@ impl SignalGraph {
         let mut nodes = nodes::Nodes::new(count);
         let mut arena = data::Arena::default();
         let mut subscriptions = Vec::with_capacity(order.len());
-        let mut formulas = Vec::with_capacity(order.len());
+        let mut pure = Vec::with_capacity(order.len());
         for id in &order {
             let definition = definitions.remove(id).unwrap();
             let subs = definition.subs;
@@ -1081,7 +1149,7 @@ impl SignalGraph {
                 }
             }
             subscriptions.push(subs);
-            formulas.push(definition.ty);
+            pure.push(definition.pure);
         }
         for (slot, (i, readers)) in gates {
             assert!(matches!(data.types[slot], PortType::Number));
@@ -1106,7 +1174,7 @@ impl SignalGraph {
             event_scopes: None,
             engine,
             subscriptions,
-            formulas,
+            pure,
             dependencies,
             before,
             clocks,

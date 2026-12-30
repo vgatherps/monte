@@ -117,12 +117,12 @@ class XgboostFittingTests(unittest.TestCase):
         self.assertEqual(sig.required_instruments, {"KURU2.MONUSDC", "COINBASE.MONUSD"})
 
     def test_rejects_serialized_clock(self) -> None:
-        with self.assertRaisesRegex(TypeError, "clock must be a Signal or None"):
+        with self.assertRaisesRegex(TypeError, "clock must be a Number"):
             TreeEnsemble(signals=[], trees=[], clock=TimeClock(0.1).to_json())
 
     def test_tree_ensemble_rejects_serialized_feature(self) -> None:
         feature = Midpoint("KURU2.MONUSDC")
-        with self.assertRaisesRegex(TypeError, r"signals\[1\] must be a Signal"):
+        with self.assertRaisesRegex(TypeError, r"signals\[1\] must be a Number"):
             TreeEnsemble(signals=[feature, feature.to_json()], trees=[])
 
     def test_tree_ensemble_rejects_feature_mapping(self) -> None:
@@ -368,6 +368,16 @@ class XgboostFittingTests(unittest.TestCase):
                 ],
             )
 
+        for malformed, error in [
+            ({key: [] for key in t_pos}, "at least one node"),
+            ({"default_left": [True]}, "equal lengths"),
+            ({"left_children": [3, -1, -1]}, "child indices"),
+            ({"right_children": [-1, -1, -1]}, "child indices"),
+            ({"split_indices": [1, 0, 0]}, "split_index"),
+        ]:
+            with self.subTest(malformed=malformed), self.assertRaisesRegex(ValueError, error):
+                TreeEnsemble([s0], [t_pos | malformed])
+
         with self.assertRaisesRegex(ValueError, "f32"):
             TreeEnsemble(
                 [s0],
@@ -391,7 +401,7 @@ class XgboostFittingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be a sequence"):
             TreeEnsemble([s0], [{**t_pos, "split_indices": "000"}])
 
-        with self.assertRaisesRegex(ValueError, "unsupported link"):
+        with self.assertRaisesRegex(ValueError, "link must be one of identity, logistic, exp"):
             TreeEnsemble([], [], link="softmax")
 
         with self.assertRaisesRegex(ValueError, "base_margin"):

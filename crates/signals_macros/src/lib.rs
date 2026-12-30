@@ -96,6 +96,7 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
 struct Options {
     name: Option<LitStr>,
     params: Option<Type>,
+    pure: bool,
 }
 
 impl Options {
@@ -106,6 +107,8 @@ impl Options {
                 options.name = Some(meta.value()?.parse()?);
             } else if meta.path.is_ident("params") && options.params.is_none() {
                 options.params = Some(meta.value()?.parse()?);
+            } else if meta.path.is_ident("pure") && !options.pure {
+                options.pure = true;
             } else {
                 return Err(meta.error("unknown or duplicate signal option"));
             }
@@ -196,6 +199,8 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let mut declared = std::collections::BTreeSet::new();
     let mut methods = Vec::new();
     let mut feed_fields = Vec::new();
+    let mut gate = quote!(::core::option::Option::None);
+    let mut gated = false;
     let mut book = None;
     let mut reach_declared = false;
     for item in &mut block.items {
@@ -207,6 +212,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         let mut routes = Vec::new();
         let mut payload = None;
         let mut on = false;
+        let mut gate_input = None;
         for attr in &method.attrs {
             if attr.path().is_ident("init") {
                 if init.is_some() || params.is_some() {
@@ -225,10 +231,17 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 }
                 on = true;
                 attr.parse_nested_meta(|meta| {
+                    if meta.path.is_ident("gate") && gate_input.is_none() {
+                        gate_input = Some(meta.value()?.parse::<Ident>()?);
+                        return Ok(());
+                    }
                     let token = meta.path.get_ident().ok_or_else(|| meta.error("expected handler kind"))?;
                     let kind = Kind::parse(token)?;
                     if !declared.insert(kind) {
                         return Err(meta.error("duplicate handler kind"));
+                    }
+                    if options.pure && !matches!(kind, Startup | Change | Cleanup) {
+                        return Err(meta.error(format!("a pure signal depends only on its inputs, so it cannot handle {token}")));
                     }
                     let event = match kind {
                         Startup | Change | Cleanup | Now | ClockReset | AfterPacket => None,
@@ -300,6 +313,25 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 })?;
             }
         }
+        if let Some(input) = &gate_input
+            && (!routes.contains(&Change)
+                || routes
+                    .iter()
+                    .any(|r| !matches!(r, Startup | Change | Cleanup)))
+        {
+            return Err(Error::new_spanned(
+                input,
+                "a gate needs change, and allows only startup and cleanup beside it",
+            ));
+        }
+        if options.pure
+            && let Some(input) = &gate_input
+        {
+            return Err(Error::new_spanned(
+                input,
+                "a gated signal depends on when its clock was on, so it cannot be pure",
+            ));
+        }
         if !routes.is_empty() {
             if method.attrs.iter().any(|a| a.path().is_ident("init")) {
                 return Err(Error::new_spanned(id, "an initializer cannot be a handler"));
@@ -344,7 +376,13 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                     match frame.event { Event::#pattern => event, _ => ::core::unreachable!() }
                 })
             });
-            let call = quote!(let () = node.signal.#id(#view #event););
+            let check = gate_input.as_ref().map(|input| {
+                let key = input.unraw().to_string();
+                gated = true;
+                gate = quote!(::core::option::Option::Some(#key));
+                quote!(::monte_signals::author::gate_input(io.#input);)
+            });
+            let call = quote!(#check let () = node.signal.#id(#view #event););
             let call = match &view {
                 None => call,
                 Some(_) => quote! {
@@ -374,6 +412,15 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     if has(Change) && !has(Cleanup) && !has(IgnoreCleanup) {
         return Err(error("change requires cleanup or ignore_cleanup"));
     }
+    if gated
+        && methods
+            .iter()
+            .any(|(routes, _)| routes.contains(&Cleanup) && !routes.contains(&Change))
+    {
+        return Err(error(
+            "a gate would also block a separate cleanup; put cleanup beside the gated change",
+        ));
+    }
     let after = has(AfterPacket);
     let reset = has(ClockReset);
     if declared.len() == 1 && after {
@@ -382,6 +429,10 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let io = io.ok_or_else(|| error("at least one handler must take io"))?;
     if reset && !has(Clock) {
         return Err(error("clock_reset requires clock"));
+    }
+    let pure = options.pure;
+    if pure && !has(Change) {
+        return Err(error("a pure signal needs a change method"));
     }
     let group = |route: &Kind| match route {
         Startup => 0,
@@ -476,6 +527,8 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             type Io<'a> = #io<'a #io_type>;
             #variant
             const NAME: &'static str = #name;
+            const PURE: bool = #pure;
+            const GATE: ::core::option::Option<&'static str> = #gate;
             fn build(__setup: &::monte_signals::author::Setup<'_>) -> ::core::result::Result<Self, ::monte_signals::BuildError> {
                 #read
                 #make

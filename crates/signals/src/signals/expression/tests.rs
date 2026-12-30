@@ -8,6 +8,23 @@ use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
 use serde_json::Value;
 
 #[test]
+fn formulas_that_need_no_live_inputs_start_valid() {
+    let configs: Vec<SignalConfig> = serde_json::from_value(serde_json::json!([
+        {"id":"empty","type":"LinearCombination","weights":[],"signals":[]},
+        {"id":"three","type":"Expression","expression":"1 + 2","signals":[]},
+        {"id":"missing","type":"Invalid"},
+        {"id":"lazy","type":"Expression","expression":"if(0, s0, 4)","signals":["missing"]},
+        {"id":"sum","type":"Expression","expression":"s0+s1+s2","signals":["empty","three","lazy"]}
+    ]))
+    .unwrap();
+    let graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    assert_eq!(
+        graph.signal_value(&"sum".into()),
+        Some(SignalValue::Number(7.))
+    );
+}
+
+#[test]
 fn expression_evaluates_arithmetic_functions_and_comparisons() {
     let runtime = SignalGraph::from_configs(
             &[
@@ -250,7 +267,8 @@ fn transforms_recover_on_validity_only_updates() {
             ("signals", Value::Array(vec![Value::from("Cond:clock")])),
         ],
     ));
-    let mut runtime = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    let mut runtime =
+        SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
     let mut feed = Feed::new("EX.A");
     runtime.apply_feed_subscriptions(&mut feed);
     let id = SignalId::from("Expression:bounded");
@@ -330,14 +348,25 @@ fn rejects_expression_signal_with_invalid_syntax() {
 fn non_finite_results_invalidate_expression_and_if_condition() {
     let runtime = SignalGraph::from_configs(
         &[
-            signal_config("Constant:zero", "Constant", vec![("value", Value::from(0.0))]),
-            signal_config("Constant:one", "Constant", vec![("value", Value::from(1.0))]),
+            signal_config(
+                "Constant:zero",
+                "Constant",
+                vec![("value", Value::from(0.0))],
+            ),
+            signal_config(
+                "Constant:one",
+                "Constant",
+                vec![("value", Value::from(1.0))],
+            ),
             signal_config(
                 "Expression:nan",
                 "Expression",
                 vec![
                     ("expression", Value::String("s0 / s0".to_owned())),
-                    ("signals", Value::Array(vec![Value::String("Constant:zero".to_owned())])),
+                    (
+                        "signals",
+                        Value::Array(vec![Value::String("Constant:zero".to_owned())]),
+                    ),
                 ],
             ),
             signal_config(
@@ -359,7 +388,10 @@ fn non_finite_results_invalidate_expression_and_if_condition() {
                 "Expression",
                 vec![
                     ("expression", Value::String("if(s0 / s0, 1, 2)".to_owned())),
-                    ("signals", Value::Array(vec![Value::String("Constant:zero".to_owned())])),
+                    (
+                        "signals",
+                        Value::Array(vec![Value::String("Constant:zero".to_owned())]),
+                    ),
                 ],
             ),
         ],
@@ -376,7 +408,11 @@ fn non_finite_results_invalidate_expression_and_if_condition() {
 fn nan_and_inf_invalidate_comparisons_not_sign_and_clamp() {
     let runtime = SignalGraph::from_configs(
         &[
-            signal_config("Constant:zero", "Constant", vec![("value", Value::from(0.0))]),
+            signal_config(
+                "Constant:zero",
+                "Constant",
+                vec![("value", Value::from(0.0))],
+            ),
             signal_config(
                 "Expression:cmp_nan",
                 "Expression",
@@ -466,9 +502,28 @@ fn nan_and_inf_invalidate_comparisons_not_sign_and_clamp() {
 
 #[test]
 fn math_functions_handle_extremes_and_invalid_intermediates() {
-    let services = crate::context::SignalContext::new(Default::default());
-    let ctx = SignalContext::empty(&services);
-    let eval = |formula| parse_expression(formula).unwrap().eval(&ctx, &[]);
+    let eval = |formula: &str| {
+        let graph = SignalGraph::from_configs(
+            &[
+                signal_config("one", "Constant", vec![("value", 1.into())]),
+                signal_config(
+                    "result",
+                    "Expression",
+                    vec![
+                        ("expression", formula.into()),
+                        ("signals", serde_json::json!(["one"])),
+                    ],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+        let id = "result".into();
+        graph
+            .signal_value(&id)
+            .filter(|_| graph.is_valid(&id))
+            .and_then(|v| v.as_f64())
+    };
 
     assert_eq!(eval("expm1(1e-20)"), Some(1e-20));
     assert_eq!(eval("asinh(-1e-20)"), Some(-1e-20));
@@ -526,15 +581,30 @@ fn rejects_functions_with_wrong_argument_count() {
 fn expression_evaluates_floor_and_mod_and_invalidates_mod_by_zero() {
     let runtime = SignalGraph::from_configs(
         &[
-            signal_config("Constant:pos", "Constant", vec![("value", Value::from(3.7))]),
-            signal_config("Constant:neg", "Constant", vec![("value", Value::from(-1.2))]),
-            signal_config("Constant:zero", "Constant", vec![("value", Value::from(0.0))]),
+            signal_config(
+                "Constant:pos",
+                "Constant",
+                vec![("value", Value::from(3.7))],
+            ),
+            signal_config(
+                "Constant:neg",
+                "Constant",
+                vec![("value", Value::from(-1.2))],
+            ),
+            signal_config(
+                "Constant:zero",
+                "Constant",
+                vec![("value", Value::from(0.0))],
+            ),
             signal_config(
                 "Expression:floor_pos",
                 "Expression",
                 vec![
                     ("expression", Value::String("floor(s0)".to_owned())),
-                    ("signals", Value::Array(vec![Value::String("Constant:pos".to_owned())])),
+                    (
+                        "signals",
+                        Value::Array(vec![Value::String("Constant:pos".to_owned())]),
+                    ),
                 ],
             ),
             signal_config(
@@ -542,7 +612,10 @@ fn expression_evaluates_floor_and_mod_and_invalidates_mod_by_zero() {
                 "Expression",
                 vec![
                     ("expression", Value::String("floor(s0)".to_owned())),
-                    ("signals", Value::Array(vec![Value::String("Constant:neg".to_owned())])),
+                    (
+                        "signals",
+                        Value::Array(vec![Value::String("Constant:neg".to_owned())]),
+                    ),
                 ],
             ),
             signal_config(
@@ -550,7 +623,10 @@ fn expression_evaluates_floor_and_mod_and_invalidates_mod_by_zero() {
                 "Expression",
                 vec![
                     ("expression", Value::String("mod(s0, 2)".to_owned())),
-                    ("signals", Value::Array(vec![Value::String("Constant:pos".to_owned())])),
+                    (
+                        "signals",
+                        Value::Array(vec![Value::String("Constant:pos".to_owned())]),
+                    ),
                 ],
             ),
             signal_config(
@@ -558,7 +634,10 @@ fn expression_evaluates_floor_and_mod_and_invalidates_mod_by_zero() {
                 "Expression",
                 vec![
                     ("expression", Value::String("mod(s0, 7)".to_owned())),
-                    ("signals", Value::Array(vec![Value::String("Constant:neg".to_owned())])),
+                    (
+                        "signals",
+                        Value::Array(vec![Value::String("Constant:neg".to_owned())]),
+                    ),
                 ],
             ),
             signal_config(

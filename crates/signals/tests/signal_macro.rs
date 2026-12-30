@@ -488,7 +488,7 @@ fn startup_and_shared_callbacks_see_settled_inputs_across_a_word_boundary() {
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<Sample>();
     registry.register_signal::<Initial>();
-    for count in [28, 29, 30] {
+    for count in [60, 61, 62] {
         let mut configs: Vec<SignalConfig> = (0..count)
             .map(|i| {
                 serde_json::from_value(json!({
@@ -607,24 +607,16 @@ fn both_writers_wake_only_the_readers_of_the_changed_output() {
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<Source>();
     registry.register_signal::<Reader>();
-    #[derive(Default)]
-    struct Seed;
-    #[signal(name = "Seed")]
-    impl Seed {
-        #[on(startup)]
-        fn start(&mut self, io: PulseIo<'_>) {
-            io.value.write(1.);
-        }
-    }
-    registry.register_signal::<Seed>();
     // In ID order the writers occupy bits 58/59 or 63/64.
     for pad in [58, 63] {
         for far in 0..16 {
             let mut configs: Vec<_> = (0..pad)
-                .map(|i| json!({"id":format!("a{i}"), "type":"Seed"}))
+                .map(|i| json!({"id":format!("a{i}"), "type":"Constant", "value":1}))
                 .collect();
             configs.push(json!({"id":"b", "type":"Source"}));
-            configs.extend((0..64).map(|i| json!({"id":format!("pad{i}"), "type":"Seed"})));
+            configs.extend(
+                (0..64).map(|i| json!({"id":format!("pad{i}"), "type":"Constant", "value":1})),
+            );
             let mut readers = Vec::new();
             for (i, output) in ["a", "b", "c", "d"].into_iter().enumerate() {
                 for prefix in ["near", "remote"] {
@@ -1093,6 +1085,43 @@ fn validation_and_equality_apply_before_waking_custom_readers() {
 }
 
 #[test]
+fn mixed_lists_read_integer_conversions_without_rounding_the_integer_column() {
+    let mut configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"time","type":"Now"},
+        {"id":"n","type":"Constant","value":2},
+        {"id":"number","type":"ToNumber","input":"time"},
+        {"id":"sum","type":"LinearCombination","signals":["time","n","time"],"weights":[2,1,-1]}
+    ]))
+    .unwrap();
+    let registry = SignalRegistry::with_builtins();
+    let error = SignalGraph::from_configs(&configs, &registry)
+        .unwrap_err()
+        .to_string();
+    for part in ["sum", "signals", "number", "time", "integer", "ToNumber"] {
+        assert!(error.contains(part), "{error}");
+    }
+    configs[3]
+        .params
+        .insert("signals".into(), json!(["number", "n", "number"]));
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    assert!(graph.event_sensitive_nodes().any(|(id, mut inputs)| {
+        id.as_str() == "number" && inputs.any(|source| source.as_str() == "time")
+    }));
+    let timestamp = (1u64 << 53) + 1;
+    graph.set_now_ns(timestamp);
+    assert_eq!(
+        graph.signal(&"time".into()).unwrap(),
+        monte_signals::ValueRef::Integer(timestamp.into())
+    );
+    assert_eq!(
+        graph.signal_value(&"sum".into()),
+        Some((timestamp as f64).into())
+    );
+    graph.set_now_ns(7);
+    assert_eq!(graph.signal_value(&"sum".into()), Some(9.0.into()));
+}
+
+#[test]
 fn editing_a_custom_output_in_place_wakes_readers_only_when_triggered() {
     #[derive(Default)]
     struct Count(u64);
@@ -1353,6 +1382,19 @@ fn written_valid_ignores_stale_inputs_even_when_notifications_are_filtered() {
     graph.apply_feed_subscriptions(&mut empty);
     graph.on_book_update(&FeedBookUpdate::synthetic(&empty, 2));
     assert!(!graph.is_valid(&last));
+}
+
+#[test]
+fn unknown_settings_are_refused() {
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"type":"Constant", "id":"flow", "value":1, "powr":3}
+    ]))
+    .unwrap();
+    let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "signal flow invalid field powr: unknown setting"
+    );
 }
 
 #[test]

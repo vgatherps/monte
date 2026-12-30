@@ -1,5 +1,5 @@
 //! Only construction knows about signal IDs. A handler sees its own typed node and the dispatch frame.
-use crate::author::{Address, Io, PortType, Ports, Spec, Subscriptions};
+use crate::author::{Address, Io, PortType, Ports, Spec, Subscriptions, input};
 use crate::context::SignalContext;
 use crate::data::{Arena, OutputBits};
 use crate::*;
@@ -192,7 +192,7 @@ pub(crate) struct Definition {
     pub outputs: Vec<&'static Spec>,
     pub inputs: Vec<(&'static Spec, Vec<SignalId>)>,
     pub subs: Subscriptions,
-    pub ty: Option<bool>,
+    pub pure: bool,
     /// The input that must be on for a change to reach this signal.
     pub gate: Option<SignalId>,
     pub install: Box<dyn FnOnce(&mut Wiring<'_>, &mut Arena) -> u32>,
@@ -204,12 +204,13 @@ impl Definition {
         inputs: Vec<(&'static Spec, Vec<SignalId>)>,
         subs: Subscriptions,
     ) -> Self {
+        let gate = C::GATE.and_then(|key| input(&inputs, key).first().cloned());
         Self {
             outputs: Ports::<C>::outputs().collect(),
             inputs,
             subs,
-            ty: None,
-            gate: None,
+            pure: C::PURE,
+            gate,
             install: Box::new(move |wiring, arena| {
                 let ports = Ports::<C>::layout(wiring);
                 arena.push(Node { signal, ports })
@@ -252,7 +253,7 @@ pub(crate) unsafe fn clock_gate(node: *mut u8, frame: &Frame<'_>) -> u64 {
 }
 
 /// For a bit without a handler, and for a signal that ignores cleanup.
-pub(crate) unsafe fn idle(_: *mut u8, _: &Frame<'_>) -> u64 {
+unsafe fn idle(_: *mut u8, _: &Frame<'_>) -> u64 {
     0
 }
 

@@ -12,25 +12,9 @@ from .book import (
 )
 from .generated import *  # noqa: F403
 from .generated import __all__ as _generated_names
-from .component import (
-    Accumulator,
-    Aggregate,
-    BollingerBand,
-    RollingRank,
-    Constant,
-    EMA,
-    EWCovariance,
-    Expression,
-    Invalid,
-    LinearCombination,
-    TimeClock,
-    TimeLag,
-    TreeEnsemble,
-    VolumeClockedEMA,
-    WeightedEMA,
-)
-from .market_update import BlockchainAttr, CandleField, ExternalScalar, MarketDataCounter
-from .rates import ImpliedApy, RealizedApy, TimeToExpiry
+from .component import Aggregate, BollingerBand, EWCovariance, LinearCombination as LinearCombination, RollingRank, TreeEnsemble as TreeEnsemble
+from .market_update import BlockchainAttr, CandleField, MarketDataCounter
+from .rates import ImpliedApy, RealizedApy
 from .serde import (
     SIGNAL_MODULES_ENV,
     deserialize_signal,
@@ -49,7 +33,6 @@ from .trade import (
 
 __all__ = [
     *_generated_names,
-    "Accumulator",
     "Aggregate",
     "AggressorTradeImpulse",
     "BlockchainAttr",
@@ -58,16 +41,10 @@ __all__ = [
     "BookField",
     "CandleField",
     "Column",
-    "Constant",
-    "EMA",
     "EWCovariance",
-    "Expression",
-    "ExternalScalar",
     "ImpliedApy",
     "Integer",
-    "Invalid",
     "JsonObject",
-    "LinearCombination",
     "MarketDataCounter",
     "Microprice",
     "Midpoint",
@@ -83,15 +60,9 @@ __all__ = [
     "SIGNAL_MODULES_ENV",
     "Signal",
     "Text",
-    "TimeClock",
-    "TimeLag",
-    "TimeToExpiry",
     "TradeAttrImpulse",
     "TradeImpactImpulse",
     "TradePacketAccumulatorImpulse",
-    "TreeEnsemble",
-    "VolumeClockedEMA",
-    "WeightedEMA",
     "deserialize_signal",
     "deserialize_signal_closure",
     "register_signal_type",

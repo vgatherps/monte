@@ -21,7 +21,8 @@ model.
 
 ## Behavior And Validity
 
-- Updates whenever any dependency in `signals` updates.
+- Evaluates at initialization and whenever any dependency in `signals`
+  updates. With empty `weights` and `signals`, the sum is zero.
 - Emits `sum(weights[i] * signals[i])`.
 - **Invalid when:** any dependency in `signals` is invalid.
 

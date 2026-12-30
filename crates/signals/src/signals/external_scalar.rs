@@ -1,113 +1,35 @@
-//! `ExternalScalar` signal.
-//!
-//! Parameters:
-//! - `instrument`: feed instrument to observe.
-//! - `key`: scalar key name carried on that feed's `ScalarUpdate` events.
-//!
-//! Behavior:
-//! - Subscribes to scalar updates for `instrument`.
-//! - Starts invalid until a finite value arrives for `key`.
-//! - Emits `SignalValue::Number(value)` when the latest value for `key` is
-//!   finite.
-//! - Becomes invalid when `value: None` (or a non-finite float) arrives for
-//!   `key`. Feed-level staleness and sequence gaps are enforced uniformly at
-//!   `MarketDataEngine::feed_is_valid`, matching book and trade signals.
+use crate::prelude::*;
 
-use monte_config::SignalConfig;
-use monte_core::{InstrumentId, SignalId};
-use monte_feed::FeedScalarUpdate;
-
-use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
-    required_string_param,
-};
-
-#[derive(Clone, Debug)]
-struct ExternalScalarSignal {
-    id: SignalId,
-    scalar_update_subscriptions: Vec<InstrumentId>,
+#[derive(Params)]
+pub(crate) struct ExternalScalarSignal {
+    instrument: InstrumentId,
     key: String,
-    value: SignalValue,
-    is_valid: bool,
-    dependencies: Vec<SignalId>,
 }
 
-impl Signal for ExternalScalarSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
+#[derive(Io)]
+pub(crate) struct ScalarIo<'a> {
+    value: Output<'a, f64>,
+}
 
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn scalar_update_subscriptions(&self) -> &[InstrumentId] {
-        &self.scalar_update_subscriptions
-    }
-
-    fn on_scalar_update(&mut self, _ctx: &SignalContext, event: &FeedScalarUpdate) -> SignalUpdate {
-        if event.update.key != self.key {
-            return SignalUpdate::none();
+/// Read a keyed numeric scalar from an instrument's market-data feed.
+#[signal(name = "ExternalScalar", params = Self)]
+impl ExternalScalarSignal {
+    #[on(scalar(instrument))]
+    fn update(&mut self, io: ScalarIo<'_>, event: &FeedScalarUpdate<'_>) {
+        if event.update.key == self.key {
+            io.value.write_or_invalidate(event.update.finite_value());
         }
-        self.set_number_and_validity(event.update.finite_value())
     }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
-impl MutableSignalState for ExternalScalarSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
-}
-
-pub(crate) fn build_external_scalar_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let instrument = required_string_param(config, "instrument")?;
-    if instrument.trim().is_empty() {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "instrument".to_owned(),
-            message: "must be non-empty".to_owned(),
-        });
-    }
-    let key = required_string_param(config, "key")?;
-    if key.trim().is_empty() {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "key".to_owned(),
-            message: "must be non-empty".to_owned(),
-        });
-    }
-
-    Ok(Box::new(ExternalScalarSignal {
-        id: required_id(config)?,
-        scalar_update_subscriptions: vec![instrument.into()],
-        key,
-        value: SignalValue::default(),
-        is_valid: false,
-        dependencies: Vec::new(),
-    }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::BuildError;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},
     };
+    use monte_core::SignalId;
     use monte_feed::{Feed, FeedScalarUpdate, ScalarUpdate};
     use serde_json::{Value, json};
 
@@ -170,7 +92,7 @@ mod tests {
         let notes = apply_scalar(&mut runtime, &mut feed, 4, "alpha", Some(1.5));
         assert!(notes.is_empty());
 
-        // Explicit None invalidates while retaining previous value slot.
+        // Explicit None invalidates the last value.
         let notes = apply_scalar(&mut runtime, &mut feed, 5, "alpha", None);
         assert_notification(&notes, "ExternalScalar:alpha");
         assert!(!runtime.is_valid(&id));
@@ -183,7 +105,7 @@ mod tests {
         assert!(notes.is_empty());
         assert!(!runtime.is_valid(&id));
 
-        // Recovery with a new value marks both value and validity changed.
+        // Recovery publishes the new value.
         let notes = apply_scalar(&mut runtime, &mut feed, 8, "alpha", Some(2.25));
         assert_notification(&notes, "ExternalScalar:alpha");
         assert!(runtime.is_valid(&id));
@@ -202,16 +124,8 @@ mod tests {
                         ("key", Value::String("fair".to_owned())),
                     ],
                 ),
-                signal_config(
-                    "Constant:clock",
-                    "Constant",
-                    vec![("value", json!(1.0))],
-                ),
-                signal_config(
-                    "Constant:len",
-                    "Constant",
-                    vec![("value", json!(3.0))],
-                ),
+                signal_config("Constant:clock", "Constant", vec![("value", json!(1.0))]),
+                signal_config("Constant:len", "Constant", vec![("value", json!(3.0))]),
                 signal_config(
                     "Expression:doubled",
                     "Expression",
@@ -233,10 +147,7 @@ mod tests {
                     "LinearCombination:blend",
                     "LinearCombination",
                     vec![
-                        (
-                            "signals",
-                            json!(["Expression:doubled", "EMA:smoothed"]),
-                        ),
+                        ("signals", json!(["Expression:doubled", "EMA:smoothed"])),
                         ("weights", json!([0.5, 0.5])),
                     ],
                 ),

@@ -200,25 +200,6 @@ impl Engine {
         }
     }
 
-    /// Wake every reader whether or not its clock is on, to compare against.
-    #[cfg(test)]
-    pub fn ungate(&mut self) {
-        use crate::nodes::{clock_gate, idle};
-        self.gates.fill(u64::MAX);
-        for block in self
-            .nodes
-            .handlers
-            .iter_mut()
-            .chain(&mut self.nodes.cleanup)
-        {
-            for handler in block {
-                if std::ptr::fn_addr_eq(*handler, clock_gate as Handler) {
-                    *handler = idle;
-                }
-            }
-        }
-    }
-
     #[inline]
     fn pass<'a>(&'a mut self, event: Event<'a>) -> Pass<'a> {
         let arena = self.arena.base();

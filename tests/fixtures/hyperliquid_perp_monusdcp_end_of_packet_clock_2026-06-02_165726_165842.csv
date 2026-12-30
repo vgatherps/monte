@@ -1,4 +1,4 @@
-timestamp,BookSampler:0456787ced8c8e14,TradeSampler:5a43bebfe3e674e0,Expression:5c5f0b0295fbdedf,Aggregate:bb5ccfc3e9bd63c3,Aggregate:8fdd0739b4986bdd,Expression:66c8f4fa09eacdd0,EMA:cf6663e8f95ebb46,WeightedEMA:3f9f0efd01fa4a8a,BollingerBand:e8daba3bc5d5b627,RollingRank:da879629294dd284,RollingRank:6e7af9e479419551,EWCovariance:cd02bec6dda6bca0,EWCovariance:96a22288c923baea,TreeEnsemble:86757c9d384b0f25
+timestamp,BookSampler:0456787ced8c8e14,TradeSampler:5a43bebfe3e674e0,Expression:5c5f0b0295fbdedf,Aggregate:bb5ccfc3e9bd63c3,Aggregate:8fdd0739b4986bdd,Expression:66c8f4fa09eacdd0,EMA:199e258694da77c4,WeightedEMA:c615bd671dcf67d5,BollingerBand:b90fbcb4b9c0cbe4,RollingRank:da879629294dd284,RollingRank:6e7af9e479419551,EWCovariance:cd02bec6dda6bca0,EWCovariance:96a22288c923baea,TreeEnsemble:5b2a49af42781dea
 1780419447345726000,1,0,20706.2840592879,20706.2840592879,1,0,,,,,,,,1
 1780419447666494000,1,0,20706.2840592879,20706.2840592879,2,0,,,,,,,,1
 1780419448191311000,1,0,20706.5609678446,20706.3763621401,3,1,20706.3763621401,20706.3763621401,20706.3763621401,,,,,1

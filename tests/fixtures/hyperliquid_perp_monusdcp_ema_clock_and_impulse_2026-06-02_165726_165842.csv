@@ -1,4 +1,4 @@
-timestamp,BookSampler:0456787ced8c8e14,TradeSampler:5a43bebfe3e674e0,best_bid_price_0,best_bid_quantity_0,best_ask_quantity_0,best_ask_price_0,trade_signed_quantity,trade_price,Expression:5c5f0b0295fbdedf,Cond:bc46a9a2f6bf244e,EMA:2eb8ec929028fde9,WeightedEMA:2e7f28653263afe5,BollingerBand:7dc2eb74307c7e00,BollingerBand:42c6a2b0e6a58b93,EMA:276aa1f7c4aac860,WeightedEMA:702b6ed953245697,VolumeClockedEMA:d6f1ff94ce669cfa,BollingerBand:996d051af0d6ae85
+timestamp,BookSampler:0456787ced8c8e14,TradeSampler:5a43bebfe3e674e0,best_bid_price_0,best_bid_quantity_0,best_ask_quantity_0,best_ask_price_0,trade_signed_quantity,trade_price,Expression:5c5f0b0295fbdedf,Cond:db5981286703c5a0,EMA:b5c16749c6ba83cb,WeightedEMA:9090f6c4147fb18e,BollingerBand:dd76876688dd4030,BollingerBand:8138ed3891d22ae3,EMA:79b564bd1b169560,WeightedEMA:4c49e3883296d455,VolumeClockedEMA:b4d81f9f7620d626,BollingerBand:c10e0dd86ae4e280
 1780419447345726000,1,0,0.020704,10055,25163,0.020712,0,0,20706.2840592879,,,,,,0,0,0,0
 1780419447666494000,1,0,0.020704,10055,25163,0.020712,0,0,20706.2840592879,,,,,,0,0,0,0
 1780419448191311000,1,0,0.020704,10055,21355,0.020712,0,0,20706.5609678446,,,,,,0,0,0,0
