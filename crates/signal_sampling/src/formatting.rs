@@ -14,21 +14,6 @@ pub(crate) fn signal_column(signal: &SignalConfig, output: Option<&str>) -> Stri
             return format!("best_{side}_{field}_{level}");
         }
     }
-    if signal.signal_type.as_deref() == Some("BlockchainAttr") {
-        if let Some(attr) = signal.params.get("attr").and_then(JsonValue::as_str) {
-            return match attr {
-                "BlockNumber" => "block_number".to_owned(),
-                "TransactionIndex" => "transaction_index".to_owned(),
-                "LogIndex" => "log_index".to_owned(),
-                "TransactionHash" => "transaction_hash".to_owned(),
-                _ => signal
-                    .id
-                    .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| "signal".to_owned()),
-            };
-        }
-    }
     if signal.signal_type.as_deref() == Some("TradeAttrImpulse") {
         if let Some(attr) = signal.params.get("attr").and_then(JsonValue::as_str) {
             return match attr {
@@ -66,6 +51,7 @@ pub(crate) fn signal_column(signal: &SignalConfig, output: Option<&str>) -> Stri
     }
 
     if let Some(name) = output {
+        if signal.signal_type.as_deref() == Some("Blockchain") { return name.to_owned(); }
         return format!("{}.{name}", signal.id.as_ref().unwrap());
     }
     signal

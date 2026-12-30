@@ -12,17 +12,17 @@ fn temp_dir(label: &str) -> PathBuf {
 }
 
 fn spec(format: &str, attr: &str) -> String {
+    let output = format!("Blockchain:a.{attr}");
     json!({
         "start_ts": "2026-06-29T01:00:00Z", "end_ts": "2026-06-29T01:01:00Z",
         "feeds": [{"instrument": "KURU1.MONUSDC"}],
         "signals": [
             {"id": "BookField:bid", "type": "BookField", "instrument": "KURU1.MONUSDC",
              "side": "bid", "field": "price", "level": 0},
-            {"id": "BlockchainAttr:a", "type": "BlockchainAttr", "instrument": "KURU1.MONUSDC",
-             "attr": attr},
+            {"id": "Blockchain:a", "type": "Blockchain", "instrument": "KURU1.MONUSDC"},
             {"id": "Now:n", "type": "Now"}
         ],
-        "output_signals": ["Now:n", "BlockchainAttr:a", "BookField:bid"],
+        "output_signals": ["Now:n", output, "BookField:bid"],
         "samplers": [
             {"id": "ClockSampler:s", "type": "ClockSampler", "interval_ms": 1000},
             {"id": "TradeSampler:t", "type": "TradeSampler", "instrument": "KURU1.MONUSDC"}
@@ -31,7 +31,7 @@ fn spec(format: &str, attr: &str) -> String {
             {"id": "TimeLookahead:10", "type": "TimeLookahead", "signal": "BookField:bid", "seconds": 10},
             {"id": "TradeCountLookahead:2", "type": "TradeCountLookahead", "signal": "BookField:bid",
              "instrument": "KURU1.MONUSDC", "length": 2},
-            {"id": "TimeLookahead:attr", "type": "TimeLookahead", "signal": "BlockchainAttr:a", "seconds": 5}
+            {"id": "TimeLookahead:attr", "type": "TimeLookahead", "signal": output, "seconds": 5}
         ],
         "output_format": format
     })
@@ -69,7 +69,7 @@ fn cells(bytes: &[u8]) -> Vec<[u8; 8]> {
 
 #[test]
 fn npy_output_holds_the_csv_cells() {
-    for attr in ["BlockNumber", "TransactionHash"] {
+    for attr in ["block_number", "transaction_hash"] {
         assert_npy_holds_the_csv_cells(attr);
     }
 }
@@ -82,7 +82,7 @@ fn assert_npy_holds_the_csv_cells(attr: &str) {
     let [spec_arg, csv_arg, npy_arg] =
         [&spec_path, &csv_path, &npy_path].map(|path| path.to_str().unwrap());
     // The first npy run has other column types, so its files must be replaced.
-    for spec_attr in ["TransactionHash", attr] {
+    for spec_attr in ["transaction_hash", attr] {
         fs::write(&spec_path, spec("csv", spec_attr)).unwrap();
         // The flag overrides the spec.
         run(&["--spec", spec_arg, "--output-path", npy_arg, "--format", "npy"]).unwrap();
@@ -97,7 +97,7 @@ fn assert_npy_holds_the_csv_cells(attr: &str) {
     let names: Vec<_> = columns.iter().map(|c| c["name"].as_str().unwrap()).collect();
     let types: Vec<_> = columns.iter().map(|c| c["type"].as_str().unwrap()).collect();
     assert_eq!(names, header[1..]);
-    let attr_type = if attr == "BlockNumber" { "integer" } else { "text" };
+    let attr_type = if attr == "block_number" { "integer" } else { "text" };
     assert_eq!(
         types,
         ["number", "number", "integer", attr_type, "number", "number", "number", attr_type]
@@ -168,8 +168,8 @@ fn shared_replay_writes_each_spec_in_its_own_format() {
     let dir = temp_dir("shared");
     fs::create_dir_all(&dir).unwrap();
     let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
-    fs::write(dir.join("csv.json"), spec("csv", "BlockNumber")).unwrap();
-    fs::write(dir.join("npy.json"), spec("npy", "BlockNumber")).unwrap();
+    fs::write(dir.join("csv.json"), spec("csv", "block_number")).unwrap();
+    fs::write(dir.join("npy.json"), spec("npy", "block_number")).unwrap();
     let (csv_spec, npy_spec) = (path("csv.json"), path("npy.json"));
     run(&["--spec", &npy_spec, "--output-path", &path("alone")]).unwrap();
     run(&[
@@ -186,7 +186,7 @@ fn shared_replay_writes_each_spec_in_its_own_format() {
         );
     }
     // Even a numeric run owns optional files because it removes stale arrays.
-    let mut numeric: serde_json::Value = serde_json::from_str(&spec("npy", "BlockNumber")).unwrap();
+    let mut numeric: serde_json::Value = serde_json::from_str(&spec("npy", "block_number")).unwrap();
     numeric["output_signals"] = json!(["BookField:bid"]);
     numeric["lookaheads"] = json!([]);
     fs::write(&npy_spec, numeric.to_string()).unwrap();

@@ -1213,7 +1213,7 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
     let copy = |id: &str, input: &str| {
         signal_config(id, "PreviousPacket", vec![("input_signal", string(input))])
     };
-    let graph = SignalGraph::from_configs(
+    let mut graph = SignalGraph::from_configs(
         &[
             signal_config(
                 "Constant:one",
@@ -1221,8 +1221,7 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
                 vec![("value", Value::from(1.0))],
             ),
             signal_config("Now:n", "Now", vec![]),
-            attr("BlockchainAttr:block", "BlockchainAttr", "BlockNumber"),
-            attr("BlockchainAttr:hash", "BlockchainAttr", "TransactionHash"),
+            signal_config("chain", "Blockchain", vec![("instrument", string("EX.A"))]),
             attr(
                 "AggressorTradeImpulse:count",
                 "AggressorTradeImpulse",
@@ -1239,7 +1238,7 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
                 "Hold:hash",
                 "Hold",
                 vec![
-                    ("input_signal", string("BlockchainAttr:hash")),
+                    ("input_signal", string("chain.transaction_hash")),
                     ("update_signal", string("Constant:one")),
                 ],
             ),
@@ -1251,8 +1250,8 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
     for (id, expected) in [
         ("Constant:one", ValueType::Number),
         ("Now:n", ValueType::Integer),
-        ("BlockchainAttr:block", ValueType::Integer),
-        ("BlockchainAttr:hash", ValueType::Text),
+        ("chain.block_number", ValueType::Integer),
+        ("chain.transaction_hash", ValueType::Text),
         ("AggressorTradeImpulse:count", ValueType::Number),
         ("AggressorTradeImpulse:key", ValueType::Text),
         ("PreviousPacket:number", ValueType::Number),
@@ -1265,6 +1264,37 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
             graph.signal_value_type_by_index(index),
             Some(expected),
             "{id}"
+        );
+    }
+
+    let mut feed = Feed::new("EX.A");
+    graph.apply_feed_subscriptions(&mut feed);
+    let held = SignalId::from("Hold:hash");
+    let previous = SignalId::from("PreviousPacket:a");
+    for (i, hash) in ["0xabc", "0xdef"].into_iter().enumerate() {
+        let update = BookUpdate::new(i as u64 + 1, Side::Buy, 9.0, i as f64, i as f64 + 1.0)
+            .with_blockchain_attrs(
+                monte_feed::BlockchainAttrs::new(10, 1, 1).with_transaction_hash(hash),
+            );
+        feed.apply_book_update(&update);
+        graph.on_book_update(&FeedBookUpdate::new(&feed, update));
+        assert_eq!(
+            graph.signal_value(&held),
+            Some(SignalValue::Text(hash.into()))
+        );
+        graph.on_before_end_of_packet();
+        if i == 0 {
+            assert!(!graph.is_valid(&previous));
+        } else {
+            assert_eq!(
+                graph.signal_value(&previous),
+                Some(SignalValue::Text("0xabc".into()))
+            );
+        }
+        graph.on_after_packet();
+        assert_eq!(
+            graph.signal_value(&previous),
+            Some(SignalValue::Text(hash.into()))
         );
     }
 }
