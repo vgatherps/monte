@@ -37,6 +37,7 @@ from monte.signals import (
     Accumulator,
     BlockchainAttr,
     BollingerBand,
+    BookActivityImpulse,
     BookField,
     Cond,
     Constant,
@@ -529,6 +530,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
             (partial(PriceForRestingQuantity, cb, max_depth_bps=-1), "max_depth_bps"),
             (partial(PriceForRestingQuantity, cb, max_depth_bps=25, max_size=0), "max_size"),
             (partial(MarketDataCounter, kuru, "events"), "mode"),
+            (partial(BookActivityImpulse, None), "instrument"),
             (partial(BollingerBand, *band_inputs, "width"), "output must be"),
         ]
 

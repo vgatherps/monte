@@ -157,7 +157,6 @@ pub struct SignalContext {
     /// wall clock. It holds one value from a packet's first update through its
     /// after-packet cleanup. `0` until the first event.
     now_ns: u64,
-    pub(crate) feed_event_id: u64,
     pub(crate) adjusted_books: Vec<AdjustedBook>,
     pub(crate) adjusted_slots: BTreeMap<InstrumentId, u32>,
     /// This strategy's orders the venue's book shows, by instrument; see
@@ -172,23 +171,12 @@ impl SignalContext {
         Self {
             signal_indices,
             now_ns: 0,
-            feed_event_id: 0,
             adjusted_books: Vec::new(),
             adjusted_slots: BTreeMap::new(),
             own_resting_orders: BTreeMap::new(),
             book_pricing_cache: RefCell::new(BookPricingCache::default()),
             adjusted_pricing_cache: RefCell::new(BookPricingCache::default()),
         }
-    }
-
-    pub(crate) fn advance_feed_event_id(&mut self) {
-        self.feed_event_id = self.feed_event_id.wrapping_add(1);
-    }
-
-    /// Identifies a feed callback dispatch within this graph. Subscribers to
-    /// the same dispatch see the same ID, even when timestamps repeat across events.
-    pub fn feed_event_id(&self) -> u64 {
-        self.feed_event_id
     }
 
     pub(crate) fn request_book(&mut self, id: &InstrumentId, depth: [usize; 2]) -> u32 {

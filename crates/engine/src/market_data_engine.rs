@@ -1991,12 +1991,10 @@ mod aggregate_books_for_tests {
 
     fn activity_engine(instrument: &str) -> MarketDataEngine {
         let signals: Vec<SignalConfig> = serde_json::from_value(json!([
-            {"id":"cancel", "type":"BookActivityImpulse", "instrument":instrument,
-             "levels":1, "unit":"base"},
-            {"id":"add", "type":"BookActivityImpulse", "instrument":instrument,
-             "metric":"gross_add", "levels":1, "unit":"base"},
-            {"id":"normalized", "type":"BookActivityImpulse", "instrument":instrument,
-             "levels":1, "unit":"normalized"},
+            {"id":"activity", "type":"BookActivity", "instrument":instrument, "levels":1},
+            {"id":"gross_cancel_base", "type":"AmountBase", "amounts":["activity.bid_cancel", "activity.ask_cancel"]},
+            {"id":"gross_cancel_normalized", "type":"AmountNormalized", "amounts":["activity.bid_cancel", "activity.ask_cancel"]},
+            {"id":"gross_add_base", "type":"AmountBase", "amounts":["activity.bid_add", "activity.ask_add"]},
             {"id":"diff", "type":"BookDiff", "instrument":instrument, "levels":1, "unit":"base"},
             {"id":"ofi", "type":"OFINet", "diff":"diff"}
         ]))
@@ -2035,11 +2033,11 @@ mod aggregate_books_for_tests {
         let instrument = "COINBASE.ETHUSD";
         let mut engine = activity_engine(instrument);
         engine.on_book_update(instrument, BookUpdate::new(2, Side::Buy, 101.5, 0., 10.));
-        assert_eq!(activity(&engine, "cancel"), 10.);
-        assert!((activity(&engine, "normalized") - 1010. / 2035.).abs() < 1e-12);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 10.);
+        assert!((activity(&engine, "gross_cancel_normalized") - 1010. / 2035.).abs() < 1e-12);
         engine.on_after_packet();
         engine.on_book_update(instrument, BookUpdate::new(3, Side::Sell, 102., 10., 6.));
-        assert_eq!(activity(&engine, "cancel"), 4.);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 4.);
     }
 
     #[test]
@@ -2057,10 +2055,10 @@ mod aggregate_books_for_tests {
             OrderBookUpdate::new(BookUpdate::new(3, Side::Buy, 98., 0., 5.), "id", 5.)
                 .with_previous_order_location(Side::Buy, 100.5),
         );
-        assert_eq!(activity(&engine, "cancel"), 5.);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 5.);
         engine.on_after_packet();
         engine.on_book_update(instrument, BookUpdate::new(4, Side::Buy, 100., 10., 8.));
-        assert_eq!(activity(&engine, "cancel"), 2.);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 2.);
     }
 
     #[test]
@@ -2095,8 +2093,8 @@ mod aggregate_books_for_tests {
                 )
                 .with_previous_order_location(Side::Buy, 100.5),
             );
-            assert_eq!(activity(&engine, "cancel"), 5., "{price} {left}");
-            assert_eq!(activity(&engine, "add"), 5., "{price} {left}");
+            assert_eq!(activity(&engine, "gross_cancel_base"), 5., "{price} {left}");
+            assert_eq!(activity(&engine, "gross_add_base"), 5., "{price} {left}");
         }
     }
 
@@ -2107,9 +2105,9 @@ mod aggregate_books_for_tests {
         let mut engine = activity_engine(instrument);
         // Clears 10 at 101 and takes 3 of the 10 at 102, outside the window.
         engine.on_trade_update(instrument, TradeUpdate::new(2, Side::Buy, 102., 3.));
-        assert_eq!(activity(&engine, "cancel"), 10.);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 10.);
         engine.on_book_update(instrument, BookUpdate::new(2, Side::Sell, 102., 7., 5.));
-        assert_eq!(activity(&engine, "cancel"), 12.);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 12.);
     }
 
     #[test]
@@ -2184,14 +2182,14 @@ mod aggregate_books_for_tests {
                     if print_first {
                         engine.on_update(print);
                         assert_eq!(activity(&engine, "ofi"), 0., "{instrument} {price}");
-                        assert_eq!(activity(&engine, "cancel"), 0., "{instrument} {price}");
+                        assert_eq!(activity(&engine, "gross_cancel_base"), 0., "{instrument} {price}");
                         engine.on_book_update(instrument, cancel);
                     } else {
                         engine.on_book_update(instrument, cancel);
                         engine.on_update(print);
                     }
                     assert_eq!(activity(&engine, "ofi"), 5., "{instrument} {price}");
-                    assert_eq!(activity(&engine, "cancel"), 5., "{instrument} {price}");
+                    assert_eq!(activity(&engine, "gross_cancel_base"), 5., "{instrument} {price}");
                 }
             }
         }
@@ -2202,7 +2200,7 @@ mod aggregate_books_for_tests {
             okx(101., Some(false)),
         ));
         assert_eq!(activity(&engine, "ofi"), 0.);
-        assert_eq!(activity(&engine, "cancel"), 0.);
+        assert_eq!(activity(&engine, "gross_cancel_base"), 0.);
     }
 
     /// Only the named instruments with book data, each once, matching what

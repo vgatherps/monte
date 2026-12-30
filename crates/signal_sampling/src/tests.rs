@@ -591,14 +591,13 @@ fn book_activity_samples_linked_orders_with_excess_and_mismatched_prints() {
             {"id":"TradeSampler:t","type":"TradeSampler","instrument":"KURU1.MONUSDC","intra_packet":true}
         ],
         "signals": [
-            {"id":"BookActivityImpulse:base","type":"BookActivityImpulse","instrument":"KURU1.MONUSDC",
-             "levels":2,"metric":"ask_cancel","unit":"base"},
-            {"id":"BookActivityImpulse:notional","type":"BookActivityImpulse","instrument":"KURU1.MONUSDC",
-             "levels":2,"metric":"ask_cancel","unit":"notional"},
+            {"id":"BookActivity:a","type":"BookActivity","instrument":"KURU1.MONUSDC","levels":2},
+            {"id":"AmountBase:cancel","type":"AmountBase","amounts":["BookActivity:a.ask_cancel"]},
+            {"id":"AmountNotional:cancel","type":"AmountNotional","amounts":["BookActivity:a.ask_cancel"]},
             {"id":"BookLevelQuantity:ask","type":"BookLevelQuantity","instrument":"KURU1.MONUSDC",
              "side":"ask","level":0}
         ],
-        "output_signals":["BookLevelQuantity:ask","BookActivityImpulse:base","BookActivityImpulse:notional"],
+        "output_signals":["BookLevelQuantity:ask","AmountBase:cancel","AmountNotional:cancel"],
         "feeds":[{"instrument":"KURU1.MONUSDC"}],
         "start_ts":0, "end_ts":1000, "output_format":"csv"
     }"#;
@@ -658,7 +657,7 @@ fn book_activity_samples_linked_orders_with_excess_and_mismatched_prints() {
     assert_eq!(
         sampling.to_csv(),
         "\
-timestamp,BookSampler:b,TradeSampler:t,best_ask_quantity_0,BookActivityImpulse:base,BookActivityImpulse:notional
+timestamp,BookSampler:b,TradeSampler:t,best_ask_quantity_0,AmountBase:cancel,AmountNotional:cancel
 100,1,0,10,0,0
 200,1,1,7,0,0
 200,1,0,5,0,0

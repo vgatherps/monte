@@ -1,43 +1,27 @@
 //! Uniform top-N book additions and cancellations. All views of the same
 //! window share one book, one packet matcher and the three unit totals.
 use super::passive_flow::{
-    Execution, Level, PendingLevels, Unit, consume_quantity, valid_book_bbo, visit_levels,
+    Execution, Level, PendingLevels, consume_quantity, valid_book_bbo, visit_levels,
 };
-use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalFactory, SignalUpdate,
-    SignalValue, optional_bool_param, optional_usize_param, required_id, required_string_param,
-};
-use monte_config::SignalConfig;
-use monte_core::{InstrumentId, Side, SignalId};
+use crate::prelude::*;
+use monte_core::Side;
 use monte_feed::{
     BookUpdate, Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate,
     MIN_RETAINED_LEVELS,
 };
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 /// The feed's depth cap can drop any level past this many on a side, which
 /// would look like a cancellation. A window no deeper never sees that.
 const MAX_LEVELS: usize = MIN_RETAINED_LEVELS;
 
-#[derive(Clone, Copy)]
-enum Metric {
-    GrossAdd,
-    GrossCancel,
-    NetLiquidity,
-    BidAdd,
-    AskAdd,
-    BidCancel,
-    AskCancel,
-}
-
-#[derive(Default, Clone, Copy)]
-struct Amount {
+#[derive(Default, Clone, Copy, PartialEq)]
+struct BookAmount {
     base: f64,
     notional: f64,
     normalized: f64,
 }
 
-impl Amount {
+impl BookAmount {
     fn accumulate(&mut self, price: f64, qty: f64, depth: f64) {
         self.base += qty;
         self.notional += price * qty;
@@ -45,25 +29,59 @@ impl Amount {
             self.normalized += price * qty / depth;
         }
     }
+}
 
-    fn value(self, unit: Unit) -> f64 {
-        // A later trade can reverse the entire original contribution.
-        match unit {
-            Unit::Base => self.base,
-            Unit::Notional => self.notional,
-            Unit::Normalized => self.normalized,
+impl Value for BookAmount {
+    const NAME: &'static str = "BookAmount";
+}
+
+#[derive(Io)]
+pub(crate) struct AmountIo<'a> {
+    amounts: Inputs<'a, BookAmount>,
+    value: Output<'a, f64>,
+}
+
+macro_rules! amount_signal {
+    ($node:ident, $name:literal, $unit:ident) => {
+        pub(crate) struct $node;
+
+        #[signal(name = $name)]
+        impl $node {
+            #[init]
+            fn init(_: (), setup: &Setup) -> Result<Self, BuildError> {
+                if setup.count("amounts") == 0 {
+                    return Err(setup.invalid("amounts", "expected at least one book amount"));
+                }
+                Ok(Self)
+            }
+
+            #[on(change, cleanup)]
+            fn read(&mut self, io: AmountIo<'_>) {
+                let mut total = 0.;
+                for amount in io.amounts.iter() {
+                    let Some(amount) = amount else {
+                        return io.value.invalidate();
+                    };
+                    // Matching a later trade can leave a small negative remainder on one side.
+                    total += amount.$unit.max(0.);
+                }
+                io.value.write(total);
+            }
         }
-        .max(0.)
-    }
+    };
 }
 
-#[derive(Default)]
+amount_signal!(AmountBaseSignal, "AmountBase", base);
+amount_signal!(AmountNotionalSignal, "AmountNotional", notional);
+amount_signal!(AmountNormalizedSignal, "AmountNormalized", normalized);
+
+#[derive(Default, PartialEq)]
 struct Flow {
-    add: Amount,
-    cancel: Amount,
+    add: BookAmount,
+    cancel: BookAmount,
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct Activity {
     bid: Flow,
     ask: Flow,
@@ -74,20 +92,6 @@ impl Activity {
         match side {
             Side::Buy => &mut self.bid,
             Side::Sell => &mut self.ask,
-        }
-    }
-
-    fn select(&self, metric: Metric, unit: Unit) -> f64 {
-        let add = || self.bid.add.value(unit) + self.ask.add.value(unit);
-        let cancel = || self.bid.cancel.value(unit) + self.ask.cancel.value(unit);
-        match metric {
-            Metric::GrossAdd => add(),
-            Metric::GrossCancel => cancel(),
-            Metric::NetLiquidity => add() - cancel(),
-            Metric::BidAdd => self.bid.add.value(unit),
-            Metric::AskAdd => self.ask.add.value(unit),
-            Metric::BidCancel => self.bid.cancel.value(unit),
-            Metric::AskCancel => self.ask.cancel.value(unit),
         }
     }
 }
@@ -149,7 +153,15 @@ impl Packet {
         self.cancel(side, price, before, qty, depth, passive);
     }
 
-    fn cancel(&mut self, side: Side, price: f64, before: f64, mut qty: f64, depth: f64, passive: bool) {
+    fn cancel(
+        &mut self,
+        side: Side,
+        price: f64,
+        before: f64,
+        mut qty: f64,
+        depth: f64,
+        passive: bool,
+    ) {
         if passive {
             let level = Level::new(side, price);
             self.trades.consume(level, &mut qty, before, |_, _, _| {});
@@ -169,13 +181,17 @@ impl Packet {
             if pair.removed == 0. {
                 return;
             }
-            let removed = execution.residual(
-                Level::new(pair.side, pair.price),
-                pair.before,
-                pair.removed,
-            );
+            let level = Level::new(pair.side, pair.price);
+            let removed = execution.residual(level, pair.before, pair.removed);
             if removed > 0. {
-                self.cancel(pair.side, pair.price, pair.before, removed, pair.depth, true);
+                self.cancel(
+                    pair.side,
+                    pair.price,
+                    pair.before,
+                    removed,
+                    pair.depth,
+                    true,
+                );
             }
         }
         let price = event.update.price;
@@ -265,7 +281,6 @@ impl Window {
 
 #[derive(Default)]
 struct Book {
-    last: Option<u64>,
     seeded: bool,
     levels: usize,
     passive: bool,
@@ -370,223 +385,141 @@ impl Book {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct BookActivityFactory {
-    books: BTreeMap<(InstrumentId, usize, bool), Rc<RefCell<Book>>>,
+#[derive(Params)]
+struct ActivityParams {
+    instrument: InstrumentId,
+    #[param(default = 3, min = 1, lt = (MAX_LEVELS + 1) as f64)]
+    levels: usize,
+    #[param(default = true)]
+    passive_only: bool,
 }
 
-impl SignalFactory for BookActivityFactory {
-    fn build(&mut self, config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-        let id = required_id(config)?;
-        let instrument = required_string_param(config, "instrument")?;
-        let levels = optional_usize_param(config, "levels", 3)?;
-        let passive = optional_bool_param(config, "passive_only", true)?;
-        let invalid = |field: &str, message: &str| BuildError::InvalidField {
-            signal: Some(id.clone()),
-            field: field.to_owned(),
-            message: message.to_owned(),
-        };
-        if instrument.trim().is_empty() {
-            return Err(invalid("instrument", "must be a non-empty string"));
-        }
-        let instrument = InstrumentId::from(instrument.trim());
-        if !(1..=MAX_LEVELS).contains(&levels) {
-            return Err(invalid("levels", &format!("must be between 1 and {MAX_LEVELS}")));
-        }
-        let metric = match config
-            .params
-            .get("metric")
-            .map_or(Some("gross_cancel"), |v| v.as_str())
-        {
-            Some("gross_cancel") => Metric::GrossCancel,
-            Some("gross_add") => Metric::GrossAdd,
-            Some("net_liquidity") => Metric::NetLiquidity,
-            Some("bid_add") => Metric::BidAdd,
-            Some("ask_add") => Metric::AskAdd,
-            Some("bid_cancel") => Metric::BidCancel,
-            Some("ask_cancel") => Metric::AskCancel,
-            _ => return Err(invalid("metric", "unknown book activity metric")),
-        };
-        let unit = Unit::parse(config, Unit::Normalized)?;
-        let shared = self
-            .books
-            .entry((instrument.clone(), levels, passive))
-            .or_insert_with(|| {
-                Rc::new(RefCell::new(Book {
-                    levels,
-                    passive,
-                    packet: Packet {
-                        trades: PendingLevels::with_capacity(if passive { 64 } else { 0 }),
-                        ..Packet::default()
-                    },
-                    ..Book::default()
-                }))
-            });
-        Ok(Box::new(Output {
-            id,
-            instruments: [instrument],
+pub(crate) struct BookActivitySignal {
+    instrument: InstrumentId,
+    trades: Option<InstrumentId>,
+    book: Book,
+}
+
+#[derive(Io)]
+pub(crate) struct ActivityIo<'a> {
+    after: AfterPacket<'a>,
+    bid_add: Output<'a, BookAmount>,
+    ask_add: Output<'a, BookAmount>,
+    bid_cancel: Output<'a, BookAmount>,
+    ask_cancel: Output<'a, BookAmount>,
+}
+
+/// Packet additions and cancellations across a uniform top-of-book window.
+#[signal(name = "BookActivity")]
+impl BookActivitySignal {
+    #[init]
+    fn init(params: ActivityParams) -> Result<Self, BuildError> {
+        let passive = params.passive_only;
+        let instrument = params.instrument;
+        let book = Book {
             passive,
-            advanced: false,
-            book: Rc::clone(shared),
-            metric,
-            unit,
-            value: SignalValue::Number(0.),
-            valid: false,
-        }))
-    }
-}
-
-struct Output {
-    id: SignalId,
-    instruments: [InstrumentId; 1],
-    passive: bool,
-    advanced: bool,
-    book: Rc<RefCell<Book>>,
-    metric: Metric,
-    unit: Unit,
-    value: SignalValue,
-    valid: bool,
-}
-
-impl Output {
-    fn apply(&mut self, ctx: &SignalContext, advance: impl FnOnce(&mut Book)) -> SignalUpdate {
-        let mut book = self.book.borrow_mut();
-        self.advanced = book.last != Some(ctx.feed_event_id());
-        if self.advanced {
-            advance(&mut book);
-            book.last = Some(ctx.feed_event_id());
-        }
-        let value = book
-            .seeded
-            .then(|| book.packet.activity.select(self.metric, self.unit));
-        drop(book);
-        self.set_number_and_validity(value)
-    }
-}
-
-impl MutableSignalState for Output {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.valid
-    }
-}
-
-impl Signal for Output {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &[]
-    }
-
-    fn book_update_subscriptions(&self) -> &[InstrumentId] {
-        &self.instruments
-    }
-
-    fn trade_update_subscriptions(&self) -> &[InstrumentId] {
-        if self.passive { &self.instruments } else { &[] }
-    }
-
-    fn on_book_update(&mut self, ctx: &SignalContext, event: &FeedBookUpdate) -> SignalUpdate {
-        self.apply(ctx, |b| {
-            if event.is_synthetic && b.passive && b.seeded {
-                // The trade callback already compared and advanced the windows.
-                return;
-            }
-            let touched = event.update.as_ref().map(|u| (u.side, u.price));
-            if b.passive && event.is_trade_order {
-                b.packet.linked = touched.map(|(side, price)| Linked {
-                    side,
-                    price,
-                    before: 0.,
-                    removed: 0.,
-                    depth: 0.,
-                });
-            }
-            b.update(
-                event.feed,
-                touched.filter(|_| !event.changed_other_levels),
-                event.order_move.as_ref().map_or(&[], |levels| levels),
-                false,
-                None,
-            );
+            levels: params.levels,
+            packet: Packet {
+                trades: PendingLevels::with_capacity(if passive { 64 } else { 0 }),
+                ..Packet::default()
+            },
+            ..Book::default()
+        };
+        Ok(Self {
+            trades: passive.then(|| instrument.clone()),
+            instrument,
+            book,
         })
     }
 
-    fn on_multi_level_book_update(
-        &mut self,
-        ctx: &SignalContext,
-        event: &FeedMultiLevelBookUpdate,
-    ) -> SignalUpdate {
-        self.apply(ctx, |b| b.update(event.feed, None, &event.updates, event.is_snapshot, None))
+    fn publish(&self, io: ActivityIo<'_>) {
+        let packet = &self.book.packet;
+        let activity = &packet.activity;
+        if packet.linked.is_some()
+            || !packet.trades.is_empty()
+            || !packet.removals.is_empty()
+            || *activity != Activity::default()
+        {
+            io.after.schedule();
+        }
+        io.bid_add
+            .write_or_invalidate(self.book.seeded.then_some(activity.bid.add));
+        io.ask_add
+            .write_or_invalidate(self.book.seeded.then_some(activity.ask.add));
+        io.bid_cancel
+            .write_or_invalidate(self.book.seeded.then_some(activity.bid.cancel));
+        io.ask_cancel
+            .write_or_invalidate(self.book.seeded.then_some(activity.ask.cancel));
     }
 
-    fn on_trade_update(&mut self, ctx: &SignalContext, event: &FeedTradeUpdate) -> SignalUpdate {
-        // An off-book trade took nothing from the visible book. Holding it
-        // for a match would hide a real cancellation at its price.
+    #[on(book(instrument, BookReach::levels(self.book.levels)))]
+    fn book(&mut self, io: ActivityIo<'_>, event: &FeedBookUpdate<'_>) {
+        let b = &mut self.book;
+        if event.is_synthetic && b.passive && b.seeded {
+            // The trade callback already compared and advanced the windows.
+            return;
+        }
+        let touched = event.update.as_ref().map(|u| (u.side, u.price));
+        if b.passive && event.is_trade_order {
+            b.packet.linked = touched.map(|(side, price)| Linked {
+                side,
+                price,
+                before: 0.,
+                removed: 0.,
+                depth: 0.,
+            });
+        }
+        b.update(
+            event.feed,
+            touched.filter(|_| !event.changed_other_levels),
+            event.order_move.as_ref().map_or(&[], |levels| levels),
+            false,
+            None,
+        );
+        self.publish(io);
+    }
+
+    #[on(multi_book(instrument))]
+    fn batch(&mut self, io: ActivityIo<'_>, event: &FeedMultiLevelBookUpdate<'_>) {
+        self.book
+            .update(event.feed, None, &event.updates, event.is_snapshot, None);
+        self.publish(io);
+    }
+
+    #[on(trade(trades))]
+    fn trade(&mut self, io: ActivityIo<'_>, event: &FeedTradeUpdate<'_>) {
         if !event.book_trade {
-            return SignalUpdate::none();
+            return;
         }
-        self.apply(ctx, |b| {
-            if b.seeded {
-                let mut execution = Execution::new(&event.update);
-                if b.packet.linked.is_none() {
-                    b.update(event.feed, None, &[], false, Some(&mut execution));
-                    // The window never held the printed price, but the feed
-                    // did. That part of the print is already accounted for.
-                    if execution.remaining == event.update.size {
-                        let mut reduction = event.book_reduction;
-                        consume_quantity(
-                            &mut reduction,
-                            &mut execution.remaining,
-                            event.book_reduction,
-                        );
-                    }
-                }
-                if b.seeded {
-                    b.packet.trade(event, execution);
+        let b = &mut self.book;
+        if b.seeded {
+            let mut execution = Execution::new(&event.update);
+            if b.packet.linked.is_none() {
+                b.update(event.feed, None, &[], false, Some(&mut execution));
+                // The window never held the printed price, but the feed
+                // did. That part of the print is already accounted for.
+                if execution.remaining == event.update.size {
+                    let mut reduction = event.book_reduction;
+                    consume_quantity(
+                        &mut reduction,
+                        &mut execution.remaining,
+                        event.book_reduction,
+                    );
                 }
             }
-        })
-    }
-
-    fn after_packet_subscribed(&self) -> bool {
-        true
-    }
-
-    fn after_packet_only_when_updated(&self) -> bool {
-        true
-    }
-
-    // A trade-only packet can leave matches without changing any output.
-    // One subscriber schedules cleanup even when every projection is zero.
-    fn needs_after_packet_cleanup(&self) -> bool {
-        self.advanced
-    }
-
-    fn on_after_packet(&mut self, _: &SignalContext) -> SignalUpdate {
-        let mut book = self.book.borrow_mut();
-        if book.last.take().is_some() {
-            book.packet.clear();
+            if b.seeded {
+                b.packet.trade(event, execution);
+            }
         }
-        drop(book);
-        if self.valid {
-            self.set_number_and_validity(Some(0.))
-        } else {
-            SignalUpdate::none()
+        self.publish(io);
+    }
+
+    #[on(after_packet)]
+    fn reset(&mut self, io: ActivityIo<'_>) {
+        self.book.packet.clear();
+        if self.book.seeded {
+            self.publish(io);
         }
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.valid
     }
 }
 
@@ -595,34 +528,62 @@ mod tests {
     use super::*;
     use crate::test_support::signal_config;
     use crate::{SignalGraph, SignalRegistry};
+    use monte_core::SignalId;
     use monte_feed::{FeedBookLevel, MultiLevelBookUpdate, TradeUpdate};
     use serde_json::json;
 
     const INST: &str = "EX.A";
 
     fn build(n: usize) -> (SignalGraph, Feed) {
-        let configs = [
-            ("cancel", "gross_cancel", "base", true),
-            ("bid", "bid_cancel", "base", true),
-            ("ask", "ask_cancel", "base", true),
-            ("add", "gross_add", "base", true),
-            ("net", "net_liquidity", "notional", true),
-            ("normalized", "gross_cancel", "normalized", true),
-            ("all", "gross_cancel", "base", false),
-        ]
-        .map(|(id, metric, unit, passive)| {
-            signal_config(
+        let mut configs = Vec::new();
+        for (id, passive) in [("passive", true), ("all", false)] {
+            configs.push(signal_config(
                 id,
-                "BookActivityImpulse",
+                "BookActivity",
                 vec![
                     ("instrument", json!(INST)),
                     ("levels", json!(n)),
-                    ("metric", json!(metric)),
-                    ("unit", json!(unit)),
                     ("passive_only", json!(passive)),
                 ],
-            )
-        });
+            ));
+            for (unit, kind) in [
+                ("base", "AmountBase"),
+                ("normalized", "AmountNormalized"),
+                ("notional", "AmountNotional"),
+            ] {
+                for action in ["add", "cancel"] {
+                    let sides = ["bid", "ask"].map(|side| {
+                        let name = format!("{id}_{side}_{action}_{unit}");
+                        let amount = format!("{id}.{side}_{action}");
+                        configs.push(signal_config(
+                            &name,
+                            kind,
+                            vec![("amounts", json!([amount]))],
+                        ));
+                        amount
+                    });
+                    configs.push(signal_config(
+                        &format!("{id}_gross_{action}_{unit}"),
+                        kind,
+                        vec![("amounts", json!(sides))],
+                    ));
+                }
+            }
+        }
+        configs.push(signal_config(
+            "passive_net_liquidity_notional",
+            "Expression",
+            vec![
+                (
+                    "signals",
+                    json!([
+                        "passive_gross_add_notional",
+                        "passive_gross_cancel_notional"
+                    ]),
+                ),
+                ("expression", json!("s0 - s1")),
+            ],
+        ));
         let mut g = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
         let mut f = Feed::from_levels(
             INST,
@@ -636,10 +597,10 @@ mod tests {
             ],
         );
         g.apply_feed_subscriptions(&mut f);
-        assert!(!g.is_valid(&SignalId::from("cancel")));
+        assert!(!g.is_valid(&SignalId::from("passive_gross_cancel_base")));
         g.set_now_ns(1);
         g.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&f, 1));
-        assert_eq!(num(&g, "cancel"), 0.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 0.);
         g.on_after_packet();
         g.set_now_ns(2);
         (g, f)
@@ -673,14 +634,17 @@ mod tests {
         g.on_book_update(&FeedBookUpdate::new(&f, u));
         ask(&mut g, &mut f, 101., 6.);
         g.on_before_end_of_packet();
-        assert_eq!(num(&g, "bid"), 4.);
-        assert_eq!(num(&g, "ask"), 4.);
-        assert_eq!(num(&g, "cancel"), 8.);
-        assert_eq!(num(&g, "net"), -804.);
-        assert!((num(&g, "normalized") - 400. / 4020. - 404. / 3620.).abs() < 1e-12);
+        assert_eq!(num(&g, "passive_bid_cancel_base"), 4.);
+        assert_eq!(num(&g, "passive_ask_cancel_base"), 4.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 8.);
+        assert_eq!(num(&g, "passive_net_liquidity_notional"), -804.);
+        assert!(
+            (num(&g, "passive_gross_cancel_normalized") - 400. / 4020. - 404. / 3620.).abs()
+                < 1e-12
+        );
         g.on_after_packet();
-        assert_eq!(num(&g, "cancel"), 0.);
-        assert_eq!(num(&g, "net"), 0.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 0.);
+        assert_eq!(num(&g, "passive_net_liquidity_notional"), 0.);
     }
 
     #[test]
@@ -690,10 +654,10 @@ mod tests {
             if trade_first {
                 buy(&mut g, &f, 2.);
                 buy(&mut g, &f, 1.);
-                assert_eq!(num(&g, "cancel"), 0.);
+                assert_eq!(num(&g, "passive_gross_cancel_base"), 0.);
             } else {
                 ask(&mut g, &mut f, 101., 5.);
-                assert_eq!(num(&g, "cancel"), 5.);
+                assert_eq!(num(&g, "passive_gross_cancel_base"), 5.);
             }
             ask(&mut g, &mut f, 102., 12.);
             if trade_first {
@@ -702,12 +666,12 @@ mod tests {
                 buy(&mut g, &f, 2.);
                 buy(&mut g, &f, 1.);
             }
-            assert_eq!(num(&g, "cancel"), 2.);
-            assert_eq!(num(&g, "all"), 5.);
-            assert_eq!(num(&g, "add"), 2.);
-            assert_eq!(num(&g, "net"), 2.);
+            assert_eq!(num(&g, "passive_gross_cancel_base"), 2.);
+            assert_eq!(num(&g, "all_gross_cancel_base"), 5.);
+            assert_eq!(num(&g, "passive_gross_add_base"), 2.);
+            assert_eq!(num(&g, "passive_net_liquidity_notional"), 2.);
             let depth = if trade_first { 4224. } else { 4020. };
-            assert!((num(&g, "normalized") - 202. / depth).abs() < 1e-12);
+            assert!((num(&g, "passive_gross_cancel_normalized") - 202. / depth).abs() < 1e-12);
         }
     }
 
@@ -717,14 +681,14 @@ mod tests {
         buy(&mut g, &f, 3.);
         g.on_after_packet();
         ask(&mut g, &mut f, 101., 7.);
-        assert_eq!(num(&g, "cancel"), 3.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 3.);
         buy(&mut g, &f, 1.);
-        assert_eq!(num(&g, "cancel"), 2.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 2.);
         g.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&f, 2));
-        assert_eq!(num(&g, "cancel"), 0.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 0.);
         buy(&mut g, &f, 1.);
         ask(&mut g, &mut f, 101., 5.);
-        assert_eq!(num(&g, "cancel"), 1.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 1.);
     }
 
     #[test]
@@ -735,58 +699,61 @@ mod tests {
         let mut event = FeedBookUpdate::new(&f, u);
         event.is_trade_order = true;
         g.on_book_update(&event);
-        assert_eq!(num(&g, "cancel"), 2.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 2.);
         buy(&mut g, &f, 7.);
-        assert_eq!(num(&g, "cancel"), 3.);
-        assert_eq!(num(&g, "all"), 10.);
-        assert!((num(&g, "normalized") - 202. / 4020. - 101. / 3818.).abs() < 1e-12);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 3.);
+        assert_eq!(num(&g, "all_gross_cancel_base"), 10.);
+        assert!(
+            (num(&g, "passive_gross_cancel_normalized") - 202. / 4020. - 101. / 3818.).abs()
+                < 1e-12
+        );
+    }
+
+    fn linked_ask(g: &mut SignalGraph, f: &mut Feed, p: f64, q: f64) {
+        let update = f.update_level_quantity(2, Side::Sell, p, q);
+        let mut event = FeedBookUpdate::new(f, update);
+        event.is_trade_order = true;
+        g.on_book_update(&event);
     }
 
     #[test]
     fn consecutive_linked_fills_match_each_others_remainders() {
         let (mut g, mut f) = build(2);
         for (remaining, size) in [(7., 5.), (2., 3.)] {
-            let update = f.update_level_quantity(2, Side::Sell, 101., remaining);
-            let mut event = FeedBookUpdate::new(&f, update);
-            event.is_trade_order = true;
-            g.on_book_update(&event);
+            linked_ask(&mut g, &mut f, 101., remaining);
             buy(&mut g, &f, size);
-            assert_eq!(num(&g, "ask"), 0.);
+            assert_eq!(num(&g, "passive_ask_cancel_base"), 0.);
         }
         ask(&mut g, &mut f, 101., 1.);
-        assert_eq!(num(&g, "ask"), 1.);
-        assert_eq!(num(&g, "normalized"), 101. / 3212.);
+        assert_eq!(num(&g, "passive_ask_cancel_base"), 1.);
+        assert_eq!(num(&g, "passive_gross_cancel_normalized"), 101. / 3212.);
     }
 
     #[test]
     fn mismatched_link_uses_the_original_depth_and_matches_earlier_prints() {
         let (mut g, mut f) = build(2);
         buy(&mut g, &f, 1.);
-        let u = f.update_level_quantity(2, Side::Sell, 101., 7.);
-        let mut event = FeedBookUpdate::new(&f, u);
-        event.is_trade_order = true;
-        g.on_book_update(&event);
-        assert_eq!(num(&g, "ask"), 0.);
-        g.on_trade_update(&FeedTradeUpdate::new(&f, TradeUpdate::new(2, Side::Buy, 102., 2.)));
-        assert_eq!(num(&g, "ask"), 2.);
-        assert_eq!(num(&g, "normalized"), 202. / 4020.);
+        linked_ask(&mut g, &mut f, 101., 7.);
+        assert_eq!(num(&g, "passive_ask_cancel_base"), 0.);
+        let trade = TradeUpdate::new(2, Side::Buy, 102., 2.);
+        g.on_trade_update(&FeedTradeUpdate::new(&f, trade));
+        assert_eq!(num(&g, "passive_ask_cancel_base"), 2.);
+        assert_eq!(num(&g, "passive_gross_cancel_normalized"), 202. / 4020.);
         ask(&mut g, &mut f, 102., 8.);
         buy(&mut g, &f, 2.);
-        assert_eq!(num(&g, "normalized"), 0.);
-        assert_eq!(num(&g, "all"), 5.);
+        assert_eq!(num(&g, "passive_gross_cancel_normalized"), 0.);
+        assert_eq!(num(&g, "all_gross_cancel_base"), 5.);
     }
 
     #[test]
     fn linked_fill_outside_the_window_does_not_offset_a_later_pull() {
         let (mut g, mut f) = build(1);
-        let u = f.update_level_quantity(2, Side::Sell, 102., 7.);
-        let mut event = FeedBookUpdate::new(&f, u);
-        event.is_trade_order = true;
-        g.on_book_update(&event);
-        g.on_trade_update(&FeedTradeUpdate::new(&f, TradeUpdate::new(2, Side::Buy, 102., 3.)));
+        linked_ask(&mut g, &mut f, 102., 7.);
+        let trade = TradeUpdate::new(2, Side::Buy, 102., 3.);
+        g.on_trade_update(&FeedTradeUpdate::new(&f, trade));
         ask(&mut g, &mut f, 101., 0.);
         ask(&mut g, &mut f, 102., 5.);
-        assert_eq!(num(&g, "ask"), 12.);
+        assert_eq!(num(&g, "passive_ask_cancel_base"), 12.);
     }
 
     #[test]
@@ -796,15 +763,18 @@ mod tests {
             let t = TradeUpdate::new(2, Side::Buy, 102., 3.);
             assert!(f.apply_trade_impact(&t));
             g.on_trade_update(&FeedTradeUpdate::new(&f, t));
-            assert_eq!(num(&g, "ask"), 10.);
+            assert_eq!(num(&g, "passive_ask_cancel_base"), 10.);
             g.on_book_update(&FeedBookUpdate::synthetic(&f, 2));
-            assert_eq!(num(&g, "ask"), 10.);
-            assert_eq!(num(&g, "all"), if n == 1 { 10. } else { 13. });
+            assert_eq!(num(&g, "passive_ask_cancel_base"), 10.);
+            assert_eq!(
+                num(&g, "all_gross_cancel_base"),
+                if n == 1 { 10. } else { 13. }
+            );
             let depth = if n == 1 { 2010. } else { 4020. };
-            assert!((num(&g, "normalized") - 1010. / depth).abs() < 1e-12);
+            assert!((num(&g, "passive_gross_cancel_normalized") - 1010. / depth).abs() < 1e-12);
             g.on_after_packet();
             ask(&mut g, &mut f, 102., 5.);
-            assert_eq!(num(&g, "ask"), 2.);
+            assert_eq!(num(&g, "passive_ask_cancel_base"), 2.);
         }
     }
 
@@ -815,22 +785,22 @@ mod tests {
         assert!(f.apply_trade_impact(&t));
         g.on_trade_update(&FeedTradeUpdate::new(&f, t));
         g.on_book_update(&FeedBookUpdate::synthetic(&f, 2));
-        assert_eq!(num(&g, "cancel"), 0.);
-        assert_eq!(num(&g, "all"), 3.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 0.);
+        assert_eq!(num(&g, "all_gross_cancel_base"), 3.);
         ask(&mut g, &mut f, 101., 5.);
-        assert_eq!(num(&g, "cancel"), 2.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 2.);
         ask(&mut g, &mut f, 102., 0.);
         let t = TradeUpdate::new(2, Side::Buy, 101., 5.);
         assert!(f.apply_trade_impact(&t));
         g.on_trade_update(&FeedTradeUpdate::new(&f, t));
         g.on_book_update(&FeedBookUpdate::synthetic(&f, 2));
-        assert!(!g.is_valid(&SignalId::from("cancel")));
-        assert!(!g.is_valid(&SignalId::from("add")));
+        assert!(!g.is_valid(&SignalId::from("passive_gross_cancel_base")));
+        assert!(!g.is_valid(&SignalId::from("passive_gross_add_base")));
         g.on_after_packet();
-        assert!(!g.is_valid(&SignalId::from("cancel")));
+        assert!(!g.is_valid(&SignalId::from("passive_gross_cancel_base")));
         ask(&mut g, &mut f, 101., 5.);
-        assert_eq!(num(&g, "cancel"), 0.);
-        assert_eq!(num(&g, "add"), 0.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 0.);
+        assert_eq!(num(&g, "passive_gross_add_base"), 0.);
     }
 
     fn batch(g: &mut SignalGraph, f: &mut Feed, changes: &[(Side, f64, f64)]) {
@@ -855,9 +825,11 @@ mod tests {
                 changes.push((Side::Buy, 100., qty));
             }
             batch(&mut g, &mut f, &changes);
-            assert_eq!(num(&g, "bid"), removed);
-            assert_eq!(num(&g, "add"), 10.);
-            assert!((num(&g, "normalized") - 100. * removed / 2015.).abs() < 1e-12);
+            assert_eq!(num(&g, "passive_bid_cancel_base"), removed);
+            assert_eq!(num(&g, "passive_gross_add_base"), 10.);
+            assert!(
+                (num(&g, "passive_gross_cancel_normalized") - 100. * removed / 2015.).abs() < 1e-12
+            );
         }
     }
 
@@ -873,12 +845,12 @@ mod tests {
                 (Side::Sell, 101., 4.),
             ],
         );
-        assert_eq!(num(&g, "ask"), 6.);
-        assert_eq!(num(&g, "add"), 10.);
+        assert_eq!(num(&g, "passive_ask_cancel_base"), 6.);
+        assert_eq!(num(&g, "passive_gross_add_base"), 10.);
         buy(&mut g, &f, 5.);
-        assert_eq!(num(&g, "ask"), 1.);
-        assert_eq!(num(&g, "all"), 6.);
-        assert!((num(&g, "normalized") - 101. / 2010.).abs() < 1e-12);
+        assert_eq!(num(&g, "passive_ask_cancel_base"), 1.);
+        assert_eq!(num(&g, "all_gross_cancel_base"), 6.);
+        assert!((num(&g, "passive_gross_cancel_normalized") - 101. / 2010.).abs() < 1e-12);
         g.on_after_packet();
         batch(
             &mut g,
@@ -889,19 +861,19 @@ mod tests {
                 (Side::Sell, 101., 7.),
             ],
         );
-        assert_eq!(num(&g, "ask"), 10.);
-        assert_eq!(num(&g, "add"), 3.);
+        assert_eq!(num(&g, "passive_ask_cancel_base"), 10.);
+        assert_eq!(num(&g, "passive_gross_add_base"), 3.);
     }
 
     #[test]
     fn window_motion_does_not_create_flow_and_batch_uses_one_depth() {
         let (mut g, mut f) = build(1);
         ask(&mut g, &mut f, 101., 0.);
-        assert_eq!(num(&g, "cancel"), 10.);
-        assert_eq!(num(&g, "add"), 0.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 10.);
+        assert_eq!(num(&g, "passive_gross_add_base"), 0.);
         ask(&mut g, &mut f, 101., 10.);
-        assert_eq!(num(&g, "cancel"), 10.);
-        assert_eq!(num(&g, "add"), 10.);
+        assert_eq!(num(&g, "passive_gross_cancel_base"), 10.);
+        assert_eq!(num(&g, "passive_gross_add_base"), 10.);
         g.on_after_packet();
         let bid = f.update_level_quantity(2, Side::Buy, 100., 6.);
         let ask = f.update_level_quantity(2, Side::Sell, 101., 6.);
@@ -909,41 +881,57 @@ mod tests {
             &f,
             MultiLevelBookUpdate::new(2, vec![bid, ask]),
         ));
-        assert!((num(&g, "normalized") - 804. / 2010.).abs() < 1e-12);
+        assert!((num(&g, "passive_gross_cancel_normalized") - 804. / 2010.).abs() < 1e-12);
     }
 
     #[test]
-    fn factory_shares_only_equivalent_windows_and_rejects_invalid_config() {
-        let mut factory = BookActivityFactory::default();
-        let base = signal_config(
-            "test",
-            "BookActivityImpulse",
-            vec![("instrument", json!(INST))],
-        );
-        let _ = factory.build(&base).unwrap();
-        for (key, value) in [
-            ("unit", json!("base")),
-            ("metric", json!("bid_add")),
-            ("levels", json!(3)),
-        ] {
-            let mut config = base.clone();
-            config.params.insert(key.into(), value);
-            let _ = factory.build(&config).unwrap();
+    fn a_total_needs_at_least_one_amount_and_all_must_be_valid() {
+        use crate::test_support::apply_book;
+
+        let registry = SignalRegistry::with_builtins();
+        for kind in ["AmountBase", "AmountNotional", "AmountNormalized"] {
+            let empty = signal_config("total", kind, vec![("amounts", json!([]))]);
+            let err = SignalGraph::from_configs(&[empty], &registry).unwrap_err();
+            assert!(err.to_string().contains("at least one book amount"));
         }
-        assert_eq!(factory.books.len(), 1);
+        let configs = [
+            signal_config("a", "BookActivity", vec![("instrument", json!(INST))]),
+            signal_config("b", "BookActivity", vec![("instrument", json!("EX.B"))]),
+            signal_config(
+                "total",
+                "AmountBase",
+                vec![(
+                    "amounts",
+                    json!(["a.ask_cancel", "a.bid_cancel", "b.bid_cancel"]),
+                )],
+            ),
+        ];
+        let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+        apply_book(&mut graph, INST, 100., 101.);
+        assert!(!graph.is_valid(&SignalId::from("total")));
+        apply_book(&mut graph, "EX.B", 100., 101.);
+        assert_eq!(num(&graph, "total"), 0.);
+    }
+
+    #[test]
+    fn validates_activity_settings() {
+        let factory = SignalRegistry::with_builtins();
+        let base = signal_config("test", "BookActivity", vec![("instrument", json!(INST))]);
+        assert!(factory.build(&base, &mut Default::default()).is_ok());
         for (key, value) in [
+            ("levels", json!(3)),
             ("levels", json!(1)),
             ("instrument", json!("EX.B")),
             ("passive_only", json!(false)),
         ] {
             let mut config = base.clone();
             config.params.insert(key.into(), value);
-            let _ = factory.build(&config).unwrap();
+            assert!(factory.build(&config, &mut Default::default()).is_ok());
         }
-        assert_eq!(factory.books.len(), 4);
         let mut deepest = base.clone();
         deepest.params.insert("levels".into(), json!(20));
-        assert!(factory.build(&deepest).is_ok());
+        let graph = SignalGraph::from_configs(&[deepest], &factory).unwrap();
+        assert_eq!(graph.book_reads().next().unwrap().2, BookReach::levels(20));
         for (key, value) in [
             ("metric", json!("bad")),
             ("unit", json!(false)),
@@ -953,7 +941,7 @@ mod tests {
         ] {
             let mut config = base.clone();
             config.params.insert(key.into(), value);
-            assert!(factory.build(&config).is_err());
+            assert!(factory.build(&config, &mut Default::default()).is_err());
         }
     }
 }
