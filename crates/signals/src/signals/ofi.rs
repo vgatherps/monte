@@ -505,7 +505,7 @@ impl BookChange {
 }
 
 impl BookDiffSignal {
-    fn update(&mut self, io: BookDiffIo<'_>, feed: &Feed, update: Update) {
+    fn update(&mut self, mut io: BookDiffIo<'_>, feed: &Feed, update: Update) {
         let book = &mut self.book;
         let Some((mid, bbo)) = valid_book_bbo(feed) else {
             book.prev_bbo = None;
@@ -527,39 +527,38 @@ impl BookDiffSignal {
             book.seed_from_feed(feed, mid, bbo);
             return;
         }
-        io.diff.update(|change| {
-            change.removals.clear();
-            change.unit = book.unit;
-            change.kind = match update {
-                Update::Snapshot => ChangeKind::Snapshot,
-                Update::Seed => ChangeKind::Seed,
-                _ if book.prev_bbo.is_none() => ChangeKind::Seed,
-                Update::Book(paired) => ChangeKind::Book(
-                    book.compute_delta(feed, bbo, self.trades.is_some(), &mut change.removals),
-                    paired,
-                ),
-                Update::Trade(trade) => {
-                    let delta = book.compute_delta(feed, bbo, true, &mut change.removals);
-                    let in_scope = book.trade_in_scope(trade.side, trade.price);
-                    let (weight, resting) = if in_scope {
-                        (
-                            book.distance_weight(trade.price),
-                            book.resting_quantity(trade.side, trade.price),
-                        )
-                    } else {
-                        (0., 0.)
-                    };
-                    ChangeKind::Trade {
-                        trade,
-                        delta,
-                        weight,
-                        in_scope,
-                        resting,
-                    }
+        let change = io.diff.untriggered_mut();
+        change.removals.clear();
+        change.unit = book.unit;
+        change.kind = match update {
+            Update::Snapshot => ChangeKind::Snapshot,
+            Update::Seed => ChangeKind::Seed,
+            _ if book.prev_bbo.is_none() => ChangeKind::Seed,
+            Update::Book(paired) => ChangeKind::Book(
+                book.compute_delta(feed, bbo, self.trades.is_some(), &mut change.removals),
+                paired,
+            ),
+            Update::Trade(trade) => {
+                let delta = book.compute_delta(feed, bbo, true, &mut change.removals);
+                let in_scope = book.trade_in_scope(trade.side, trade.price);
+                let (weight, resting) = if in_scope {
+                    (
+                        book.distance_weight(trade.price),
+                        book.resting_quantity(trade.side, trade.price),
+                    )
+                } else {
+                    (0., 0.)
+                };
+                ChangeKind::Trade {
+                    trade,
+                    delta,
+                    weight,
+                    in_scope,
+                    resting,
                 }
-            };
-            true
-        });
+            }
+        };
+        io.diff.trigger();
         book.seed_from_feed(feed, mid, bbo);
     }
 }

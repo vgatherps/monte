@@ -20,7 +20,7 @@ pub struct PreviousPacketIo<'a, T: PortValue> {
 
 /// Read the input's packet-final value one packet later.
 #[signal(name = "PreviousPacket")]
-impl<T: PortValue + ValueEq> PreviousPacket<T> {
+impl<T: PortValue + PartialEq> PreviousPacket<T> {
     #[on(change, ignore_cleanup, before_end_of_packet)]
     fn capture(&mut self, io: PreviousPacketIo<'_, T>) {
         if io.previous.matches(io.input_signal) {

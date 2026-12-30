@@ -29,36 +29,14 @@ enum Phase {
 
 struct Pass<'a> {
     frame: Frame<'a>,
+    arena: *mut u8,
     pending: &'a [Cell<u64>],
-    bits: &'a [Cell<data::OutputBits>],
     nodes: &'a Nodes,
     batch: Option<&'a mut PacketPlan>,
     #[cfg(feature = "profiling")]
     profile: &'a mut SignalGraphProfile,
     #[cfg(feature = "profiling")]
     order: &'a [SignalId],
-}
-
-impl Drop for Pass<'_> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            // A caller can catch a panic and reuse the graph with a different event.
-            for word in self.pending {
-                word.set(0);
-            }
-            if let Some(plan) = &mut self.batch {
-                plan.batching = false;
-                plan.deferred.fill(0);
-                plan.first = plan.masks.len();
-            }
-            for word in self.bits {
-                word.set(data::OutputBits {
-                    written: 0,
-                    ..word.get()
-                });
-            }
-        }
-    }
 }
 
 fn pop(word: usize, bits: &mut u64) -> usize {
@@ -69,25 +47,21 @@ fn pop(word: usize, bits: &mut u64) -> usize {
 
 impl Pass<'_> {
     #[inline(always)]
-    fn call(&mut self, i: usize, word: usize, phase: Phase) -> u64 {
-        let arena = self.frame.cold.nodes;
+    fn call(&mut self, i: usize, phase: Phase) -> u64 {
         let table = match phase {
             Phase::Run | Phase::Tail => &self.nodes.run,
             Phase::Cleanup => &self.nodes.cleanup,
         };
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        // SAFETY: seeds and reader masks name installed callbacks. Both tables
-        // pair each callback with its own signal's node.
-        let local = unsafe {
-            let target = table.get_unchecked(i);
-            (target.handler)(arena.add(target.node as usize), word as u32, &self.frame)
-        };
+        let target = &table[i];
+        // SAFETY: both tables pair each callback with its own signal's node.
+        let woken = unsafe { (target.handler)(self.arena.add(target.node as usize), &self.frame) };
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.record(i, phase, start);
         }
-        local
+        woken
     }
 
     fn run<const CLEANUP: bool, const BATCH: bool>(&mut self, first: usize) {
@@ -104,18 +78,13 @@ impl Pass<'_> {
             } else {
                 u64::MAX
             };
-            // Callbacks only wake later bits, and return the ones in this word.
             while bits & allowed != 0 {
                 let i = word * 64 + (bits & allowed).trailing_zeros() as usize;
                 bits &= !bit(i);
-                bits |= self.call(i, word, phase);
+                bits |= self.call(i, phase);
             }
-            slot.set(0);
-            if BATCH && bits != 0 {
-                let batch = self.batch.as_mut().unwrap();
-                batch.first = batch.first.min(word);
-                batch.deferred[word] |= bits;
-            }
+            // Held callbacks stay pending until the packet's last update has run.
+            slot.set(if BATCH { bits } else { 0 });
         }
     }
 
@@ -129,10 +98,13 @@ impl Pass<'_> {
             }
             slot.set(slot.get() & !active);
             first = first.min(word);
+            let mut woken = 0;
             while bits != 0 {
                 let i = pop(word, &mut bits);
-                self.call(i, word, Phase::Tail);
+                woken |= self.call(i, Phase::Tail);
             }
+            let pending = &self.pending[word];
+            pending.set(pending.get() | woken);
         }
         first
     }
@@ -203,12 +175,12 @@ impl Engine {
 
     #[inline]
     fn pass(&mut self, event: Event<'_>, run: impl FnOnce(&mut Pass<'_>)) {
+        let arena = self.nodes.arena.base();
         let pending = Cell::from_mut(self.pending.as_mut_slice()).as_slice_of_cells();
         let bits = Cell::from_mut(self.data.bits.as_mut_slice()).as_slice_of_cells();
         let cold = ColdFrame {
             event,
             ctx: &self.context,
-            nodes: self.nodes.arena.base(),
             after: Cell::from_mut(self.after.as_mut_slice()).as_slice_of_cells(),
             resets: Cell::from_mut(self.resets.as_mut_slice()).as_slice_of_cells(),
         };
@@ -217,10 +189,11 @@ impl Engine {
                 data: self.data.arena.base(),
                 bits: bits.as_ptr(),
                 pending: pending.as_ptr(),
+                edges: &self.nodes.edges,
                 cold: &cold,
             },
+            arena,
             pending,
-            bits,
             nodes: &self.nodes,
             batch: self.packet_plan.as_mut(),
             #[cfg(feature = "profiling")]

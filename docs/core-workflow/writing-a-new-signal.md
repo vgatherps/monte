@@ -153,7 +153,6 @@ one method when they call for the same work, as in `Double`.
 | `change` | Once per propagation pass when an input changes value or validity | [Expression](../../crates/signals/src/signals/expression.rs) |
 | `cleanup` | An input changes during packet cleanup | [BollingerBands](../../crates/signals/src/signals/bollinger_band.rs) recomputes without sampling again |
 | `change, ignore_cleanup` | Ignore input resets during cleanup | [VolumeClockedEMA](../../crates/signals/src/signals/volume_clocked_ema.rs) |
-| `change, while_active(clock)` | Skip the handler while the clock is invalid or zero | [EMA](../../crates/signals/src/signals/ema.rs) |
 | `book(instrument)` | After the feed applies a book update; takes `&FeedBookUpdate<'_>` | Read the best bid and ask |
 | `multi_book(instrument)` | Takes `&FeedMultiLevelBookUpdate<'_>` on batches and snapshots. Alone it ignores single levels; without it `book` gets a summary. | Use the same field as `book`. Declare `BookReach` on either method, not both. |
 | `own_orders(instrument, [bids, asks])` | This strategy's resting orders change; takes `&OwnOrdersUpdate` | [Microprice](../../crates/signals/src/signals/microprice.rs) |
@@ -173,13 +172,10 @@ The event loop schedules the intervals declared by the graph. Use
 only clocks at the candle interval and candles for the file's instrument.
 Tick replay and live trading reject candle subscriptions.
 
-Use `#[on(change, while_active(clock))]` when the handler only samples on a
-valid, nonzero `clock` input. The graph skips the call while the clock is
-idle. If another input can change an output between ticks, as it can for
-Bollinger bands, do not gate the handler.
+A signal that samples on a clock takes it as an ordinary input and starts with
+`if !io.clock.active() { return; }`.
 
-Put `while_active` on the `change` method. Without a gate, or if the clock
-is optional, pair `change` with `cleanup` or `ignore_cleanup`. A separate
+Pair `change` with `cleanup` or `ignore_cleanup`. A separate
 `change` method runs before `before_end_of_packet`. A method subscribed to
 both, like [PreviousPacket](../../crates/signals/src/signals/previous_packet.rs),
 runs once even if an input changes during the packet-final pass.
@@ -320,7 +316,6 @@ use monte_signals::prelude::*;
 #[derive(Default, PartialEq)]
 struct Touch { bid: f64, ask: f64 }
 impl Value for Touch { const NAME: &'static str = "Touch"; }
-impl ValueEq for Touch {}
 
 #[derive(Io)]
 struct QuoteIo<'a> { touch: Output<'a, Touch> }
@@ -339,17 +334,20 @@ fn calculate(io: SpreadIo<'_>) {
 
 `get()` returns `Option<&T>` for the duration of the call. The type must be
 `'static`. Choose a stable `NAME` for diagnostics and the generated Python type.
-`write` needs `ValueEq`, which uses `PartialEq` unless you override
-`check_eq`. `write_noeq` skips the comparison. Both methods invalidate the
+`write` skips a value equal to the current one, using `PartialEq`.
+`write_noeq` skips the comparison. Both methods invalidate the
 output if `Value::validate` returns false. The graph checks types at build
 time. Only `Input<'a, T>` and `Inputs<'a, T>` of the same type can read the
 value. To sample a field or show it in the runner, publish that
 field as a separate `f64`, `i128` or `String` output.
-For a custom value with `Default`, `io.touch.update(|touch| { ...; true })`
-edits the stored value in place, so its buffers are reused. Return `true` to
-wake the readers, or `false` if you left the value unchanged. If
-`Value::validate` returns false, the output becomes invalid but keeps its
-buffers.
+The output holds `Touch::default()` from the start and reads as invalid until
+the signal writes it. To start from something else, set it in a `startup` handler:
+`*io.touch.untriggered_mut() = ...`.
+
+`io.touch.untriggered_mut()` also edits the stored value in place, so its buffers
+are reused. Call `io.touch.trigger()` after the edit to wake the readers. If
+`Value::validate` returns false, `trigger` invalidates the output instead and
+keeps its buffers.
 
 ## Python Wrapper
 After registering your signal, generate its Python class from the registry.

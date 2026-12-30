@@ -702,8 +702,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
         price = Midpoint("EX.A")
         trade = Trade("EX.B")
         spec = SignalSamplingSpec(
-            signals=[price, trade.to_json()], samplers=[],
-            output_signals=[price.id, {"id": trade.price.id}],
+            signals=[price, trade], samplers=[],
+            output_signals=[price.id, trade.price.id],
         ).to_dict()
         self.assertEqual(spec["output_signals"], [price.id, trade.price.id])
         self.assertEqual(spec["feeds"], [{"instrument": "EX.A"}, {"instrument": "EX.B"}])

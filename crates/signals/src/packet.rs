@@ -5,8 +5,6 @@ use crate::{data::bit, nodes::Route};
 pub(super) struct PacketPlan {
     pub batching: bool,
     pub masks: Vec<u64>,
-    pub deferred: Vec<u64>,
-    pub first: usize,
 }
 
 impl SignalGraph {
@@ -53,8 +51,6 @@ impl SignalGraph {
         if masks.iter().any(|&word| word != 0) {
             self.engine.packet_plan = Some(PacketPlan {
                 batching: false,
-                first: masks.len(),
-                deferred: vec![0; masks.len()],
                 masks,
             });
         }
@@ -73,9 +69,7 @@ impl SignalGraph {
         if !std::mem::take(&mut plan.batching) {
             return;
         }
-        std::mem::swap(&mut self.engine.pending, &mut plan.deferred);
-        let first = std::mem::replace(&mut plan.first, plan.masks.len());
-        self.engine.run(crate::nodes::Event::None, first, out);
+        self.engine.run(crate::nodes::Event::None, 0, out);
     }
 }
 

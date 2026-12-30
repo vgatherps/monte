@@ -213,17 +213,28 @@ pub(crate) fn validate_actors(
             ));
         }
 
+        if !strategy.has_signal_source(fields.valuation) {
+            errors.push(ValidationError::new(
+                format!("{path}.valuation"),
+                format!("unknown valuation signal {}", fields.valuation),
+            ));
+        }
         for (field, side_valuation) in [
             ("bid_valuation", fields.bid_valuation),
             ("ask_valuation", fields.ask_valuation),
         ] {
-            let Some(_) = side_valuation else {
+            let Some(side_valuation) = side_valuation else {
                 continue;
             };
             if actor.as_quoter().is_none() {
                 errors.push(ValidationError::new(
                     format!("{path}.{field}"),
                     format!("only a Quoter takes {field}"),
+                ));
+            } else if !strategy.has_signal_source(side_valuation) {
+                errors.push(ValidationError::new(
+                    format!("{path}.{field}"),
+                    format!("unknown valuation signal {side_valuation}"),
                 ));
             }
         }

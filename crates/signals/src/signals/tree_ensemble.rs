@@ -102,7 +102,7 @@ pub(crate) struct TreeIo<'a> {
 /// Evaluate a tree ensemble over numeric signals.
 #[signal(name = "TreeEnsemble", params = Self)]
 impl TreeEnsembleSignal {
-    #[on(startup, change, cleanup, while_active(clock))]
+    #[on(startup, change, cleanup)]
     fn sample(&mut self, io: TreeIo<'_>) {
         if io.clock.is_some_and(|clock| !clock.active()) {
             return;

@@ -1,11 +1,11 @@
 //! Only construction knows about signal IDs. A handler sees its own typed node and the dispatch frame.
 use crate::author::{Io, PortType, Ports, Spec, Subscriptions};
-use crate::data::{Arena, Builder, Span};
+use crate::data::Arena;
 use crate::*;
 use std::cell::Cell;
 
-/// Returns the readers it woke in its own word of the schedule.
-pub type Handler = unsafe fn(*mut u8, u32, &Frame<'_>) -> u64;
+/// Runs one callback and returns the readers it woke in its own word.
+pub type Handler = unsafe fn(*mut u8, &Frame<'_>) -> u64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
@@ -26,7 +26,11 @@ pub enum Route {
     Candle,
 }
 
-pub struct Callback(pub &'static [Route], pub Handler);
+/// The version to run for a set of outputs that have `more` readers, one bit each.
+/// `None` is for a callback in an earlier word, which has no local readers.
+pub type Version = fn(Option<u64>) -> Handler;
+
+pub struct Callback(pub &'static [Route], pub Version);
 
 #[derive(Clone, Copy)]
 pub enum Event<'a> {
@@ -46,62 +50,47 @@ pub enum Event<'a> {
 pub struct Node<C: Calculation> {
     pub signal: C,
     pub ports: C::Layout,
-    pub after: u32,
-    pub reset: u32,
+    pub after: C::After,
+    pub reset: C::Reset,
 }
 
 pub struct Frame<'a> {
     pub(crate) data: *mut u8,
     pub(crate) bits: *const Cell<data::OutputBits>,
     pub(crate) pending: *const Cell<u64>,
+    pub(crate) edges: &'a [Edge],
     pub cold: &'a ColdFrame<'a>,
 }
 
 pub struct ColdFrame<'a> {
     pub event: Event<'a>,
     pub(crate) ctx: &'a SignalContext,
-    pub(crate) nodes: *mut u8,
     pub(crate) after: &'a [Cell<u64>],
     pub(crate) resets: &'a [Cell<u64>],
 }
 
 impl Frame<'_> {
-    /// # Safety
-    /// `index` must identify this node's packet-end callback.
     #[inline(always)]
-    pub unsafe fn schedule_after(&self, index: u32) {
+    pub fn schedule_after(&self, index: u32) {
         let word = &self.cold.after[index as usize / 64];
         word.set(word.get() | (1 << (index % 64)));
     }
 
-    /// # Safety
-    /// `index` must identify this clock's reset callback.
     #[inline(always)]
-    pub unsafe fn schedule_reset(&self, index: u32) {
+    pub fn schedule_reset(&self, index: u32) {
         let word = &self.cold.resets[index as usize / 64];
         word.set(word.get() | (1 << (index % 64)));
     }
 
     #[inline(always)]
     pub(crate) fn output_bits(&self, slot: u32) -> &Cell<data::OutputBits> {
-        // SAFETY: port layouts and gates hold output slots resolved for this frame.
+        // SAFETY: port layouts hold output slots resolved for this frame.
         unsafe { &*self.bits.add(slot as usize / 64) }
     }
 
     #[inline(always)]
     pub(crate) fn valid(&self, slot: u32) -> bool {
         self.output_bits(slot).get().valid & (1 << (slot % 64)) != 0
-    }
-
-    #[inline(always)]
-    pub(crate) unsafe fn slice<T>(&self, span: Span) -> &[T] {
-        // SAFETY: caller pairs the span with the same element type used by Builder::slice.
-        unsafe {
-            std::slice::from_raw_parts(
-                self.cold.nodes.add(span.offset as usize).cast(),
-                span.len as usize,
-            )
-        }
     }
 }
 
@@ -125,91 +114,63 @@ pub(crate) fn add_bit(edges: &mut Vec<Edge>, index: usize) {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Readers {
-    pub always: Vec<Edge>,
-    pub gated: BTreeMap<usize, Vec<Edge>>,
-}
-
-#[derive(Clone, Copy)]
-struct Gate {
-    clock: author::Address,
-    readers: Span,
-}
-/// The running callback's word, and the readers it has woken there.
-pub struct Local {
-    word: u32,
-    woken: Cell<u64>,
-}
-
-impl Local {
-    #[inline(always)]
-    pub fn new(word: u32) -> Self {
-        Self {
-            word,
-            woken: Cell::new(0),
-        }
-    }
-
-    #[inline(always)]
-    pub fn woken(&self) -> u64 {
-        self.woken.get()
-    }
-}
-
-/// An output and its readers. Every callback that writes it uses the same list.
+/// An output's readers: `local` are in the word being run, which the callback
+/// returns, and `more` is the range of the graph's edges that lists the others.
 pub struct Out {
     pub(crate) slot: u32,
     pub(crate) offset: u32,
-    readers: Span,
-    gates: Span,
+    pub(crate) local: u64,
+    pub(crate) more: (u32, u32),
 }
 
-/// The loop holds the current word in a register, so also return its readers.
-/// It clears that word in `pending` when it is done with it.
-#[inline(always)]
-fn wake(frame: &Frame<'_>, local: &Local, word: u32, readers: u64) {
-    // SAFETY: edges name words of this graph. An absent edge is word zero with
-    // no readers, and word zero exists while a callback is running.
-    let pending = unsafe { &*frame.pending.add(word as usize) };
-    pending.set(pending.get() | readers);
-    if word == local.word {
-        local.woken.set(local.woken.get() | readers);
+/// How a compiled callback wakes the readers of an output that fired.
+pub trait Waker {
+    fn wake(out: &Out, frame: &Frame<'_>) -> u64;
+}
+/// Every reader is in the callback's own word.
+pub struct Near;
+/// Some readers are in later words.
+pub struct Far;
+/// The callback is in an earlier word than its signal's last one, so none are local.
+pub struct Early;
+
+impl Waker for Near {
+    #[inline(always)]
+    fn wake(out: &Out, _: &Frame<'_>) -> u64 {
+        out.local
     }
 }
-
-impl Out {
+impl Waker for Far {
     #[inline(always)]
-    pub(crate) fn wake(&self, frame: &Frame<'_>, local: &Local) {
-        // SAFETY: Wiring::output stored these typed lists in the node arena and
-        // resolved all clocks and readers against this graph.
-        unsafe {
-            for edge in frame.slice::<Edge>(self.readers) {
-                wake(frame, local, edge.word as u32, edge.mask);
-            }
-            for gate in frame.slice::<Gate>(self.gates) {
-                if frame.valid(gate.clock.slot)
-                    && *frame.data.add(gate.clock.offset as usize).cast::<f64>() != 0.0
-                {
-                    for edge in frame.slice::<Edge>(gate.readers) {
-                        wake(frame, local, edge.word as u32, edge.mask);
-                    }
-                }
-            }
+    fn wake(out: &Out, frame: &Frame<'_>) -> u64 {
+        Early::wake(out, frame) | out.local
+    }
+}
+impl Waker for Early {
+    #[inline(always)]
+    fn wake(out: &Out, frame: &Frame<'_>) -> u64 {
+        for edge in &frame.edges[out.more.0 as usize..out.more.1 as usize] {
+            // SAFETY: the builder made every edge from a callback of this graph.
+            let word = unsafe { &*frame.pending.add(edge.word) };
+            word.set(word.get() | edge.mask);
         }
+        0
     }
 }
 
 pub struct Wiring<'a> {
-    pub(crate) arena: &'a mut Builder,
     pub(crate) after: Option<usize>,
     pub(crate) own_orders: &'a Option<author::OrderDepth>,
     pub(crate) context: &'a mut SignalContext,
     pub(crate) offsets: &'a [u32],
     pub(crate) inputs: &'a [(&'static Spec, Vec<SignalId>)],
-    pub(crate) outputs: &'static [Spec],
+    pub(crate) outputs: &'a [&'static Spec],
     pub(crate) first: usize,
-    pub(crate) readers: &'a [Readers],
+    pub(crate) readers: &'a [Vec<Edge>],
+    /// The word of this signal's last callback, and whether an earlier one is in another.
+    pub(crate) word: usize,
+    pub(crate) split: bool,
+    pub(crate) edges: &'a mut Vec<Edge>,
 }
 
 impl Wiring<'_> {
@@ -222,6 +183,22 @@ impl Wiring<'_> {
             .1
     }
 
+    /// Readers to set in `pending`. A callback in an earlier word cannot return
+    /// the local ones, so a split signal lists those too.
+    fn more(&self, output: usize) -> impl Iterator<Item = Edge> + use<'_> {
+        let edges = self.readers[output].iter().copied();
+        edges.filter(|edge| self.split || edge.word != self.word)
+    }
+
+    /// The compiled version for this signal's callback in `word`.
+    pub(crate) fn version(&self, word: usize) -> Option<u64> {
+        (word == self.word).then(|| {
+            (0..self.readers.len())
+                .filter(|&output| self.more(output).next().is_some())
+                .fold(0, |outputs, output| outputs | 1 << output)
+        })
+    }
+
     pub(crate) fn output(&mut self, key: &str) -> Out {
         let pos = self
             .outputs
@@ -229,34 +206,28 @@ impl Wiring<'_> {
             .position(|spec| spec.key == key)
             .unwrap();
         let slot = self.first + pos;
-        let Readers { always, gated } = &self.readers[pos];
-        let gates = gated
-            .iter()
-            .map(|(&clock, edges)| Gate {
-                clock: author::Address {
-                    slot: clock as u32,
-                    offset: self.offsets[clock],
-                },
-                readers: self.arena.slice(edges.clone()),
-            })
-            .collect();
+        let local = self.readers[pos].iter().find(|edge| edge.word == self.word);
+        let local = local.map_or(0, |edge| edge.mask);
+        let start = self.edges.len() as u32;
+        let more: Vec<_> = self.more(pos).collect();
+        self.edges.extend(more);
         Out {
             slot: slot as u32,
             offset: self.offsets[slot],
-            readers: self.arena.slice(always.clone()),
-            gates: self.arena.slice(gates),
+            local,
+            more: (start, self.edges.len() as u32),
         }
     }
 }
 
 pub(crate) struct Definition {
-    pub outputs: &'static [Spec],
+    pub outputs: Vec<&'static Spec>,
     pub inputs: Vec<(&'static Spec, Vec<SignalId>)>,
     pub subs: Subscriptions,
     pub pure: bool,
     pub name: &'static str,
     pub callbacks: &'static [Callback],
-    pub install: Box<dyn FnOnce(&mut Wiring<'_>, &Subscriptions) -> u32>,
+    pub install: Box<dyn FnOnce(&mut Wiring<'_>, &Subscriptions, &mut Arena) -> u32>,
 }
 
 impl Definition {
@@ -266,19 +237,19 @@ impl Definition {
         subs: Subscriptions,
     ) -> Self {
         Self {
-            outputs: Ports::<C>::OUTPUTS,
+            outputs: Ports::<C>::outputs().collect(),
             inputs,
             subs,
             pure: C::PURE,
             name: C::NAME,
             callbacks: C::CALLBACKS,
-            install: Box::new(move |wiring, subs| {
+            install: Box::new(move |wiring, subs, arena| {
                 let ports = Ports::<C>::layout(wiring);
-                wiring.arena.push(Node {
+                arena.push(Node {
                     signal,
                     ports,
-                    after: subs.bit(Route::AfterPacket).map_or(u32::MAX, |i| i as u32),
-                    reset: subs.bit(Route::ClockReset).map_or(u32::MAX, |i| i as u32),
+                    after: author::PacketEnd::bind(subs.bit(Route::AfterPacket)),
+                    reset: author::PacketEnd::bind(subs.bit(Route::ClockReset)),
                 })
             }),
         }
@@ -299,6 +270,7 @@ pub(crate) struct Target {
 
 pub(crate) struct Nodes {
     pub arena: Arena,
+    pub edges: Vec<Edge>,
     pub run: Vec<Target>,
     pub cleanup: Vec<Target>,
     pub cleanup_mask: Vec<u64>,

@@ -37,7 +37,9 @@ impl Growth {
 
 #[derive(Params)]
 struct ApyParams {
+    #[param(gt = 0)]
     window_s: f64,
+    #[param(gt = 0)]
     min_window_s: Option<f64>,
 }
 

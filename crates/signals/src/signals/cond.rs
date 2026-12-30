@@ -37,7 +37,7 @@ pub(crate) struct CondIo<'a, T: PortValue> {
 
 /// Select between two signals based on a condition signal.
 #[signal(name = "Cond")]
-impl<T: PortValue + ValueEq> CondSignal<T> {
+impl<T: PortValue + PartialEq> CondSignal<T> {
     #[on(change, cleanup)]
     fn select(&mut self, io: CondIo<'_, T>) {
         io.result

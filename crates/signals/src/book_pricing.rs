@@ -28,6 +28,7 @@ pub(crate) trait PricedBook {
     /// starts at the default and reads only as many levels as it needs.
     fn next_level(&self, side: Side, cursor: &mut LevelCursor) -> Option<PricedLevel>;
 
+    #[inline(always)]
     fn best_level(&self, side: Side) -> Option<PricedLevel> {
         self.next_level(side, &mut LevelCursor::default())
     }

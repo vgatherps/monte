@@ -18,7 +18,6 @@ fn inherent_names_cannot_replace_a_signals_output_schema_or_handlers() {
     impl QuoteIo<'_> {
         const PORTS: &'static [Spec] =
             &[<Output<'static, f64> as Port<'static>>::SPEC.named("ask")];
-        const OUTPUTS: &'static [Spec] = Self::PORTS;
         fn layout() -> usize {
             0
         }
@@ -628,7 +627,7 @@ fn writers_on_both_sides_of_a_word_boundary_wake_near_and_far_readers() {
     }
     #[signal(name = "Gated")]
     impl Gated {
-        #[on(change, while_active(clock))]
+        #[on(change, ignore_cleanup)]
         fn read(&mut self, io: GatedIo<'_>) {
             assert!(io.clock.active());
             io.out.write_or_invalidate(io.input.get());
@@ -922,16 +921,16 @@ fn cleanup_runs_even_when_the_handler_publishes_no_changes() {
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 struct Touch(f64, f64);
-impl ValueEq for Touch {}
+
 impl Value for Touch {
     const NAME: &'static str = "Touch";
 }
 
-#[derive(PartialEq)]
+#[derive(Default, PartialEq)]
 struct Print(f64);
-impl ValueEq for Print {}
+
 impl Value for Print {
     const NAME: &'static str = "Print";
 }
@@ -1049,7 +1048,7 @@ fn generic_signals_capture_a_custom_value_only_when_registered() {
 
 #[test]
 fn validation_and_equality_apply_before_waking_custom_readers() {
-    #[derive(PartialEq)]
+    #[derive(Default)]
     struct Sample(u64);
     impl Value for Sample {
         const NAME: &'static str = "Sample";
@@ -1057,8 +1056,8 @@ fn validation_and_equality_apply_before_waking_custom_readers() {
             self.0 != 3
         }
     }
-    impl ValueEq for Sample {
-        fn check_eq(&self, other: &Self) -> bool {
+    impl PartialEq for Sample {
+        fn eq(&self, other: &Self) -> bool {
             self.0 % 2 == other.0 % 2
         }
     }
@@ -1161,7 +1160,7 @@ fn mixed_lists_read_integer_conversions_without_rounding_the_integer_column() {
 }
 
 #[test]
-fn custom_output_update_preserves_storage_and_controls_wakeups() {
+fn custom_output_edits_in_place_preserve_storage_and_controls_wakeups() {
     #[derive(Default)]
     struct Count(u64);
     impl Value for Count {
@@ -1180,15 +1179,12 @@ fn custom_output_update_preserves_storage_and_controls_wakeups() {
     #[signal(name = "Counter")]
     impl Counter {
         #[on(now)]
-        fn advance(&mut self, io: CounterIo<'_>) {
+        fn advance(&mut self, mut io: CounterIo<'_>) {
             let now = io.now.ns();
-            io.count.update(|count| {
-                let changed = matches!(now, 2 | 4 | 5 | 7);
-                if changed {
-                    count.0 = now;
-                }
-                changed
-            });
+            if matches!(now, 2 | 4 | 5 | 7) {
+                io.count.untriggered_mut().0 = now;
+                io.count.trigger();
+            }
         }
     }
     #[derive(Default)]
@@ -1283,7 +1279,7 @@ fn custom_values_flow_between_signals() {
     let error = graph.require_column(&touch, "output_signals").unwrap_err();
     assert_eq!(
         error.to_string(),
-        "signal q.touch invalid field output_signals: Touch has no column representation"
+        "invalid field output_signals: q.touch outputs Touch, which has no column representation"
     );
     assert!(
         graph
@@ -1398,6 +1394,7 @@ fn a_default_must_satisfy_its_own_limits() {
 #[test]
 #[should_panic(expected = "different custom types share the name")]
 fn distinct_custom_types_need_distinct_names() {
+    #[derive(Default)]
     struct Other;
     impl Value for Other {
         const NAME: &'static str = Touch::NAME;
@@ -1583,6 +1580,7 @@ fn macro_expansions_do_not_depend_on_local_prelude_names() {
 fn custom_value_names_cannot_be_blank_or_shadow_python_types() {
     macro_rules! reject {
         ($name:literal) => {{
+            #[derive(Default)]
             struct Reserved;
             impl Value for Reserved {
                 const NAME: &'static str = $name;

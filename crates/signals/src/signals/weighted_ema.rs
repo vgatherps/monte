@@ -34,7 +34,7 @@ pub(crate) struct WeightedEmaIo<'a> {
 /// Weighted exponential moving average over an input signal.
 #[signal(name = "WeightedEMA")]
 impl WeightedEmaSignal {
-    #[on(change, while_active(clock))]
+    #[on(change, ignore_cleanup)]
     fn sample(&mut self, io: WeightedEmaIo<'_>) {
         if !io.clock.active() {
             return;

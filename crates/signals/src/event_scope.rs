@@ -143,6 +143,14 @@ mod tests {
     }
 
     #[test]
+    fn time_moves_even_when_no_scope_takes_the_event() {
+        let mut graph = graph();
+        graph.activate_event_scopes(|_| false);
+        assert!(graph.set_now_ns(5).is_empty());
+        assert_eq!(graph.now_ns(), 5);
+    }
+
+    #[test]
     fn startup_captures_wait_for_their_scopes_first_packet() {
         let configs: Vec<SignalConfig> = serde_json::from_value(json!([
             {"id": "Constant:price", "type": "Constant", "value": 100.0},

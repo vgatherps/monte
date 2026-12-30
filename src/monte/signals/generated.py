@@ -1052,8 +1052,8 @@ class RealizedApy(Number):
     ) -> None:
         super().__init__('RealizedApy', {
             'input': _input('input', input, Number),
-            'window_s': _params.number('window_s', window_s),
-            'min_window_s': None if min_window_s is None else _params.number('min_window_s', min_window_s),
+            'window_s': _params.number('window_s', window_s, gt=0.0),
+            'min_window_s': None if min_window_s is None else _params.number('min_window_s', min_window_s, gt=0.0),
         })
 
 

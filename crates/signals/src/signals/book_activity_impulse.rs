@@ -31,8 +31,6 @@ impl BookAmount {
     }
 }
 
-impl ValueEq for BookAmount {}
-
 impl Value for BookAmount {
     const NAME: &'static str = "BookAmount";
 }

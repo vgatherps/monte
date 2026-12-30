@@ -42,11 +42,7 @@ struct Window {
 
 impl Default for Window {
     fn default() -> Self {
-        Self {
-            size: 0,
-            samples: VecDeque::new(),
-            index: Index::Sorted(Vec::new()),
-        }
+        Self::new(0)
     }
 }
 
@@ -58,14 +54,17 @@ impl Value for Window {
 }
 
 impl Window {
-    fn sample(&mut self, input: Option<f64>, size: usize) {
-        if self.size == 0 {
-            self.size = size;
-            if size >= TREE_THRESHOLD {
-                self.index = Index::Tree(Tree::new());
-            }
+    fn new(size: usize) -> Self {
+        let index = if size >= TREE_THRESHOLD {
+            Index::Tree(Tree::new())
+        } else {
+            Index::Sorted(Vec::new())
+        };
+        Self {
+            size,
+            samples: VecDeque::new(),
+            index,
         }
-        self.update(input);
     }
 
     fn update(&mut self, input: Option<f64>) {
@@ -141,15 +140,18 @@ pub(crate) struct WindowIo<'a> {
 /// Last N clocked observations, valid from the second sample.
 #[signal(name = "RollingWindow", params = Self)]
 impl RollingWindowSignal {
-    #[on(change, while_active(clock))]
-    fn sample(&mut self, io: WindowIo<'_>) {
+    #[on(startup)]
+    fn start(&mut self, mut io: WindowIo<'_>) {
+        *io.samples.untriggered_mut() = Window::new(self.window);
+    }
+
+    #[on(change, ignore_cleanup)]
+    fn sample(&mut self, mut io: WindowIo<'_>) {
         if !io.clock.active() {
             return;
         }
-        io.samples.update(|window| {
-            window.sample(io.input.get(), self.window);
-            true
-        });
+        io.samples.untriggered_mut().update(io.input.get());
+        io.samples.trigger();
     }
 }
 
@@ -499,11 +501,9 @@ mod tests {
 
     #[test]
     fn large_window_switches_backend_and_handles_ordered_streams() {
-        let mut small = Window::default();
-        small.sample(Some(1.), TREE_THRESHOLD - 1);
+        let small = Window::new(TREE_THRESHOLD - 1);
         assert!(matches!(small.index, Index::Sorted(_)));
-        let mut large = Window::default();
-        large.sample(Some(1.), TREE_THRESHOLD);
+        let large = Window::new(TREE_THRESHOLD);
         assert!(matches!(large.index, Index::Tree(_)));
         let n = TREE_THRESHOLD;
         let increasing = (0..n + 100).map(|i| Some(i as f64));

@@ -73,12 +73,11 @@ pub(crate) struct EmaIo<'a> {
 /// Exponential moving average on an explicit clock.
 #[signal(name = "EMA")]
 impl EmaSignal {
-    #[on(change, while_active(clock))]
+    #[on(change, ignore_cleanup)]
     fn sample(&mut self, io: EmaIo<'_>) {
         if !io.clock.active() {
             return;
         }
-
         self.state = match (io.input.get(), io.length.get()) {
             (Some(input), Some(length)) => Some(match self.state {
                 Some(previous) => previous.step(input, ema_alpha(length)).0,

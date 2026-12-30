@@ -16,7 +16,6 @@ from monte._config import serialize_feed_settings, validate_feed_settings
 from monte.market_data.venue_names import canonical_instrument_id, canonicalize_payload
 from monte.signal_sampling._spec import (
     JsonObject,
-    find_instruments,
     json_value as _json_value,
     lookahead_id as _lookahead_id,
     sampler_id as _sampler_id,
@@ -235,11 +234,7 @@ class SignalSamplingSpec:
     ) -> list[JsonObject]:
         instruments: set[str] = set()
         for signal in signals:
-            if isinstance(signal, str):
-                continue
-            if isinstance(signal, Mapping):
-                instruments.update(find_instruments(signal))
-            else:
+            if not isinstance(signal, str):
                 instruments.update(_required_instruments(signal, "signal"))
         for sampler in samplers:
             instruments.update(_required_instruments(sampler, "sampler"))

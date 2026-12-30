@@ -142,22 +142,10 @@ pub mod params;
 /// ```compile_fail
 /// use monte_signals::prelude::*;
 /// #[derive(Default)] struct Bad;
-/// #[derive(Io)] struct Ports<'a> { clock: Input<'a, f64>, out: Output<'a, f64> }
-/// #[signal(name = "Bad")]
-/// impl Bad {
-///     #[on(now, while_active(clock))]
-///     fn tick(&mut self) {}
-///     #[on(change, cleanup)]
-///     fn read(&mut self, io: Ports<'_>) { io.out.write_or_invalidate(io.clock.get()); }
-/// }
-/// ```
-/// ```compile_fail
-/// use monte_signals::prelude::*;
-/// #[derive(Default)] struct Bad;
 /// #[derive(Io)] struct Ports<'a> { clock: Option<Input<'a, f64>>, out: Output<'a, f64> }
 /// #[signal(name = "Bad")]
 /// impl Bad {
-///     #[on(change, while_active(clock))]
+///     #[on(change)]
 ///     fn read(&mut self, io: Ports<'_>) { io.out.write(1.); }
 /// }
 /// ```
@@ -176,7 +164,7 @@ pub mod params;
 pub mod prelude {
     pub use crate::author::{
         AfterPacket, BookPricing, Input, Inputs, Now, Output, OwnOrders, PortValue, SignalConfig,
-        Value, ValueEq,
+        Value,
     };
     pub use crate::{
         BookReach, BuildError, MarketDataUpdateFilter, OwnOrdersUpdate, SignalRegistry, SignalValue,
@@ -201,7 +189,7 @@ mod profile;
 mod run;
 mod signals;
 
-use nodes::{Definition, Edge, Event, Readers, Route, Target, add_bit};
+use nodes::{Definition, Edge, Event, Route, Target, add_bit};
 use run::Engine;
 
 use author::PortType;
@@ -352,6 +340,9 @@ pub unsafe trait Calculation: Sized + 'static {
     const VARIANT: Option<PortType> = None;
     /// The outputs depend only on the current inputs, so extra runs can be skipped.
     const PURE: bool = false;
+    /// `u32` for a signal with that packet-end callback, else `()`.
+    type After: author::PacketEnd;
+    type Reset: author::PacketEnd;
     const CALLBACKS: &'static [nodes::Callback];
     fn build(config: &SignalConfig) -> Result<Self, BuildError>;
     fn schema() -> author::SignalSchema;
@@ -601,13 +592,6 @@ impl SignalGraph {
         configs: &[SignalConfig],
         registry: &SignalRegistry,
     ) -> Result<Self, BuildError> {
-        Self::build_graph::<true>(configs, registry)
-    }
-
-    fn build_graph<const GATE: bool>(
-        configs: &[SignalConfig],
-        registry: &SignalRegistry,
-    ) -> Result<Self, BuildError> {
         let graph_id = NEXT_GRAPH_ID.fetch_add(1, Ordering::Relaxed);
         let mut definitions = BTreeMap::new();
         for config in configs {
@@ -628,7 +612,7 @@ impl SignalGraph {
         let mut references = BTreeMap::new();
         let mut ports = BTreeMap::new();
         for (done, (&id, definition)) in definitions.iter().enumerate() {
-            let specs = definition.outputs;
+            let specs = &definition.outputs;
             let mut outputs = Vec::with_capacity(specs.len());
             for port in specs {
                 let reference = if specs.len() == 1 {
@@ -652,7 +636,7 @@ impl SignalGraph {
         let mut value_types = Vec::with_capacity(references.len());
         let mut output_names = Vec::with_capacity(references.len());
         for (index, id) in order.iter().enumerate() {
-            let specs = definitions[id].outputs;
+            let specs = &definitions[id].outputs;
             outputs.extend(ports.remove(id).unwrap());
             for port in specs {
                 output_names.push((specs.len() > 1).then_some(port.key));
@@ -663,28 +647,18 @@ impl SignalGraph {
         let mut context = SignalContext::new(Self::build_signal_indices(&outputs));
         let mut dependencies = Vec::with_capacity(order.len());
         let mut dependents = Vec::new();
-        dependents.resize_with(outputs.len(), Readers::default);
+        dependents.resize_with(outputs.len(), Vec::new);
         // Visiting readers in order keeps each word together. Repeated inputs set one bit.
         for id in &order {
             let definition = &definitions[id];
             let subs = &definition.subs;
             let mut slots = Vec::with_capacity(definition.inputs.len());
-            let mut clock = None;
-            for (key, dep, _) in definition.inputs() {
-                let slot = context.signal_indices[dep];
-                slots.push(slot);
-                if GATE && subs.gate == Some(key) {
-                    clock = Some(slot);
-                }
+            for (_, dep, _) in definition.inputs() {
+                slots.push(context.signal_indices[dep]);
             }
             if let Some(change) = subs.bit(Route::Change) {
                 for &slot in &slots {
-                    let wakes = &mut dependents[slot];
-                    let masks = match clock {
-                        Some(i) => wakes.gated.entry(i).or_default(),
-                        None => &mut wakes.always,
-                    };
-                    add_bit(masks, change);
+                    add_bit(&mut dependents[slot], change);
                 }
             }
             dependencies.push(slots);
@@ -699,7 +673,8 @@ impl SignalGraph {
         let mut feeds: BTreeMap<InstrumentId, (FeedSubscriptions, FeedMasks)> = BTreeMap::new();
         let mut market_data_update_mask = 0;
         let mut next_slot = 0;
-        let mut arena = data::Builder::new();
+        let mut arena = data::Arena::default();
+        let mut edges = Vec::new();
         let mut run = Vec::with_capacity(count);
         let mut cleanup = Vec::with_capacity(count);
         let mut cleanup_mask = vec![0; count.div_ceil(64)];
@@ -713,17 +688,20 @@ impl SignalGraph {
             let first = next_slot;
             next_slot += definition.outputs.len();
             let mut wiring = nodes::Wiring {
-                arena: &mut arena,
                 after: subs.bit(Route::AfterPacket),
                 own_orders: &subs.own_orders,
                 context: &mut context,
                 offsets: &data.offsets,
                 inputs: &definition.inputs,
-                outputs: definition.outputs,
+                outputs: &definition.outputs,
                 first,
                 readers: &dependents[first..next_slot],
+                edges: &mut edges,
+                word: subs.callbacks.last().map_or(0, |&(i, _)| i / 64),
+                split: false,
             };
-            let node = (definition.install)(&mut wiring, &subs);
+            wiring.split = subs.callbacks.iter().any(|&(i, _)| i / 64 != wiring.word);
+            let node = (definition.install)(&mut wiring, &subs, &mut arena);
             for instrument in subs.feeds() {
                 feeds.entry(instrument.clone()).or_default();
             }
@@ -732,8 +710,9 @@ impl SignalGraph {
                 .iter()
                 .find(|c| c.0.contains(&Route::Cleanup));
             for &(i, callback) in &subs.callbacks {
+                let version = wiring.version(i / 64);
                 let target = Target {
-                    handler: callback.1,
+                    handler: (callback.1)(version),
                     node,
                 };
                 assert_eq!(run.len(), i, "callbacks are numbered in installation order");
@@ -747,7 +726,7 @@ impl SignalGraph {
                         Route::Change => {
                             if let Some(c) = cleanup_fn {
                                 cleanup_mask[i / 64] |= data::bit(i);
-                                cleanup[i].handler = c.1;
+                                cleanup[i].handler = (c.1)(version);
                             }
                         }
                         Route::Now => add_bit(&mut now, i),
@@ -827,7 +806,8 @@ impl SignalGraph {
             })
             .collect();
         let nodes = nodes::Nodes {
-            arena: arena.finish(),
+            arena,
+            edges,
             run,
             cleanup,
             cleanup_mask,
@@ -884,7 +864,7 @@ impl SignalGraph {
     pub fn require_signal(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
         self.signal_index(id)
             .ok_or_else(|| BuildError::InvalidField {
-                signal: Some(id.clone()),
+                signal: None,
                 field: field.into(),
                 message: unknown_reference(
                     id,
@@ -898,9 +878,12 @@ impl SignalGraph {
         let index = self.require_signal(id, field)?;
         if let PortType::Named(ty) = self.engine.data.types[index] {
             return Err(BuildError::InvalidField {
-                signal: Some(id.clone()),
+                signal: None,
                 field: field.into(),
-                message: format!("{} has no column representation", ty.name),
+                message: format!(
+                    "{id} outputs {}, which has no column representation",
+                    ty.name
+                ),
             });
         }
         Ok(index)
@@ -911,7 +894,7 @@ impl SignalGraph {
         let ty = self.engine.data.types[index];
         if !matches!(ty, PortType::Number | PortType::Integer) {
             return Err(BuildError::InvalidField {
-                signal: Some(id.clone()),
+                signal: None,
                 field: field.into(),
                 message: format!("needs number, but {id} outputs {}", ty.name()),
             });
@@ -1261,11 +1244,8 @@ impl SignalGraph {
             Some(scopes) => scopes.advance(now_ns),
             None => now_ns != self.engine.context.now_ns(),
         };
-        if !advances {
-            return;
-        }
         self.engine.context.set_now_ns(now_ns);
-        if self.now.is_empty() {
+        if !advances || self.now.is_empty() {
             return;
         }
         self.now_event(notifications);
@@ -1410,11 +1390,11 @@ impl fmt::Display for BuildError {
                 field,
                 message,
             } => {
-                write!(
-                    f,
-                    "{} invalid field {field}: {message}",
-                    display_signal(signal)
-                )
+                // Without a signal, the field belongs to whoever holds the graph.
+                if let Some(id) = signal {
+                    write!(f, "signal {id} ")?;
+                }
+                write!(f, "invalid field {field}: {message}")
             }
             Self::UnknownSignalType(signal_type) => {
                 write!(f, "unknown signal type {signal_type}")
@@ -1698,7 +1678,5 @@ pub(crate) mod test_support {
     }
 }
 
-#[cfg(test)]
-mod clock_gates;
 #[cfg(test)]
 mod tests;

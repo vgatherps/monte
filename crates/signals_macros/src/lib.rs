@@ -61,7 +61,10 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
     let mut members = Vec::new();
     let mut bindings = Vec::new();
     let mut views = Vec::new();
-    for field in &fields.named {
+    let mut wakes = Vec::new();
+    let count = fields.named.len();
+    let io = quote!(<Self as ::monte_signals::author::Io<#lifetime>>);
+    for (i, field) in fields.named.iter().enumerate() {
         let id = field.ident.as_ref().unwrap();
         let ty = &field.ty;
         let key = id.unraw().to_string();
@@ -69,29 +72,46 @@ fn ports(item: ItemStruct) -> Result<Tokens> {
         specs.push(quote!(#port::SPEC.named(#key)));
         members.push(quote!(#id: #port::Layout));
         bindings.push(quote!(#id: #port::layout(wiring, #key)));
-        views.push(quote!(#id: unsafe { #port::view(&layout.#id, frame, local) }));
+        views.push(quote!(#id: unsafe { #port::view(&layout.#id, frame, &fired[#i]) }));
+        wakes.push(quote! {
+            if fired[#i].get() && let ::core::option::Option::Some(out) = #port::readers(&layout.#id) {
+                local |= match const { ::monte_signals::author::Spec::output_index(#io::PORTS, #i) } {
+                    0 => __A::wake(out, frame),
+                    1 => __B::wake(out, frame),
+                    2 => __C::wake(out, frame),
+                    _ => __Rest::wake(out, frame),
+                };
+            }
+        });
     }
-    let count = fields.named.len();
-    let io = quote!(<Self as ::monte_signals::author::Io<#lifetime>>);
     Ok(quote! {
         #[doc(hidden)]
         #vis struct #layout #impl_generics #where_clause { #(#members,)* }
         // SAFETY: one immutable layout field per sealed port, used in the same order and type.
         unsafe impl #impl_generics ::monte_signals::author::Io<#lifetime> for #name #ty_generics #where_clause {
             type Layout = #layout<'static #(, #static_args)*>;
+            type Fired = [::core::cell::Cell<bool>; #count];
             const PORTS: &'static [::monte_signals::author::Spec] = &[#(#specs),*];
-            const OUTPUTS: &'static [::monte_signals::author::Spec] = {
-                use ::monte_signals::author::Spec;
-                Spec::outputs::<#count>(#io::PORTS).split_at(Spec::output_count(#io::PORTS)).0
-            };
             fn layout(wiring: &mut ::monte_signals::author::Wiring<'_>) -> #io::Layout {
                 #layout { #(#bindings,)* }
             }
             #[inline(always)]
             unsafe fn view(layout: &#lifetime #io::Layout, frame: &#lifetime ::monte_signals::author::Frame<#lifetime>,
-                           local: &#lifetime ::monte_signals::author::Local) -> Self {
+                           fired: &#lifetime #io::Fired) -> Self {
                 // SAFETY: each output appears once; all fields belong to this frame's graph.
                 Self { #(#views,)* }
+            }
+            #[inline(always)]
+            fn wake<__A, __B, __C, __Rest>(layout: &#io::Layout, frame: &::monte_signals::author::Frame<'_>, fired: &#io::Fired) -> u64
+            where
+                __A: ::monte_signals::author::Waker,
+                __B: ::monte_signals::author::Waker,
+                __C: ::monte_signals::author::Waker,
+                __Rest: ::monte_signals::author::Waker,
+            {
+                let mut local = 0;
+                #(#wakes)*
+                local
             }
         }
     })
@@ -175,7 +195,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
     let mut feed_fields = Vec::new();
     let mut book = None;
     let mut reach_declared = false;
-    let mut gate = None;
     let mut manual = false;
     for item in &mut block.items {
         let ImplItem::Fn(method) = item else { continue };
@@ -185,7 +204,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         }
         let mut routes = Vec::new();
         let mut on = false;
-        let mut active = None;
         for attr in &method.attrs {
             if attr.path().is_ident("init") {
                 if init.is_some() || params.is_some() {
@@ -231,16 +249,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                             } else { syn::parse_quote!(true) };
                             feed_fields.push(quote!(before: #enabled,));
                             None
-                        }
-                        "while_active" => {
-                            let arg;
-                            parenthesized!(arg in meta.input);
-                            let clock: Ident = arg.parse()?;
-                            if !arg.is_empty() { return Err(arg.error("expected one clock input")); }
-                            let key = clock.unraw().to_string();
-                            active = Some(clock);
-                            gate = Some(key);
-                            return Ok(());
                         }
                         "ignore_cleanup" => return Ok(()),
                         "clock" => {
@@ -299,14 +307,6 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 })?;
             }
         }
-        if let Some(clock) = active
-            && !routes.iter().any(|(kind, _)| kind == "change")
-        {
-            return Err(Error::new_spanned(
-                clock,
-                "put while_active on the change method",
-            ));
-        }
         if !routes.is_empty() {
             if method.attrs.iter().any(|a| a.path().is_ident("init")) {
                 return Err(Error::new_spanned(id, "an initializer cannot be a handler"));
@@ -337,9 +337,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                     };
                     path.path.segments.last_mut().unwrap().arguments = syn::PathArguments::None;
                     io.get_or_insert(path);
-                    Some(quote!(unsafe {
-                        <<Self as ::monte_signals::Calculation>::Io<'_> as ::monte_signals::author::Io<'_>>::view(&node.ports, frame, &local)
-                    },))
+                    Some(quote!(io,))
                 }
                 _ => {
                     return Err(Error::new_spanned(
@@ -358,9 +356,19 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 .into_iter()
                 .map(|(route, _)| route.to_string())
                 .collect();
-            methods.push((routes, id.clone(), quote!(node.signal.#id(#view #event))));
+            let call = quote!(let () = node.signal.#id(#view #event););
+            let call = match &view {
+                None => call,
+                Some(_) => quote! {
+                    let io = unsafe {
+                        <<Self as ::monte_signals::Calculation>::Io<'_> as ::monte_signals::author::Io<'_>>::view(&node.ports, frame, &fired)
+                    };
+                    #call
+                },
+            };
+            methods.push((routes, id.clone(), call));
             if !method.attrs.iter().any(|a| a.path().is_ident("inline")) {
-                method.attrs.push(syn::parse_quote!(#[inline]));
+                method.attrs.push(syn::parse_quote!(#[inline(always)]));
             }
         }
         method
@@ -378,23 +386,15 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             "use ignore_cleanup with change instead of cleanup",
         ));
     }
-    if let Some(key) = &gate {
-        feed_fields.push(quote!(gate: ::core::option::Option::Some(#key),));
-    }
-    let required_gate = if declared.contains("change")
+    if declared.contains("change")
         && !declared.contains("cleanup")
         && !declared.contains("ignore_cleanup")
     {
-        let Some(key) = gate else {
-            return Err(Error::new_spanned(
-                ty,
-                "change requires cleanup or ignore_cleanup",
-            ));
-        };
-        quote!(::core::option::Option::Some(#key))
-    } else {
-        quote!(::core::option::Option::None)
-    };
+        return Err(Error::new_spanned(
+            ty,
+            "change requires cleanup or ignore_cleanup",
+        ));
+    }
     if declared.len() == 1 && declared.contains("after_packet") {
         return Err(Error::new_spanned(
             ty,
@@ -415,9 +415,22 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             format!("a pure signal depends only on its inputs, so it cannot handle {route}");
         return Err(Error::new_spanned(ty, message));
     }
+    if pure && !declared.contains("change") {
+        return Err(Error::new_spanned(
+            ty,
+            "a pure signal needs a change method",
+        ));
+    }
     let after = declared.contains("after_packet") && !manual;
     let reset = declared.contains("clock_reset");
     let mut callbacks = Vec::new();
+    let mut handlers = Vec::new();
+    let ports = quote!(
+        <<Self as ::monte_signals::Calculation>::Io<'static> as ::monte_signals::author::Io<
+            'static,
+        >>::PORTS
+    );
+    let count = quote!(::monte_signals::author::Spec::output_index(#ports, #ports.len()));
     let schedules = |route: &str| {
         (
             after
@@ -429,7 +442,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
         )
     };
     for (mut routes, id, call) in methods {
-        let wrapper = |routes: &[String], (after, reset): (bool, bool)| {
+        let mut wrapper = |routes: &[String], (after, reset): (bool, bool)| {
             let routes = routes.iter().map(|route| {
                 let name: String = route
                     .split('_')
@@ -438,17 +451,43 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
                 let name = format_ident!("{}", name);
                 quote!(::monte_signals::author::Route::#name)
             });
-            let after = after.then(|| quote!(unsafe { frame.schedule_after(node.after) };));
-            let reset = reset.then(|| quote!(unsafe { frame.schedule_reset(node.reset) };));
-            quote! {
-                ::monte_signals::author::Callback(&[#(#routes),*], |ptr, word, frame| {
-                    let local = ::monte_signals::author::Local::new(word);
+            let after = after.then(|| quote!(frame.schedule_after(node.after);));
+            let reset = reset.then(|| quote!(frame.schedule_reset(node.reset);));
+            let handler = format_ident!("__callback_{}", handlers.len());
+            handlers.push(quote! {
+                unsafe fn #handler<__A, __B, __C, __Rest>(
+                    node: *mut u8,
+                    frame: &::monte_signals::author::Frame<'_>,
+                ) -> u64
+                where
+                    __A: ::monte_signals::author::Waker,
+                    __B: ::monte_signals::author::Waker,
+                    __C: ::monte_signals::author::Waker,
+                    __Rest: ::monte_signals::author::Waker,
+                {
                     // SAFETY: the graph passes this signal's own Node<Self>.
-                    let node = unsafe { &mut *ptr.cast::<::monte_signals::author::Node<Self>>() };
-                    let () = #call;
+                    let node = unsafe { &mut *node.cast::<::monte_signals::author::Node<Self>>() };
+                    let fired = ::core::default::Default::default();
+                    { #call }
                     #after
                     #reset
-                    local.woken()
+                    <<Self as ::monte_signals::Calculation>::Io<'_> as ::monte_signals::author::Io<'_>>::wake::<__A, __B, __C, __Rest>(&node.ports, frame, &fired)
+                }
+            });
+            // One version for each way the first three outputs can wake their readers.
+            let versions = (0..8u64).map(|far| {
+                let [a, b, c] = [0, 1, 2].map(|output| {
+                    if far >> output & 1 == 0 { quote!(Near) } else { quote!(Far) }
+                });
+                quote!(::core::option::Option::Some(#far) if const { #far < 1 << #count } => Self::#handler::<#a, #b, #c, Far>,)
+            });
+            quote! {
+                ::monte_signals::author::Callback(&[#(#routes),*], |far| {
+                    use ::monte_signals::author::{Early, Far, Near};
+                    match far.map(|far| far & 7) {
+                        #(#versions)*
+                        _ => Self::#handler::<Early, Early, Early, Early>,
+                    }
                 })
             }
         };
@@ -492,8 +531,11 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             const _: () = { let _ = <#ty as ::monte_signals::Calculation>::CALLBACKS; };
         }
     });
+    let [after_ty, reset_ty] = [after, reset].map(|on| if on { quote!(u32) } else { quote!(()) });
     Ok(quote! {
         #block
+        #[doc(hidden)]
+        impl #impl_generics #ty #where_clause { #(#handlers)* }
         #check
         // SAFETY: every wrapper opens exactly Node<Self> with the Io type below.
         unsafe impl #impl_generics ::monte_signals::Calculation for #ty #where_clause {
@@ -501,7 +543,7 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             const CALLBACKS: &'static [::monte_signals::author::Callback] = {
                 ::monte_signals::author::Spec::check(
                     <<Self as ::monte_signals::Calculation>::Io<'static> as ::monte_signals::author::Io<'static>>::PORTS,
-                    #required_gate, #manual,
+                    #manual,
                 );
                 &[#(#callbacks),*]
             };
@@ -509,6 +551,8 @@ fn expand(args: TokenStream, mut block: ItemImpl) -> Result<Tokens> {
             #variant
             const NAME: &'static str = #name;
             const PURE: bool = #pure;
+            type After = #after_ty;
+            type Reset = #reset_ty;
             fn build(__config: &::monte_signals::author::SignalConfig) -> ::core::result::Result<Self, ::monte_signals::BuildError> {
                 #read
                 #make

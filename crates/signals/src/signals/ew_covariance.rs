@@ -233,17 +233,20 @@ pub(crate) struct MomentsIo<'a> {
 /// Clocked exponentially weighted moments for a pair of signals.
 #[signal(name = "EWMoments", params = Self)]
 impl EwMomentsSignal {
-    #[on(change, while_active(clock))]
-    fn sample(&mut self, io: MomentsIo<'_>) {
+    #[on(startup)]
+    fn start(&mut self, mut io: MomentsIo<'_>) {
+        *io.moments.untriggered_mut() = CovState::new(self.half_life_s, self.demean);
+    }
+
+    #[on(change, ignore_cleanup)]
+    fn sample(&mut self, mut io: MomentsIo<'_>) {
         if !io.clock.active() {
             return;
         }
-        io.moments.update(|state| {
-            if state.samples == 0 {
-                *state = CovState::new(self.half_life_s, self.demean);
-            }
-            state.advance(io.now.ns(), io.x.get(), io.y.get())
-        });
+        let state = io.moments.untriggered_mut();
+        if state.advance(io.now.ns(), io.x.get(), io.y.get()) {
+            io.moments.trigger();
+        }
     }
 }
 
