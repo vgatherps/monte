@@ -271,11 +271,14 @@ impl Source {
                 definition.visit_inputs(&mut |field, dep, expected| {
                     let actual = types[services.signal_indices[dep]];
                     if error.is_none() && expected.id() != actual.id() {
-                        let message = format!(
+                        let mut message = format!(
                             "needs {}, but {dep} outputs {}",
                             expected.name(),
                             actual.name()
                         );
+                        if matches!((expected, actual), (PortType::Number, PortType::Integer)) {
+                            message.push_str("; use ToNumber to convert it");
+                        }
                         error = Some(BuildError::InvalidField {
                             signal: Some(id.clone()),
                             field: field.into(),

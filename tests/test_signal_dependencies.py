@@ -21,6 +21,7 @@ from monte.signals import (
     RealizedApy,
     LinearCombination,
     Midpoint,
+    Now,
     PreviousPacket,
     PriceForNotional,
     PriceForRestingQuantity,
@@ -82,6 +83,10 @@ class SignalDependencyTests(unittest.TestCase):
         values = {"level": False, "enabled": 1, "scale": 1.0}
         self.assertEqual(Custom("Custom", values).params, values)
         self.assertEqual(Custom("Custom", Custom._defaults).params, {})
+
+    def test_pickle_preserves_generic_signals(self) -> None:
+        signal = Hold(PreviousPacket(1), 2)
+        self.assertEqual(pickle.loads(pickle.dumps(signal)), signal)
 
     def test_selected_output_uses_its_producers_instruments(self) -> None:
         from monte.signals.signal import Output, _Node
@@ -187,7 +192,8 @@ class SignalDependencyTests(unittest.TestCase):
             for field, value in signal.params.items():
                 if isinstance(value, Signal):
                     invalid = value.to_json()
-                    message = rf"{field} must be a Signal"
+                    expected = "Number" if isinstance(signal, (Hold, PreviousPacket, Cond)) else "Signal"
+                    message = rf"{field} must be a {expected}"
                 elif field == "signals":
                     invalid = [price, weight.to_json()]
                     message = r"signals\[1\] must be a Signal"
@@ -202,6 +208,18 @@ class SignalDependencyTests(unittest.TestCase):
         total = Expression("s0 + s1", [left, right])
         spec = dict(total.to_json(), signals=(left.id, right.id))
         self.assertEqual(deserialize_signal(total.id, [spec, left.to_json(), right.to_json()]), total)
+
+    def test_an_old_copy_of_an_integer_does_not_load_as_a_rounded_number(self) -> None:
+        now, one = Now(), Constant(1)
+        inputs = [now.to_json(), one.to_json()]
+        for name, params in (
+            ("Hold", {"input_signal": now.id, "update_signal": one.id}),
+            ("PreviousPacket", {"input_signal": now.id}),
+            ("Cond", {"condition": one.id, "signal_if_true": now.id, "signal_if_false": now.id}),
+        ):
+            node_id = f"{name}:{canonical_json_digest(params, 16)}"
+            with self.subTest(signal=name), self.assertRaisesRegex(ValueError, f"need {name}Integer"):
+                deserialize_signal(node_id, [*inputs, {"id": node_id, "type": name, **params}])
 
     def test_rejects_mappings_in_place_of_signal_sequences(self) -> None:
         for signals in ({}, {"price": Constant(1)}):

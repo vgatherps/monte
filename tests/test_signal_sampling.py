@@ -190,7 +190,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
             "\n".join(
                 [
                     "Expression(s0 != 0)",
-                    "  s0: PreviousPacket(input=TradeAttrImpulse)",
+                    "  s0: PreviousPacket(input_signal=TradeAttrImpulse)",
                     "    input: TradeAttrImpulse(KURU1.MONUSDC, quantity)",
                 ]
             ),
@@ -329,7 +329,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
                         "notional=10000, metric=mean, "
                         "invalid_if_out_of_size=False)"
                     ),
-                    "      s3: PreviousPacket(input=PriceForNotional)",
+                    "      s3: PreviousPacket(input_signal=PriceForNotional)",
                     (
                         "        input: PriceForNotional(BINANCE.ETHUSDTP, "
                         "notional=10000, metric=mean, "
@@ -744,6 +744,13 @@ class SignalSamplingSpecTests(unittest.TestCase):
         for ref in ("My_Type:example-1.price", "Extension:a.नाम", "TradeAttrImpulse:price"):
             with self.subTest(ref=ref):
                 self.assertEqual(ImpulseSampler(ref).to_json()["input_signal"], ref)
+
+    def test_numeric_copy_references_by_id_and_mapping(self) -> None:
+        for signal in (Hold(Constant(2), TimeClock(1)), PreviousPacket(Constant(1))):
+            for ref in (signal.id, signal.to_json()):
+                with self.subTest(ref=ref):
+                    self.assertEqual(TimeLookahead(ref, 2).to_json()["signal"], ref)
+                    self.assertEqual(ImpulseSampler(ref).to_json()["input_signal"], ref)
 
     def test_impulse_sampler_serializes_signal_ref_and_dependencies(self) -> None:
         input_signal = TradeAttrImpulse("COINBASE.MONUSD", "signed_quantity")
@@ -1176,6 +1183,41 @@ class SignalSamplingSpecTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "does not hold one sampling run"):
                 load_npy_samples(npy_path)
 
+    def test_copying_a_column_preserves_its_type(self) -> None:
+        from monte.signals import Integer, Number, Text, deserialize_signal
+
+        text = BlockchainAttr("KURU1.MONUSDC", "TransactionHash")
+        for source, expected, suffix in ((text, Text, "Text"), (Now(), Integer, "Integer"), (1.25, Number, "")):
+            held = Hold(source, 1)
+            for result, base in ((held, Hold), (PreviousPacket(source), PreviousPacket),
+                                 (PreviousPacket(held), PreviousPacket)):
+                self.assertIsInstance(result, base)
+                self.assertIsInstance(result, expected)
+                self.assertEqual(result.name, base.__name__ + suffix)
+                self.assertIsInstance(deserialize_signal(result.id, [node.to_json() for node in result.closure()]), expected)
+
+
+    def test_cond_selects_a_common_type_for_both_branches(self) -> None:
+        from monte.signals import Integer, Number, Text, ToNumber, deserialize_signal
+
+        now = Now()
+        tx = BlockchainAttr("KURU1.MONUSDC", "TransactionHash")
+        for source, expected in ((now, Integer), (tx, Text)):
+            selected = Cond(1, source, signal_if_false=PreviousPacket(source))
+            self.assertIsInstance(selected, expected)
+            specs = [node.to_json() for node in selected.closure()]
+            self.assertEqual(deserialize_signal(selected.id, specs), selected)
+        for other in (0, 2.5, Constant(1)):
+            for left, right in ((now, other), (other, now)):
+                selected = Cond(1, left, right)
+                self.assertIsInstance(selected, Number)
+                self.assertEqual(selected.name, "Cond")
+                self.assertEqual(selected.signal_if_true if left is now else selected.signal_if_false, ToNumber(now))
+        for other in ("x", 0, now, Constant(1)):
+            for left, right in ((tx, other), (other, tx)):
+                with self.assertRaisesRegex(TypeError, "signal_if_true.*signal_if_false"):
+                    Cond(1, left, right)
+
     def test_npy_output_holds_integer_and_text_columns_exactly(self) -> None:
         instrument = "KURU1.MONUSDC"
         clock = Now()
@@ -1196,7 +1238,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 **kwargs,
             )
 
-        outputs = [clock, tx, price, block]
+        previous = PreviousPacket(Hold(clock, 1))
+        outputs = [clock, previous, tx, price, block]
         with TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             env = {
@@ -1209,7 +1252,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
             samples = load_npy_samples(npy_path)
             kinds = [kind for _, kind in samples.schema]
             self.assertEqual(
-                kinds, ["number", "number", "integer", "text", "number", "integer", "integer"]
+                kinds, ["number", "number", "integer", "integer", "text", "number", "integer", "integer"]
             )
             with csv_path.open(encoding="utf-8", newline="") as file:
                 header, *rows = csv.reader(file)

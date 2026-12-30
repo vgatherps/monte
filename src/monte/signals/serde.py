@@ -17,15 +17,13 @@ _ConstructorT = TypeVar("_ConstructorT", bound=_Constructor)
 _BUILTINS: dict[str, _Constructor] = {
     name: getattr(component, name, getattr(generated, name)) for name in generated._SIGNALS
 }
+_BUILTINS.update(generated._VARIANTS)
 _BUILTINS.update({
     "Accumulator": component.Accumulator,
     "Aggregate": component.Aggregate,
-    "Hold": component.Hold,
-    "PreviousPacket": component.PreviousPacket,
     "Constant": component.Constant,
     "Invalid": component.Invalid,
     "TimeClock": component.TimeClock,
-    "Cond": component.Cond,
     "Expression": component.Expression,
     "EMA": component.EMA,
     "WeightedEMA": component.WeightedEMA,
@@ -138,6 +136,11 @@ def deserialize_signal_closure(
         }
         try:
             node = require(name, constructor(**params), _Node)
+            for base in type(node).__mro__[1:]:
+                if "_variants" in vars(base):
+                    selected = base(**params)
+                    if not isinstance(node, type(selected)):
+                        raise TypeError(f"its inputs need {selected.name}; build the signal again from Python")
         except TypeError as exc:
             outputs = getattr(constructor, "_outputs", ())
             hint = ""

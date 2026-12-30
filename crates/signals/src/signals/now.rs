@@ -30,12 +30,13 @@ mod tests {
         SignalGraph::from_configs(
             &[
                 signal_config("Now", "Now", vec![]),
+                signal_config("ns", "ToNumber", vec![("input", "Now".into())]),
                 signal_config(
                     "Expression:now_ms",
                     "Expression",
                     vec![
                         ("expression", Value::String("s0 / 1000000".to_owned())),
-                        ("signals", Value::from(vec!["Now"])),
+                        ("signals", Value::from(vec!["ns"])),
                     ],
                 ),
             ],
@@ -69,6 +70,7 @@ mod tests {
         // Two different timestamps can have the same nearest f64. A clock input still ticks.
         let updates = runtime.set_now_ns(1_792_421_221_000_000_124);
         assert_notification(&updates, "Now");
+        assert_notification(&updates, "ns");
         assert!(runtime.set_now_ns(1_792_421_221_000_000_124).is_empty());
     }
 

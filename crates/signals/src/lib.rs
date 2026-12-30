@@ -215,19 +215,19 @@ pub use profile::{
 };
 pub use signals::PropagationGate;
 use signals::{
-    AggressorTradeFactory, BlockchainSignal, BollingerBandFactory, NowSignal, PassiveOfiFactory,
-    TradePacketFactory, build_accumulator_signal, build_aggregate_signal, build_book_field_signal,
-    build_candle_field_signal, build_cond_signal, build_constant_signal, build_ema_signal,
-    build_expression_signal, build_external_scalar_signal, build_hold_signal,
+    AggressorTradeFactory, BlockchainSignal, BollingerBandFactory, CondSignal, NowSignal,
+    PassiveOfiFactory, ToNumberSignal, TradePacketFactory, build_accumulator_signal,
+    build_aggregate_signal, build_book_field_signal, build_candle_field_signal,
+    build_constant_signal, build_ema_signal, build_expression_signal, build_external_scalar_signal,
     build_implied_apy_signal, build_invalid_signal, build_linear_combination_signal,
     build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
-    build_previous_packet_signal, build_price_for_notional_signal,
-    build_price_for_resting_quantity_signal, build_price_for_size_signal,
-    build_realized_apy_signal, build_time_clock_signal, build_time_lag_signal,
-    build_time_to_expiry_signal, build_trade_attr_impulse_signal,
+    build_price_for_notional_signal, build_price_for_resting_quantity_signal,
+    build_price_for_size_signal, build_realized_apy_signal, build_time_clock_signal,
+    build_time_lag_signal, build_time_to_expiry_signal, build_trade_attr_impulse_signal,
     build_trade_impact_impulse_signal, build_tree_ensemble_signal, build_volume_clocked_ema_signal,
     build_weighted_ema_signal,
 };
+pub use signals::{Hold, PreviousPacket};
 
 /// Bitmask of [`monte_feed::MarketDataUpdatePayload`] kinds a signal wants
 /// delivered via [`Signal::on_market_data_update`].
@@ -621,6 +621,7 @@ impl SignalRegistry {
         let mut registry = Self::new();
         registry.register_signal::<BlockchainSignal>();
         registry.register_signal::<NowSignal>();
+        registry.register_signal::<ToNumberSignal>();
         registry.register("Midpoint", build_midpoint_signal);
         registry.register("Microprice", build_microprice_signal);
         registry.register("PriceForSize", build_price_for_size_signal);
@@ -632,7 +633,9 @@ impl SignalRegistry {
         registry.register("LinearCombination", build_linear_combination_signal);
         registry.register("Constant", build_constant_signal);
         registry.register("Invalid", build_invalid_signal);
-        registry.register("Cond", build_cond_signal);
+        registry.register_signal::<CondSignal<f64>>();
+        registry.register_signal::<CondSignal<i128>>();
+        registry.register_signal::<CondSignal<String>>();
         registry.register("TimeClock", build_time_clock_signal);
         registry.register("EMA", build_ema_signal);
         registry.register("WeightedEMA", build_weighted_ema_signal);
@@ -643,8 +646,12 @@ impl SignalRegistry {
         registry.register("Expression", build_expression_signal);
         registry.register("Accumulator", build_accumulator_signal);
         registry.register("Aggregate", build_aggregate_signal);
-        registry.register("Hold", build_hold_signal);
-        registry.register("PreviousPacket", build_previous_packet_signal);
+        registry.register_signal::<Hold<f64>>();
+        registry.register_signal::<Hold<i128>>();
+        registry.register_signal::<Hold<String>>();
+        registry.register_signal::<PreviousPacket<f64>>();
+        registry.register_signal::<PreviousPacket<i128>>();
+        registry.register_signal::<PreviousPacket<String>>();
         registry.register("BookField", build_book_field_signal);
         registry.register("CandleField", build_candle_field_signal);
         registry.register_factory::<signals::BookActivityFactory>("BookActivityImpulse");

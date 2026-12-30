@@ -789,6 +789,13 @@ impl<T: ValueKind> Output<'_, T> {
         unsafe { &mut *self.ptr() }
     }
 
+    pub(crate) fn matches(&self, input: Input<'_, T>) -> bool
+    where
+        T: PartialEq,
+    {
+        self.stored() == input.stored()
+    }
+
     #[inline(always)]
     fn publish(&self) {
         let (word, mask) = self.frame.output_bits(self.out.address);
