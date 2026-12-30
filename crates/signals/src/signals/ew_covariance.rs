@@ -495,17 +495,17 @@ mod tests {
             SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
         graph.set_now_ns(SEC);
         let notes = apply_book(&mut graph, instrument, 99.0, 101.0);
-        assert_notification(&notes, "clk", true, true);
+        assert_notification(&notes, "clk");
         assert!(!graph.is_valid(&SignalId::from("two")));
 
         // Removing and restoring the bid toggles validity at the same midpoint.
         graph.set_now_ns(2 * SEC);
         let notes = apply_book_from_levels(&mut graph, instrument, vec![], vec![(101.0, 1.0)]);
-        assert_notification(&notes, "clk", false, true);
+        assert_notification(&notes, "clk");
         assert!(!graph.is_valid(&SignalId::from("two")));
         graph.set_now_ns(3 * SEC);
         let notes = apply_book(&mut graph, instrument, 99.0, 101.0);
-        assert_notification(&notes, "clk", false, true);
+        assert_notification(&notes, "clk");
         assert!(graph.is_valid(&SignalId::from("two")));
         assert!(!graph.is_valid(&SignalId::from("three")));
     }

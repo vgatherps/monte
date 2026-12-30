@@ -195,7 +195,7 @@ mod tests {
             own(&[(Side::Buy, 100.0, 4.0), (Side::Sell, 102.0, 2.0)]),
             None,
         );
-        assert_notification(&notifications, EXCLUDING, true, false);
+        assert_notification(&notifications, EXCLUDING);
         assert!(
             notifications
                 .iter()
@@ -215,7 +215,7 @@ mod tests {
 
         // Once they are gone, the book is priced whole again.
         let notifications = graph.set_own_resting_orders(&instrument, own(&[]), None);
-        assert_notification(&notifications, EXCLUDING, true, false);
+        assert_notification(&notifications, EXCLUDING);
         assert_close(value(&graph, EXCLUDING), 608.0 / 6.0);
     }
 

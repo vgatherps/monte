@@ -343,7 +343,6 @@ pub trait Actor {
 
     fn id(&self) -> &ActorId;
     fn on_signal_update(&self, ctx: &ActorContext) -> Vec<OrderIntent>;
-    fn on_signal_valid_update(&self, ctx: &ActorContext) -> Vec<OrderIntent>;
     fn on_end_of_packet_signal_changed(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
         Vec::new()
     }
@@ -1409,18 +1408,6 @@ mod tests {
                 actor_id: ActorId::from("Quoter:q1"),
                 instrument: InstrumentId::from("KURU1.MONUSDC"),
             }]
-        );
-        assert_eq!(
-            quoter.on_signal_valid_update(&ctx(0.0, StrategyMode::Normal, false, vec![])),
-            vec![OrderIntent::CancelAllForActor {
-                actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU1.MONUSDC"),
-            }]
-        );
-        assert!(
-            quoter
-                .on_signal_valid_update(&ctx(0.0, StrategyMode::Normal, true, vec![]))
-                .is_empty()
         );
     }
 
@@ -3390,7 +3377,6 @@ mod tests {
 
         context.fair_value = None;
         assert!(aggressor.on_signal_update(&context).is_empty());
-        assert!(aggressor.on_signal_valid_update(&context).is_empty());
     }
 
     fn sample_quoter() -> Quoter {

@@ -145,7 +145,7 @@ mod tests {
         assert!(!runtime.is_valid(&SignalId::from("PreviousPacket:quantity")));
 
         let updates = runtime.on_after_packet();
-        assert_notification(&updates, "PreviousPacket:quantity", true, true);
+        assert_notification(&updates, "PreviousPacket:quantity");
         assert_signal_number_close(&runtime, "TradePacketAccumulatorImpulse:quantity", 0.0);
         assert_signal_number_close(&runtime, "PreviousPacket:quantity", 2.0);
 
@@ -157,7 +157,7 @@ mod tests {
         assert_signal_number_close(&runtime, "PreviousPacket:quantity", 2.0);
 
         let updates = runtime.on_after_packet();
-        assert_notification(&updates, "PreviousPacket:quantity", true, false);
+        assert_notification(&updates, "PreviousPacket:quantity");
         assert_signal_number_close(&runtime, "PreviousPacket:quantity", 5.0);
     }
 
@@ -167,12 +167,12 @@ mod tests {
 
         apply_trade(&mut runtime, 1, 2.0);
         let updates = runtime.on_before_end_of_packet();
-        assert_notification(&updates, "Accumulator:quantity", true, false);
+        assert_notification(&updates, "Accumulator:quantity");
         assert_signal_number_close(&runtime, "Accumulator:quantity", 2.0);
         assert!(!runtime.is_valid(&SignalId::from("PreviousPacket:accumulated_quantity")));
 
         let updates = runtime.on_after_packet();
-        assert_notification(&updates, "PreviousPacket:accumulated_quantity", true, true);
+        assert_notification(&updates, "PreviousPacket:accumulated_quantity");
         assert_signal_number_close(&runtime, "PreviousPacket:accumulated_quantity", 2.0);
 
         apply_trade(&mut runtime, 2, 3.0);
@@ -198,7 +198,7 @@ mod tests {
         assert_signal_number_close(&runtime, "PreviousPacket:quantity", 2.0);
 
         let updates = runtime.on_after_packet();
-        assert_notification(&updates, "PreviousPacket:quantity", true, false);
+        assert_notification(&updates, "PreviousPacket:quantity");
         assert_signal_number_close(&runtime, "PreviousPacket:quantity", 0.0);
     }
 

@@ -165,12 +165,6 @@ mod tests {
         ) -> Vec<monte_actors::OrderIntent> {
             Vec::new()
         }
-        fn on_signal_valid_update(
-            &self,
-            _ctx: &monte_actors::ActorContext,
-        ) -> Vec<monte_actors::OrderIntent> {
-            Vec::new()
-        }
     }
 
     #[test]

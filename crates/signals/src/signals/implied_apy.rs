@@ -222,8 +222,8 @@ mod tests {
         // Losing one side invalidates the midpoint without changing its value.
         let changes =
             apply_book_from_levels(&mut graph, "PENDLE.143.YT", vec![(yt_mid, 1.0)], vec![]);
-        assert_notification(&changes, "Midpoint:yt", false, true);
-        assert_notification(&changes, "ImpliedApy:yt", false, true);
+        assert_notification(&changes, "Midpoint:yt");
+        assert_notification(&changes, "ImpliedApy:yt");
         assert!(!graph.is_valid(&SignalId::from("ImpliedApy:yt")));
         apply_book(
             &mut graph,

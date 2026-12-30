@@ -66,7 +66,7 @@ class SignalDependencyTests(unittest.TestCase):
         expression = Expression("s0", [Constant(1)])
         expression.signals[0] = PreviousPacket(expression)
         with self.assertRaisesRegex(ValueError, "Expression -> PreviousPacket -> Expression"):
-            expression.id
+           _ = expression.id
 
     def test_exclude_own_orders_is_a_different_signal_only_when_set(self) -> None:
         name = "BINANCE.BTCUSDTP"

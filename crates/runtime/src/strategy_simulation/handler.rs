@@ -1357,7 +1357,7 @@ impl CaseGroup {
         let tail_notifications = self
             .valuation_batch
             .actor_notifications(&shared.market_data, tail_notifications);
-        if !tail_notifications.iter().any(|n| n.update.has_changes()) {
+        if tail_notifications.is_empty() {
             #[cfg(feature = "profiling")]
             {
                 shared.profile.empty_signal_tails += 1;

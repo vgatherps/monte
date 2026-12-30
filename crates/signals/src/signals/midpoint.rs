@@ -125,7 +125,7 @@ mod tests {
             OwnRestingOrders::from_orders([(Side::Buy, 100.0, 4.0)]),
             None,
         );
-        assert_notification(&notifications, EXCLUDING, true, false);
+        assert_notification(&notifications, EXCLUDING);
         assert_eq!(value(&graph, EXCLUDING), Some(100.5));
         assert_eq!(value(&graph, ID), Some(101.0));
 

@@ -188,8 +188,8 @@ mod tests {
         let delta_s: u64 = 90 * 86_400 + 43_200;
         let t_ns = (EXPIRY_S - delta_s) * NS_PER_SECOND;
         let updates = graph.set_now_ns(t_ns);
-        assert_notification(&updates, "TimeToExpiry:yrs", true, true);
-        assert_notification(&updates, "TimeToExpiry:secs", true, true);
+        assert_notification(&updates, "TimeToExpiry:yrs");
+        assert_notification(&updates, "TimeToExpiry:secs");
         assert_signal_number_close(
             &graph,
             "TimeToExpiry:yrs",
@@ -199,8 +199,8 @@ mod tests {
 
         // At exact expiry: transitions to invalid.
         let at_expiry = graph.set_now_ns(EXPIRY_S * NS_PER_SECOND);
-        assert_notification(&at_expiry, "TimeToExpiry:yrs", false, true);
-        assert_notification(&at_expiry, "TimeToExpiry:secs", false, true);
+        assert_notification(&at_expiry, "TimeToExpiry:yrs");
+        assert_notification(&at_expiry, "TimeToExpiry:secs");
         assert!(!graph.is_valid(&SignalId::from("TimeToExpiry:yrs")));
         assert!(!graph.is_valid(&SignalId::from("TimeToExpiry:secs")));
 

@@ -18,6 +18,7 @@ monte-core.workspace = true
 monte-feed.workspace = true
 libm.workspace = true
 rustc-hash = "2.1"
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

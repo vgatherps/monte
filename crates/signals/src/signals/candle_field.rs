@@ -117,17 +117,11 @@ mod tests {
         let instrument = InstrumentId::from("EX.A");
         assert_notification(
             &graph.on_candle(&instrument, &candle),
-            "CandleField:v",
-            false,
-            true,
-        );
+            "CandleField:v");
         assert!(graph.on_candle(&instrument, &candle).is_empty());
         candle.volume = 2.;
         assert_notification(
             &graph.on_candle(&instrument, &candle),
-            "CandleField:v",
-            true,
-            false,
-        );
+            "CandleField:v");
     }
 }
