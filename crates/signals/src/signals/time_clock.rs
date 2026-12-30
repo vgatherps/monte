@@ -122,11 +122,11 @@ mod tests {
         assert_signal_number_close(&runtime, "TimeClock:100ms", 0.0);
 
         let updates = runtime.on_time_clock(100_000_000, &[100_000_000]);
-        assert_notification(&updates, "TimeClock:100ms", true, false);
+        assert_notification(&updates, "TimeClock:100ms");
         assert_signal_number_close(&runtime, "TimeClock:100ms", 1.0);
 
         let updates = runtime.on_time_clock_cleanup();
-        assert_notification(&updates, "TimeClock:100ms", true, false);
+        assert_notification(&updates, "TimeClock:100ms");
         assert_signal_number_close(&runtime, "TimeClock:100ms", 0.0);
     }
 
@@ -153,13 +153,13 @@ mod tests {
 
         let updates = runtime.on_time_clock(300_000_123, &[300_000_000]);
         assert_eq!(updates.len(), 1);
-        assert_notification(&updates, "TimeClock:300ms", true, false);
+        assert_notification(&updates, "TimeClock:300ms");
         assert_signal_number_close(&runtime, "TimeClock:200ms", 0.0);
         runtime.on_time_clock_cleanup();
 
         let updates = runtime.on_time_clock(600_000_456, &[200_000_000, 300_000_000]);
-        assert_notification(&updates, "TimeClock:200ms", true, false);
-        assert_notification(&updates, "TimeClock:300ms", true, false);
+        assert_notification(&updates, "TimeClock:200ms");
+        assert_notification(&updates, "TimeClock:300ms");
         runtime.on_time_clock_cleanup();
 
         assert!(

@@ -1479,19 +1479,12 @@ impl StrategyEngine {
         self.feed_indices
             .instrument_wakeups
             .append(&mut self.strategy.reference_wakeups);
-        let mut single_update = None;
         if self.strategy.is_held()
             || !feeds_valid
             || (!force_all
                 && self.feed_indices.instrument_wakeups.is_empty()
                 && !actor_valuation_changed.unwrap_or_else(|| {
-                    single_update = self.strategy.single_valuation_update(notifications);
-                    match single_update {
-                        Some(update) => update.has_changes(),
-                        None => self
-                            .strategy
-                            .actor_valuation_notifications_changed(notifications),
-                    }
+                    self.strategy.actor_valuation_notifications_changed(notifications)
                 }))
         {
             // Retry refused cancels until recovery. Pending cancels are excluded
@@ -1582,7 +1575,6 @@ impl StrategyEngine {
                 notifications,
                 force_all,
                 &self.feed_indices.instrument_wakeups,
-                single_update,
             );
             #[cfg(feature = "profiling")]
             record_profile_counter(&mut self.profile.actor_intents, actor_start);
@@ -1964,11 +1956,7 @@ impl StrategyEngine {
         signal_notifications: &[SignalNotification],
     ) -> bool {
         signal_notifications.iter().any(|notification| {
-            notification.update.has_changes()
-                && self
-                    .pnl_mark_signals
-                    .values()
-                    .any(|signal_id| signal_id == &notification.id)
+            self.pnl_mark_signals.values().any(|id| id == &notification.id)
         })
     }
 

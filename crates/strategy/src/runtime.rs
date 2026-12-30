@@ -15,7 +15,7 @@ use monte_core::venue_capabilities::venue_capabilities_for_instrument;
 use monte_core::{ActorId, BookEvent, InstrumentId, Side, SignalId, StrategyId};
 use monte_engine::SourceExchange;
 use monte_execution::{CancelOrderIdentifier, OrderManager};
-use monte_signals::{SignalNotification, SignalValue, SignalUpdate};
+use monte_signals::{SignalNotification, SignalValue};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -781,27 +781,7 @@ impl StrategyRuntime {
             signal_notifications,
             force_all,
             &[],
-            None,
         )
-    }
-
-    /// The live cycle already checks whether any valuation changed. For a
-    /// single valuation, keep both flags from that pass for the callbacks.
-    pub(crate) fn single_valuation_update(
-        &self,
-        notifications: &[SignalNotification],
-    ) -> Option<SignalUpdate> {
-        let [slot] = self.actors.as_slice() else {
-            return None;
-        };
-        if slot.bid_valuation.is_some()
-            || slot.ask_valuation.is_some()
-            || slot.edge_signal.is_some()
-            || slot.order_reference_price.is_some()
-        {
-            return None;
-        }
-        Some(valuation_update(notifications, &slot.valuation))
     }
 
     pub(crate) fn collect_actor_intents_from_updates_and_books(
@@ -811,7 +791,6 @@ impl StrategyRuntime {
         signal_notifications: &[SignalNotification],
         force_all: bool,
         instrument_wakeups: &[InstrumentId],
-        single_update: Option<SignalUpdate>,
     ) -> Vec<OrderIntent> {
         let mut intents = Vec::new();
 
@@ -821,27 +800,11 @@ impl StrategyRuntime {
             ActorPhase::Signals,
             |signal_id| fair_values.get(signal_id).cloned(),
             |slot, ctx, _| {
-                let update = single_update
-                    .unwrap_or_else(|| valuation_update(signal_notifications, &slot.valuation));
-                let actor_input_changed = force_all
+                if force_all
                     || instrument_wakeups.contains(&slot.instrument)
-                    || update.value_dirty
-                    || slot
-                        .additional_signals()
-                        .any(|signal_id| signal_changed_for(signal_notifications, signal_id));
-                // A per-side valuation turning invalid cancels only its side,
-                // which `on_signal_update` does, so its validity changes are
-                // handled there too. When the main valuation transitions
-                // `invalid -> valid` without changing value, wake the Actor
-                // via `on_signal_update` so it resumes quoting or trading.
-                if actor_input_changed || (update.validity_changed && ctx.fair_value.is_some()) {
-                    let mut intents = slot.actor.on_signal_update(ctx);
-                    if update.validity_changed {
-                        intents.extend(slot.actor.on_signal_valid_update(ctx));
-                    }
-                    intents
-                } else if update.validity_changed {
-                    slot.actor.on_signal_valid_update(ctx)
+                    || slot.valuations().any(|id| signal_changed_for(signal_notifications, id))
+                {
+                    slot.actor.on_signal_update(ctx)
                 } else {
                     Vec::new()
                 }
@@ -857,11 +820,9 @@ impl StrategyRuntime {
         signal_notifications: &[SignalNotification],
     ) -> bool {
         signal_notifications.iter().any(|notification| {
-            notification.update.has_changes()
-                && self.actors.iter().any(|slot| {
-                    slot.valuations()
-                        .any(|signal_id| *signal_id == notification.id)
-                })
+            self.actors.iter().any(|slot| {
+                slot.valuations().any(|signal_id| *signal_id == notification.id)
+            })
         })
     }
 
@@ -871,9 +832,7 @@ impl StrategyRuntime {
         books: &BTreeMap<InstrumentId, BookEvent>,
         signal_notifications: &[SignalNotification],
     ) -> Vec<OrderIntent> {
-        if !signal_notifications.iter().any(|notification| {
-            notification.update.value_dirty || notification.update.validity_changed
-        }) {
+        if signal_notifications.is_empty() {
             return Vec::new();
         }
 
@@ -1924,26 +1883,8 @@ fn quoter_levels(
     Ok((num_levels, level_spacing))
 }
 
-fn valuation_update(notifications: &[SignalNotification], id: &SignalId) -> SignalUpdate {
-    // A packet can update the same signal more than once, including a
-    // validity transition separate from a value update.
-    let mut update = SignalUpdate::none();
-    for notification in notifications {
-        if notification.id == *id {
-            update.combine(notification.update);
-            if update.value_dirty && update.validity_changed {
-                break;
-            }
-        }
-    }
-    update
-}
-
-fn signal_changed_for(signal_notifications: &[SignalNotification], signal_id: &SignalId) -> bool {
-    signal_notifications.iter().any(|notification| {
-        (notification.update.value_dirty || notification.update.validity_changed)
-            && notification.id == *signal_id
-    })
+fn signal_changed_for(notifications: &[SignalNotification], id: &SignalId) -> bool {
+    notifications.iter().any(|n| n.id == *id)
 }
 
 fn side_reduces_position(side: Side, position: f64) -> bool {

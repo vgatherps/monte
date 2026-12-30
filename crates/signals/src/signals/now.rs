@@ -110,8 +110,8 @@ mod tests {
         assert!(!runtime.is_valid(&SignalId::from("Expression:now_ms")));
 
         let updates = runtime.set_now_ns(1_792_421_221_000_000_123);
-        assert_notification(&updates, "Now", true, true);
-        assert_notification(&updates, "Expression:now_ms", true, true);
+        assert_notification(&updates, "Now");
+        assert_notification(&updates, "Expression:now_ms");
         assert_eq!(
             now_value(&runtime),
             Some(SignalValue::Integer(1_792_421_221_000_000_123))
@@ -139,7 +139,7 @@ mod tests {
         runtime.set_now_ns(5_000);
 
         let updates = runtime.on_time_clock(100_000_000, &[]);
-        assert_notification(&updates, "Now", true, false);
+        assert_notification(&updates, "Now");
         assert_eq!(now_value(&runtime), Some(SignalValue::Integer(100_000_000)));
 
         assert!(runtime.on_time_clock_cleanup().is_empty());

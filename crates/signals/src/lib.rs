@@ -522,10 +522,9 @@ impl SignalRegistry {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct SignalNotification {
     pub id: SignalId,
-    pub update: SignalUpdate,
 }
 
 /// Per-instrument direct [`MarketDataUpdate`] subscribers partitioned by
@@ -2087,7 +2086,6 @@ impl SignalGraph {
         {
             notifications.push(SignalNotification {
                 id: self.order[index].clone(),
-                update,
             });
         }
     }
@@ -2632,22 +2630,10 @@ pub(crate) mod test_support {
         ))
     }
 
-    pub(crate) fn assert_notification(
-        notifications: &[SignalNotification],
-        id: &str,
-        value_dirty: bool,
-        validity_changed: bool,
-    ) {
+    pub(crate) fn assert_notification(notifications: &[SignalNotification], id: &str) {
         assert!(
-            notifications.iter().any(|notification| {
-                notification.id == SignalId::from(id)
-                    && notification.update
-                        == SignalUpdate {
-                            value_dirty,
-                            validity_changed,
-                        }
-            }),
-            "missing notification {id} value_dirty={value_dirty} validity_changed={validity_changed}; got {notifications:?}"
+            notifications.iter().any(|n| n.id.as_str() == id),
+            "missing notification {id}; got {notifications:?}"
         );
     }
 

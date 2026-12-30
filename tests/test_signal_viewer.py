@@ -1183,7 +1183,7 @@ class SignalViewerTests(unittest.TestCase):
                     val: { is_valid: true, formatted: "0.008105", value: 0.008105 },
                     flat: { is_valid: true, formatted: "1.0", value: 1.0 },
                   },
-                  notifications: [{ id: "val", value_dirty: true, validity_changed: false }],
+                  notifications: [{ id: "val" }],
                 },
                 {
                   index: 2,
@@ -2374,7 +2374,7 @@ trace = {
                 for signal_id in signal_ids
             },
             "notifications": [
-                {"id": signal_id, "value_dirty": True, "validity_changed": False}
+                {"id": signal_id}
                 for signal_id in signal_ids
             ],
         },

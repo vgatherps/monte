@@ -115,19 +115,9 @@ mod tests {
         assert!(graph.on_candle(&"EX.B".into(), &candle).is_empty());
         assert!(!graph.is_valid(&"CandleField:v".into()));
         let instrument = InstrumentId::from("EX.A");
-        assert_notification(
-            &graph.on_candle(&instrument, &candle),
-            "CandleField:v",
-            false,
-            true,
-        );
+        assert_notification(&graph.on_candle(&instrument, &candle), "CandleField:v");
         assert!(graph.on_candle(&instrument, &candle).is_empty());
         candle.volume = 2.;
-        assert_notification(
-            &graph.on_candle(&instrument, &candle),
-            "CandleField:v",
-            true,
-            false,
-        );
+        assert_notification(&graph.on_candle(&instrument, &candle), "CandleField:v");
     }
 }

@@ -1179,9 +1179,7 @@ impl SignalSamplingProcess {
 
     pub(crate) fn record_signal_notifications(&mut self, notifications: &[SignalNotification]) {
         for notification in notifications {
-            if notification.update.value_dirty || notification.update.validity_changed {
-                self.packet_dirty_signals.insert(notification.id.clone());
-            }
+            self.packet_dirty_signals.insert(notification.id.clone());
         }
     }
 

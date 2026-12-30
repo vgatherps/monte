@@ -182,12 +182,12 @@ mod tests {
         let invalidated = update(&mut graph, vec![]);
         assert!(update(&mut graph, vec![]).is_empty());
         for id in ["Midpoint:m", "Microprice:m", "BookField:b"] {
-            assert_notification(&invalidated, id, false, true);
+            assert_notification(&invalidated, id);
             assert_eq!(graph.signal(&SignalId::from(id)), None);
         }
         let restored = update(&mut graph, bids());
         for id in ["Midpoint:m", "Microprice:m", "BookField:b"] {
-            assert_notification(&restored, id, false, true);
+            assert_notification(&restored, id);
         }
         assert!(update(&mut graph, bids()).is_empty());
     }
