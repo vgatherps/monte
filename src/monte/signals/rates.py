@@ -32,6 +32,7 @@ def _validated_duration_s(name: str, value: float) -> float:
 @dataclass(frozen=True, eq=False)
 class TimeToExpiry(Number):
     """Remaining time until a fixed UNIX expiry timestamp (`years` or `seconds`)."""
+    _inputs = ()
 
     def __init__(self, expiry_s: int, unit: str = "years") -> None:
         expiry_s = _validated_expiry_s(expiry_s)
@@ -58,6 +59,8 @@ class TimeToExpiry(Number):
 @dataclass(frozen=True, eq=False)
 class ImpliedApy(Number):
     """Annualized implied APY from a zero-coupon PT (or YT) price Signal and expiry."""
+
+    _inputs = ('input',)
 
     def __init__(
         self,
@@ -104,6 +107,8 @@ class ImpliedApy(Number):
 @dataclass(frozen=True, eq=False)
 class RealizedApy(Number):
     """Annualized growth of an index Signal, such as Pendle's `pyIndex`, over `window_s`."""
+
+    _inputs = ('input',)
 
     def __init__(
         self,

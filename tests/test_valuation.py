@@ -162,6 +162,16 @@ class SignalSerializationTests(unittest.TestCase):
                     signal,
                 )
 
+    def test_saved_inputs_must_be_signal_ids(self) -> None:
+        from monte.signals import Signal
+
+        for signal in (
+            Signal("PreviousPacket", {"input_signal": 2}),
+            Signal("Expression", {"expression": "s0", "signals": [2]}),
+        ):
+            with self.subTest(signal=signal.name), self.assertRaisesRegex(ValueError, "signal id"):
+                deserialize_signal_closure([signal.to_json()])
+
     def test_deserialize_rejects_id_mismatch(self) -> None:
         midpoint = Midpoint("COINBASE.MONUSD")
         spec = midpoint.to_json()

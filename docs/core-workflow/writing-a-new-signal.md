@@ -13,7 +13,7 @@ pinning its behavior with a signal sampling test.
 | Step | Where |
 | --- | --- |
 | 1. Implement the `Signal` trait | `crates/signals/src/` |
-| 2. Register in `SignalRegistry` & `ValidationRegistry` | `crates/signals/src/lib.rs` & `crates/config/src/validation.rs` |
+| 2. Register in `SignalRegistry` | `crates/signals/src/lib.rs` |
 | 3. Add the Python wrapper (deterministic ID) | `src/monte/signals/` |
 | 4. Document parameters & behavior | `docs/signals/<name>.md`, [Signal Library](../signals/README.md), and `apps/docs/.vitepress/config.mts` |
 | 5. Add Rust and Python unit tests + 200-row signal sampling test | `crates/signals/`, `tests/test_*signal_sampling*.py` |
@@ -39,7 +39,7 @@ Key rules:
 - **Prefer a [factory for multiple outputs](#sharing-computation-across-outputs)**
   when separate Signals would repeat substantial work or maintain the same
   history.
-- **Done means:** registered in `SignalRegistry` and `ValidationRegistry`, a
+- **Done means:** registered in `SignalRegistry`, a
   Python wrapper with deterministic IDs, a dedicated page in
   `docs/signals/<name>.md` linked from [Signal Library](../signals/README.md),
   a sidebar entry, Rust and Python unit tests, and a signal sampling test of at least 200 rows with market
@@ -519,11 +519,8 @@ using your example event sequence. [Measure the baseline](#measuring-efficiency)
    `mod <name>;` and `pub(crate) use <name>::build_<name>_signal;`.
    For [shared computation](#sharing-computation-across-outputs), re-export
    the factory type in place of the constructor.
-2. Register the type name in both `SignalRegistry::with_builtins()`
-   (`crates/signals/src/lib.rs`), which builds the Signal, and
-   `ValidationRegistry::default()` (`crates/config/src/validation.rs`),
-   which validates every signal sampling and strategy config.
-   `every_built_in_signal_type_passes_config_validation` fails if they differ.
+2. Register the type name in `SignalRegistry::with_builtins()`
+   (`crates/signals/src/lib.rs`).
 3. Parse every Signal-ID parameter into `dependencies()`, store each one the
    Signal reads as a `Dependency`, and resolve them in
    `resolve_dependencies()`.

@@ -9,12 +9,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from monte._config import serialize_feed_settings, validate_feed_settings
 from monte.market_data.venue_names import canonical_instrument_id, canonicalize_payload
 from monte.signals import Signal
+from monte.signals.serde import require_reference
+from monte.signals.signal import Numeric, _Node
 
 from .actors import Actor
 from .projectors import GlobalPositionProjector
 
 JsonObject = dict[str, Any]
-PriceSignal = Signal | str | Mapping[str, Signal | str]
+PriceSignal = Numeric | str | Mapping[str, Numeric | str]
 PnlMarkSignal = PriceSignal
 
 _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -98,6 +100,12 @@ class Strategy:
     order_reference_price: PriceSignal | None = None
 
     def __post_init__(self) -> None:
+        for name, mark in (("pnl_mark_signal", self.pnl_mark_signal), ("order_reference_price", self.order_reference_price)):
+            if isinstance(mark, Mapping):
+                for instrument, value in mark.items():
+                    require_reference(f"{name}[{instrument!r}]", value, Numeric)
+            elif mark is not None:
+                require_reference(name, mark, Numeric)
         if self.feed_settings is not None:
             validate_feed_settings(self.feed_settings)
 
@@ -137,8 +145,8 @@ class Strategy:
     def to_json(self, *, indent: int | None = 2) -> str:
         return json.dumps(self.to_dict(), indent=indent)
 
-    def _signal_closure(self) -> list[Signal]:
-        signals: dict[str, Signal] = {}
+    def _signal_closure(self) -> list[_Node]:
+        signals: dict[str, _Node] = {}
         for actor in self.actors:
             for signal in actor.signal_closure():
                 signals.setdefault(signal.id, signal)
@@ -158,7 +166,7 @@ class Strategy:
                 projectors.setdefault(projector.id, projector)
         return list(projectors.values())
 
-    def _infer_feeds(self, signals: Sequence[Signal]) -> list[JsonObject]:
+    def _infer_feeds(self, signals: Sequence[_Node]) -> list[JsonObject]:
         instruments = {canonical_instrument_id(actor.instrument) for actor in self.actors}
         for signal in signals:
             instruments.update(signal.required_instruments)

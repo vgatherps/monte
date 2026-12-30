@@ -9,6 +9,7 @@ from .signal import Number
 @dataclass(frozen=True, eq=False)
 class TradeAttrImpulse(Number):
     """Impulse signal that emits one selected attribute for each trade."""
+    _inputs = ()
 
     def __init__(self, instrument: str, attr: str) -> None:
         if attr not in {"side", "price", "quantity", "signed_quantity"}:
@@ -56,6 +57,7 @@ class TradePacketAccumulatorImpulse(Number):
     ``min_price`` and ``max_price`` are invalid in a packet without a trade;
     every other attr is ``0.0`` there.
     """
+    _inputs = ()
 
     def __init__(self, instrument: str, attr: str) -> None:
         if attr not in TRADE_PACKET_ACCUMULATOR_ATTRS:
@@ -109,6 +111,7 @@ class AggressorTradeImpulse(Number):
     Use ``attr="aggressor_key"`` alongside numeric attributes to tie multiple
     running rows from the same aggressor together.
     """
+    _inputs = ()
 
     def __init__(self, instrument: str, attr: str) -> None:
         if attr not in AGGRESSOR_TRADE_ATTRS:
@@ -139,6 +142,7 @@ class AggressorTradeImpulse(Number):
 @dataclass(frozen=True, eq=False)
 class TradeImpactImpulse(Number):
     """Packet-level non-linear trade impact impulse (concave/sweep-weighted or impact_bps)."""
+    _inputs = ()
 
     def __init__(
         self,

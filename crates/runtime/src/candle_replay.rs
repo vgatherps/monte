@@ -34,6 +34,12 @@ struct Simulation {
 const RESULT_COLUMNS: &str =
     "target_position,fill_quantity,fill_price,fee_quote,slippage_quote,position,quote_pnl";
 
+fn read_config(input: impl io::Read) -> Result<Config> {
+    let config: Config = serde_json::from_reader(input)?;
+    monte_config::validate_signal_ids(&config.signals)?;
+    Ok(config)
+}
+
 /// Run candle replay with the same registry for validation and evaluation.
 pub fn run_cli(args: impl IntoIterator<Item = OsString>, registry: &SignalRegistry) -> Result<()> {
     let mut args = args.into_iter();
@@ -41,20 +47,12 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>, registry: &SignalRegist
     if let Some(extra) = args.next() {
         anyhow::bail!("unexpected argument {extra:?}");
     }
-    let config: Config = serde_json::from_reader(io::stdin().lock())?;
+    let config = read_config(io::stdin().lock())?;
     let mut reader = CandleReader::new(BufReader::new(File::open(path)?))?;
     let instrument = reader.series().instrument.clone();
     let interval = reader.series().interval_ns;
-    registry
-        .validation_registry()
-        .validate_candle_signals(&config.signals)?;
     let mut graph = SignalGraph::from_configs(&config.signals, registry)?;
     graph.validate_candle_inputs(&instrument, interval)?;
-    let index = |id: &SignalId| {
-        graph
-            .signal_index(id)
-            .with_context(|| format!("unknown signal {id}"))
-    };
     let mut outputs = Vec::with_capacity(config.outputs.len());
     for (name, id) in &config.outputs {
         ensure!(
@@ -64,7 +62,7 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>, registry: &SignalRegist
                 && !RESULT_COLUMNS.split(',').any(|column| column == name),
             "invalid or reserved output name {name:?}"
         );
-        outputs.push(index(id)?);
+        outputs.push(graph.require_number(id, name)?);
     }
     let mut simulation = if let Some(spec) = config.simulation {
         let simulator = CandleSimulator::new(
@@ -73,7 +71,7 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>, registry: &SignalRegist
             spec.max_participation,
         )
         .map_err(|e| anyhow!(e))?;
-        Some((index(&spec.target_position)?, simulator))
+        Some((graph.require_number(&spec.target_position, "target_position")?, simulator))
     } else {
         None
     };
@@ -140,4 +138,22 @@ fn write_row(
     }
     writeln!(out)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_misspelled_candle_output_cannot_name_a_constant() {
+        let input = r#"{
+            "signals": [
+                {"id":"Candle:x", "type":"Candle", "instrument":"EX.A"},
+                {"id":"Candle:x.clsoe", "type":"Constant", "value":42}
+            ],
+            "outputs": {"price":"Candle:x.clsoe"}
+        }"#;
+        let error = read_config(input.as_bytes()).err().expect("invalid signal ID");
+        assert!(error.to_string().contains("signals[1].id: signal id must have the form"), "{error}");
+    }
 }

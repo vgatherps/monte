@@ -198,6 +198,17 @@ class StrategyDefinitionTests(unittest.TestCase):
         )
         self.assertIn({"instrument": "OKX.MONUSDT"}, payload["feeds"])
 
+    def test_valuation_ids_must_reference_numeric_outputs(self) -> None:
+        price = Midpoint("EX.A")
+        for actor, params, _ in _edge_actor_cases():
+            fields = ("valuation", "bid_valuation", "ask_valuation") if actor is Quoter else ("valuation",)
+            for field in fields:
+                with self.subTest(actor=actor, field=field):
+                    with self.assertRaisesRegex(ValueError, field):
+                        actor(**(params | {field: "bad"}))
+                    valid = actor(**(params | {field: price.id}))
+                    self.assertEqual(valid.to_json()[field], price.id)
+
     def test_baseline_edge_takes_a_number_or_a_signal(self) -> None:
         source = Midpoint("OKX.MONUSDT")
         edge = LinearCombination(weights=[0.1], signals=[source])
@@ -227,6 +238,12 @@ class StrategyDefinitionTests(unittest.TestCase):
                 for invalid in (None, True, [2]):
                     with self.assertRaisesRegex(TypeError, "baseline_edge_bps"):
                         actor(**(params | {"baseline_edge_bps": invalid}))
+
+    def test_baseline_edge_rejects_invalid_numbers_and_references(self) -> None:
+        for actor, params, _ in _edge_actor_cases():
+            for edge in (-1, float("nan"), float("inf"), "", "bad"):
+                with self.subTest(actor=actor, edge=edge), self.assertRaisesRegex(ValueError, "baseline_edge_bps"):
+                    actor(**(params | {"baseline_edge_bps": edge}))
 
     def test_feed_settings_serialize_only_when_set(self) -> None:
         valuation = Midpoint("COINBASE.MONUSD")
@@ -284,6 +301,12 @@ class StrategyDefinitionTests(unittest.TestCase):
             configured["max_order_price_deviation_bps"],
             {"KURU1.MONUSDC": 500},
         )
+
+    def test_strategy_prices_require_numeric_signal_references(self) -> None:
+        for field in ("pnl_mark_signal", "order_reference_price"):
+            for price in ("nonsense", {"EX.A": "nonsense"}):
+                with self.subTest(field=field, price=price), self.assertRaisesRegex(ValueError, field):
+                    Strategy(actors=[], pnl_monitor_params={}, **{field: price})
 
     def test_order_reference_aliases_must_agree(self) -> None:
         reference = Midpoint("OKX.MONUSDT")

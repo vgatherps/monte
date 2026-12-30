@@ -12,6 +12,7 @@ class Midpoint(Number):
     With `exclude_own_orders`, a live strategy reads the best prices without
     its own resting orders, as `Microprice` does.
     """
+    _inputs = ()
 
     def __init__(self, instrument: str, exclude_own_orders: bool = False) -> None:
         params: dict[str, object] = {"instrument": instrument}
@@ -46,6 +47,7 @@ class Microprice(Number):
     without its own resting orders; signal sampling and simulation replay
     books that never show them, so there it changes nothing.
     """
+    _inputs = ()
 
     def __init__(self, instrument: str, exclude_own_orders: bool = False) -> None:
         params: dict[str, object] = {"instrument": instrument}
@@ -77,6 +79,7 @@ class BookField(Number):
     With `exclude_own_orders`, a live strategy reads the level without its own
     resting orders, as `Microprice` does.
     """
+    _inputs = ()
 
     def __init__(
         self,
@@ -160,6 +163,7 @@ def _validated_depth_bps(max_depth_bps: int | float) -> int | float:
 @dataclass(frozen=True, eq=False)
 class PriceForSize(Number):
     """Book-derived price required to execute a target base quantity."""
+    _inputs = ()
 
     def __init__(
         self,
@@ -241,6 +245,7 @@ class PriceForSize(Number):
 @dataclass(frozen=True, eq=False)
 class PriceForNotional(Number):
     """Book-derived price required to execute a target quote notional."""
+    _inputs = ()
 
     def __init__(
         self,
@@ -323,6 +328,7 @@ class PriceForNotional(Number):
 @dataclass(frozen=True, eq=False)
 class PriceForRestingQuantity(Number):
     """Book-derived price inferred from resting quantity across book levels."""
+    _inputs = ()
 
     def __init__(
         self,
@@ -408,6 +414,7 @@ class PriceForRestingQuantity(Number):
 @dataclass(frozen=True, eq=False)
 class BookActivityImpulse(Number):
     """Packet additions and cancellations with equal weight for each tracked price."""
+    _inputs = ()
 
     _METRICS = frozenset({
         "gross_add", "gross_cancel", "net_liquidity",
@@ -468,6 +475,7 @@ class BookActivityImpulse(Number):
 @dataclass(frozen=True, eq=False)
 class PassiveOFIImpulse(Number):
     """Packet-level impulse measuring passive (non-trade) order flow imbalance."""
+    _inputs = ()
 
     _VALID_COMPONENTS = frozenset({
         "net",
