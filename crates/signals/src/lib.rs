@@ -482,7 +482,10 @@ impl SignalRegistry {
             custom_types: Vec<&'static str>,
         }
         let signals = self.constructors.values().map(|c| &c.schema).collect();
-        Dump { signals, custom_types: self.custom_types.keys().copied().collect() }
+        Dump {
+            signals,
+            custom_types: self.custom_types.keys().copied().collect(),
+        }
     }
 
     fn build(&self, config: &SignalConfig) -> Result<Definition, BuildError> {
@@ -1514,9 +1517,7 @@ pub(crate) mod test_support {
                 "Midpoint",
                 vec![("instrument", Value::String("EX.B".to_owned()))],
             ),
-            signal_config(
-                "trade", "Trade", vec![("instrument", "EX.A".into())],
-            ),
+            signal_config("trade", "Trade", vec![("instrument", "EX.A".into())]),
             signal_config(
                 "Constant:one",
                 "Constant",
@@ -1527,10 +1528,7 @@ pub(crate) mod test_support {
                 "Cond:clock",
                 "Cond",
                 vec![
-                    (
-                        "condition",
-                        Value::String("trade.quantity".to_owned()),
-                    ),
+                    ("condition", Value::String("trade.quantity".to_owned())),
                     ("signal_if_true", Value::String("Constant:one".to_owned())),
                     ("signal_if_false", Value::String("Invalid:off".to_owned())),
                 ],
