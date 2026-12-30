@@ -20,8 +20,8 @@ without hardcoding a fixed clip size.
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID |
+| `metric` | `str` | `"mean"` | `"bid"`, `"ask"` or `"mean"` |
 | `max_depth_bps` | `int \| float` | required | Must be finite and non-negative |
-| `metric` | `str` | `"mean"` | `"bid"`, `"ask"`, or `"mean"` |
 | `levels` | `int` | `1` | Must be a positive integer |
 | `max_size` | `int \| float \| None` | `None` | Optional; when present, must be positive |
 | `exclude_own_orders` | `bool` | `false` | If `true`, prices the book without this strategy's own resting orders |
@@ -29,7 +29,7 @@ without hardcoding a fixed clip size.
 ## Behavior And Validity
 
 - Starts invalid until the first book update for `instrument`.
-- **`metric`:**
+- **Metrics:**
   - `ask`: sums quantity resting on the inside (best) `levels` bids, optionally
     caps that quantity at `max_size`, then walks ask depth and emits the average
     fill price to buy that quantity.
@@ -66,7 +66,7 @@ without hardcoding a fixed clip size.
   that is not ours would have to be about 175 bps from the midpoint; the rest of
   the quantity is then priced at the depth cap. Recorded books never show our
   orders, so offline both settings give the same value.
-- **Invalid when:** the resting side required by `metric` has fewer than
+- **Invalid when:** the resting side required by an output has fewer than
   `levels` levels.
 
 ## Python Usage
@@ -77,7 +77,6 @@ from monte.signals import PriceForRestingQuantity
 pfrq = PriceForRestingQuantity(
     "KURU2.MONUSDC",
     max_depth_bps=25,
-    metric="mean",
     levels=1,
     max_size=10_000,
 )

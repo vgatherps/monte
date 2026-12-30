@@ -347,7 +347,7 @@ const config = withMermaid({
                 text: "PriceForRestingQuantity",
                 link: "/signals/price-for-resting-quantity",
               },
-              { text: "BookField", link: "/signals/book-field" },
+              { text: "BookLevel and BookCurve", link: "/signals/book-field" },
               { text: "Order Flow Imbalance", link: "/signals/ofi" },
               { text: "BookActivityImpulse", link: "/signals/book-activity-impulse" },
             ],

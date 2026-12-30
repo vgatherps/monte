@@ -10,7 +10,7 @@ const QUOTED: &str = "KURU1.MONUSDC";
 const WHOLE: &str = "Microprice:whole";
 const WITHOUT_OURS: &str = "Microprice:without_ours";
 const MIDPOINT_WITHOUT_OURS: &str = "Midpoint:without_ours";
-const BEST_BID_WITHOUT_OURS: &str = "BookField:best_bid_without_ours";
+const BEST_BID_WITHOUT_OURS: &str = "BookLevelPrice:external";
 const DEPTH_PRICE_WITHOUT_OURS: &str = "PriceForNotional:without_ours";
 
 /// A quoter on KURU valued off REF's midpoint, with two microprices of
@@ -51,20 +51,15 @@ fn engine(feeds_show_own_orders: bool) -> StrategyEngine {
               "exclude_own_orders": true
             }},
             {{
-              "id": "{BEST_BID_WITHOUT_OURS}",
-              "type": "BookField",
+              "id": "BookLevelPrice:external",
+              "type": "BookLevelPrice", "side": "bid",
               "instrument": "{QUOTED}",
-              "side": "bid",
-              "field": "price",
-              "level": 0,
               "exclude_own_orders": true
             }},
             {{
               "id": "{DEPTH_PRICE_WITHOUT_OURS}",
               "type": "PriceForNotional",
-              "instrument": "{QUOTED}",
-              "target_notional": 100000,
-              "exclude_own_orders": true
+              "instrument": "{QUOTED}", "target_notional": 100000, "exclude_own_orders": true
             }}
           ],
           "feeds": [

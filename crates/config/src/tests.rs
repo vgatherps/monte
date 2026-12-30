@@ -59,8 +59,8 @@ const VALID_STRATEGY: &str = r#"
       ],
       "signals": [
         {
-          "id": "PricesForSize:coinbase",
-          "type": "PricesForSize",
+          "id": "PriceForSize:coinbase",
+          "type": "PriceForSize", "metric": "bid",
           "instrument": "COINBASE.MONUSD",
           "target_qty": 10000
         },
@@ -73,7 +73,7 @@ const VALID_STRATEGY: &str = r#"
           "id": "LinearCombination:fair",
           "type": "LinearCombination",
           "weights": [0.8, 0.2],
-          "signals": ["PricesForSize:coinbase.mean", "Midpoint:okx"]
+          "signals": ["PriceForSize:coinbase", "Midpoint:okx"]
         }
       ],
       "feeds": [
@@ -171,8 +171,8 @@ fn rejects_invalid_strategy_configs() {
         ),
         (
             "rejects_duplicate_signal_ids",
-            VALID_STRATEGY.replace("Midpoint:okx", "PricesForSize:coinbase"),
-            Validation("duplicate signal id PricesForSize:coinbase"),
+            VALID_STRATEGY.replace("Midpoint:okx", "PriceForSize:coinbase"),
+            Validation("duplicate signal id PriceForSize:coinbase"),
         ),
         (
             "rejects_side_valuations_on_an_aggressor",
@@ -416,7 +416,7 @@ fn reads_strategy_files_written_with_the_old_pnl_mark_names() {
 fn rejects_an_old_and_a_new_name_for_the_same_setting() {
     let both = VALID_STRATEGY.replace(
         "      \"pnl_monitor_params\": {",
-        "      \"pnl_mark_signal\": \"Midpoint:okx\",\n      \"pnl_valuation\": \"PricesForSize:coinbase.mean\",\n      \"pnl_monitor_params\": {",
+        "      \"pnl_mark_signal\": \"Midpoint:okx\",\n      \"pnl_valuation\": \"PriceForSize:coinbase\",\n      \"pnl_monitor_params\": {",
     );
 
     assert!(StrategyConfig::from_json(&both).is_err());
@@ -793,7 +793,7 @@ fn rejects_invalid_runtime_and_venue_configs() {
 fn parses_quoter_side_valuations() {
     let json = VALID_STRATEGY.replacen(
         "\"valuation\": \"LinearCombination:fair\",",
-        "\"valuation\": \"LinearCombination:fair\", \"bid_valuation\": \"Midpoint:okx\", \"ask_valuation\": \"PricesForSize:coinbase.mean\",",
+        "\"valuation\": \"LinearCombination:fair\", \"bid_valuation\": \"Midpoint:okx\", \"ask_valuation\": \"PriceForSize:coinbase\",",
         1,
     );
     let config = StrategyConfig::from_json(&json).unwrap();
@@ -804,7 +804,7 @@ fn parses_quoter_side_valuations() {
     );
     assert_eq!(
         config.actors[0].fields().ask_valuation,
-        Some(&SignalId::from("PricesForSize:coinbase.mean"))
+        Some(&SignalId::from("PriceForSize:coinbase"))
     );
     assert_eq!(config.actors[1].fields().bid_valuation, None);
 }
@@ -1236,21 +1236,21 @@ fn parses_valid_signal_sampling_json() {
             {
               "id": "EOPSignalSampler:coinbase_move",
               "type": "EOPSignalSampler",
-              "input_signal": "PricesForSize:coinbase.mean",
+              "input_signal": "PriceForSize:coinbase",
               "threshold": "Constant:threshold",
               "mode": "relative"
             }
           ],
           "signals": [
             {
-              "id": "PricesForSize:coinbase",
-              "type": "PricesForSize",
+              "id": "PriceForSize:coinbase",
+              "type": "PriceForSize", "metric": "bid",
               "instrument": "COINBASE.MONUSD",
               "target_qty": 1000
             },
             {
-              "id": "BookLevel:kuru",
-              "type": "BookLevel",
+              "id": "BookLevelPrice:kuru",
+              "type": "BookLevelPrice", "side": "bid",
               "instrument": "KURU2.MONUSDC"
             },
             {
@@ -1264,7 +1264,7 @@ fn parses_valid_signal_sampling_json() {
               "instrument": "COINBASE.MONUSD"
             }
           ],
-          "output_signals": ["BookLevel:kuru.bid_price"],
+          "output_signals": ["BookLevelPrice:kuru"],
           "init_ts": 1699999900,
           "start_ts": 1700000000,
           "end_ts": 1700003600,
@@ -1283,12 +1283,12 @@ fn parses_valid_signal_sampling_json() {
     );
     assert_eq!(
         config.signals[0].id,
-        Some(SignalId::from("PricesForSize:coinbase"))
+        Some(SignalId::from("PriceForSize:coinbase"))
     );
     assert_eq!(config.signals.len(), 3);
     assert_eq!(
         config.output_signals,
-        vec![SignalId::from("BookLevel:kuru.bid_price")]
+        vec![SignalId::from("BookLevelPrice:kuru")]
     );
     assert_eq!(
         config.init_ts.as_ref().and_then(Value::as_i64),

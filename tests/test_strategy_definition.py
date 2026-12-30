@@ -112,8 +112,6 @@ class StrategyDefinitionTests(unittest.TestCase):
                         "type": "PriceForSize",
                         "instrument": "COINBASE.MONUSD",
                         "target_qty": 10000,
-                        "metric": "mean",
-                        "invalid_if_out_of_size": True,
                     },
                     {
                         "id": okx.id,

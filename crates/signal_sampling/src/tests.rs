@@ -502,9 +502,10 @@ fn book_sampler_samples_price_for_resting_quantity_signals() {
     );
     finish_packet_sampling(100, &mut market_data, &mut signal_sampling);
 
+    let columns = config.output_signals.iter().map(SignalId::as_str).collect::<Vec<_>>().join(",");
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,BookSampler:any,PriceForRestingQuantity:bid_l2,PriceForRestingQuantity:ask_l2,PriceForRestingQuantity:mean_l2,PriceForRestingQuantity:ask_l1\n100,1,8.625,10.75,9.6875,10.6\n"
+        format!("timestamp,BookSampler:any,{columns}\n100,1,8.625,10.75,9.6875,10.6\n")
     );
 }
 
@@ -527,12 +528,9 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
           ],
           "signals": [
             {
-              "id": "BookField:bid_quantity",
-              "type": "BookField",
-              "instrument": "KURU1.MONUSDC",
-              "side": "bid",
-              "field": "quantity",
-              "level": 0
+              "id": "BookLevelQuantity:top",
+              "type": "BookLevelQuantity", "side": "bid",
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "id": "Trade:a",
@@ -540,7 +538,7 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
               "instrument": "KURU1.MONUSDC"
             }
           ],
-          "output_signals": ["BookField:bid_quantity", "Trade:a.signed_quantity"],
+          "output_signals": ["BookLevelQuantity:top", "Trade:a.signed_quantity"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
@@ -597,10 +595,10 @@ fn book_activity_samples_linked_orders_with_excess_and_mismatched_prints() {
              "levels":2,"metric":"ask_cancel","unit":"base"},
             {"id":"BookActivityImpulse:notional","type":"BookActivityImpulse","instrument":"KURU1.MONUSDC",
              "levels":2,"metric":"ask_cancel","unit":"notional"},
-            {"id":"BookField:ask","type":"BookField","instrument":"KURU1.MONUSDC",
-             "side":"ask","field":"quantity","level":0}
+            {"id":"BookLevelQuantity:ask","type":"BookLevelQuantity","instrument":"KURU1.MONUSDC",
+             "side":"ask","level":0}
         ],
-        "output_signals":["BookField:ask","BookActivityImpulse:base","BookActivityImpulse:notional"],
+        "output_signals":["BookLevelQuantity:ask","BookActivityImpulse:base","BookActivityImpulse:notional"],
         "feeds":[{"instrument":"KURU1.MONUSDC"}],
         "start_ts":0, "end_ts":1000, "output_format":"csv"
     }"#;
@@ -693,15 +691,12 @@ fn book_samplers_on_a_trade_that_removes_stale_orders() {
           ],
           "signals": [
             {
-              "id": "BookField:bid_price",
-              "type": "BookField",
-              "instrument": "KURU1.MONUSDC",
-              "side": "bid",
-              "field": "price",
-              "level": 0
+              "id": "BookLevelPrice:top",
+              "type": "BookLevelPrice", "side": "bid",
+              "instrument": "KURU1.MONUSDC"
             }
           ],
-          "output_signals": ["BookField:bid_price"],
+          "output_signals": ["BookLevelPrice:top"],
           "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,

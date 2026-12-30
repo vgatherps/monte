@@ -18,8 +18,8 @@ very different unit prices and as an asset's price moves over time.
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `instrument` | `str` | required | Canonical instrument ID |
+| `metric` | `str` | `"mean"` | `"bid"`, `"ask"` or `"mean"` |
 | `target_notional` | `int \| float` | required | Must be positive (quote units) |
-| `metric` | `str` | `"mean"` | `"bid"`, `"ask"`, or `"mean"` |
 | `invalid_if_out_of_size` | `bool` | `true` | If `true`, becomes invalid when displayed depth is insufficient |
 | `max_depth_bps` | `int \| float \| None` | `None` | Optional; must be finite and non-negative |
 | `exclude_own_orders` | `bool` | `false` | If `true`, prices the book without this strategy's own resting orders |
@@ -27,7 +27,7 @@ very different unit prices and as an asset's price moves over time.
 ## Behavior And Validity
 
 - Starts invalid until the first book update for `instrument`.
-- **`metric`:**
+- **Metrics:**
   - `bid`: walks aggregate bid depth by cumulative `price * quantity` (along
     the curve for AMM levels) and emits the average fill price for a sale
     receiving `target_notional`.
@@ -82,7 +82,6 @@ from monte.signals import PriceForNotional
 pfn = PriceForNotional(
     "KURU2.XAUT0USDC",
     target_notional=1_000,
-    metric="mean",
     max_depth_bps=25,
 )
 ```

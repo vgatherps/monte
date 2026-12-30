@@ -5,12 +5,14 @@ from typing import ClassVar
 
 from monte.fit_signals.base import FitSignal
 from monte.signals import (
-    BookField,
+    BookLevelPrice,
+    BookLevelQuantity,
     Cond,
     Expression,
     Invalid,
     Microprice,
     Midpoint,
+    Number,
     PriceForNotional,
     PriceForRestingQuantity,
     PriceForSize,
@@ -24,7 +26,7 @@ BOOK_WALK_MAX_DEPTH_BPS = 25
 
 def name_number(value: int | float) -> int | float:
     """`value` as it appears in a fit signal name: 100.0 and 100 name the same."""
-    if isinstance(value, float) and value.is_integer():
+    if isinstance(value, float) and abs(value) < 2**53 and value.is_integer():
         return int(value)
     return value
 
@@ -65,11 +67,9 @@ class SpreadFilteredMidpointFitSignal(FitSignal):
         return f"spread_filtered_midpt_{self.max_relative_spread}_{self.instrument}"
 
     def get_signal(self) -> Cond:
-        bid = BookField(self.instrument, "bid", "price")
-        ask = BookField(self.instrument, "ask", "price")
         spread_ok = Expression(
             f"(s1 - s0) * 2 / (s1 + s0) <= {self.max_relative_spread}",
-            [bid, ask],
+            [BookLevelPrice(self.instrument, "bid"), BookLevelPrice(self.instrument, "ask")],
         )
         return Cond(spread_ok, Midpoint(self.instrument), Invalid())
 
@@ -93,7 +93,7 @@ class PriceForNotionalFitSignal(FitSignal):
             return f"pfn_{self.notional}{depth}_{self.instrument}"
         return f"pfn_{self.metric}_{self.notional}{depth}_{self.instrument}"
 
-    def get_signal(self) -> PriceForNotional:
+    def get_signal(self) -> Number:
         return PriceForNotional(
             self.instrument,
             self.notional,
@@ -122,7 +122,7 @@ class PriceForSizeFitSignal(FitSignal):
             return f"pfs_{self.quantity}{depth}_{self.instrument}"
         return f"pfs_{self.metric}_{self.quantity}{depth}_{self.instrument}"
 
-    def get_signal(self) -> PriceForSize:
+    def get_signal(self) -> Number:
         return PriceForSize(
             self.instrument,
             self.quantity,
@@ -152,7 +152,7 @@ class PriceForRestingQuantityFitSignal(FitSignal):
             f"{suffix}_{self.instrument}"
         )
 
-    def get_signal(self) -> PriceForRestingQuantity:
+    def get_signal(self) -> Number:
         return PriceForRestingQuantity(
             self.instrument,
             max_depth_bps=self.max_depth_bps,
@@ -166,10 +166,10 @@ class _TopOfBook:
     """Best-level fields of one instrument, and the guard both signals share."""
 
     def __init__(self, instrument: str) -> None:
-        self.bid = BookField(instrument, "bid", "price")
-        self.bid_quantity = BookField(instrument, "bid", "quantity")
-        self.ask_quantity = BookField(instrument, "ask", "quantity")
-        self.ask = BookField(instrument, "ask", "price")
+        self.bid = BookLevelPrice(instrument, "bid")
+        self.ask = BookLevelPrice(instrument, "ask")
+        self.bid_quantity = BookLevelQuantity(instrument, "bid")
+        self.ask_quantity = BookLevelQuantity(instrument, "ask")
 
     def usable(self, signal: Expression) -> Cond:
         """`signal`, invalid unless both sides rest and the book is uncrossed.

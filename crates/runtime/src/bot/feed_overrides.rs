@@ -801,7 +801,7 @@ mod tests {
                 .unwrap()
                 .push(serde_json::json!({
                     "id": "PriceForNotional:unlimited",
-                    "type": "PriceForNotional",
+                    "type": "PriceForNotional", "metric": "bid",
                     "instrument": "BINANCE.XAUTUSDTP",
                     "target_notional": 1000
                 }));

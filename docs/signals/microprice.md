@@ -31,7 +31,8 @@ computing the best levels.
 ## Behavior And Validity
 
 - Starts invalid until the first book update for `instrument`.
-- Updates on every book update for `instrument`.
+- Updates on every book update for `instrument`. When excluding own orders,
+  also updates when only those orders change.
 - **Excluding own orders (`exclude_own_orders=true`):**
   - This strategy's own resting quantity is subtracted from each level first,
     and any level left empty is skipped. Only this strategy's orders are

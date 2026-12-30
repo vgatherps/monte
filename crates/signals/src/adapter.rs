@@ -2,9 +2,7 @@
 //! decides whether to publish, including repeated values from impulse signals.
 use super::*;
 use crate::author::{Kind, Output, Spec, Subscriptions};
-use crate::book_pricing::{BookPricingCache, BookWithoutOwn};
 use crate::nodes::{Callback, Frame, Out};
-use monte_core::Side;
 use std::cell::Cell;
 
 /// A signal's read of another signal: the dependency's id and, once the graph
@@ -108,78 +106,6 @@ impl<'a> SignalContext<'a> {
         self.snapshot(id)
             .map(|snapshot| snapshot.is_valid)
             .unwrap_or(false)
-    }
-    /// Prices `feed`'s book through the cache its signals share.
-    pub(crate) fn price_book(
-        &self,
-        feed: &Feed,
-        price: impl FnOnce(&mut BookPricingCache, &Feed) -> Option<f64>,
-    ) -> Option<f64> {
-        price(&mut self.book_pricing_cache.borrow_mut(), feed)
-    }
-
-    /// The same for `feed`'s book without `own`, this strategy's orders in it.
-    pub(crate) fn price_adjusted_book(
-        &self,
-        feed: &Feed,
-        own: &OwnRestingOrders,
-        price: impl FnOnce(&mut BookPricingCache, &BookWithoutOwn) -> Option<f64>,
-    ) -> Option<f64> {
-        let book = BookWithoutOwn { feed, own };
-        price(&mut self.adjusted_pricing_cache.borrow_mut(), &book)
-    }
-
-    pub fn price_for_size(
-        &self,
-        feed: &Feed,
-        side: Side,
-        target_qty: f64,
-        invalid_if_out_of_size: bool,
-        max_depth_bps: Option<f64>,
-    ) -> Option<f64> {
-        self.book_pricing_cache.borrow_mut().price_for_size(
-            feed,
-            side,
-            target_qty,
-            invalid_if_out_of_size,
-            max_depth_bps,
-        )
-    }
-
-    pub fn price_for_notional(
-        &self,
-        feed: &Feed,
-        side: Side,
-        target_notional: f64,
-        invalid_if_out_of_size: bool,
-        max_depth_bps: Option<f64>,
-    ) -> Option<f64> {
-        self.book_pricing_cache.borrow_mut().price_for_notional(
-            feed,
-            side,
-            target_notional,
-            invalid_if_out_of_size,
-            max_depth_bps,
-        )
-    }
-
-    pub fn resting_quantity(&self, feed: &Feed, side: Side, levels: usize) -> Option<f64> {
-        self.book_pricing_cache
-            .borrow_mut()
-            .resting_quantity(feed, side, levels)
-    }
-
-    pub fn price_for_resting_quantity(
-        &self,
-        feed: &Feed,
-        resting_side: Side,
-        levels: usize,
-        max_size: Option<f64>,
-        max_depth_bps: f64,
-    ) -> Option<f64> {
-        self.book_pricing_cache
-            .borrow_mut()
-            .price_for_resting_quantity(feed, resting_side, levels, max_size, max_depth_bps)
     }
 }
 

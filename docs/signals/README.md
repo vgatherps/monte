@@ -85,7 +85,8 @@ instrument's order book.
 | [`PriceForSize`](price-for-size.md) | Average fill price (VWAP) to execute a target base quantity, with optional `max_depth_bps`. |
 | [`PriceForNotional`](price-for-notional.md) | Average fill price (VWAP) to execute a target quote notional, with optional `max_depth_bps`. |
 | [`PriceForRestingQuantity`](price-for-resting-quantity.md) | Depth price inferred by walking opposite-side liquidity for the quantity resting on the inside levels. |
-| [`BookField`](book-field.md) | Price, quantity, or AMM curve range (`near_price`, `far_price`) at a zero-indexed aggregate book level, optionally excluding this strategy's own resting orders. |
+| [`BookLevelPrice`, `BookLevelQuantity`](book-field.md) | Price or quantity on one side at one depth, optionally excluding this strategy's orders. |
+| [`BookCurveNearPrice`, `BookCurveFarPrice`](book-field.md) | Start or end price of one AMM range on one side of the book. |
 | [`BookDiff`, `OFIAdd`, `OFICancel`, `OFINet`](ofi.md) | Compare books once and sum signed additions, cancellations or net flow within a packet. |
 | [`BookActivityImpulse`](book-activity-impulse.md) | Packet additions, cancellations and net liquidity across both sides or per side, with optional trade deductions. |
 
@@ -111,7 +112,7 @@ Clocks, timestamps, latching, and accumulation over packets or runs.
 
 | Signal | Description |
 | --- | --- |
-| [`TimeClock`](time-clock.md) | Emits `1.0` on an absolute fixed-interval time grid and resets to `0.0` during clock cleanup. |
+| [`TimeClock`](time-clock.md) | Emits `1.0` on an absolute fixed-interval time grid and returns to `0.0` after sampling, before other impulses reset. |
 | [`TimeLag`](time-lag.md) | Event-time lagged value of another numeric Signal (`input` at `now_ns - lag_seconds`). |
 | [`Now`](now.md) | Timestamp in integer nanoseconds of the packet or clock event currently being applied. |
 | [`TimeToExpiry`](time-to-expiry.md) | Remaining time until a fixed UNIX expiry timestamp in 365-day years or seconds; invalid at or past expiry. |
@@ -194,11 +195,10 @@ signal sampling, and strategy simulation all see it. Patterns:
 Example spread-filtered midpoint:
 
 ```python
-from monte.signals import BookField, Cond, Expression, Invalid, Midpoint
+from monte.signals import BookLevelPrice, Cond, Expression, Invalid, Midpoint
 
 instrument = "KURU2.MONUSDC"
-bid = BookField(instrument, side="bid", field="price")
-ask = BookField(instrument, side="ask", field="price")
+bid, ask = BookLevelPrice(instrument, "bid"), BookLevelPrice(instrument, "ask")
 # Relative spread (ask - bid) / midpoint <= 1%; wide spreads make midpoint unreliable.
 spread_ok = Expression("(s1 - s0) * 2 / (s1 + s0) <= 0.01", [bid, ask])
 fair_value = Cond(spread_ok, Midpoint(instrument), Invalid())
@@ -215,20 +215,20 @@ Signals that read market data subscribe to the updates they need.
   [`Microprice`](microprice.md), [`PriceForSize`](price-for-size.md),
   [`PriceForNotional`](price-for-notional.md),
   [`PriceForRestingQuantity`](price-for-resting-quantity.md),
-  [`BookField`](book-field.md), [`BookActivityImpulse`](book-activity-impulse.md),
-  [OFI signals](ofi.md),
+  [`BookField`](book-field.md), [OFI signals](ofi.md),
   [`TradeImpactBpsImpulse`](trade-impact-impulse.md),
   [`Blockchain`](blockchain-attr.md),
   [`MarketDataCounts`](market-data-counter.md). Book-update subscribers receive
+  [`BookActivityImpulse`](book-activity-impulse.md),
   both single-level and multi-level book callbacks; see
   [Market-Data Callbacks](../concepts/signal-callbacks.md#market-data-callbacks).
 - **Trade-update subscribers:** [`Trade`](trade-attr-impulse.md),
   [`TradePacket`](trade-packet-accumulator-impulse.md),
   [`SignedPowerNotionalImpulse`](trade-impact-impulse.md),
   [`TradeImpactBpsImpulse`](trade-impact-impulse.md),
-  [`BookActivityImpulse`](book-activity-impulse.md) with `passive_only=True`,
   [OFI signals](ofi.md),
   [`MarketDataCounts`](market-data-counter.md).
+  [`BookActivityImpulse`](book-activity-impulse.md) with `passive_only=True`,
 - **Scalar-update subscribers:** [`ExternalScalar`](external-scalar.md).
 - **Direct `MarketDataUpdate` subscribers:**
   [`AggressorTrade`](aggressor-trade-impulse.md) (reads raw trade
