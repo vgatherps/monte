@@ -6,53 +6,25 @@ use serde_json::Value as JsonValue;
 use std::fmt::Write as _;
 
 pub(crate) fn signal_column(signal: &SignalConfig, output: Option<&str>) -> String {
-    if signal.signal_type.as_deref() == Some("BookField") {
-        let side = signal.params.get("side").and_then(JsonValue::as_str);
-        let field = signal.params.get("field").and_then(JsonValue::as_str);
-        let level = signal.params.get("level").and_then(JsonValue::as_u64);
-        if let (Some(side), Some(field), Some(level)) = (side, field, level) {
-            return format!("best_{side}_{field}_{level}");
-        }
+    let field = match signal.signal_type.as_deref() {
+        Some("BookLevelPrice") => Some("price"),
+        Some("BookLevelQuantity") => Some("quantity"),
+        Some("BookCurveNearPrice") => Some("near_price"),
+        Some("BookCurveFarPrice") => Some("far_price"),
+        _ => None,
+    };
+    if let Some(field) = field {
+        let level = signal.params.get("level").and_then(JsonValue::as_u64).unwrap_or(0);
+        let side = signal.params["side"].as_str().unwrap();
+        return format!("best_{side}_{field}_{level}");
     }
-    if signal.signal_type.as_deref() == Some("TradeAttrImpulse") {
-        if let Some(attr) = signal.params.get("attr").and_then(JsonValue::as_str) {
-            return match attr {
-                "side" => "trade_side".to_owned(),
-                "price" => "trade_price".to_owned(),
-                "quantity" => "trade_quantity".to_owned(),
-                "signed_quantity" => "trade_signed_quantity".to_owned(),
-                _ => signal
-                    .id
-                    .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| "signal".to_owned()),
-            };
-        }
-    }
-    if signal.signal_type.as_deref() == Some("TradePacketAccumulatorImpulse") {
-        if let Some(attr) = signal.params.get("attr").and_then(JsonValue::as_str) {
-            return match attr {
-                "count" => "trade_packet_count".to_owned(),
-                "quantity" => "trade_packet_quantity".to_owned(),
-                "signed_quantity" => "trade_packet_signed_quantity".to_owned(),
-                "average_price" => "trade_packet_average_price".to_owned(),
-                "notional" => "trade_packet_notional".to_owned(),
-                "buy_notional" => "trade_packet_buy_notional".to_owned(),
-                "sell_notional" => "trade_packet_sell_notional".to_owned(),
-                "min_price" => "trade_packet_min_price".to_owned(),
-                "max_price" => "trade_packet_max_price".to_owned(),
-                _ => signal
-                    .id
-                    .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| "signal".to_owned()),
-            };
-        }
-    }
-
     if let Some(name) = output {
-        if signal.signal_type.as_deref() == Some("Blockchain") { return name.to_owned(); }
-        return format!("{}.{name}", signal.id.as_ref().unwrap());
+        return match signal.signal_type.as_deref() {
+            Some("Blockchain") => name.to_owned(),
+            Some("Trade") => format!("trade_{name}"),
+            Some("TradePacket") => format!("trade_packet_{name}"),
+            _ => format!("{}.{name}", signal.id.as_ref().unwrap()),
+        };
     }
     signal
         .id
@@ -62,55 +34,22 @@ pub(crate) fn signal_column(signal: &SignalConfig, output: Option<&str>) -> Stri
 }
 
 pub(crate) fn trace_signal_label(signal: &SignalConfig, output: Option<&str>) -> String {
-    let signal_type = signal.signal_type.as_deref().unwrap_or("Signal");
-    let instrument = signal
-        .params
-        .get("instrument")
-        .and_then(JsonValue::as_str)
-        .unwrap_or("");
-    match signal_type {
-        "PriceForSize" => {
-            let target_qty = signal
-                .params
-                .get("target_qty")
-                .map(json_label_value)
-                .unwrap_or_else(|| "?".to_owned());
-            let metric = signal
-                .params
-                .get("metric")
-                .and_then(JsonValue::as_str)
-                .unwrap_or("mean");
-            format!("PriceForSize({instrument}, target_qty={target_qty}, metric={metric})")
-        }
-        "PriceForNotional" => {
-            let target_notional = signal
-                .params
-                .get("target_notional")
-                .map(json_label_value)
-                .unwrap_or_else(|| "?".to_owned());
-            let metric = signal
-                .params
-                .get("metric")
-                .and_then(JsonValue::as_str)
-                .unwrap_or("mean");
-            format!(
-                "PriceForNotional({instrument}, target_notional={target_notional}, metric={metric})"
-            )
-        }
-        "Midpoint" if !instrument.is_empty() => format!("Midpoint({instrument})"),
-        _ => signal_column(signal, output),
+    let kind = signal.signal_type.as_deref().unwrap_or("Signal");
+    let instrument = signal.params.get("instrument").and_then(JsonValue::as_str).unwrap_or("");
+    let target = match kind {
+        "Midpoint" if !instrument.is_empty() => return format!("Midpoint({instrument})"),
+        "PriceForSize" => "target_qty",
+        "PriceForNotional" => "target_notional",
+        "PriceForRestingQuantity" => "max_depth_bps",
+        _ => return signal_column(signal, output),
+    };
+    let quantity = signal.params.get(target).unwrap_or(&JsonValue::Null);
+    match signal.params.get("metric").and_then(JsonValue::as_str) {
+        Some(metric) => format!("{kind}({instrument}, metric={metric}, {target}={quantity})"),
+        None => format!("{kind}({instrument}, {target}={quantity})"),
     }
 }
 
-fn json_label_value(value: &JsonValue) -> String {
-    match value {
-        JsonValue::String(value) => value.clone(),
-        JsonValue::Number(value) => value.to_string(),
-        JsonValue::Bool(value) => value.to_string(),
-        JsonValue::Null => "null".to_owned(),
-        JsonValue::Array(_) | JsonValue::Object(_) => value.to_string(),
-    }
-}
 pub(crate) fn timestamp_iso(timestamp_ns: Timestamp) -> String {
     let seconds = (timestamp_ns / 1_000_000_000) as i64;
     let nanos = (timestamp_ns % 1_000_000_000) as u32;
@@ -448,6 +387,18 @@ mod tests {
         CellCache, write_number, write_number_exact, write_number_reparsed, write_signal_snapshot,
     };
     use monte_signals::ValueRef;
+
+    #[test]
+    fn traces_name_depth_prices_by_what_they_price() {
+        let signal = serde_json::from_value(serde_json::json!({
+            "id": "PriceForNotional:abc", "type": "PriceForNotional",
+            "instrument": "KURU2.MONUSDC", "metric": "bid", "target_notional": 50
+        })).unwrap();
+        assert_eq!(
+            super::trace_signal_label(&signal, None),
+            "PriceForNotional(KURU2.MONUSDC, metric=bid, target_notional=50)",
+        );
+    }
 
     #[test]
     fn section_reuse_requires_valid_numeric_cells_with_identical_bits() {

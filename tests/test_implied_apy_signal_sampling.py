@@ -33,7 +33,7 @@ from monte.signals import (
     Midpoint,
     PriceForNotional,
     TimeToExpiry,
-    TradeAttrImpulse,
+    Trade,
     deserialize_signal_closure,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
@@ -71,7 +71,7 @@ COL_PT_TRD_APY = 21
 def sampling_spec(output_path):
     pt_bid = BookField(PT_INSTRUMENT, "bid", "price", 0)
     pt_ask = BookField(PT_INSTRUMENT, "ask", "price", 0)
-    pt_trd_px = TradeAttrImpulse(PT_INSTRUMENT, "price")
+    pt_trd_px = Trade(PT_INSTRUMENT).price
     pt_mid = Midpoint(PT_INSTRUMENT)
     yt_mid = Midpoint(YT_INSTRUMENT)
     fields = [
@@ -79,7 +79,7 @@ def sampling_spec(output_path):
         BookField(PT_INSTRUMENT, "bid", "quantity", 0),
         BookField(PT_INSTRUMENT, "ask", "quantity", 0),
         pt_ask,
-        TradeAttrImpulse(PT_INSTRUMENT, "signed_quantity"),
+        Trade(PT_INSTRUMENT).signed_quantity,
         pt_trd_px,
         pt_mid,
         yt_mid,
@@ -210,12 +210,12 @@ class ImpliedApySignalSamplingTests(unittest.TestCase):
         self.assertEqual(tte_yr.required_instruments, set())
         self.assertEqual(apy_pt.required_instruments, {PT_INSTRUMENT})
         self.assertEqual(apy_yt.required_instruments, {YT_INSTRUMENT})
-        with self.assertRaisesRegex(TypeError, "input must be a Signal"):
+        with self.assertRaisesRegex(TypeError, "input must be a Number"):
             ImpliedApy({"instrument": PT_INSTRUMENT}, SUSDE_EXPIRY_S)  # type: ignore[arg-type]
         self.assertNotEqual(tte_yr.id, tte_s.id)
         self.assertNotEqual(apy_pt.id, apy_yt.id)
-        self.assertIn(PT_INSTRUMENT, apy_pt._compact_readable_str())
-        self.assertIn("is_yt_price", apy_yt._compact_readable_str())
+        self.assertIn(PT_INSTRUMENT, apy_pt.readable_str(expand=True))
+        self.assertIn("is_yt_price", apy_yt.readable_str(expand=True))
 
         spec = SignalSamplingSpec(
             signals=[tte_yr, tte_s, apy_pt, apy_yt],
@@ -231,6 +231,10 @@ class ImpliedApySignalSamplingTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             TimeToExpiry(0)
+        with self.assertRaisesRegex(ValueError, "expiry_s"):
+            TimeToExpiry(2**64 // 1_000_000_000 + 1)
+        with self.assertRaisesRegex(ValueError, "expiry_s"):
+            ImpliedApy(pt_mid, 2**64 // 1_000_000_000 + 1)
         with self.assertRaises(ValueError):
             TimeToExpiry(True)  # type: ignore[arg-type]
         with self.assertRaises(ValueError):

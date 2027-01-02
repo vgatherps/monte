@@ -118,7 +118,7 @@ These compose a nontrivial graph from lower-level Signals.
 
 ### EventWeightedEMATradePriceFitSignal
 
-- **Composes:** [`TradeAttrImpulse`](trade-attr-impulse.md),
+- **Composes:** [`Trade`](trade-attr-impulse.md),
   [`Expression`](expression.md), [`WeightedEMA`](weighted-ema.md),
   [`Constant`](constant.md)
 - **Centered:** `price_centered`
@@ -127,7 +127,7 @@ These compose a nontrivial graph from lower-level Signals.
 
 ### VolumeClockedEMATradePriceFitSignal
 
-- **Composes:** [`TradeAttrImpulse`](trade-attr-impulse.md),
+- **Composes:** [`Trade`](trade-attr-impulse.md),
   [`VolumeClockedEMA`](volume-clocked-ema.md), [`Constant`](constant.md)
 - **Centered:** `price_centered`
 - **Behavior:** Trade-price EMA whose decay advances by observed traded quantity
@@ -135,7 +135,7 @@ These compose a nontrivial graph from lower-level Signals.
 
 ### CumulativeTradeVolumeFitSignal
 
-- **Composes:** [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md),
+- **Composes:** [`TradePacket`](trade-packet-accumulator-impulse.md),
   [`Accumulator`](accumulator.md)
 - **Centered:** `zero_centered`
 - **Behavior:** Monotonic cumulative traded quantity over the sampled window.
@@ -154,7 +154,7 @@ These compose a nontrivial graph from lower-level Signals.
 
 ### TradeFlowImbalanceFitSignal
 
-- **Composes:** [`TradeAttrImpulse`](trade-attr-impulse.md),
+- **Composes:** [`Trade`](trade-attr-impulse.md),
   [`VolumeClockedEMA`](volume-clocked-ema.md), [`Constant`](constant.md)
 - **Centered:** `zero_centered`
 - **Behavior:** Net aggressor flow as a fraction of recent volume, in

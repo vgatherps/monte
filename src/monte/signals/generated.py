@@ -7,7 +7,19 @@ from monte.signals import _params
 from monte.signals.signal import Integer, Number, NumberInput, Output, Param, Signal, Text, _Node, _input, _signal_list, _variant
 
 
+class BookAmount(Signal):
+    pass
+
+
 class BookChange(Signal):
+    pass
+
+
+class CovarianceMoments(Signal):
+    pass
+
+
+class WindowSamples(Signal):
     pass
 
 
@@ -36,6 +48,74 @@ class Accumulator(Number):
         })
 
 
+class AggressorTrade(_Node):
+    'Combine trade prints that share an aggressor key.'
+    _inputs = ()
+
+    instrument = Param[str]()
+    count = Output(Number)
+    quantity = Output(Number)
+    signed_quantity = Output(Number)
+    average_price = Output(Number)
+    notional = Output(Number)
+    buy_notional = Output(Number)
+    sell_notional = Output(Number)
+    min_price = Output(Number)
+    max_price = Output(Number)
+    side = Output(Number)
+    aggressor_key = Output(Text)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('AggressorTrade', {
+            'instrument': _params.string('instrument', instrument),
+        })
+
+
+class AmountBase(Number):
+    _inputs = ('amounts',)
+
+    amounts = Param[Sequence[BookAmount]]()
+
+    def __init__(
+        self,
+        amounts: Sequence[BookAmount],
+    ) -> None:
+        super().__init__('AmountBase', {
+            'amounts': _signal_list('amounts', amounts, BookAmount),
+        })
+
+
+class AmountNormalized(Number):
+    _inputs = ('amounts',)
+
+    amounts = Param[Sequence[BookAmount]]()
+
+    def __init__(
+        self,
+        amounts: Sequence[BookAmount],
+    ) -> None:
+        super().__init__('AmountNormalized', {
+            'amounts': _signal_list('amounts', amounts, BookAmount),
+        })
+
+
+class AmountNotional(Number):
+    _inputs = ('amounts',)
+
+    amounts = Param[Sequence[BookAmount]]()
+
+    def __init__(
+        self,
+        amounts: Sequence[BookAmount],
+    ) -> None:
+        super().__init__('AmountNotional', {
+            'amounts': _signal_list('amounts', amounts, BookAmount),
+        })
+
+
 class Blockchain(_Node):
     'Blockchain metadata on the latest book update for an instrument.'
     _inputs = ()
@@ -52,6 +132,108 @@ class Blockchain(_Node):
     ) -> None:
         super().__init__('Blockchain', {
             'instrument': _params.string('instrument', instrument),
+        })
+
+
+class BollingerBands(_Node):
+    'Compute exponentially weighted Bollinger bands.'
+    _defaults = {'min_std': None}
+    _inputs = ('input', 'clock', 'length', 'num_std', 'min_std')
+
+    input = Param[Number]()
+    clock = Param[Number]()
+    length = Param[Number]()
+    num_std = Param[Number]()
+    min_std = Param[Number | None]()
+    middle = Output(Number)
+    upper = Output(Number)
+    lower = Output(Number)
+    percent_b = Output(Number)
+
+    def __init__(
+        self,
+        input: NumberInput,
+        clock: NumberInput,
+        length: NumberInput,
+        num_std: NumberInput,
+        min_std: NumberInput | None = None,
+    ) -> None:
+        super().__init__('BollingerBands', {
+            'input': _input('input', input, Number),
+            'clock': _input('clock', clock, Number),
+            'length': _input('length', length, Number),
+            'num_std': _input('num_std', num_std, Number),
+            'min_std': None if min_std is None else _input('min_std', min_std, Number),
+        })
+
+
+class BookActivity(_Node):
+    'Packet additions and cancellations across a uniform top-of-book window.'
+    _defaults = {'levels': 3, 'passive_only': True}
+    _inputs = ()
+
+    instrument = Param[str]()
+    levels = Param[int]()
+    passive_only = Param[bool]()
+    bid_add = Output(BookAmount)
+    ask_add = Output(BookAmount)
+    bid_cancel = Output(BookAmount)
+    ask_cancel = Output(BookAmount)
+
+    def __init__(
+        self,
+        instrument: str,
+        levels: int = 3,
+        passive_only: bool = True,
+    ) -> None:
+        super().__init__('BookActivity', {
+            'instrument': _params.string('instrument', instrument),
+            'levels': _params.number('levels', levels, integer=True, min=1, lt=21),
+            'passive_only': _params.boolean('passive_only', passive_only),
+        })
+
+
+class BookCurveFarPrice(Number):
+    'AMM price before fees at the end of a level.'
+    _defaults = {'level': 0}
+    _inputs = ()
+
+    instrument = Param[str]()
+    side = Param[Literal['bid', 'ask']]()
+    level = Param[int]()
+
+    def __init__(
+        self,
+        instrument: str,
+        side: Literal['bid', 'ask'],
+        level: int = 0,
+    ) -> None:
+        super().__init__('BookCurveFarPrice', {
+            'instrument': _params.string('instrument', instrument),
+            'side': _params.string('side', side, ('bid', 'ask')),
+            'level': _params.number('level', level, integer=True, min=0),
+        })
+
+
+class BookCurveNearPrice(Number):
+    'AMM price before fees at the start of a level.'
+    _defaults = {'level': 0}
+    _inputs = ()
+
+    instrument = Param[str]()
+    side = Param[Literal['bid', 'ask']]()
+    level = Param[int]()
+
+    def __init__(
+        self,
+        instrument: str,
+        side: Literal['bid', 'ask'],
+        level: int = 0,
+    ) -> None:
+        super().__init__('BookCurveNearPrice', {
+            'instrument': _params.string('instrument', instrument),
+            'side': _params.string('side', side, ('bid', 'ask')),
+            'level': _params.number('level', level, integer=True, min=0),
         })
 
 
@@ -83,6 +265,76 @@ class BookDiff(BookChange):
             'passive_only': _params.boolean('passive_only', passive_only),
             'decay_bps': None if decay_bps is None else _params.number('decay_bps', decay_bps, gt=0.0),
             'levels': None if levels is None else _params.number('levels', levels, integer=True, min=1),
+        })
+
+
+class BookLevelPrice(Number):
+    'Price at one book depth, best first.'
+    _defaults = {'level': 0, 'exclude_own_orders': False}
+    _inputs = ()
+
+    instrument = Param[str]()
+    side = Param[Literal['bid', 'ask']]()
+    level = Param[int]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        side: Literal['bid', 'ask'],
+        level: int = 0,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('BookLevelPrice', {
+            'instrument': _params.string('instrument', instrument),
+            'side': _params.string('side', side, ('bid', 'ask')),
+            'level': _params.number('level', level, integer=True, min=0),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
+class BookLevelQuantity(Number):
+    'Quantity at one book depth, best first.'
+    _defaults = {'level': 0, 'exclude_own_orders': False}
+    _inputs = ()
+
+    instrument = Param[str]()
+    side = Param[Literal['bid', 'ask']]()
+    level = Param[int]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        side: Literal['bid', 'ask'],
+        level: int = 0,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('BookLevelQuantity', {
+            'instrument': _params.string('instrument', instrument),
+            'side': _params.string('side', side, ('bid', 'ask')),
+            'level': _params.number('level', level, integer=True, min=0),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
+class Candle(_Node):
+    'Prices and volume of the latest completed candle in historical replay.'
+    _inputs = ()
+
+    instrument = Param[str]()
+    open = Output(Number)
+    high = Output(Number)
+    low = Output(Number)
+    close = Output(Number)
+    volume = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('Candle', {
+            'instrument': _params.string('instrument', instrument),
         })
 
 
@@ -225,6 +477,127 @@ class EMA(Number):
         })
 
 
+class EWBeta(Number):
+    _defaults = {'min_samples': 10, 'min_var': 1e-12, 'min_w_sum': 0}
+    _inputs = ('moments',)
+
+    moments = Param[CovarianceMoments]()
+    min_samples = Param[int]()
+    min_var = Param[int | float]()
+    min_w_sum = Param[int | float]()
+
+    def __init__(
+        self,
+        moments: CovarianceMoments,
+        min_samples: int = 10,
+        min_var: int | float = 1e-12,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWBeta', {
+            'moments': _input('moments', moments, CovarianceMoments),
+            'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
+            'min_var': _params.number('min_var', min_var, min=0.0),
+            'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
+        })
+
+
+class EWCorr(Number):
+    _defaults = {'min_samples': 10, 'min_var': 1e-12, 'min_w_sum': 0}
+    _inputs = ('moments',)
+
+    moments = Param[CovarianceMoments]()
+    min_samples = Param[int]()
+    min_var = Param[int | float]()
+    min_w_sum = Param[int | float]()
+
+    def __init__(
+        self,
+        moments: CovarianceMoments,
+        min_samples: int = 10,
+        min_var: int | float = 1e-12,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWCorr', {
+            'moments': _input('moments', moments, CovarianceMoments),
+            'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
+            'min_var': _params.number('min_var', min_var, min=0.0),
+            'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
+        })
+
+
+class EWCov(Number):
+    _defaults = {'min_samples': 10, 'min_w_sum': 0}
+    _inputs = ('moments',)
+
+    moments = Param[CovarianceMoments]()
+    min_samples = Param[int]()
+    min_w_sum = Param[int | float]()
+
+    def __init__(
+        self,
+        moments: CovarianceMoments,
+        min_samples: int = 10,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWCov', {
+            'moments': _input('moments', moments, CovarianceMoments),
+            'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
+            'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
+        })
+
+
+class EWMoments(CovarianceMoments):
+    'Clocked exponentially weighted moments for a pair of signals.'
+    _defaults = {'half_life_s': 300, 'demean': True}
+    _inputs = ('x', 'y', 'clock')
+
+    x = Param[Number]()
+    y = Param[Number]()
+    clock = Param[Number]()
+    half_life_s = Param[int | float]()
+    demean = Param[bool]()
+
+    def __init__(
+        self,
+        x: NumberInput,
+        y: NumberInput,
+        clock: NumberInput,
+        half_life_s: int | float = 300,
+        demean: bool = True,
+    ) -> None:
+        super().__init__('EWMoments', {
+            'x': _input('x', x, Number),
+            'y': _input('y', y, Number),
+            'clock': _input('clock', clock, Number),
+            'half_life_s': _params.number('half_life_s', half_life_s, gt=0.0),
+            'demean': _params.boolean('demean', demean),
+        })
+
+
+class EWResidual(Number):
+    _defaults = {'min_samples': 10, 'min_var': 1e-12, 'min_w_sum': 0}
+    _inputs = ('moments',)
+
+    moments = Param[CovarianceMoments]()
+    min_samples = Param[int]()
+    min_var = Param[int | float]()
+    min_w_sum = Param[int | float]()
+
+    def __init__(
+        self,
+        moments: CovarianceMoments,
+        min_samples: int = 10,
+        min_var: int | float = 1e-12,
+        min_w_sum: int | float = 0,
+    ) -> None:
+        super().__init__('EWResidual', {
+            'moments': _input('moments', moments, CovarianceMoments),
+            'min_samples': _params.number('min_samples', min_samples, integer=True, min=2),
+            'min_var': _params.number('min_var', min_var, min=0.0),
+            'min_w_sum': _params.number('min_w_sum', min_w_sum, min=0.0),
+        })
+
+
 class Expression(Number):
     'Evaluate an expression over positional inputs.'
     _inputs = ('signals',)
@@ -345,6 +718,28 @@ class _HoldText(Hold, Text):
 Hold._variants[Text] = _HoldText
 
 
+class ImpliedApy(Number):
+    'Annualized implied yield from a PT or YT price and an expiry.'
+    _defaults = {'is_yt_price': False}
+    _inputs = ('input',)
+
+    input = Param[Number]()
+    expiry_s = Param[int]()
+    is_yt_price = Param[bool]()
+
+    def __init__(
+        self,
+        input: NumberInput,
+        expiry_s: int,
+        is_yt_price: bool = False,
+    ) -> None:
+        super().__init__('ImpliedApy', {
+            'input': _input('input', input, Number),
+            'expiry_s': _params.number('expiry_s', expiry_s, integer=True, min=0, gt=0, lt=18446744074),
+            'is_yt_price': _params.boolean('is_yt_price', is_yt_price),
+        })
+
+
 class Invalid(Number):
     'An output that stays invalid.'
     _inputs = ()
@@ -371,6 +766,61 @@ class LinearCombination(Number):
         super().__init__('LinearCombination', {
             'weights': _params.numbers('weights', weights),
             'signals': _signal_list('signals', signals, Number),
+        })
+
+
+class MarketDataCounts(_Node):
+    'Count source book and trade updates and the packets that carried them.'
+    _inputs = ()
+
+    instrument = Param[str]()
+    packets = Output(Integer)
+    updates = Output(Integer)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('MarketDataCounts', {
+            'instrument': _params.string('instrument', instrument),
+        })
+
+
+class Microprice(Number):
+    'Best-level quantity-weighted midpoint for one instrument.'
+    _defaults = {'exclude_own_orders': False}
+    _inputs = ()
+
+    instrument = Param[str]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('Microprice', {
+            'instrument': _params.string('instrument', instrument),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
+class Midpoint(Number):
+    'Best bid/ask midpoint for one instrument.'
+    _defaults = {'exclude_own_orders': False}
+    _inputs = ()
+
+    instrument = Param[str]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('Midpoint', {
+            'instrument': _params.string('instrument', instrument),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
         })
 
 
@@ -520,6 +970,191 @@ class _PreviousPacketText(PreviousPacket, Text):
 PreviousPacket._variants[Text] = _PreviousPacketText
 
 
+class PriceForNotional(Number):
+    'Execution price for a quote notional: bid, ask or their mean.'
+    _defaults = {'metric': 'mean', 'invalid_if_out_of_size': True, 'max_depth_bps': None, 'exclude_own_orders': False}
+    _inputs = ()
+
+    instrument = Param[str]()
+    target_notional = Param[int | float]()
+    metric = Param[Literal['mean', 'bid', 'ask']]()
+    invalid_if_out_of_size = Param[bool]()
+    max_depth_bps = Param[int | float | None]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        target_notional: int | float,
+        metric: Literal['mean', 'bid', 'ask'] = 'mean',
+        invalid_if_out_of_size: bool = True,
+        max_depth_bps: int | float | None = None,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('PriceForNotional', {
+            'instrument': _params.string('instrument', instrument),
+            'target_notional': _params.number('target_notional', target_notional, gt=0.0),
+            'metric': _params.string('metric', metric, ('mean', 'bid', 'ask')),
+            'invalid_if_out_of_size': _params.boolean('invalid_if_out_of_size', invalid_if_out_of_size),
+            'max_depth_bps': None if max_depth_bps is None else _params.number('max_depth_bps', max_depth_bps, min=0.0),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
+class PriceForRestingQuantity(Number):
+    'Execution price for the quantity resting on the opposite side: bid, ask or their mean.'
+    _defaults = {'metric': 'mean', 'levels': 1, 'max_size': None, 'exclude_own_orders': False}
+    _inputs = ()
+
+    instrument = Param[str]()
+    max_depth_bps = Param[int | float]()
+    metric = Param[Literal['mean', 'bid', 'ask']]()
+    levels = Param[int]()
+    max_size = Param[int | float | None]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        max_depth_bps: int | float,
+        metric: Literal['mean', 'bid', 'ask'] = 'mean',
+        levels: int = 1,
+        max_size: int | float | None = None,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('PriceForRestingQuantity', {
+            'instrument': _params.string('instrument', instrument),
+            'max_depth_bps': _params.number('max_depth_bps', max_depth_bps, min=0.0),
+            'metric': _params.string('metric', metric, ('mean', 'bid', 'ask')),
+            'levels': _params.number('levels', levels, integer=True, min=0, gt=0),
+            'max_size': None if max_size is None else _params.number('max_size', max_size, gt=0.0),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
+class PriceForSize(Number):
+    'Execution price for a base quantity: bid, ask or their mean.'
+    _defaults = {'metric': 'mean', 'invalid_if_out_of_size': True, 'max_depth_bps': None, 'exclude_own_orders': False}
+    _inputs = ()
+
+    instrument = Param[str]()
+    target_qty = Param[int | float]()
+    metric = Param[Literal['mean', 'bid', 'ask']]()
+    invalid_if_out_of_size = Param[bool]()
+    max_depth_bps = Param[int | float | None]()
+    exclude_own_orders = Param[bool]()
+
+    def __init__(
+        self,
+        instrument: str,
+        target_qty: int | float,
+        metric: Literal['mean', 'bid', 'ask'] = 'mean',
+        invalid_if_out_of_size: bool = True,
+        max_depth_bps: int | float | None = None,
+        exclude_own_orders: bool = False,
+    ) -> None:
+        super().__init__('PriceForSize', {
+            'instrument': _params.string('instrument', instrument),
+            'target_qty': _params.number('target_qty', target_qty, gt=0.0),
+            'metric': _params.string('metric', metric, ('mean', 'bid', 'ask')),
+            'invalid_if_out_of_size': _params.boolean('invalid_if_out_of_size', invalid_if_out_of_size),
+            'max_depth_bps': None if max_depth_bps is None else _params.number('max_depth_bps', max_depth_bps, min=0.0),
+            'exclude_own_orders': _params.boolean('exclude_own_orders', exclude_own_orders),
+        })
+
+
+class RealizedApy(Number):
+    'Compound the observed growth of a positive index over a trailing window.'
+    _defaults = {'min_window_s': None}
+    _inputs = ('input',)
+
+    input = Param[Number]()
+    window_s = Param[int | float]()
+    min_window_s = Param[int | float | None]()
+
+    def __init__(
+        self,
+        input: NumberInput,
+        window_s: int | float,
+        min_window_s: int | float | None = None,
+    ) -> None:
+        super().__init__('RealizedApy', {
+            'input': _input('input', input, Number),
+            'window_s': _params.number('window_s', window_s, gt=0.0),
+            'min_window_s': None if min_window_s is None else _params.number('min_window_s', min_window_s, gt=0.0),
+        })
+
+
+class RollingWindow(WindowSamples):
+    'Last N clocked observations, valid from the second sample.'
+    _inputs = ('input', 'clock')
+
+    input = Param[Number]()
+    clock = Param[Number]()
+    window = Param[int]()
+
+    def __init__(
+        self,
+        input: NumberInput,
+        clock: NumberInput,
+        window: int,
+    ) -> None:
+        super().__init__('RollingWindow', {
+            'input': _input('input', input, Number),
+            'clock': _input('clock', clock, Number),
+            'window': _params.number('window', window, integer=True, min=2),
+        })
+
+
+class RunningStats(_Node):
+    'Track statistics at packet end or when the sample signal turns valid and nonzero.'
+    _defaults = {'sample_signal': None, 'start_ns': None}
+    _inputs = ('input_signal', 'sample_signal')
+
+    input_signal = Param[Number]()
+    sample_signal = Param[Number | None]()
+    start_ns = Param[int | None]()
+    sum = Output(Number)
+    delta = Output(Number)
+    min = Output(Number)
+    max = Output(Number)
+    mean = Output(Number)
+    first = Output(Number)
+    last = Output(Number)
+    count = Output(Number)
+
+    def __init__(
+        self,
+        input_signal: NumberInput,
+        sample_signal: NumberInput | None = None,
+        start_ns: int | None = None,
+    ) -> None:
+        super().__init__('RunningStats', {
+            'input_signal': _input('input_signal', input_signal, Number),
+            'sample_signal': None if sample_signal is None else _input('sample_signal', sample_signal, Number),
+            'start_ns': None if start_ns is None else _params.number('start_ns', start_ns, integer=True, min=0),
+        })
+
+
+class SignedPowerNotionalImpulse(Number):
+    'Sum signed trade notionals raised to a power within each packet.'
+    _defaults = {'power': 0.5}
+    _inputs = ()
+
+    instrument = Param[str]()
+    power = Param[int | float]()
+
+    def __init__(
+        self,
+        instrument: str,
+        power: int | float = 0.5,
+    ) -> None:
+        super().__init__('SignedPowerNotionalImpulse', {
+            'instrument': _params.string('instrument', instrument),
+            'power': _params.number('power', power, min=0.0),
+        })
+
+
 class TimeClock(Number):
     'Pulse once per clock interval in seconds.'
     _inputs = ()
@@ -584,6 +1219,68 @@ class ToNumber(Number):
     ) -> None:
         super().__init__('ToNumber', {
             'input': _input('input', input, Integer),
+        })
+
+
+class Trade(_Node):
+    'Emit the side, price, quantity and signed quantity of each trade.'
+    _inputs = ()
+
+    instrument = Param[str]()
+    side = Output(Number)
+    price = Output(Number)
+    quantity = Output(Number)
+    signed_quantity = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('Trade', {
+            'instrument': _params.string('instrument', instrument),
+        })
+
+
+class TradeImpactBpsImpulse(Number):
+    "Sum weighted distances from each trade's pre-trade midpoint in basis points."
+    _defaults = {'power': 0.5}
+    _inputs = ()
+
+    instrument = Param[str]()
+    power = Param[int | float]()
+
+    def __init__(
+        self,
+        instrument: str,
+        power: int | float = 0.5,
+    ) -> None:
+        super().__init__('TradeImpactBpsImpulse', {
+            'instrument': _params.string('instrument', instrument),
+            'power': _params.number('power', power, min=0.0),
+        })
+
+
+class TradePacket(_Node):
+    'Aggregate trades within each packet.'
+    _inputs = ()
+
+    instrument = Param[str]()
+    count = Output(Number)
+    quantity = Output(Number)
+    signed_quantity = Output(Number)
+    average_price = Output(Number)
+    notional = Output(Number)
+    buy_notional = Output(Number)
+    sell_notional = Output(Number)
+    min_price = Output(Number)
+    max_price = Output(Number)
+
+    def __init__(
+        self,
+        instrument: str,
+    ) -> None:
+        super().__init__('TradePacket', {
+            'instrument': _params.string('instrument', instrument),
         })
 
 
@@ -667,6 +1364,101 @@ class WeightedEMA(Number):
         })
 
 
+class WindowLatest(Number):
+    'Wait for min_periods samples, or a full window if min_periods is omitted or exceeds its size.'
+    _defaults = {'min_periods': None}
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+    min_periods = Param[int | None]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+        min_periods: int | None = None,
+    ) -> None:
+        super().__init__('WindowLatest', {
+            'window': _input('window', window, WindowSamples),
+            'min_periods': None if min_periods is None else _params.number('min_periods', min_periods, integer=True, min=2),
+        })
+
+
+class WindowMedian(Number):
+    'Wait for min_periods samples, or a full window if min_periods is omitted or exceeds its size.'
+    _defaults = {'min_periods': None}
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+    min_periods = Param[int | None]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+        min_periods: int | None = None,
+    ) -> None:
+        super().__init__('WindowMedian', {
+            'window': _input('window', window, WindowSamples),
+            'min_periods': None if min_periods is None else _params.number('min_periods', min_periods, integer=True, min=2),
+        })
+
+
+class WindowQ25(Number):
+    'Wait for min_periods samples, or a full window if min_periods is omitted or exceeds its size.'
+    _defaults = {'min_periods': None}
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+    min_periods = Param[int | None]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+        min_periods: int | None = None,
+    ) -> None:
+        super().__init__('WindowQ25', {
+            'window': _input('window', window, WindowSamples),
+            'min_periods': None if min_periods is None else _params.number('min_periods', min_periods, integer=True, min=2),
+        })
+
+
+class WindowQ75(Number):
+    'Wait for min_periods samples, or a full window if min_periods is omitted or exceeds its size.'
+    _defaults = {'min_periods': None}
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+    min_periods = Param[int | None]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+        min_periods: int | None = None,
+    ) -> None:
+        super().__init__('WindowQ75', {
+            'window': _input('window', window, WindowSamples),
+            'min_periods': None if min_periods is None else _params.number('min_periods', min_periods, integer=True, min=2),
+        })
+
+
+class WindowRank(Number):
+    'Wait for min_periods samples, or a full window if min_periods is omitted or exceeds its size.'
+    _defaults = {'min_periods': None}
+    _inputs = ('window',)
+
+    window = Param[WindowSamples]()
+    min_periods = Param[int | None]()
+
+    def __init__(
+        self,
+        window: WindowSamples,
+        min_periods: int | None = None,
+    ) -> None:
+        super().__init__('WindowRank', {
+            'window': _input('window', window, WindowSamples),
+            'min_periods': None if min_periods is None else _params.number('min_periods', min_periods, integer=True, min=2),
+        })
+
+
 _VARIANTS = {
     'Cond': _CondNumber,
     'CondInteger': _CondInteger,
@@ -682,28 +1474,63 @@ _VARIANTS = {
 
 _SIGNALS = [
     'Accumulator',
+    'AggressorTrade',
+    'AmountBase',
+    'AmountNormalized',
+    'AmountNotional',
     'Blockchain',
+    'BollingerBands',
+    'BookActivity',
+    'BookCurveFarPrice',
+    'BookCurveNearPrice',
     'BookDiff',
+    'BookLevelPrice',
+    'BookLevelQuantity',
+    'Candle',
     'Cond',
     'Constant',
     'EMA',
+    'EWBeta',
+    'EWCorr',
+    'EWCov',
+    'EWMoments',
+    'EWResidual',
     'Expression',
     'ExternalScalar',
     'Hold',
+    'ImpliedApy',
     'Invalid',
     'LinearCombination',
+    'MarketDataCounts',
+    'Microprice',
+    'Midpoint',
     'Now',
     'OFIAdd',
     'OFICancel',
     'OFINet',
     'PreviousPacket',
+    'PriceForNotional',
+    'PriceForRestingQuantity',
+    'PriceForSize',
+    'RealizedApy',
+    'RollingWindow',
+    'RunningStats',
+    'SignedPowerNotionalImpulse',
     'TimeClock',
     'TimeLag',
     'TimeToExpiry',
     'ToNumber',
+    'Trade',
+    'TradeImpactBpsImpulse',
+    'TradePacket',
     'TreeEnsemble',
     'VolumeClockedEMA',
     'WeightedEMA',
+    'WindowLatest',
+    'WindowMedian',
+    'WindowQ25',
+    'WindowQ75',
+    'WindowRank',
 ]
 
-__all__ = [*_SIGNALS, 'BookChange']
+__all__ = [*_SIGNALS, 'BookAmount', 'BookChange', 'CovarianceMoments', 'WindowSamples']

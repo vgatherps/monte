@@ -244,19 +244,19 @@ instrument,date,hour,trade_count,base_volume,notional,buy_notional,sell_notional
 ## How It Works
 
 For each instrument and UTC hour, `hourly_market_stats.py` runs one
-`signal_sampling` job with an `EndSampler` emitting a single row of `Aggregate`
-Signals:
+`signal_sampling` job with an `EndSampler` emitting a single row of `RunningStats`
+outputs:
 
-| Column | `Aggregate` |
+| Column | `RunningStats` output |
 | --- | --- |
-| `trade_count`, `base_volume`, `notional`, `buy_notional`, `sell_notional` | `sum` of `TradePacketAccumulatorImpulse` fields |
+| `trade_count`, `base_volume`, `notional`, `buy_notional`, `sell_notional` | `sum` of `TradePacket` fields |
 | `min_trade_price`, `max_trade_price` | `min` / `max` of packet `min_price` / `max_price` |
 | `avg_bbo_spread_bps`, `spread_bps_<notional>` | `mean` of BBO spread and `PriceForNotional` spreads on a 60s `TimeClock` (`--sample-interval-ms`) |
 | `start_price` | `first` BBO midpoint on that clock |
-| `packet_count`, `update_count` | `delta` of `MarketDataCounter` `packets` and `updates` |
+| `packet_count`, `update_count` | `delta` of `MarketDataCounts` outputs `packets` and `updates` |
 
 - Replay starts 15 minutes before the hour (`--warmup-seconds`) to seed the
-  book; `Aggregate`s count only from the hour's start.
+  book; `RunningStats` counts only from the hour's start.
 - Runs 4 hours in parallel (`--jobs`), deleting each temporary single-row output
   after reading it.
 - Depth spreads require enough displayed notional on both sides; invalid samples

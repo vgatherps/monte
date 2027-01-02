@@ -1,10 +1,9 @@
 # Signals
 
-Think of the `SignalGraph` as a **reactive DAG (like a spreadsheet)** of
-streaming computations over market events. Each **Signal** node consumes market
-data or other Signals and publishes a value or becomes invalid when its inputs
-change. You wire Signals together in Python, serialize them to JSON, and Rust
-runs the exact same graph in signal sampling, simulation, and live trading.
+Each node in the `SignalGraph` reads market data or other Signals. It runs
+once per update and can produce several outputs. Each output is a Signal.
+You wire Signals together in Python. Rust runs the same graph in signal
+sampling, simulation, and live trading.
 
 Key rules:
 
@@ -36,19 +35,20 @@ them: [Signal Callbacks](signal-callbacks.md). Implementing one:
 
 ## Python Construction
 
-Signals are ordinary Python objects until they are serialized into a Strategy
-or signal sampling spec. Nested Signals serialize as deterministic ID
-references; the top-level spec includes the full Signal definitions. The
-Python wrappers live under `src/monte/signals/`, and the Rust
-implementations in the `signals` crate.
+Use a single output directly. When a calculation has several outputs,
+choose one by name. For example, `bands.upper` and `bands.lower` below
+share one calculation. You can pass a number wherever a numeric Signal
+is expected. The same settings give the same ID.
 
 ```python
 from monte.signals import (
+    BollingerBands,
     BookField,
     Expression,
     LinearCombination,
     Midpoint,
     PriceForSize,
+    TimeClock,
 )
 
 # Average execution price to fill 10k base units into the book (mean of bid/ask)
@@ -64,6 +64,9 @@ fair_value = LinearCombination(
     weights=[0.8, 0.2],
     signals=[depth_price, okx_midpoint],
 )
+
+bands = BollingerBands(fair_value, TimeClock(1), length=20, num_std=2.0)
+width = bands.upper - bands.lower
 
 kuru2_spread_bps = Expression(
     expression="10000 * (s0 - s1) / s1",
@@ -100,7 +103,7 @@ Examples of invalid Signals:
 ## Impulses
 
 An impulse Signal carries a value only within the packet that produced it.
-`TradeAttrImpulse` and `TradePacketAccumulatorImpulse` are impulses.
+`Trade` and `TradePacket` are impulses.
 
 - **They update during a packet,** so downstream consumers observe the packet
   value.
@@ -121,9 +124,9 @@ The phases are in
 
 | | Feed subscription | Dependency |
 | --- | --- | --- |
-| Declared by | `book_update_subscriptions()`, `trade_update_subscriptions()` | `dependencies()` |
+| Declared by | `#[on(book(instrument))]`, `#[on(trade(instrument))]` | `Input` fields on the signal's `Io` struct |
 | Signal kind | **Source** Signal | **Derived** Signal |
-| Called with | The raw book or trade update for those instruments | Nothing raw: it reads other Signals' outputs from `SignalContext` |
+| Handler reads | The raw book or trade update | Other Signals' outputs through the `Input` fields in `#[on(change)]` |
 
 Dependencies are used to:
 
@@ -131,20 +134,21 @@ Dependencies are used to:
 - topologically sort the graph: if `B` depends on `A`, `A` is always visited
   before `B` within a propagation pass. Unrelated Signals run in Signal ID
   order; see [Signal Order](../architecture/packet-lifecycle.md#signal-order).
-- schedule the dependent when an input returns dirty flags.
+- schedule the dependent when an input changes value or validity, or emits another occurrence.
 
 How the two interact:
 
 - **They are independent.** Depending on `Midpoint(KURU2.MONUSDC)` does not
-  deliver KURU2 book callbacks; the dependent is called after `Midpoint`
-  returns a dirty `SignalUpdate`.
+  deliver KURU2 book callbacks; the dependent runs when the `Midpoint`
+  output changes value or validity.
 - **Shared subscriptions run in Signal order.** If `A` and `B` both subscribe
   to the same feed callback and `B` depends on `A`, `A` is called first.
   Otherwise they run in Signal ID order; see
   [Signal Order](../architecture/packet-lifecycle.md#signal-order).
-- **A dependent runs only if its input changed.** If only `A` subscribes, `B`
-  is not called in the feed-callback phase; it runs afterwards through
-  `on_signal_update` or `on_signal_valid_update`, and only if `A` changed.
+- **`write()` and `write_noeq()` wake readers differently.** If only `A` subscribes
+  to the feed, `B` runs through `#[on(change, ...)]`. Calling `write()` on the
+  output `B` reads wakes it only when the value or validity changes.
+  Calling `write_noeq()` wakes it even when the value is the same.
 - **A trigger is still just a dependency.** For a clock, a trade impulse, or
   an accumulator that drives part of the graph, depend on it. Do not
   subscribe to a feed to notice that another Signal changed.

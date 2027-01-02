@@ -19,7 +19,7 @@ from monte.signal_sampling import (
     TradeSampler,
 )
 from monte.signals import (
-    TradeAttrImpulse,
+    Trade,
     BookDiff,
     BookField,
     Expression,
@@ -332,7 +332,7 @@ class PassiveOFISignalSamplingTests(unittest.TestCase):
             actual = PassiveOFIImpulse(INSTRUMENT, 20, "base", component, False, 4, 3, 0.75)
             self.assertEqual(actual.id, expected.id)
         with self.assertRaises(TypeError):
-            OFIAdd(TradeAttrImpulse(INSTRUMENT, "price"))
+            OFIAdd(Trade(INSTRUMENT).price)
 
     def test_validation_rejects_bad_levels_power_and_component(self) -> None:
         with self.assertRaises(ValueError):

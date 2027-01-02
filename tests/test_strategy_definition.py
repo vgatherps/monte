@@ -112,8 +112,6 @@ class StrategyDefinitionTests(unittest.TestCase):
                         "type": "PriceForSize",
                         "instrument": "COINBASE.MONUSD",
                         "target_qty": 10000,
-                        "metric": "mean",
-                        "invalid_if_out_of_size": True,
                     },
                     {
                         "id": okx.id,
@@ -199,15 +197,19 @@ class StrategyDefinitionTests(unittest.TestCase):
         self.assertIn({"instrument": "OKX.MONUSDT"}, payload["feeds"])
 
     def test_valuation_ids_must_reference_numeric_outputs(self) -> None:
-        price = Midpoint("EX.A")
+        from monte.signals import AggressorTrade
+
+        trade = AggressorTrade("EX.A")
         for actor, params, _ in _edge_actor_cases():
             fields = ("valuation", "bid_valuation", "ask_valuation") if actor is Quoter else ("valuation",)
             for field in fields:
                 with self.subTest(actor=actor, field=field):
                     with self.assertRaisesRegex(ValueError, field):
                         actor(**(params | {field: "bad"}))
-                    valid = actor(**(params | {field: price.id}))
-                    self.assertEqual(valid.to_json()[field], price.id)
+                    with self.assertRaisesRegex(TypeError, field):
+                        actor(**(params | {field: trade.aggressor_key.id}))
+                    valid = actor(**(params | {field: trade.quantity.id}))
+                    self.assertEqual(valid.to_json()[field], trade.quantity.id)
 
     def test_baseline_edge_takes_a_number_or_a_signal(self) -> None:
         source = Midpoint("OKX.MONUSDT")
@@ -240,10 +242,14 @@ class StrategyDefinitionTests(unittest.TestCase):
                         actor(**(params | {"baseline_edge_bps": invalid}))
 
     def test_baseline_edge_rejects_invalid_numbers_and_references(self) -> None:
+        from monte.signals import AggressorTrade
+
         for actor, params, _ in _edge_actor_cases():
             for edge in (-1, float("nan"), float("inf"), "", "bad"):
                 with self.subTest(actor=actor, edge=edge), self.assertRaisesRegex(ValueError, "baseline_edge_bps"):
                     actor(**(params | {"baseline_edge_bps": edge}))
+            with self.assertRaisesRegex(TypeError, "baseline_edge_bps"):
+                actor(**(params | {"baseline_edge_bps": AggressorTrade("EX.A").aggressor_key.id}))
 
     def test_feed_settings_serialize_only_when_set(self) -> None:
         valuation = Midpoint("COINBASE.MONUSD")

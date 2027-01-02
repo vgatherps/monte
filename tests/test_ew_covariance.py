@@ -1,6 +1,6 @@
 import unittest
 
-from monte.signals import EWCovariance, Midpoint, TimeClock, deserialize_signal_closure
+from monte.signals import EWCovariance, Midpoint, TimeClock, deserialize_signal
 
 
 class EWCovarianceTests(unittest.TestCase):
@@ -28,9 +28,20 @@ class EWCovarianceTests(unittest.TestCase):
         ]
         self.assertEqual(len({s.id for s in variants}), len(variants))
         for signal in variants:
-            restored = deserialize_signal_closure([s.to_json() for s in signal.closure()])
-            self.assertEqual(restored[signal.id], signal)
+            restored = deserialize_signal(signal.id, [s.to_json() for s in signal.closure()])
+            self.assertEqual(restored, signal)
             self.assertEqual(signal.required_instruments, {"BINANCE.BTCUSDTP", "HYPERLIQUID.MONUSDCP"})
+
+    def test_thresholds_share_moments_and_r2_reuses_correlation(self):
+        args = (self.x, self.y, self.clock)
+        cov = EWCovariance(*args, output="cov", min_samples=3)
+        beta = EWCovariance(*args, min_samples=5, min_var=0.5)
+        corr = EWCovariance(*args, output="corr")
+        r2 = EWCovariance(*args, output="r2")
+        self.assertEqual(cov.moments.id, beta.moments.id)
+        self.assertEqual(beta.moments.id, corr.moments.id)
+        self.assertEqual(r2.dependencies(), [corr])
+        self.assertEqual(cov.id, EWCovariance(*args, output="cov", min_samples=3, min_var=1).id)
 
     def test_invalid_dependencies(self):
         for name in ("x", "y", "clock"):

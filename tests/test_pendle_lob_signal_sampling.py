@@ -4,7 +4,7 @@ recorded live from Pendle's Socket.IO order-book stream on 2026-12-16
 sUSDe 28 Jan 2027 (18 decimals, USDe accounting asset) and USDat 14 Jan 2027
 (6 decimals, 21 bid / 6 ask levels on PT, live BBO repricing). Covers paired
 PT and YT books, multi-level notional depth walks, insufficient depth,
-Microprice, PassiveOFIImpulse, ImpliedApy, TimeToExpiry, and MarketDataCounter."""
+Microprice, PassiveOFIImpulse, ImpliedApy, TimeToExpiry, and MarketDataCounts."""
 
 import csv
 import os
@@ -21,7 +21,7 @@ from monte.signal_sampling import (
 from monte.signals import (
     BookField,
     ImpliedApy,
-    MarketDataCounter,
+    MarketDataCounts,
     Microprice,
     Midpoint,
     PassiveOFIImpulse,
@@ -80,7 +80,7 @@ def sampling_spec(output_path):
         *book_level_fields(SUSDE_PT),
         Microprice(SUSDE_PT, exclude_own_orders=True),
         ImpliedApy(Midpoint(SUSDE_PT), expiry_s=SUSDE_EXPIRY_S),
-        MarketDataCounter(SUSDE_PT, "packets"),
+        MarketDataCounts(SUSDE_PT).packets,
         *book_level_fields(SUSDE_YT),
         ImpliedApy(Midpoint(SUSDE_YT), expiry_s=SUSDE_EXPIRY_S, is_yt_price=True),
         PriceForNotional(SUSDE_YT, 10_000, "bid"),

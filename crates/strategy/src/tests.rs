@@ -677,10 +677,10 @@ fn configured_reference_is_required_even_without_a_collar() {
 }
 
 fn order_reference_engine(reference: Option<Value>) -> StrategyEngine {
-    order_reference_engine_with_mode(reference, "modify")
+    order_reference_engine_with_mode(reference, "modify", "PreviousPacket:risk")
 }
 
-fn order_reference_engine_with_mode(reference: Option<Value>, mode: &str) -> StrategyEngine {
+fn order_reference_engine_with_mode(reference: Option<Value>, mode: &str, output: &str) -> StrategyEngine {
     let mut config = StrategyConfig::from_json(&r#"{
         "actors": [{"type":"Quoter","id":"Quoter:q","instrument":"KURU2.MONUSDC",
             "valuation":"Midpoint:fair","quantity":10,"baseline_edge_bps":100,
@@ -696,9 +696,7 @@ fn order_reference_engine_with_mode(reference: Option<Value>, mode: &str) -> Str
         "pnl_monitor_params":{"drawdown_reduce":500,"drawdown_shutdown":1500,"pnl_mark_resume_delay_seconds":0}
     }"#.replace("MODE", mode)).unwrap();
     if let Some(reference) = reference {
-        config.order_reference_price = Some(monte_config::PriceSignalConfig::single(
-            reference["id"].as_str().unwrap(),
-        ));
+        config.order_reference_price = Some(monte_config::PriceSignalConfig::single(output));
         config
             .signals
             .push(serde_json::from_value(reference).unwrap());
@@ -796,7 +794,7 @@ fn added_actors_inherit_the_configured_order_reference() {
 }
 
 fn resting_reference_engine(mode: &str) -> StrategyEngine {
-    let mut engine = order_reference_engine_with_mode(None, mode);
+    let mut engine = order_reference_engine_with_mode(None, mode, "Midpoint:risk");
     let quotes = engine
         .on_market_data_packet(reference_packet(3, Some(102.)))
         .unwrap();
@@ -1204,9 +1202,9 @@ fn shared_cleanup_checks_each_reference_once_and_only_wakes_its_users() {
 
 #[test]
 fn end_of_packet_reference_becoming_usable_wakes_the_next_decision() {
-    let mut engine = order_reference_engine(Some(serde_json::json!({
-        "type":"Aggregate", "id":"Aggregate:risk", "input_signal":"Midpoint:risk", "mode":"last"
-    })));
+    let mut engine = order_reference_engine_with_mode(Some(serde_json::json!({
+        "type":"RunningStats", "id":"RunningStats:risk", "input_signal":"Midpoint:risk"
+    })), "modify", "RunningStats:risk.last");
     let first = engine
         .on_market_data_packet(reference_packet(3, Some(102.0)))
         .unwrap();
@@ -2584,13 +2582,12 @@ fn a_new_executable_ask_wakes_the_aggressor_at_unchanged_fair_value() {
 #[test]
 fn impulse_wakeups_compare_with_the_packet_start_after_cleanup() {
     let mut config = quoter_with_reference_feed_config("");
-    let impulse = SignalId::from("TradeImpactImpulse:impact");
+    let impulse = SignalId::from("TradeImpactBpsImpulse:impact");
     config.signals.push(SignalConfig {
         id: Some(impulse.clone()),
-        signal_type: Some("TradeImpactImpulse".to_owned()),
+        signal_type: Some("TradeImpactBpsImpulse".to_owned()),
         params: Map::from_iter([
             ("instrument".to_owned(), Value::from("REF.MONUSDC")),
-            ("metric".to_owned(), Value::from("impact_bps")),
             ("power".to_owned(), Value::from(0.0)),
         ]),
     });
@@ -3551,19 +3548,11 @@ fn market_data_engine_processes_each_update_in_a_packet() {
 #[test]
 fn market_data_engine_cleans_supported_feed_books_on_trade_with_synthetic_book_cycle() {
     let instrument = InstrumentId::from("BYBIT.MONUSDTP");
-    let signal_id = SignalId::from("BookField:ask_quantity");
+    let signal_id = SignalId::from("top");
     let configs = [SignalConfig {
-        id: Some(signal_id.clone()),
-        signal_type: Some("BookField".to_owned()),
-        params: Map::from_iter([
-            (
-                "instrument".to_owned(),
-                Value::String(instrument.to_string()),
-            ),
-            ("side".to_owned(), Value::String("ask".to_owned())),
-            ("field".to_owned(), Value::String("quantity".to_owned())),
-            ("level".to_owned(), Value::from(0)),
-        ]),
+        id: Some("top".into()),
+        signal_type: Some("BookLevelQuantity".to_owned()),
+        params: Map::from_iter([("instrument".to_owned(), Value::String(instrument.to_string())), ("side".to_owned(), "ask".into())]),
     }];
     let mut engine = MarketDataEngine::from_signal_configs(
         &configs,
@@ -5302,6 +5291,19 @@ fn engine_uses_strategy_pnl_mark_signal() {
             .values()
             .all(|signal| signal == &SignalId::from("Midpoint:pnl"))
     );
+
+    for (i, field) in [(0, "valuation"), (1, "pnl_mark_signal")] {
+        let mut raw: Value = serde_json::from_str(json).unwrap();
+        raw["signals"][i]["type"] = "AggressorTrade".into();
+        raw["signals"][i]["id"] = "AggressorTrade:trade".into();
+        if i == 0 { raw["actors"][0][field] = "AggressorTrade:trade.aggressor_key".into(); }
+        else { raw[field] = "AggressorTrade:trade.aggressor_key".into(); }
+        let config = StrategyConfig::from_json(&raw.to_string()).unwrap();
+        let error = StrategyEngine::from_config(
+            &config, &RuntimeBuildOptions::new(0.01), &SignalRegistry::with_builtins(),
+        ).err().unwrap().to_string();
+        assert!(error.contains(field) && error.contains("AggressorTrade:trade.aggressor_key outputs text"), "{error}");
+    }
 }
 
 #[test]
@@ -6393,21 +6395,17 @@ fn engine_action_records_carry_only_the_actors_instrument_position() {
 }
 
 fn seeded_packet_probe() -> (StrategyEngine, SignalId) {
-    let packet_signal = SignalId::from("TradePacketAccumulatorImpulse:signed");
+    let packet_signal = SignalId::from("packet.signed_quantity");
     let accumulator_signal = SignalId::from("Accumulator:signed");
     let fair_signal = SignalId::from("Expression:eop_fair");
     let configs = [
         SignalConfig {
-            id: Some(packet_signal.clone()),
-            signal_type: Some("TradePacketAccumulatorImpulse".to_owned()),
+            id: Some("packet".into()),
+            signal_type: Some("TradePacket".to_owned()),
             params: Map::from_iter([
                 (
                     "instrument".to_owned(),
                     Value::String("KURU1.MONUSDC".to_owned()),
-                ),
-                (
-                    "attr".to_owned(),
-                    Value::String("signed_quantity".to_owned()),
                 ),
             ]),
         },

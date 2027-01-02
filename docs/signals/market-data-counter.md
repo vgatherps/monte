@@ -1,50 +1,27 @@
-# MarketDataCounter
+# MarketDataCounts
 
-Emits a cumulative integer count of market-data packets or updates observed for
-one instrument.
-
-- **Feed subscription:** book and trade updates for `instrument`
-- **Impulse:** no (though `packets` mode uses after-packet cleanup to reset its
-  per-packet flag)
-
-## Parameters
-
-| Parameter | Type | Default | Constraints |
-| --- | --- | --- | --- |
-| `instrument` | `str` | required | Canonical instrument ID |
-| `mode` | `str` | required | `"packets"` or `"updates"` |
-
-## Behavior And Validity
-
-- Starts valid at `0`.
-- A single network packet or on-chain block can bundle multiple book or trade
-  updates, so `updates` counts individual source updates while `packets` counts
-  the packets that carried them.
-- **`updates` mode:** increments on every subscribed source book callback or
-  trade callback for `instrument`. A multi-level book batch or snapshot counts
-  once.
-- **`packets` mode:** increments once per market-data packet that contains at
-  least one subscribed source book update or trade callback for `instrument`.
-  Uses after-packet cleanup to reset its per-packet flag.
-- Synthetic book callbacks (book updates synthesized locally by the Engine,
-  such as leading-trade impact; see
-  [Market-Data Callbacks](../concepts/signal-callbacks.md#market-data-callbacks))
-  are ignored in both modes.
-
-## Python Usage
+`MarketDataCounts(instrument)` counts source book and trade updates for one
+instrument. Both outputs start at a valid integer zero and never reset.
+Sample either count directly for an exact integer. Python inserts `ToNumber`
+when you use a count in a formula.
 
 ```python
-from monte.signals import Aggregate, MarketDataCounter
+from monte.signals import MarketDataCounts
 
-packet_count = MarketDataCounter("KURU2.MONUSDC", mode="packets")
-
-# Increase in packet count over a sampled window (pair with EndSampler):
-window_packets = Aggregate(packet_count, mode="delta", start_ns=start_ns)
+counts = MarketDataCounts("KURU2.MONUSDC")
+packets = counts.packets
+updates = counts.updates
 ```
 
-## Related Signals
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `instrument` | `str` | required | Canonical instrument ID |
 
-- [`Aggregate`](aggregate.md): `mode="delta"` turns a running
-  `MarketDataCounter` into a per-window count.
-- [`BlockchainAttr`](blockchain-attr.md): on-chain block and transaction
-  metadata.
+`updates` increases by one for each trade or source book update. A multi-level
+batch or snapshot counts once. `packets` increases on the first such update
+in each packet. A packet with one snapshot and two trades adds three to
+`updates` and one to `packets`. Both ignore synthetic book updates.
+
+Use [the change over a window](aggregate.md) to exclude warmup from either
+count. `MarketDataCounter(instrument, "packets")` and
+`MarketDataCounter(instrument, "updates")` still return the same outputs.

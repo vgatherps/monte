@@ -1,6 +1,6 @@
 use super::test_support::{apply_book, apply_book_from_levels, assert_notification, signal_config};
 use super::*;
-use crate::prelude::{Output, signal};
+use crate::prelude::{AfterPacket, Input, Output, signal};
 use monte_core::Side;
 use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
 use monte_signals_macros::Io;
@@ -184,6 +184,7 @@ fn propagates_value_changes_when_validity_is_unchanged() {
         Some(SignalValue::Number(57.5))
     );
 }
+
 #[test]
 fn a_publication_wakes_readers_further_down_the_graph() {
     let configs = [
@@ -232,91 +233,6 @@ fn a_publication_wakes_readers_further_down_the_graph() {
 }
 
 #[test]
-fn signal_value_callbacks_run_before_signal_validity_callbacks() {
-    let mut registry = SignalRegistry::with_builtins();
-    registry.register("PhaseProbe", build_phase_probe_signal);
-    let configs = [
-        signal_config(
-            "Midpoint:a",
-            "Midpoint",
-            vec![("instrument", Value::String("EX.A".to_owned()))],
-        ),
-        signal_config(
-            "PhaseProbe:probe",
-            "PhaseProbe",
-            vec![(
-                "signals",
-                Value::Array(vec![Value::String("Midpoint:a".to_owned())]),
-            )],
-        ),
-        signal_config(
-            "LinearCombination:downstream",
-            "LinearCombination",
-            vec![
-                ("weights", Value::Array(vec![Value::from(1.0)])),
-                (
-                    "signals",
-                    Value::Array(vec![Value::String("PhaseProbe:probe".to_owned())]),
-                ),
-            ],
-        ),
-    ];
-    let mut runtime = SignalGraph::from_configs(&configs, &registry).unwrap();
-
-    let updates = apply_book(&mut runtime, "EX.A", 10.0, 12.0);
-
-    assert_eq!(
-        notification_summary(&updates),
-        vec![
-            "Midpoint:a",
-            "PhaseProbe:probe",
-            "LinearCombination:downstream",
-        ]
-    );
-    assert_eq!(
-        runtime.signal_value(&SignalId::from("LinearCombination:downstream")),
-        Some(SignalValue::Number(11.0))
-    );
-}
-
-#[test]
-fn after_packet_subscribers_run_in_topological_order() {
-    let mut registry = SignalRegistry::with_builtins();
-    registry.register("AfterPacketProbe", build_after_packet_probe_signal);
-    let configs = [
-        signal_config(
-            "AfterPacketProbe:root",
-            "AfterPacketProbe",
-            vec![("signals", Value::Array(Vec::new()))],
-        ),
-        signal_config(
-            "AfterPacketProbe:child",
-            "AfterPacketProbe",
-            vec![(
-                "signals",
-                Value::Array(vec![Value::String("AfterPacketProbe:root".to_owned())]),
-            )],
-        ),
-    ];
-    let mut runtime = SignalGraph::from_configs(&configs, &registry).unwrap();
-
-    let updates = runtime.on_after_packet();
-
-    assert_eq!(
-        notification_summary(&updates),
-        vec!["AfterPacketProbe:root", "AfterPacketProbe:child",]
-    );
-    assert_eq!(
-        runtime.signal_value(&SignalId::from("AfterPacketProbe:root")),
-        Some(SignalValue::Number(1.0))
-    );
-    assert_eq!(
-        runtime.signal_value(&SignalId::from("AfterPacketProbe:child")),
-        Some(SignalValue::Number(2.0))
-    );
-}
-
-#[test]
 fn before_end_of_packet_propagates_non_eop_dependents_before_downstream_eop_subscribers() {
     let configs = [
         signal_config(
@@ -349,15 +265,9 @@ fn before_end_of_packet_propagates_non_eop_dependents_before_downstream_eop_subs
             ],
         ),
         signal_config(
-            "Aggregate:last",
-            "Aggregate",
-            vec![
-                (
-                    "input_signal",
-                    Value::String("Expression:doubled".to_owned()),
-                ),
-                ("mode", Value::String("last".to_owned())),
-            ],
+            "stats",
+            "RunningStats",
+            vec![("input_signal", "Expression:doubled".into())],
         ),
     ];
     let mut runtime =
@@ -365,21 +275,23 @@ fn before_end_of_packet_propagates_non_eop_dependents_before_downstream_eop_subs
 
     let first = runtime.on_before_end_of_packet();
     assert_eq!(
-        notification_summary(&first),
-        vec!["Accumulator:acc", "Expression:doubled", "Aggregate:last",]
+        notification_summary(&first)[..2],
+        ["Accumulator:acc", "Expression:doubled"]
     );
+    assert_notification(&first, "stats.last");
     assert_eq!(
-        runtime.signal_value(&SignalId::from("Aggregate:last")),
+        runtime.signal_value(&SignalId::from("stats.last")),
         Some(SignalValue::Number(14.0))
     );
 
     let second = runtime.on_before_end_of_packet();
     assert_eq!(
-        notification_summary(&second),
-        vec!["Accumulator:acc", "Expression:doubled", "Aggregate:last",]
+        notification_summary(&second)[..2],
+        ["Accumulator:acc", "Expression:doubled"]
     );
+    assert_notification(&second, "stats.last");
     assert_eq!(
-        runtime.signal_value(&SignalId::from("Aggregate:last")),
+        runtime.signal_value(&SignalId::from("stats.last")),
         Some(SignalValue::Number(28.0))
     );
 }
@@ -425,12 +337,9 @@ fn before_end_of_packet_diamond_updates_shared_non_eop_dependent_once() {
             ],
         ),
         signal_config(
-            "Aggregate:sum",
-            "Aggregate",
-            vec![
-                ("input_signal", Value::String("Expression:sum".to_owned())),
-                ("mode", Value::String("sum".to_owned())),
-            ],
+            "stats",
+            "RunningStats",
+            vec![("input_signal", "Expression:sum".into())],
         ),
     ];
     let mut runtime =
@@ -438,39 +347,31 @@ fn before_end_of_packet_diamond_updates_shared_non_eop_dependent_once() {
 
     let first = runtime.on_before_end_of_packet();
     assert_eq!(
-        notification_summary(&first),
-        vec![
-            "Accumulator:a",
-            "Accumulator:b",
-            "Expression:sum",
-            "Aggregate:sum",
-        ]
+        notification_summary(&first)[..3],
+        ["Accumulator:a", "Accumulator:b", "Expression:sum"]
     );
     assert_eq!(
         runtime.signal_value(&SignalId::from("Expression:sum")),
         Some(SignalValue::Number(15.0))
     );
+    assert_notification(&first, "stats.sum");
     assert_eq!(
-        runtime.signal_value(&SignalId::from("Aggregate:sum")),
+        runtime.signal_value(&SignalId::from("stats.sum")),
         Some(SignalValue::Number(15.0))
     );
 
     let second = runtime.on_before_end_of_packet();
     assert_eq!(
-        notification_summary(&second),
-        vec![
-            "Accumulator:a",
-            "Accumulator:b",
-            "Expression:sum",
-            "Aggregate:sum",
-        ]
+        notification_summary(&second)[..3],
+        ["Accumulator:a", "Accumulator:b", "Expression:sum"]
     );
     assert_eq!(
         runtime.signal_value(&SignalId::from("Expression:sum")),
         Some(SignalValue::Number(30.0))
     );
+    assert_notification(&second, "stats.sum");
     assert_eq!(
-        runtime.signal_value(&SignalId::from("Aggregate:sum")),
+        runtime.signal_value(&SignalId::from("stats.sum")),
         Some(SignalValue::Number(45.0))
     );
 }
@@ -578,123 +479,6 @@ fn sample_runtime() -> SignalGraph {
     SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
 }
 
-#[derive(Clone, Debug)]
-struct PhaseProbeSignal {
-    id: SignalId,
-    dependencies: Vec<SignalId>,
-    value: SignalValue,
-    is_valid: bool,
-}
-
-impl Signal for PhaseProbeSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn on_signal_update(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        self.set_value(1.0)
-    }
-
-    fn on_signal_valid_update(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        self.set_value(self.value.as_f64().unwrap_or(0.0) + 10.0)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
-#[derive(Clone, Debug)]
-struct AfterPacketProbeSignal {
-    id: SignalId,
-    dependencies: Vec<SignalId>,
-    value: SignalValue,
-    is_valid: bool,
-}
-
-impl Signal for AfterPacketProbeSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn after_packet_subscribed(&self) -> bool {
-        true
-    }
-
-    fn on_after_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let dependency_value = self
-            .dependencies
-            .first()
-            .and_then(|dependency| ctx.number(dependency))
-            .unwrap_or(0.0);
-        self.set_value(dependency_value + 1.0)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
-impl AfterPacketProbeSignal {
-    fn set_value(&mut self, value: f64) -> SignalUpdate {
-        let old_value = self.value.clone();
-        let old_validity = self.is_valid;
-        self.value = SignalValue::Number(value);
-        self.is_valid = true;
-        SignalUpdate {
-            value_dirty: old_value != self.value,
-            validity_changed: old_validity != self.is_valid,
-        }
-    }
-}
-
-impl PhaseProbeSignal {
-    fn set_value(&mut self, value: f64) -> SignalUpdate {
-        let old_value = self.value.clone();
-        let old_validity = self.is_valid;
-        self.value = SignalValue::Number(value);
-        self.is_valid = true;
-        SignalUpdate {
-            value_dirty: old_value != self.value,
-            validity_changed: old_validity != self.is_valid,
-        }
-    }
-}
-
-fn build_phase_probe_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    Ok(Box::new(PhaseProbeSignal {
-        id: required_id(config)?,
-        dependencies: required_signal_id_array_param(config, "signals")?,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
-}
-
-fn build_after_packet_probe_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-    Ok(Box::new(AfterPacketProbeSignal {
-        id: required_id(config)?,
-        dependencies: required_signal_id_array_param(config, "signals")?,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
-}
-
 fn notification_summary(notifications: &[SignalNotification]) -> Vec<&str> {
     notifications.iter().map(|n| n.id.as_str()).collect()
 }
@@ -731,67 +515,135 @@ fn custom_signal_types_build_from_config() {
 }
 
 #[test]
-fn silent_feed_updates_can_request_one_cleanup_per_packet() {
-    struct Probe {
-        id: SignalId,
-        instrument: InstrumentId,
-        pending: bool,
-        calls: usize,
-    }
+fn trade_handlers_price_the_book_after_trade_impact() {
+    use crate::prelude::{BookPricing, Params};
+    use monte_feed::TradeUpdate;
 
-    impl Signal for Probe {
-        fn id(&self) -> &SignalId {
-            &self.id
-        }
-        fn dependencies(&self) -> &[SignalId] {
-            &[]
-        }
-        fn book_update_subscriptions(&self) -> &[InstrumentId] {
-            std::slice::from_ref(&self.instrument)
-        }
-        fn after_packet_subscribed(&self) -> bool {
-            true
-        }
-        fn after_packet_only_when_updated(&self) -> bool {
-            true
-        }
-        fn needs_after_packet_cleanup(&self) -> bool {
-            self.pending
-        }
-        fn on_book_update(&mut self, _: &SignalContext, event: &FeedBookUpdate) -> SignalUpdate {
-            self.pending = event.is_synthetic;
-            SignalUpdate::none()
-        }
-        fn on_after_packet(&mut self, _: &SignalContext) -> SignalUpdate {
-            self.pending = false;
-            self.calls += 1;
-            SignalUpdate {
-                value_dirty: true,
-                validity_changed: false,
-            }
-        }
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(self.calls as f64)
-        }
-        fn is_valid(&self) -> bool {
-            true
+    #[derive(Params)]
+    struct TradeAsk {
+        instrument: InstrumentId,
+        #[param(default = false)]
+        exclude: bool,
+    }
+    #[derive(Io)]
+    struct TradeAskIo<'a> {
+        pricing: BookPricing<'a>,
+        ask: Output<'a, f64>,
+    }
+    #[signal(name = "TradeAsk", params = Self)]
+    impl TradeAsk {
+        #[on(trade(instrument))]
+        fn trade(&mut self, io: TradeAskIo<'_>, event: &FeedTradeUpdate<'_>) {
+            io.ask.write_or_invalidate(
+                io.pricing
+                    .excluding_own_orders(self.exclude)
+                    .price_for_size(event.feed, Side::Sell, 1., true, None),
+            );
         }
     }
 
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("Probe", |config| {
-        Ok(Box::new(Probe {
-            id: required_id(config)?,
-            instrument: InstrumentId::from("EX.A"),
-            pending: false,
-            calls: 0,
-        }))
-    });
-    let configs = [signal_config("Probe:a", "Probe", vec![])];
+    registry.register_signal::<TradeAsk>();
+    let configs = [
+        signal_config(
+            "prices",
+            "PriceForSize",
+            vec![
+                ("metric", "ask".into()),
+                ("instrument", "EX.A".into()),
+                ("target_qty", 1.into()),
+            ],
+        ),
+        signal_config("trade", "TradeAsk", vec![("instrument", "EX.A".into())]),
+        signal_config(
+            "others",
+            "PriceForSize",
+            vec![
+                ("metric", "ask".into()),
+                ("instrument", "EX.A".into()),
+                ("target_qty", 1.into()),
+                ("exclude_own_orders", true.into()),
+            ],
+        ),
+        signal_config(
+            "trade_others",
+            "TradeAsk",
+            vec![("instrument", "EX.A".into()), ("exclude", true.into())],
+        ),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let mut feed = Feed::from_levels(
+        "EX.A",
+        vec![FeedBookLevel::aggregate(9., 2.)],
+        vec![
+            FeedBookLevel::aggregate(10., 1.),
+            FeedBookLevel::aggregate(11., 2.),
+        ],
+    );
+    graph.apply_feed_subscriptions(&mut feed);
+    graph.set_own_resting_orders(
+        &"EX.A".into(),
+        crate::OwnRestingOrders::from_orders([(Side::Buy, 9., 1.)]),
+        Some(&feed),
+    );
+    graph.on_multi_level_book_update(&FeedMultiLevelBookUpdate::snapshot(&feed, 1));
+    for id in ["prices", "others"] {
+        assert_eq!(graph.signal_value(&id.into()), Some(10.0.into()));
+    }
+    let trade = TradeUpdate::new(2, Side::Buy, 10., 1.);
+    assert!(feed.apply_trade_impact(&trade));
+    graph.on_trade_update(&FeedTradeUpdate::new(&feed, trade));
+    for id in ["trade", "trade_others"] {
+        assert_eq!(graph.signal_value(&id.into()), Some(11.0.into()));
+    }
+}
+
+#[test]
+fn silent_feed_handlers_reset_once_per_packet_in_dependency_order() {
+    use serde_json::json;
+
+    struct Probe {
+        instrument: InstrumentId,
+        calls: f64,
+    }
+    #[derive(Io)]
+    struct ProbeIo<'a> {
+        after: AfterPacket<'a>,
+        previous: Option<Input<'a, f64>>,
+        count: Output<'a, f64>,
+    }
+    #[signal(name = "Probe")]
+    impl Probe {
+        #[init]
+        fn init() -> Result<Self, BuildError> {
+            Ok(Self {
+                instrument: "EX.A".into(),
+                calls: 0.0,
+            })
+        }
+        #[on(book(instrument))]
+        fn book(&mut self, io: ProbeIo<'_>, event: &FeedBookUpdate<'_>) {
+            if event.is_synthetic {
+                io.after.schedule();
+            }
+        }
+        #[on(after_packet)]
+        fn reset(&mut self, io: ProbeIo<'_>) {
+            self.calls += 1.;
+            io.count
+                .write(self.calls + io.previous.and_then(Input::get).unwrap_or(0.));
+        }
+    }
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register_signal::<Probe>();
+    let configs = [
+        signal_config("child", "Probe", vec![("previous", json!("root"))]),
+        signal_config("root", "Probe", vec![]),
+    ];
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
     let mut feed = Feed::new("EX.A");
     graph.apply_feed_subscriptions(&mut feed);
-    // A second graph must resolve the same subscriptions by ID.
+    // A second graph must resolve the same subscriptions by instrument.
     let mut other = SignalGraph::from_configs(&configs, &registry).unwrap();
     for graph in [&mut graph, &mut other] {
         let ordinary = FeedBookUpdate::new(&feed, BookUpdate::new(1, Side::Buy, 99.0, 0.0, 1.0));
@@ -804,88 +656,41 @@ fn silent_feed_updates_can_request_one_cleanup_per_packet() {
                     .is_empty()
             );
         }
-        assert_eq!(graph.on_after_packet().len(), 1);
+        let cleanup = graph.on_after_packet();
+        assert_eq!(notification_summary(&cleanup), ["root", "child",]);
+        assert_eq!(graph.signal_value(&"root".into()), Some(1.0.into()));
+        assert_eq!(graph.signal_value(&"child".into()), Some(2.0.into()));
         assert!(graph.on_after_packet().is_empty());
-        assert_eq!(
-            graph.signal_value(&SignalId::from("Probe:a")),
-            Some(SignalValue::Number(1.0))
-        );
     }
 }
 
 #[test]
-fn after_packet_only_when_updated_runs_when_dirtied_by_dependency_propagation() {
-    struct DepResetImpulse {
-        id: SignalId,
-        deps: Vec<SignalId>,
-        value: f64,
-        after_packet_calls: usize,
+fn a_dependency_change_schedules_an_after_packet_reset() {
+    #[derive(Default)]
+    struct DepResetImpulse;
+    #[derive(Io)]
+    struct ResetIo<'a> {
+        after: AfterPacket<'a>,
+        input: Input<'a, f64>,
+        pulse: Output<'a, f64>,
     }
-
-    impl Signal for DepResetImpulse {
-        fn id(&self) -> &SignalId {
-            &self.id
+    #[signal(name = "DepResetImpulse")]
+    impl DepResetImpulse {
+        #[on(change, ignore_cleanup)]
+        fn changed(&mut self, io: ResetIo<'_>) {
+            io.after.schedule();
+            io.pulse.write_or_invalidate_noeq(io.input.get());
         }
-        fn dependencies(&self) -> &[SignalId] {
-            &self.deps
-        }
-        fn after_packet_subscribed(&self) -> bool {
-            true
-        }
-        fn after_packet_only_when_updated(&self) -> bool {
-            true
-        }
-        fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-            if let Some(SignalValue::Number(v)) = ctx.snapshot(&self.deps[0]).map(|s| &s.value) {
-                self.value = *v;
-                return SignalUpdate {
-                    value_dirty: true,
-                    validity_changed: false,
-                };
-            }
-            SignalUpdate::none()
-        }
-        fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-            self.after_packet_calls += 1;
-            self.value = 0.0;
-            SignalUpdate {
-                value_dirty: true,
-                validity_changed: false,
-            }
-        }
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(self.value)
-        }
-        fn is_valid(&self) -> bool {
-            true
+        #[on(after_packet)]
+        fn reset(&mut self, io: ResetIo<'_>) {
+            io.pulse.write(0.0);
         }
     }
-
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("DepResetImpulse", |config| {
-        Ok(Box::new(DepResetImpulse {
-            id: required_id(config)?,
-            deps: required_signal_id_array_param(config, "signals")?,
-            value: 0.0,
-            after_packet_calls: 0,
-        }))
-    });
-
-    let mut mid_params = serde_json::Map::new();
-    mid_params.insert("instrument".to_owned(), serde_json::json!("EX.A"));
-    let mut dep_params = serde_json::Map::new();
-    dep_params.insert("signals".to_owned(), serde_json::json!(["mid"]));
-    let configs = vec![
-        SignalConfig {
-            id: Some(SignalId::from("mid")),
-            signal_type: Some("Midpoint".to_owned()),
-            params: mid_params,
-        },
-        SignalConfig {
-            id: Some(SignalId::from("dep_imp")),
-            signal_type: Some("DepResetImpulse".to_owned()),
-            params: dep_params,
-        },
+    registry.register_signal::<DepResetImpulse>();
+    let configs = [
+        signal_config("mid", "Midpoint", vec![("instrument", "EX.A".into())]),
+        signal_config("dep_imp", "DepResetImpulse", vec![("input", "mid".into())]),
     ];
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
     test_support::apply_book(&mut graph, "EX.A", 99.0, 101.0);
@@ -935,11 +740,7 @@ fn feed_subscriptions_from_another_graph_use_our_readers_for_the_instrument() {
         Some(SignalValue::Number(100.0))
     );
 
-    let raw = signal_config(
-        "raw",
-        "AggressorTradeImpulse",
-        vec![("instrument", "EX.A".into()), ("attr", "count".into())],
-    );
+    let raw = signal_config("raw", "AggressorTrade", vec![("instrument", "EX.A".into())]);
     let raw_only = SignalGraph::from_configs(&[raw], &registry).unwrap();
     raw_only.apply_feed_subscriptions(&mut feed);
     let mut reader = SignalGraph::from_configs(&configs_b, &registry).unwrap();
@@ -974,59 +775,54 @@ fn notification_filter_keeps_dependency_updates_and_restores_full_output() {
 
 #[cfg(feature = "profiling")]
 #[test]
+fn profiling_counts_end_of_packet_only_calculations() {
+    let configs = [
+        signal_config("one", "Constant", vec![("value", 1.into())]),
+        signal_config(
+            "sum",
+            "Accumulator",
+            vec![
+                ("input_signal", "one".into()),
+                ("snap_signal", "one".into()),
+            ],
+        ),
+    ];
+    let mut graph = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+    graph.set_profiling_enabled(true);
+    for _ in 0..2 {
+        graph.on_before_end_of_packet();
+        graph.on_after_packet();
+    }
+    let stats = &graph.profile().signals[&SignalId::from("sum")];
+    assert_eq!(stats.called_packets, 2);
+    assert_eq!(stats.signal_updates.count, 2);
+}
+
+#[cfg(feature = "profiling")]
+#[test]
 fn profiling_counts_distinct_called_packets_across_multiple_callbacks_in_one_packet() {
-    struct DepResetProbe {
-        id: SignalId,
-        deps: Vec<SignalId>,
-        value: f64,
+    #[derive(Default)]
+    struct DepResetProbe;
+    #[derive(Io)]
+    struct ResetIo<'a> {
+        after: AfterPacket<'a>,
+        input: Input<'a, f64>,
+        value: Output<'a, f64>,
     }
-
-    impl Signal for DepResetProbe {
-        fn id(&self) -> &SignalId {
-            &self.id
+    #[signal(name = "DepResetProbe")]
+    impl DepResetProbe {
+        #[on(change, ignore_cleanup)]
+        fn changed(&mut self, io: ResetIo<'_>) {
+            io.after.schedule();
+            io.value.write_or_invalidate_noeq(io.input.get());
         }
-        fn dependencies(&self) -> &[SignalId] {
-            &self.deps
-        }
-        fn after_packet_subscribed(&self) -> bool {
-            true
-        }
-        fn after_packet_only_when_updated(&self) -> bool {
-            true
-        }
-        fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-            if let Some(SignalValue::Number(v)) = ctx.snapshot(&self.deps[0]).map(|s| &s.value) {
-                self.value = *v;
-                return SignalUpdate {
-                    value_dirty: true,
-                    validity_changed: false,
-                };
-            }
-            SignalUpdate::none()
-        }
-        fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-            self.value = 0.0;
-            SignalUpdate {
-                value_dirty: true,
-                validity_changed: false,
-            }
-        }
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(self.value)
-        }
-        fn is_valid(&self) -> bool {
-            true
+        #[on(after_packet)]
+        fn reset(&mut self, io: ResetIo<'_>) {
+            io.value.write_noeq(0.0);
         }
     }
-
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("DepResetProbe", |config| {
-        Ok(Box::new(DepResetProbe {
-            id: required_id(config)?,
-            deps: required_signal_id_array_param(config, "signals")?,
-            value: 0.0,
-        }))
-    });
+    registry.register_signal::<DepResetProbe>();
 
     let configs = vec![
         signal_config(
@@ -1034,10 +830,14 @@ fn profiling_counts_distinct_called_packets_across_multiple_callbacks_in_one_pac
             "Midpoint",
             vec![("instrument", Value::String("EX.A".to_owned()))],
         ),
+        signal_config("dep_probe", "DepResetProbe", vec![("input", "mid".into())]),
         signal_config(
-            "dep_probe",
-            "DepResetProbe",
-            vec![("signals", serde_json::json!(["mid"]))],
+            "copy",
+            "Expression",
+            vec![
+                ("signals", serde_json::json!(["dep_probe"])),
+                ("expression", "s0".into()),
+            ],
         ),
     ];
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
@@ -1057,6 +857,9 @@ fn profiling_counts_distinct_called_packets_across_multiple_callbacks_in_one_pac
     assert_eq!(dep_prof.signal_updates.count, 2);
     assert_eq!(dep_prof.after_packet_callbacks.count, 1);
     assert_eq!(dep_prof.called_packets, 1);
+    let copy = &graph.profile().signals[&SignalId::from("copy")];
+    assert_eq!(copy.signal_updates.count, 2);
+    assert_eq!(copy.after_packet_signal_changes.count, 1);
 
     // Empty packet (early-return on_after_packet) advances packet boundary without calling signals.
     let _ = graph.on_after_packet();
@@ -1072,48 +875,32 @@ fn profiling_counts_distinct_called_packets_across_multiple_callbacks_in_one_pac
 }
 
 #[cfg(feature = "profiling")]
-struct TimeClockProbe {
-    id: SignalId,
-    interval_ns: u64,
-    ticks: f64,
-}
-
-#[cfg(feature = "profiling")]
-impl Signal for TimeClockProbe {
-    fn id(&self) -> &SignalId {
-        &self.id
+fn time_clock_probe_registry() -> SignalRegistry {
+    struct TimeClockProbe {
+        interval_ns: u64,
+        ticks: f64,
     }
-    fn dependencies(&self) -> &[SignalId] {
-        &[]
+    #[derive(Io)]
+    struct Tick<'a> {
+        ticks: Output<'a, f64>,
     }
-    fn time_clock_interval_ns(&self) -> Option<u64> {
-        Some(self.interval_ns)
-    }
-    fn on_time_clock(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        self.ticks += 1.0;
-        SignalUpdate {
-            value_dirty: true,
-            validity_changed: false,
+    #[signal(name = "TimeClockProbe")]
+    impl TimeClockProbe {
+        #[init]
+        fn init() -> Result<Self, BuildError> {
+            Ok(Self {
+                interval_ns: 1_000_000_000,
+                ticks: 0.0,
+            })
+        }
+        #[on(clock(interval_ns))]
+        fn tick(&mut self, io: Tick<'_>) {
+            self.ticks += 1.0;
+            io.ticks.write(self.ticks);
         }
     }
-    fn value(&self) -> SignalValue {
-        SignalValue::Number(self.ticks)
-    }
-    fn is_valid(&self) -> bool {
-        true
-    }
-}
-
-#[cfg(feature = "profiling")]
-fn time_clock_probe_registry() -> SignalRegistry {
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("TimeClockProbe", |config| {
-        Ok(Box::new(TimeClockProbe {
-            id: required_id(config)?,
-            interval_ns: 1_000_000_000,
-            ticks: 0.0,
-        }))
-    });
+    registry.register_signal::<TimeClockProbe>();
     registry
 }
 
@@ -1207,13 +994,6 @@ fn profiling_counts_candles_but_not_clock_ticks_for_a_clock_dependent() {
 #[test]
 fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
     let string = |value: &str| Value::String(value.to_owned());
-    let attr = |id: &str, signal_type: &str, attr: &str| {
-        signal_config(
-            id,
-            signal_type,
-            vec![("instrument", string("EX.A")), ("attr", string(attr))],
-        )
-    };
     let copy = |id: &str, kind: &str, input: &str| {
         signal_config(id, kind, vec![("input_signal", string(input))])
     };
@@ -1226,15 +1006,10 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
             ),
             signal_config("Now:n", "Now", vec![]),
             signal_config("chain", "Blockchain", vec![("instrument", string("EX.A"))]),
-            attr(
-                "AggressorTradeImpulse:count",
-                "AggressorTradeImpulse",
-                "count",
-            ),
-            attr(
-                "AggressorTradeImpulse:key",
-                "AggressorTradeImpulse",
-                "aggressor_key",
+            signal_config(
+                "trades",
+                "AggressorTrade",
+                vec![("instrument", string("EX.A"))],
             ),
             copy("PreviousPacket:number", "PreviousPacket", "Constant:one"),
             copy("PreviousPacket:a", "PreviousPacketText", "Hold:hash"),
@@ -1256,8 +1031,8 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
         ("Now:n", ValueType::Integer),
         ("chain.block_number", ValueType::Integer),
         ("chain.transaction_hash", ValueType::Text),
-        ("AggressorTradeImpulse:count", ValueType::Number),
-        ("AggressorTradeImpulse:key", ValueType::Text),
+        ("trades.count", ValueType::Number),
+        ("trades.aggressor_key", ValueType::Text),
         ("PreviousPacket:number", ValueType::Number),
         ("PreviousPacket:a", ValueType::Text),
         ("Hold:hash", ValueType::Text),
@@ -1304,16 +1079,6 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
 }
 
 #[test]
-fn blank_ids_are_rejected_before_initialization() {
-    for id in ["", "  ", "\t"] {
-        let config = signal_config(id, "Constant", vec![]);
-        let err =
-            SignalGraph::from_configs(&[config], &SignalRegistry::with_builtins()).unwrap_err();
-        assert!(matches!(err, BuildError::InvalidField { field, .. } if field == "id"));
-    }
-}
-
-#[test]
 fn numeric_readers_reject_held_text() {
     let mut configs: Vec<SignalConfig> = serde_json::from_value(serde_json::json!([
         {"id":"chain", "type":"Blockchain", "instrument":"EX.A"},
@@ -1332,4 +1097,14 @@ fn numeric_readers_reject_held_text() {
         error.to_string(),
         "signal value invalid field signals: needs number, but held outputs text"
     );
+}
+
+#[test]
+fn blank_ids_are_rejected_before_initialization() {
+    for id in ["", "  ", "\t"] {
+        let config = signal_config(id, "Constant", vec![]);
+        let err =
+            SignalGraph::from_configs(&[config], &SignalRegistry::with_builtins()).unwrap_err();
+        assert!(matches!(err, BuildError::InvalidField { field, .. } if field == "id"));
+    }
 }

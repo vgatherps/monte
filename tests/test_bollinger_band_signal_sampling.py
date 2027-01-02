@@ -1,4 +1,4 @@
-"""Sample `BollingerBand` on synthetic Binance MON/USDT perpetual data.
+"""Sample `BollingerBands` on synthetic Binance MON/USDT perpetual data.
 
 The bands are the textbook setup on one-second bars: the midpoint sampled by
 `TimeClock(1)`, `length=20`, `num_std=2`. The input is the midpoint in ticks
@@ -18,7 +18,7 @@ from monte.signal_sampling import (
     ClockSampler, EOPSignalSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
 from monte.signals import (
-    BollingerBand, Constant, EMA, Expression, Midpoint, TimeClock,
+    BollingerBands, Constant, EMA, Expression, Midpoint, TimeClock,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture, trades_lead
 from tests.venue_sampling import book_level_fields, trade_fields
@@ -33,14 +33,11 @@ MIDPOINT_TICKS = Expression("s0 * 100000", [MIDPOINT])
 CLOCK = TimeClock(1)
 LENGTH = Constant(20.0)
 NUM_STD = Constant(2.0)
-BANDS = {
-    output: BollingerBand(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD, output)
-    for output in ("middle", "upper", "lower", "percent_b")
-}
+BANDS = BollingerBands(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD)
 EMA_MIDPOINT = EMA(MIDPOINT_TICKS, CLOCK, LENGTH)
 # 1 while the midpoint is above the upper band or below the lower band, as of
 # the last sample.
-BREAKOUT = Expression("(s0 > 1) + (s0 < 0)", [BANDS["percent_b"]])
+BREAKOUT = Expression("(s0 > 1) + (s0 < 0)", [BANDS.percent_b])
 
 
 def sampling_spec(output_path):
@@ -51,7 +48,7 @@ def sampling_spec(output_path):
         MIDPOINT_TICKS,
         CLOCK,
         EMA_MIDPOINT,
-        *BANDS.values(),
+        BANDS.middle, BANDS.upper, BANDS.lower, BANDS.percent_b,
         BREAKOUT,
     ]
     return SignalSamplingSpec(
@@ -92,9 +89,9 @@ class BollingerBandSignalSamplingTests(unittest.TestCase):
 
         breakouts = 0
         for row in rows:
-            middle = number(row, BANDS["middle"])
-            upper = number(row, BANDS["upper"])
-            lower = number(row, BANDS["lower"])
+            middle = number(row, BANDS.middle)
+            upper = number(row, BANDS.upper)
+            lower = number(row, BANDS.lower)
             if middle is None:
                 continue
             # The middle band is the EMA with the same input, clock, and length.
@@ -102,7 +99,7 @@ class BollingerBandSignalSamplingTests(unittest.TestCase):
             self.assertTrue(lower <= middle <= upper)
             # Within the table's six-decimal rounding.
             self.assertTrue(math.isclose(upper - middle, middle - lower, abs_tol=2e-6))
-            percent_b = number(row, BANDS["percent_b"])
+            percent_b = number(row, BANDS.percent_b)
             if upper == lower:
                 self.assertIsNone(percent_b)
             if percent_b is not None:
@@ -112,16 +109,16 @@ class BollingerBandSignalSamplingTests(unittest.TestCase):
         self.assertGreater(breakouts, 0)
 
     def test_min_std_floors_band_width_and_keeps_percent_b_valid(self):
-        floor = Constant(10.0)
+        floor = 10.0
         floored = {
-            output: BollingerBand(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD, output, min_std=floor)
+            output: getattr(BollingerBands(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD, min_std=floor), output)
             for output in ("middle", "upper", "lower", "percent_b")
         }
         # Distinct IDs from unfloored bands, and min_std=None matches omitted default.
-        self.assertNotEqual(floored["percent_b"].id, BANDS["percent_b"].id)
+        self.assertNotEqual(floored["percent_b"].id, BANDS.percent_b.id)
         self.assertEqual(
-            BollingerBand(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD, "percent_b", min_std=None).id,
-            BANDS["percent_b"].id,
+            BollingerBands(MIDPOINT_TICKS, CLOCK, LENGTH, NUM_STD, min_std=None).percent_b.id,
+            BANDS.percent_b.id,
         )
         with TemporaryDirectory() as tmp:
             output = Path(tmp) / "floored.csv"

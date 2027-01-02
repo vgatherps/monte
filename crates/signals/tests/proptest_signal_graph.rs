@@ -51,14 +51,14 @@ proptest! {
             cfg("NumStd", "Constant", json!({ "value": 2.0 })),
             cfg("Mid", "Midpoint", json!({ "instrument": instr })),
             cfg("Micro", "Microprice", json!({ "instrument": instr, "exclude_own_orders": true })),
-            cfg("Bid", "BookField", json!({ "instrument": instr, "side": "bid", "field": "price", "level": 0 })),
-            cfg("Ask", "BookField", json!({ "instrument": instr, "side": "ask", "field": "price", "level": 0 })),
+            cfg("Bid", "BookLevelPrice", json!({"instrument": instr, "side": "bid"})),
+            cfg("Ask", "BookLevelPrice", json!({"instrument": instr, "side": "ask"})),
             cfg("EmaMid", "EMA", json!({ "input": "Mid", "clock": "Clock", "length": "Len" })),
             // Can divide by zero whenever Bid == Ask!
             cfg("SpreadRatio", "Expression", json!({ "expression": "s0 / (s2 - s1)", "signals": ["Mid", "Bid", "Ask"] })),
             cfg("SafeCond", "Cond", json!({ "condition": "SpreadRatio", "signal_if_true": "EmaMid", "signal_if_false": "Micro" })),
             cfg("LinComb", "LinearCombination", json!({ "weights": [0.5, 0.5], "signals": ["Micro", "EmaMid"] })),
-            cfg("BB", "BollingerBand", json!({ "input": "Mid", "clock": "Clock", "length": "Len", "num_std": "NumStd", "output": "percent_b" })),
+            cfg("BB", "BollingerBands", json!({ "input": "Mid", "clock": "Clock", "length": "Len", "num_std": "NumStd" })),
         ];
 
         let registry = SignalRegistry::with_builtins();
@@ -92,8 +92,7 @@ proptest! {
             graph.on_after_packet();
 
             // Universal invariant: every valid numeric snapshot must be finite.
-            for config in &configs {
-                let id = config.id.as_ref().unwrap();
+            for id in graph.topological_order() {
                 if let Some(ValueRef::Number(v)) = graph.signal(id) {
                     prop_assert!(v.is_finite(), "signal {:?} produced non-finite value {v}", id);
                 }

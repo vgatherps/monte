@@ -181,9 +181,9 @@ from monte.signal_sampling import (
 - `ImpulseSampler`: fires during market-data update processing when its
   `input_signal` emits a value or validity notification. Meant for impulses
   (one-packet event pulses that reset at packet end) such as
-  `TradeAttrImpulse`, but not restricted to them.
+  `Trade`, but not restricted to them.
 - `EndSampler`: fires once, at `end_ts`, after every packet and clock event
-  before it. Paired with `Aggregate` Signals whose `start_ns` is the window
+  before it. Paired with `RunningStats` whose `start_ns` is the window
   start, its row holds a window's statistics, such as one hour's trade count,
   volume, price range, and average spread. Give the run warmup, an `init_ts`
   well before `start_ts`: replay begins with no book, so without it a
@@ -228,7 +228,7 @@ from monte.signal_sampling import (
 
 `SignalLookahead` checks its condition near the end of each packet, before
 after-packet impulse cleanup, and again after pre-reset end-of-packet
-propagation. So clocks such as `MarketDataCounter(..., "packets")` can drive
+propagation. So clocks such as `MarketDataCounts(...).packets` can drive
 it for non-impulse observation Signals, and so can clocks advanced in the
 pre-reset end-of-packet phase, such as `Accumulator`.
 
@@ -286,13 +286,13 @@ Common output Signals, from `monte.signals` (grouped under
 [`src/monte/signals/`](../../src/monte/signals)):
 
 - `BookField`: `price` or `quantity` of a bid or ask book level.
-- `BlockchainAttr`: on-chain venue metadata such as block number, transaction
+- `Blockchain`: on-chain venue metadata such as block number, transaction
   index, log index, and transaction hash.
-- `TradeAttrImpulse`: trade `side`, `price`, `quantity`, and
+- `Trade`: trade `side`, `price`, `quantity`, and
   `signed_quantity`.
-- `TradePacketAccumulatorImpulse`: packet-local trade attributes aggregated
+- `TradePacket`: packet-local trade attributes aggregated
   before after-packet cleanup.
-- `MarketDataCounter`: cumulative packet or update counts.
+- `MarketDataCounts`: cumulative packet and update counts.
 
 ## Output
 
@@ -393,7 +393,7 @@ format npy`. See [Host Roles](../operations/host-roles.md) to set up a host.
 
 Next steps:
 
-- add `TradeAttrImpulse` Signals and a `TradeSampler`.
+- add `Trade` Signals and a `TradeSampler`.
 - add `BookField` Signals for BBO fields.
 - add `Expression` Signals for spread, midpoint, or transformed features.
 - run with [profiling](profiling.md) when a run is unexpectedly slow.

@@ -77,7 +77,7 @@ mod tests {
             {"id":"length", "type":"Constant", "value":3},
             {"id":"ema", "type":"EMA", "input":"tick", "clock":"one", "length":"length"},
             {"id":"idle", "type":"Expression", "signals":["tick"], "expression":"s0 == 0"},
-            {"id":"samples.count", "type":"Aggregate", "mode":"count", "input_signal":"tick", "sample_signal":"idle"},
+            {"id":"samples", "type":"RunningStats", "input_signal":"tick", "sample_signal":"idle"},
             {"id":"previous", "type":"PreviousPacket", "input_signal":"tick"}
         ]))
         .unwrap();

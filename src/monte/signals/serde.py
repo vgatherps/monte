@@ -7,7 +7,7 @@ import re
 from types import UnionType
 from typing import Any, Callable, TypeVar, overload
 
-from . import book, component, generated, market_update, rates, trade
+from . import component, generated
 from monte._hashing import canonical_json_digest
 from .signal import Integer, Number, Signal, Text, _Node, require
 
@@ -18,27 +18,6 @@ _BUILTINS: dict[str, _Constructor] = {
     name: getattr(component, name, getattr(generated, name)) for name in generated._SIGNALS
 }
 _BUILTINS.update(generated._VARIANTS)
-_BUILTINS.update({
-    "Aggregate": component.Aggregate,
-    "EWCovariance": component.EWCovariance,
-    "RollingRank": component.RollingRank,
-    "BollingerBand": component.BollingerBand,
-    "ImpliedApy": rates.ImpliedApy,
-    "RealizedApy": rates.RealizedApy,
-    "CandleField": market_update.CandleField,
-    "MarketDataCounter": market_update.MarketDataCounter,
-    "TradeAttrImpulse": trade.TradeAttrImpulse,
-    "TradePacketAccumulatorImpulse": trade.TradePacketAccumulatorImpulse,
-    "AggressorTradeImpulse": trade.AggressorTradeImpulse,
-    "TradeImpactImpulse": trade.TradeImpactImpulse,
-    "Midpoint": book.Midpoint,
-    "Microprice": book.Microprice,
-    "BookField": book.BookField,
-    "PriceForSize": book.PriceForSize,
-    "PriceForNotional": book.PriceForNotional,
-    "PriceForRestingQuantity": book.PriceForRestingQuantity,
-    "BookActivityImpulse": book.BookActivityImpulse,
-})
 _CUSTOM_SIGNAL_TYPES: dict[str, _Constructor] = {}
 _IMPORTED_SIGNAL_MODULES: set[str] = set()
 

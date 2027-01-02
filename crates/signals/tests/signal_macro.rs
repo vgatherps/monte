@@ -265,7 +265,7 @@ fn subscribes_to_batches_and_a_union_of_raw_payloads() {
     registry.register_signal::<Count>();
     let configs: Vec<SignalConfig> = serde_json::from_value(json!([
         {"type":"Count", "id":"n", "instrument":"EX.A"},
-        {"type":"MarketDataCounter", "mode":"updates", "id":"single", "instrument":"EX.A"}
+        {"type":"MarketDataCounts", "id":"single", "instrument":"EX.A"}
     ]))
     .unwrap();
     let mut graph = SignalGraph::from_configs(&configs, &registry).unwrap();
@@ -298,7 +298,7 @@ fn subscribes_to_batches_and_a_union_of_raw_payloads() {
     }
     assert_eq!(graph.signal_value(&"n".into()), Some(3.0.into()));
     assert_eq!(
-        graph.signal_value(&"single".into()),
+        graph.signal_value(&"single.updates".into()),
         Some(monte_signals::SignalValue::Integer(1))
     );
 }
@@ -377,6 +377,30 @@ impl Total {
     fn finish(&mut self, io: TotalIo<'_>) {
         io.sum.write(-1.0);
     }
+}
+
+#[test]
+fn raw_trades_reach_a_graph_using_another_graphs_feed() {
+    use monte_feed::PublicTradeUpdate;
+
+    let registry = SignalRegistry::with_builtins();
+    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
+        {"id":"trade", "type":"AggressorTrade", "instrument":"EX.A"}
+    ]))
+    .unwrap();
+    let first = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let mut second = SignalGraph::from_configs(&configs, &registry).unwrap();
+    let mut feed = Feed::new("EX.A");
+    first.apply_feed_subscriptions(&mut feed);
+    let trade = MarketDataUpdate::public_trade_update(
+        "EX.A",
+        PublicTradeUpdate::TradeUpdate(TradeUpdate::new(1, Side::Buy, 101., 3.)),
+    );
+    second.on_market_data_update_for_feed_into(Some(&feed), &trade, &mut Vec::new());
+    assert_eq!(
+        second.signal_value(&"trade.quantity".into()),
+        Some(3.0.into())
+    );
 }
 
 #[test]
@@ -680,8 +704,8 @@ fn event_handlers_read_the_current_event_through_a_computed_input() {
     let mut registry = SignalRegistry::with_builtins();
     registry.register_signal::<ReadTrade>();
     let signals: Vec<SignalConfig> = serde_json::from_value(json!([
-        {"id":"trade", "type":"TradeAttrImpulse", "attr":"quantity", "instrument":"EX.A"},
-        {"id":"double", "type":"LinearCombination", "signals":["trade"], "weights":[2.0]},
+        {"id":"trade", "type":"Trade", "instrument":"EX.A"},
+        {"id":"double", "type":"LinearCombination", "signals":["trade.quantity"], "weights":[2.0]},
         {"id":"seen", "type":"ReadTrade", "instrument":"EX.A", "doubled":"double"},
         {"id":"tail", "type":"Expression", "signals":["double"], "expression":"s0 + 1"}
     ]))
@@ -1386,15 +1410,18 @@ fn written_valid_ignores_stale_inputs_even_when_notifications_are_filtered() {
 
 #[test]
 fn unknown_settings_are_refused() {
-    let configs: Vec<SignalConfig> = serde_json::from_value(json!([
-        {"type":"Constant", "id":"flow", "value":1, "powr":3}
-    ]))
-    .unwrap();
-    let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "signal flow invalid field powr: unknown setting"
-    );
+    let registry = SignalRegistry::with_builtins();
+    for config in [
+        json!({"type":"Constant", "id":"flow", "value":1, "powr":3}),
+        json!({"type":"RunningStats", "id":"flow", "input_signal":"x", "powr":3}),
+    ] {
+        let config = serde_json::from_value(config).unwrap();
+        let error = SignalGraph::from_configs(&[config], &registry).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "signal flow invalid field powr: unknown setting"
+        );
+    }
 }
 
 #[test]
@@ -1481,11 +1508,11 @@ fn value_types_are_checked_when_the_graph_is_built() {
             )
         );
     }
-    let text = json!({"type":"AggressorTradeImpulse", "id":"src", "instrument":"EX.A", "attr":"aggressor_key"});
-    let err = build(text, total("src")).unwrap_err();
+    let text = json!({"type":"AggressorTrade", "id":"src", "instrument":"EX.A"});
+    let err = build(text, total("src.aggressor_key")).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "signal dst invalid field terms: needs number, but src outputs text"
+        "signal dst invalid field terms: needs number, but src.aggressor_key outputs text"
     );
 }
 

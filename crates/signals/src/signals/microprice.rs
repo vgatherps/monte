@@ -27,28 +27,52 @@
 //!   positive, or the book is crossed. A locked book (bid == ask) gives the
 //!   shared price.
 
-use super::book_signal::{self, BookReader};
-use crate::own_orders::{AdjustedBook, AdjustedLevel};
-use crate::{BuildError, Signal, optional_bool_param};
-use monte_config::SignalConfig;
-use monte_feed::Feed;
+use crate::prelude::*;
 
-struct Microprice;
+#[derive(Params)]
+pub(crate) struct MicropriceSignal {
+    instrument: InstrumentId,
+    #[param(default = false)]
+    exclude_own_orders: bool,
+}
 
-impl BookReader for Microprice {
-    fn read(&self, feed: &Feed) -> Option<f64> {
-        let bid = feed.buy_book().best().map(AdjustedLevel::from);
-        let ask = feed.sell_book().best().map(AdjustedLevel::from);
-        microprice(bid, ask)
+#[derive(Io)]
+pub(crate) struct MicropriceIo<'a> {
+    orders: OwnOrders<'a>,
+    price: Output<'a, f64>,
+}
+
+/// Best-level quantity-weighted midpoint for one instrument.
+#[signal(name = "Microprice", params = Self)]
+impl MicropriceSignal {
+    #[on(book(instrument, BookReach::adjusted(1, self.exclude_own_orders)))]
+    fn update(&mut self, io: MicropriceIo<'_>, event: &FeedBookUpdate<'_>) {
+        if self.exclude_own_orders {
+            self.adjusted(io, event.feed.instrument());
+        } else {
+            io.price.write_or_invalidate(microprice(
+                event.feed.buy_book().best().map(crate::AdjustedLevel::from),
+                event
+                    .feed
+                    .sell_book()
+                    .best()
+                    .map(crate::AdjustedLevel::from),
+            ));
+        }
     }
 
-    fn read_adjusted(&self, book: &AdjustedBook) -> Option<f64> {
-        let (bid, ask) = book.best();
-        microprice(bid, ask)
+    #[on(own_orders(instrument, self.exclude_own_orders.then_some([1, 1])))]
+    fn orders(&mut self, io: MicropriceIo<'_>, event: &OwnOrdersUpdate<'_>) {
+        self.adjusted(io, event.instrument);
+    }
+
+    fn adjusted(&self, io: MicropriceIo<'_>, instrument: &InstrumentId) {
+        let (bid, ask) = io.orders.best(instrument);
+        io.price.write_or_invalidate(microprice(bid, ask));
     }
 }
 
-fn microprice(bid: Option<AdjustedLevel>, ask: Option<AdjustedLevel>) -> Option<f64> {
+fn microprice(bid: Option<crate::AdjustedLevel>, ask: Option<crate::AdjustedLevel>) -> Option<f64> {
     let (bid, ask) = (bid?, ask?);
     let usable = bid.price > 0.0
         && ask.price > 0.0
@@ -58,16 +82,6 @@ fn microprice(bid: Option<AdjustedLevel>, ask: Option<AdjustedLevel>) -> Option<
     usable.then(|| {
         (bid.price * ask.quantity + ask.price * bid.quantity) / (bid.quantity + ask.quantity)
     })
-}
-
-pub(crate) fn build_microprice_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    book_signal::build(
-        config,
-        Microprice,
-        optional_bool_param(config, "exclude_own_orders", false)?,
-    )
 }
 
 #[cfg(test)]

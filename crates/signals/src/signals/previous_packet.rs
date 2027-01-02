@@ -56,7 +56,7 @@ mod tests {
         assert!(!runtime.is_valid(&SignalId::from("PreviousPacket:quantity")));
 
         apply_trade(&mut runtime, 1, 2.0);
-        assert_signal_number_close(&runtime, "TradePacketAccumulatorImpulse:quantity", 2.0);
+        assert_signal_number_close(&runtime, "packet.quantity", 2.0);
         assert!(!runtime.is_valid(&SignalId::from("PreviousPacket:quantity")));
 
         assert!(runtime.on_before_end_of_packet().is_empty());
@@ -64,11 +64,11 @@ mod tests {
 
         let updates = runtime.on_after_packet();
         assert_notification(&updates, "PreviousPacket:quantity");
-        assert_signal_number_close(&runtime, "TradePacketAccumulatorImpulse:quantity", 0.0);
+        assert_signal_number_close(&runtime, "packet.quantity", 0.0);
         assert_signal_number_close(&runtime, "PreviousPacket:quantity", 2.0);
 
         apply_trade(&mut runtime, 2, 5.0);
-        assert_signal_number_close(&runtime, "TradePacketAccumulatorImpulse:quantity", 5.0);
+        assert_signal_number_close(&runtime, "packet.quantity", 5.0);
         assert_signal_number_close(&runtime, "PreviousPacket:quantity", 2.0);
 
         runtime.on_before_end_of_packet();
@@ -146,10 +146,7 @@ mod tests {
                 signal_config(
                     "PreviousPacket:quantity",
                     "PreviousPacket",
-                    vec![(
-                        "input_signal",
-                        Value::String("TradePacketAccumulatorImpulse:quantity".to_owned()),
-                    )],
+                    vec![("input_signal", Value::String("packet.quantity".to_owned()))],
                 ),
             ],
             &SignalRegistry::with_builtins(),
@@ -165,14 +162,8 @@ mod tests {
                     "Accumulator:quantity",
                     "Accumulator",
                     vec![
-                        (
-                            "input_signal",
-                            Value::String("TradePacketAccumulatorImpulse:quantity".to_owned()),
-                        ),
-                        (
-                            "snap_signal",
-                            Value::String("TradePacketAccumulatorImpulse:quantity".to_owned()),
-                        ),
+                        ("input_signal", Value::String("packet.quantity".to_owned())),
+                        ("snap_signal", Value::String("packet.quantity".to_owned())),
                     ],
                 ),
                 signal_config(
@@ -190,14 +181,7 @@ mod tests {
     }
 
     fn packet_quantity_config() -> SignalConfig {
-        signal_config(
-            "TradePacketAccumulatorImpulse:quantity",
-            "TradePacketAccumulatorImpulse",
-            vec![
-                ("instrument", Value::String("EX.A".to_owned())),
-                ("attr", Value::String("quantity".to_owned())),
-            ],
-        )
+        signal_config("packet", "TradePacket", vec![("instrument", "EX.A".into())])
     }
 
     fn apply_trade(runtime: &mut SignalGraph, sequence: u64, quantity: f64) {

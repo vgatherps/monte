@@ -18,7 +18,6 @@ step by step:
 - [Why Callbacks Exist](#why-callbacks-exist)
 - [The Callback Model](#the-callback-model)
   - [Outputs and notifications](#outputs-and-notifications)
-- [Dirty Flags](#dirty-flags)
 - [Choosing The Right Callback](#choosing-the-right-callback)
 - [Market-Data Callbacks](#market-data-callbacks)
 - [Dependency Callbacks](#dependency-callbacks)
@@ -62,7 +61,9 @@ order, with one index per configured output:
 
 An update sets the bits of its subscribers. The graph runs those callbacks
 in order. Publishing an output sets the bits of its readers later in the
-same pass. A Signal processes input changes before its own event callback.
+same pass. A Signal's startup callback runs before `change`, and `change`
+runs before a separate event callback. If one method handles both, as in
+`#[on(now, change, cleanup)]`, it runs once even when both routes wake it.
 
 ### Concrete walkthrough (diamond DAG)
 
@@ -90,73 +91,49 @@ At the end of each pass, the graph reports the ID of each selected output
 that woke its readers, once per output and in output order. Read the value
 with `SignalGraph::signal`. It returns `None` when the output is invalid.
 
-## Dirty Flags
-
-The most common bug in a new Signal is returning the wrong `SignalUpdate`.
-
-| Return | When |
-| --- | --- |
-| `value_dirty = true` | Downstream Signals should react to this callback as a value event. |
-| `validity_changed = true` | `is_valid` changed (`false -> true` or `true -> false`). |
-| Both | Both changed. |
-| `SignalUpdate::none()` | Nothing changed; downstream Signals should not run. |
-
-- **Continuous Signals** (e.g., a price or moving average): set `value_dirty`
-  when the stored value actually changed.
-- **One-shot / impulse Signals** (e.g., "the size of the event that just
-  happened"): set `value_dirty = true` even when the numeric value repeats. Two
-  consecutive buy events can both emit `+1`, and downstream accumulators still
-  need to see the second one.
+Use `write` for a price or moving average. It wakes readers if the value
+changes or becomes valid. Use `write_noeq` for an occurrence: two consecutive
+buys can both emit `+1`, and the accumulator needs to see both. `invalidate`
+wakes readers only when the output was valid.
 
 ## Choosing The Right Callback
-
 Every callback follows the same topological-order rule; they differ only in
 **which event triggers them** and **when they run inside a batch (packet)**.
 
 | What the Signal needs | Declare | Implement | Examples |
 | --- | --- | --- | --- |
-| Raw, venue-specific update payload *before* local `Feed` state updates | `market_data_update_subscriptions()` + `market_data_update_filter()` | `on_market_data_update` | `AggressorTradeImpulse` |
-| Normalized order-book state *after* local `Feed` updates | `book_update_subscriptions()` | `on_book_update`; optionally `on_multi_level_book_update` | `Midpoint`, `BookField`, `PriceForSize`, `PriceForNotional` |
-| Normalized trade prints | `trade_update_subscriptions()` | `on_trade_update` | `TradeAttrImpulse`, trade counters |
-| Completed candles during [historical candle replay](../core-workflow/candle-replay.md) | `candle_instrument()` | `on_candle` | [`CandleField`](../signals/candle-field.md) |
-| Outputs of other Signals in the graph | `dependencies()` and `resolve_dependencies()` | `on_signal_update`, often `on_signal_valid_update` | `Expression`, `LinearCombination`, `Hold`, `EMA` |
-| A batch-final value after all updates in the packet finish | `before_end_of_packet_subscribed()`, plus `dependencies()` | `on_before_end_of_packet` | `Accumulator` |
-| Resetting a one-shot impulse *after* consumers read the packet | `after_packet_subscribed()` (optionally `after_packet_only_when_updated()`) | `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse`, `AggressorTradeImpulse` |
-| Reflecting post-read cleanup resets from upstream impulses | `dependencies()` and `resolve_dependencies()` | `on_after_packet_signal_changed` | Stateless derived Signals (`Expression`, `Cond`, `LinearCombination`); stateful EMA-family Signals ignore cleanup |
-| Synthetic periodic timer ticks | `time_clock_interval_ns()` | `on_time_clock` and `on_time_clock_cleanup` | `TimeClock` |
-| Event timestamp (`ctx.now_ns()`) whenever it advances | `now_subscribed()` | `on_now_changed` | `Now` |
-| This strategy's own resting orders (live mode only) | `own_resting_order_subscriptions()` | `on_own_resting_orders_update`, reading `ctx.own_resting_orders(instrument)`; or `on_own_resting_orders_update_with_feed` to also read the current book | `Microprice`, `Midpoint`, `BookField`, `PriceForSize`, `PriceForNotional`, and `PriceForRestingQuantity` with `exclude_own_orders` |
+| Raw payload before the local `Feed` changes | `#[on(market_data(instrument, MarketDataUpdateFilter::TRADES))]` | `&MarketDataUpdate` | `AggressorTrade` |
+| Updated book | `#[on(book(instrument))]` | `&FeedBookUpdate` | `Midpoint`, `BookLevelPrice`, `BookCurveNearPrice` |
+| Multi-level update or snapshot | `#[on(multi_book(instrument))]` | `&FeedMultiLevelBookUpdate` | `BookDiff` |
+| Normalized trade prints | `#[on(trade(instrument))]` | `&FeedTradeUpdate` | `Trade` |
+| Scalar feed values | `#[on(scalar(instrument))]` | Handler taking `&FeedScalarUpdate` | `ExternalScalar` |
+| Completed candles during [historical candle replay](../core-workflow/candle-replay.md) | `#[on(candle(instrument))]` | Handler taking `&Candle` | [`Candle`](../signals/candle-field.md) |
+| Outputs of other Signals | `Input` or `Inputs` fields | `#[on(change, cleanup)]` or `#[on(change, ignore_cleanup)]` | `Expression`, `LinearCombination`, `Hold`, `EMA` |
+| A packet-final value | `#[on(before_end_of_packet)]` | Packet-final handler | `Accumulator`, `RunningStats` |
+| Resetting a one-shot impulse after consumers read the packet | `#[on(after_packet)]` | Reset handler | `Trade`, `TradePacket`, `AggressorTrade` |
+| Reflecting post-read cleanup resets | Input dependencies | `#[on(change, cleanup)]` | `Expression`, `Cond`, `LinearCombination` |
+| Synthetic periodic timer ticks | `#[on(clock(interval_ns))]` | Clock handler, then `clock_reset` after consumers read the pulse | `TimeClock` |
+| Event timestamp whenever it advances | `#[on(now)]` | Read `io.now.ns()` from `now: Now<'a>` | `ImpliedApy`, `Now` |
+| This strategy's resting orders (live strategies only) | `#[on(own_orders(instrument, [bids, asks]))]` | `&OwnOrdersUpdate` carries the instrument and the current feed if available. Read orders and retained levels from `OwnOrders`. | `Microprice`, `Midpoint`, book levels and depth prices with `exclude_own_orders` |
 
 ## Market-Data Callbacks
 
-In `monte`, external data arrives in packets. Each packet carries one or more
-individual updates (such as a price-level change or a trade print). For each
-update in a packet, the engine runs up to two callback waves:
+For each market update:
 
-1. **Raw update wave (`on_market_data_update`) — *before* `Feed` mutates.**
-   Signals that opted into `market_data_update_subscriptions()` and match the
-   payload's bit in `MarketDataUpdateFilter` (`SNAPSHOT`, `LEVEL`, `ORDER`,
-   `TRADE_ORDER`, `PUBLIC_TRADE`, `ACCOUNT_TRADE`, `ORDER_LIFECYCLE`, `TRADES`,
-   `ALL`) run in the same pass as their downstream readers. Use this only when you need venue-specific metadata that
-   normalized `Feed` updates drop (such as taker order IDs or transaction
-   hashes).
-2. **`MarketDataEngine` applies the update to the instrument's `Feed`**
-   (updating its in-memory order book).
-3. **Normalized update wave — *after* `Feed` mutates.**
-   Subscribed Signals are visited in topological order with the matching
-   callback. Their downstream readers run in the same pass:
-   - `on_book_update`: single-level or order-level book changes.
-   - `on_multi_level_book_update`: full snapshots and multi-level batches
-     (defaults to calling `on_book_update` with an aggregate event).
-   - `on_trade_update`: normalized trade prints.
+1. The engine advances `now_ns` and runs time subscribers.
+2. `market_data` handlers see the raw payload, including venue-specific
+   fields such as taker order IDs, before the local `Feed` changes.
+3. The engine applies the update to the `Feed`.
+4. Book, multi-level book, trade and scalar callbacks read the new state.
 
 Notes on normalized book callbacks:
 
 - **The event carries the updated `Feed`.** Read best bid, best ask, depth, or
-  book-derived prices from it or through `SignalContext` helpers.
+  book-derived prices from it. A `BookPricing` field shares depth calculations.
 - **A multi-level batch is one callback.** A venue message touching many price
   levels wakes each subscribed Signal once against the final `Feed` state, not
-  once per level.
+  once per level. `book` handles batches unless the Signal has a separate
+  `multi_book` handler.
 - **Synthetic book callbacks can follow trade cleaning.** On some venues, trade
   prints arrive slightly before the corresponding book diff, so the engine
   locally removes traded quantity from the book and emits a synthetic book
@@ -166,51 +143,43 @@ Notes on normalized book callbacks:
 
 ## Dependency Callbacks
 
-List every input in `dependencies()` and resolve it in `resolve_dependencies()`.
-The graph visits a reader once per pass, even when several inputs publish. It calls:
-
-1. `on_signal_update` for a published, valid input whose value changed or whose
-   validity stayed the same. This includes repeated impulses.
-2. `on_signal_valid_update` when an input's validity changed since the reader last saw it.
-
-- **Why value and validity are separate:** a parent can become invalid (for
-  example, its data feed went stale) without changing its last numeric value,
-  and downstream nodes still need to react.
-- **Shared helper and deduplication:** most derived Signals call the same
-  recompute helper from both callbacks. Clocked EMA-family Signals (`EMA`,
-  `WeightedEMA`, `BollingerBand`) also sample on validity changes while their
-  clock is active, deduplicating per propagation pass via
-  `SignalContext::propagation_id()` so a combined value + validity update
-  applies once.
+An input can change validity without changing its last value. With `#[signal]`,
+declare inputs on the `Io` struct. The graph resolves them at startup.
+It calls `change` once per propagation pass for either kind of change.
+Use `get()` for the current value. `written()` tells you whether this pass
+wrote the input, including an invalidation. `written_valid()` returns the
+value only for a valid write in this pass. During cleanup, `EMA` ignores resets and
+`BollingerBands` refreshes its outputs without taking another sample.
+`TimeLag` records its input in `#[on(change, cleanup)]` and publishes the
+lagged observation in `#[on(now)]`.
 
 ## Packet-Tail Callbacks
-
 Because a single packet can contain multiple updates (and multiple callback
 waves), `SignalGraph` provides two batch-level hooks at the end of every
 packet. Both walk their subscribed nodes in topological order:
 
 | Phase | When it runs | Purpose | How dependents are notified |
 | --- | --- | --- | --- |
-| `on_before_end_of_packet` | After all updates in the packet, **before** external consumers read the graph | Compute batch-final values (e.g., `Accumulator` adding its input once per packet) | Normal `on_signal_update` / `on_signal_valid_update`. Each EOP callback sees settled inputs from earlier nodes. |
-| `on_after_packet` | **After** external consumers have observed the packet | Cleanup—mainly resetting one-shot impulse Signals to their neutral state before the next packet | `on_after_packet_signal_changed`, so stateful downstream nodes (like EMAs) do not mistake a reset for a new event. |
+| `before_end_of_packet` | Before packet-final readers run | Compute packet totals, as `Accumulator` does | Input changes and packet-final callbacks run in one pass. |
+| `after_packet` | After packet-final readers run | Reset impulses | All scheduled callbacks run before `cleanup` propagates their writes. |
 
-- **Dirty-only cleanup optimization:** an impulse Signal whose
-  `on_after_packet` only clears what it emitted during the current packet can
-  override `after_packet_only_when_updated() -> true`. The graph then visits it
-  in `on_after_packet` only on packets where it actually reported an update.
+- `#[on(after_packet)]` runs once if the Signal called `schedule()` on its
+  `AfterPacket` port. For example, a trade waiting to be matched with a
+  book change must expire at the packet end even if no output changed.
 - **The impulse lifecycle:**
-  1. An update callback emits an event value and returns `value_dirty = true`.
+  1. A handler calls `write_noeq` and schedules `after_packet`.
   2. Downstream Signals and external consumers observe that value during the
      packet and at end-of-packet.
-  3. `on_after_packet` resets the impulse to its neutral value (or invalid)
+  3. The after-packet handler resets the impulse to its neutral value (or invalid)
      before the next packet begins.
-- **Never emit a consumer-visible value in `on_after_packet`**—consumers have
+- **Never emit a consumer-visible value in `after_packet`**—consumers have
   already read the graph for the current packet.
 
 ## Time-Clock Callbacks
 
 The event loop schedules every distinct clock interval in the graph.
-A tick sets each matching `TimeClock` to `1.0`. The graph runs
+A tick sets each matching `TimeClock` to `1.0` and schedules a reset
+through its `ClockReset` port. The graph runs
 `before_end_of_packet`, then Actors and samplers read the results.
 The graph then calls `#[on(clock_reset)]` on the clocks that fired. A fall
 to `0.0` runs ordinary `change` handlers, including those marked
@@ -225,7 +194,7 @@ for interleaved intervals and sampler-only ticks.
 ## Event Time
 
 The graph maintains `now_ns`, the nanosecond timestamp of the event currently
-being processed. Read it via `ctx.now_ns()` inside callbacks (or
+being processed. Read it via `io.now.ns()` inside callbacks (or
 `MarketDataEngine::now_ns()` outside).
 
 - **Event time, not wall clock:** in offline replay, `now_ns` comes from the
@@ -234,10 +203,10 @@ being processed. Read it via `ctx.now_ns()` inside callbacks (or
   packet's first update through its after-packet cleanup. See
   [Timestamps](timestamps.md).
 - Candle replay sets `now_ns` to the exclusive end of each candle before
-  calling `on_candle`.
-- **`now_subscribed()` nodes run first:** whenever `now_ns` advances, subscribed
-  Signals receive `on_now_changed` (in topological order, with downstream
-  propagation) *before* the packet's updates are applied.
+  calling `candle` handlers.
+- **Time subscribers run first:** whenever `now_ns` advances, `#[on(now)]`
+  handlers run in graph order, then changes propagate downstream,
+  all *before* the packet's updates are applied.
 
 ### Depend on elapsed time, never on callback count
 
@@ -246,28 +215,27 @@ signal sampling may inject extra periodic `ClockSampler` ticks that do not
 exist in simulation or live trading.
 
 - **Wrong:** doing a fixed step of work per callback (e.g., multiplying by a
-  constant decay factor in `on_now_changed` or counting callbacks). Adding a
+  constant decay factor in `#[on(now)]` or counting callbacks). Adding a
   sampler changes the Signal's output.
 - **Right:** store `last_ns` and compute from elapsed time
-  `ctx.now_ns() - last_ns` (e.g., `exp(-elapsed / tau)`). Extra no-op time
+  `io.now.ns() - last_ns` (e.g., `exp(-elapsed / tau)`). Extra no-op time
   callbacks then leave the value identical across sampling, simulation, and
   live trading.
 
 ## Where Consumers Fit
 
-External consumers—strategy **Actors** (which place/cancel orders) and
-**`signal_sampling`** (which writes CSV rows)—sit strictly at the end of the
-graph. They read settled Signal values and never feed back into `SignalGraph`.
+Market-update readers see changes before the end-of-packet handlers run.
+Packet-final readers also see those handlers' results. Neither reads during cleanup.
 
 ```mermaid
 flowchart TD
-    Packet["Incoming Packet (batch of updates)"] --> Now["on_now_changed<br/>(if timestamp advanced)"]
-    Now --> Raw["on_market_data_update<br/>(one pass in graph order)"]
-    Raw --> Feed["Feed mutates local state"]
-    Feed --> Norm["on_book_update / on_trade_update<br/>(one pass in graph order)"]
-    Norm -->|"more updates in packet"| Raw
-    Norm -->|"last update in packet"| EOP["on_before_end_of_packet<br/>(one pass in graph order)"]
-    EOP --> Consumers["External consumers read settled graph<br/>(Actors & signal_sampling)"]
-    Consumers --> After["on_after_packet<br/>(topo order -> on_after_packet_signal_changed)"]
-    After --> Next["Next Packet"]
+    Update[Market update] --> Now[Advance event time]
+    Now --> Raw[Raw market-data callbacks]
+    Raw --> Feed[Update the Feed]
+    Feed --> Norm[Book, trade or scalar callbacks]
+    Norm --> Readers[Market-update Actors and samplers]
+    Readers -->|more updates| Update
+    Readers -->|last update| EOP[before_end_of_packet]
+    EOP --> Consumers[Packet-final Actors and samplers]
+    Consumers --> After[after_packet and cleanup]
 ```

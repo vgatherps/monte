@@ -32,7 +32,7 @@ from monte.signals import (
     ImpliedApy,
     Midpoint,
     RealizedApy,
-    TradeAttrImpulse,
+    Trade,
     deserialize_signal_closure,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture
@@ -59,8 +59,8 @@ def sampling_spec(output_path):
         BookField(PT_INSTRUMENT, "bid", "quantity", 0),
         BookField(PT_INSTRUMENT, "ask", "quantity", 0),
         BookField(PT_INSTRUMENT, "ask", "price", 0),
-        TradeAttrImpulse(PT_INSTRUMENT, "signed_quantity"),
-        TradeAttrImpulse(PT_INSTRUMENT, "price"),
+        Trade(PT_INSTRUMENT).signed_quantity,
+        Trade(PT_INSTRUMENT).price,
         ImpliedApy(Midpoint(PT_INSTRUMENT), EXPIRY_S),
         INDEX,
         FULL_10M,
@@ -138,15 +138,15 @@ class RealizedApySignalSamplingTests(unittest.TestCase):
         self.assertNotEqual(RealizedApy(INDEX, 600, min_window_s=60).id, FULL_10M.id)
         self.assertNotEqual(RealizedApy(INDEX, 601).id, FULL_10M.id)
         self.assertEqual(FULL_10M.min_window_s, 600.0)
-        self.assertIn("window_s=1800, min_window_s=60", EARLY_30M._readable_str())
-        self.assertIn(PT_INSTRUMENT, FULL_10M._compact_readable_str())
+        self.assertIn("window_s=1800, min_window_s=60", EARLY_30M.readable_str())
+        self.assertIn(PT_INSTRUMENT, FULL_10M.readable_str())
 
         spec = sampling_spec("unused.csv").to_dict()
         rebuilt = deserialize_signal_closure(spec["signals"])
         for original in (FULL_10M, EARLY_30M):
             self.assertEqual(rebuilt[original.id], original)
 
-        with self.assertRaisesRegex(TypeError, "input must be a Signal"):
+        with self.assertRaisesRegex(TypeError, "input must be a Number"):
             RealizedApy(PT_INSTRUMENT, 600)  # type: ignore[arg-type]
         for window_s in (0, -1, math.nan, math.inf, 1e12, True, "600"):
             with self.subTest(window_s=window_s), self.assertRaises(ValueError):

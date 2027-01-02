@@ -2071,18 +2071,12 @@ class StrategySimulationTests(unittest.TestCase):
             / "simulations/kuru2_monusdc_20261204"
         )
         expected_config = json.loads((expected_dir / "simulation.json").read_text())
-        expected_strategy_path = expected_dir / "strategy.json"
-        expected_strategy = json.loads(expected_strategy_path.read_text())
         self.assertEqual(expected_config["start_ns"], 1_796_396_400_000_000_000)
         self.assertEqual(expected_config["end_ns"], 1_796_397_299_000_000_000)
         self.assertEqual(expected_config["strategy_path"], "strategy.json")
         self.assertNotIn("strategy", expected_config)
         self.assertEqual(
             expected_config["simulator"]["latency_model"], receive_latency(400).to_dict()
-        )
-        self.assertEqual(
-            expected_strategy["actors"][0]["valuation"],
-            "LinearCombination:839606388d1efa4e",
         )
 
         with self.run_simulation_fixture(expected_dir, expected_config, cargo) as (
@@ -3121,10 +3115,7 @@ class StrategySimulationTests(unittest.TestCase):
         name = "kuru2_monusdc_20261204"
         strategy = json.loads((self.FIXTURES / "simulations" / name / "strategy.json").read_text())
         price = next(s["id"] for s in strategy["signals"] if s["type"] == "PriceForNotional")
-        unread = [
-            {"id": "Aggregate:unread", "type": "Aggregate", "input_signal": price, "mode": "count"},
-            {"id": "Aggregate:unread_last", "type": "Aggregate", "input_signal": price, "mode": "last"},
-        ]
+        unread = [{"id": "RunningStats:unread", "type": "RunningStats", "input_signal": price}]
         self.assert_batch_matches_fixture(name, unread)
 
     def assert_batch_matches_fixture(

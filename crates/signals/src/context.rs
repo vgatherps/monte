@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 /// Each signal's index in the graph, looked up on every cycle by the
 /// strategy's valuations and on every book update. Hashed rather than kept in
 /// a tree: a tree lookup compares the id against a dozen keys, and ids of one
-/// type share a long prefix (`SidePriceForNotional:`), so each comparison reads
+/// type share a long prefix (`PriceForNotional:`), so each comparison reads
 /// most of both strings. Nothing iterates it, so its order never shows.
 pub(crate) type SignalIndices = rustc_hash::FxHashMap<SignalId, usize>;
 
@@ -69,25 +69,9 @@ pub enum ValueType {
     Text,
 }
 
-impl ValueType {
-    pub fn of(value: &SignalValue) -> Self {
-        match value {
-            SignalValue::Number(_) => Self::Number,
-            SignalValue::Integer(_) => Self::Integer,
-            SignalValue::Text(_) => Self::Text,
-        }
-    }
-}
-
 impl From<f64> for SignalValue {
     fn from(value: f64) -> Self {
         Self::Number(value)
-    }
-}
-
-impl Default for SignalValue {
-    fn default() -> Self {
-        Self::Number(0.0)
     }
 }
 
@@ -111,43 +95,6 @@ impl TryFrom<ValueRef<'_>> for monte_core::signal_envelope::SignalOutputValue {
         }
     }
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SignalUpdate {
-    /// Marks the signal's value path dirty for downstream consumers.
-    ///
-    /// Most signals set this when their stored value changes. Impulse signals
-    /// may also set it when a same-valued event should still be observed.
-    pub value_dirty: bool,
-    /// Marks the signal's validity path dirty for downstream consumers.
-    pub validity_changed: bool,
-}
-
-impl SignalUpdate {
-    pub fn none() -> Self {
-        Self::default()
-    }
-
-    pub fn has_changes(&self) -> bool {
-        self.value_dirty || self.validity_changed
-    }
-
-    pub fn combine(&mut self, other: Self) {
-        self.value_dirty |= other.value_dirty;
-        self.validity_changed |= other.validity_changed;
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct SignalSnapshot {
-    pub value: SignalValue,
-    pub is_valid: bool,
-}
-
-/// Whether a clock signal with this number, NaN when invalid or not numeric,
-/// tells the signals it gates to act.
-pub(crate) fn is_active_clock(number: f64) -> bool {
-    number.is_finite() && number != 0.0
-}
 
 #[derive(Debug)]
 pub struct SignalContext {
@@ -157,7 +104,6 @@ pub struct SignalContext {
     /// wall clock. It holds one value from a packet's first update through its
     /// after-packet cleanup. `0` until the first event.
     now_ns: u64,
-    pub(crate) feed_event_id: u64,
     pub(crate) adjusted_books: Vec<AdjustedBook>,
     pub(crate) adjusted_slots: BTreeMap<InstrumentId, u32>,
     /// This strategy's orders the venue's book shows, by instrument; see
@@ -172,23 +118,12 @@ impl SignalContext {
         Self {
             signal_indices,
             now_ns: 0,
-            feed_event_id: 0,
             adjusted_books: Vec::new(),
             adjusted_slots: BTreeMap::new(),
             own_resting_orders: BTreeMap::new(),
             book_pricing_cache: RefCell::new(BookPricingCache::default()),
             adjusted_pricing_cache: RefCell::new(BookPricingCache::default()),
         }
-    }
-
-    pub(crate) fn advance_feed_event_id(&mut self) {
-        self.feed_event_id = self.feed_event_id.wrapping_add(1);
-    }
-
-    /// Identifies a feed callback dispatch within this graph. Subscribers to
-    /// the same dispatch see the same ID, even when timestamps repeat across events.
-    pub fn feed_event_id(&self) -> u64 {
-        self.feed_event_id
     }
 
     pub(crate) fn request_book(&mut self, id: &InstrumentId, depth: [usize; 2]) -> u32 {

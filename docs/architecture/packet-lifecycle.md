@@ -339,7 +339,7 @@ The caller invokes `MarketDataEngine::on_before_end_of_packet` after a
 packet's updates are processed, or, for a synthetic time-clock packet, after
 `on_time_clock` and before sampling the clock row. Inside `SignalGraph`:
 
-1. Visit `on_before_end_of_packet` handlers in graph order.
+1. Visit `#[on(before_end_of_packet)]` handlers in graph order.
 2. Settle each subscriber's inputs before calling it.
 3. Propagate its output changes to readers before consumers sample the graph.
 
@@ -372,14 +372,15 @@ After EOP consumers read the packet and any clock fall has propagated,
 The graph handles these cleanup changes together:
 
 1. Walk signals in topological order.
-2. Run the scheduled `on_after_packet` callbacks. A callback in an
+2. Run the scheduled `#[on(after_packet)]` callbacks. A callback in an
    inactive event scope waits for that scope’s next packet, as does a clock reset.
 3. Record value and validity changes.
-4. Recompute dependents of changed cleanup signals. The graph calls
-   `on_after_packet_signal_changed` so readers can refresh without resampling.
+4. Recompute dependents of changed cleanup signals. `#[on(change, cleanup)]`
+   runs the same handler again. A separate `#[on(cleanup)]` can refresh
+   outputs without resampling. `ignore_cleanup` skips these changes.
 
-- After consumers have seen the packet's trades, `TradeAttrImpulse` resets to
-  `0.0`. `TradePacketAccumulatorImpulse` invalidates `min_price` and `max_price`
+- After consumers have seen the packet's trades, `Trade` resets to
+  `0.0`. `TradePacket` invalidates `min_price` and `max_price`
   and resets the other outputs to `0.0`.
 - Strategy actors are not called.
 - Signal sampling records after-packet notifications for lookahead
