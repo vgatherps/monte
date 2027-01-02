@@ -19,7 +19,7 @@ mod submit_reject_policy;
 mod valuation_batch;
 pub use valuation_batch::ValuationBatch;
 
-use monte_core::{InstrumentId, SignalId};
+use monte_core::InstrumentId;
 pub use monte_engine::*;
 pub use cancel_identifier::{cancel_identifier_for_exchange, cancel_identifier_for_instrument};
 pub use engine::*;
@@ -48,10 +48,6 @@ pub enum StrategyBuildError {
         field: &'static str,
         message: String,
     },
-    UnknownValuationSignal {
-        owner: String,
-        valuation: SignalId,
-    },
     InvalidTickSize {
         instrument: InstrumentId,
         tick_size: f64,
@@ -73,9 +69,6 @@ impl fmt::Display for StrategyBuildError {
                 message,
             } => {
                 write!(f, "{owner}.{field}: {message}")
-            }
-            Self::UnknownValuationSignal { owner, valuation } => {
-                write!(f, "{owner}.valuation: unknown signal {valuation}")
             }
             Self::InvalidTickSize {
                 instrument,

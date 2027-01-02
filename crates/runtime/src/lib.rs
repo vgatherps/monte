@@ -1,4 +1,6 @@
-use monte_config::{ConfigError, KuruVenueConfig, RuntimeConfig, VenueConfig};
+use monte_config::{
+    ConfigError, FeedRuntimeOverride, KuruVenueConfig, RuntimeConfig, StrategyConfig, VenueConfig,
+};
 use monte_core::{InstrumentId, InternalOrderId, VenueOrderId};
 use monte_engine::{
     EventLoopConfigError, MarketDataPacket, MarketDataUpdatePayload, SourceExchange,
@@ -636,7 +638,7 @@ fn build_strategy_engine_inner(
     order_rules: BTreeMap<InstrumentId, OrderSizeRules>,
     execution: ExecutionMode,
 ) -> Result<StrategyEngine, RuntimeBuildError> {
-    config.validate_with_registry(&signal_registry.validation_registry())?;
+    config.validate()?;
     let mut options = build_runtime_options_with_prod_strategy_id(config, prod_strategy_id)?;
     if matches!(execution, ExecutionMode::Simulated) {
         options = options.with_simulated_execution();
@@ -645,27 +647,27 @@ fn build_strategy_engine_inner(
     for (instrument, rules) in order_rules {
         options = options.with_order_rules(instrument, rules);
     }
-    // Fold the runtime's overrides into the strategy's settings first, so the
-    // engine is built, and its signals' book reach checked, with both.
     let mut strategy = Cow::Borrowed(&config.strategy);
     if !config.feed_overrides.is_empty() {
-        let merged = merge_feed_policy_overrides(
-            feed_policy_overrides_from_settings(&config.strategy.feed_settings),
-            feed_policy_overrides_from_runtime(&config.feed_overrides),
-        );
-        let feed_settings = &mut strategy.to_mut().feed_settings;
-        for (instrument, policy) in merged {
-            let settings = feed_settings.entry(instrument).or_default();
-            settings.seeding_mode = policy.seeding_mode;
-            settings.trades_lead_the_book = policy.trades_lead_the_book;
-            settings.caps_book_depth = policy.caps_book_depth;
-        }
+        apply_feed_overrides(strategy.to_mut(), &config.feed_overrides);
     }
-    Ok(StrategyEngine::from_config(
-        &strategy,
-        &options,
-        signal_registry,
-    )?)
+    Ok(StrategyEngine::from_config(&strategy, &options, signal_registry)?)
+}
+
+fn apply_feed_overrides(
+    strategy: &mut StrategyConfig,
+    overrides: &BTreeMap<InstrumentId, FeedRuntimeOverride>,
+) {
+    let merged = merge_feed_policy_overrides(
+        feed_policy_overrides_from_settings(&strategy.feed_settings),
+        feed_policy_overrides_from_runtime(overrides),
+    );
+    for (instrument, policy) in merged {
+        let settings = strategy.feed_settings.entry(instrument).or_default();
+        settings.seeding_mode = policy.seeding_mode;
+        settings.trades_lead_the_book = policy.trades_lead_the_book;
+        settings.caps_book_depth = policy.caps_book_depth;
+    }
 }
 
 /// Where a strategy process writes its files when `--output-dir` is not
@@ -1535,42 +1537,28 @@ mod tests {
 
     #[test]
     fn build_strategy_engine_validates_with_provided_signal_registry() {
-        use monte_config::SignalConfig;
-        use monte_core::SignalId;
-        use monte_signals::{BuildError, Signal, SignalValue, required_id};
+        use monte_signals::prelude::*;
 
-        struct CustomFixedSignal {
-            id: SignalId,
+        #[derive(Default)]
+        struct CustomFixed;
+
+        #[derive(Io)]
+        struct FixedIo<'a> {
+            value: Output<'a, f64>,
         }
 
-        impl Signal for CustomFixedSignal {
-            fn id(&self) -> &SignalId {
-                &self.id
+        #[signal(name = "CustomFixed")]
+        impl CustomFixed {
+            #[on(startup)]
+            fn start(&mut self, io: FixedIo<'_>) {
+                io.value.write(100.0);
             }
-
-            fn dependencies(&self) -> &[SignalId] {
-                &[]
-            }
-
-            fn value(&self) -> SignalValue {
-                SignalValue::Number(100.0)
-            }
-
-            fn is_valid(&self) -> bool {
-                true
-            }
-        }
-
-        fn build_custom_fixed(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-            Ok(Box::new(CustomFixedSignal {
-                id: required_id(config)?,
-            }))
         }
 
         let mut custom_registry = SignalRegistry::with_builtins();
-        custom_registry.register("CustomFixed", build_custom_fixed);
+        custom_registry.register_signal::<CustomFixed>();
 
-        let config = RuntimeConfig::from_json_with_registry(
+        let config = RuntimeConfig::from_json(
             r#"
             {
               "strategy_id": "Strategy:custom_signal_test",
@@ -1617,7 +1605,6 @@ mod tests {
               }
             }
             "#,
-            &custom_registry.validation_registry(),
         )
         .unwrap();
 
@@ -1628,17 +1615,10 @@ mod tests {
             BTreeMap::new(),
             BTreeMap::new(),
         ) {
-            Ok(_) => panic!("expected config validation error for unregistered custom signal"),
+            Ok(_) => panic!("expected an unregistered signal type to fail"),
             Err(err) => err,
         };
-        assert!(
-            matches!(err, RuntimeBuildError::Config(_)),
-            "expected config validation error for unregistered custom signal, got {err:?}"
-        );
-        assert!(
-            err.to_string().contains("CustomFixed"),
-            "expected error message to mention CustomFixed, got: {err}"
-        );
+        assert_eq!(err.to_string(), "unknown signal type CustomFixed");
 
         let _engine = build_strategy_engine_starting_at(
             &config,

@@ -189,8 +189,8 @@ class FittingHelperTests(unittest.TestCase):
         )
 
         self.assertIsInstance(signal, LinearCombination)
-        self.assertEqual(signal.weights, [1.25, 2.0, 0.5, -3.25])
-        self.assertEqual(signal.signals, [source_a, source_b, impulse, base])
+        self.assertEqual(signal.weights, (1.25, 2.0, 0.5, -3.25))
+        self.assertEqual(signal.signals, (source_a, source_b, impulse, base))
 
     def test_fitted_delta_signal_rejects_nonzero_intercept(self) -> None:
         with self.assertRaisesRegex(ValueError, "zero-intercept"):

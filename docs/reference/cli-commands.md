@@ -473,8 +473,9 @@ Pull and rebuild the release binaries on a host, as the service user (see
 sudo -u monte -H /srv/monte/scripts/deployment/build-release.sh --pull
 ```
 
-Check a live config without connecting to a venue. `--dry-run` builds the whole
-Strategy; `--validate-only` only checks the config:
+Check a live config without connecting to a venue. Both `--validate-only` and
+`--dry-run` build the Strategy. `--dry-run` also checks the configured KURU2
+markets and execution limits:
 
 ```sh
 cargo run -q -p monte-runtime --bin monte_bot -- \

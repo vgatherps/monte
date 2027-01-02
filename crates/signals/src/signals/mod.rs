@@ -22,8 +22,8 @@ mod market_data_counter;
 mod microprice;
 mod midpoint;
 mod now;
+mod ofi;
 mod passive_flow;
-mod passive_ofi_impulse;
 mod previous_packet;
 mod price_for_notional;
 mod price_for_resting_quantity;
@@ -33,6 +33,7 @@ mod rolling_rank;
 mod time_clock;
 mod time_lag;
 mod time_to_expiry;
+mod to_number;
 mod trade_attr_impulse;
 mod trade_impact_impulse;
 mod trade_packet_accumulator_impulse;
@@ -40,45 +41,53 @@ mod tree_ensemble;
 mod volume_clocked_ema;
 mod weighted_ema;
 
-pub(crate) use accumulator::build_accumulator_signal;
+pub(crate) use accumulator::AccumulatorSignal;
 pub(crate) use aggregate::build_aggregate_signal;
 pub(crate) use aggressor_trade_impulse::AggressorTradeFactory;
-pub(crate) use blockchain_attr::build_blockchain_attr_signal;
+pub(crate) use blockchain_attr::BlockchainSignal;
 pub(crate) use bollinger_band::BollingerBandFactory;
 pub(crate) use book_activity_impulse::BookActivityFactory;
 pub(crate) use book_field::build_book_field_signal;
 pub(crate) use candle_field::build_candle_field_signal;
-pub(crate) use cond::build_cond_signal;
-pub(crate) use constant::build_constant_signal;
-pub(crate) use ema::build_ema_signal;
+pub(crate) use cond::CondSignal;
+pub(crate) use constant::ConstantSignal;
+pub(crate) use ema::EmaSignal;
 pub(crate) use ew_covariance::EwCovarianceFactory;
-pub(crate) use expression::build_expression_signal;
-pub(crate) use external_scalar::build_external_scalar_signal;
-pub(crate) use hold::build_hold_signal;
+pub(crate) use expression::ExpressionSignal;
+pub(crate) use external_scalar::ExternalScalarSignal;
+pub use hold::Hold;
 pub(crate) use implied_apy::build_implied_apy_signal;
-pub(crate) use invalid::build_invalid_signal;
-pub(crate) use linear_combination::build_linear_combination_signal;
+pub(crate) use invalid::InvalidSignal;
+pub(crate) use linear_combination::LinearCombinationSignal;
 pub(crate) use market_data_counter::build_market_data_counter_signal;
 pub(crate) use microprice::build_microprice_signal;
 pub(crate) use midpoint::build_midpoint_signal;
-pub(crate) use now::build_now_signal;
-pub(crate) use passive_ofi_impulse::PassiveOfiFactory;
-pub(crate) use previous_packet::build_previous_packet_signal;
+pub(crate) use now::NowSignal;
+pub(crate) use ofi::{BookDiffSignal, OfiAddSignal, OfiCancelSignal, OfiNetSignal};
+pub use previous_packet::PreviousPacket;
 pub(crate) use price_for_notional::build_price_for_notional_signal;
 pub(crate) use price_for_resting_quantity::build_price_for_resting_quantity_signal;
 pub(crate) use price_for_size::build_price_for_size_signal;
 pub(crate) use realized_apy::build_realized_apy_signal;
 pub(crate) use rolling_rank::RollingRankFactory;
-pub(crate) use time_clock::build_time_clock_signal;
-pub use time_clock::time_clock_interval_ns;
-pub(crate) use time_lag::build_time_lag_signal;
-pub(crate) use time_to_expiry::build_time_to_expiry_signal;
+pub(crate) use time_clock::TimeClockSignal;
+pub(crate) use time_lag::TimeLagSignal;
+pub(crate) use time_to_expiry::TimeToExpirySignal;
+pub(crate) use to_number::ToNumberSignal;
 pub(crate) use trade_attr_impulse::build_trade_attr_impulse_signal;
 pub(crate) use trade_impact_impulse::build_trade_impact_impulse_signal;
 pub(crate) use trade_packet_accumulator_impulse::TradePacketFactory;
-pub(crate) use tree_ensemble::build_tree_ensemble_signal;
-pub(crate) use volume_clocked_ema::build_volume_clocked_ema_signal;
-pub(crate) use weighted_ema::build_weighted_ema_signal;
+pub(crate) use tree_ensemble::TreeEnsembleSignal;
+pub(crate) use volume_clocked_ema::VolumeClockedEmaSignal;
+pub(crate) use weighted_ema::WeightedEmaSignal;
+
+#[inline]
+fn side_sign(side: monte_core::Side) -> f64 {
+    match side {
+        monte_core::Side::Buy => 1.0,
+        monte_core::Side::Sell => -1.0,
+    }
+}
 
 /// Deduplicates `on_signal_update` and `on_signal_valid_update` calls within a
 /// single dependency propagation pass.

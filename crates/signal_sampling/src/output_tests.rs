@@ -25,7 +25,7 @@ fn sampling(lookaheads: serde_json::Value) -> (SignalSamplingProcess, MarketData
     )
     .unwrap();
     (
-        SignalSamplingProcess::new(&config, 0, 10 * SECOND).unwrap(),
+        SignalSamplingProcess::new(&config, &engine, 0, 10 * SECOND).unwrap(),
         engine,
     )
 }

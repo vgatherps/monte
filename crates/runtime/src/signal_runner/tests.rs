@@ -1,13 +1,11 @@
 use super::*;
-use monte_config::{SignalConfig, SignalRunnerConfig};
+use monte_config::SignalRunnerConfig;
 use monte_core::clock::SimulatedClock;
 use monte_core::{InstrumentId, Side, SignalId};
 use monte_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use monte_feed::{BookUpdate, FeedBookLevel, TradeUpdate};
 use monte_market_data::live_consume::{EnvelopeMeta, ParsedEnvelope};
-use monte_signals::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, ValueRef,
-};
+use monte_signals::ValueRef;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -181,6 +179,18 @@ fn cli_args_parse_and_enforce_nats_auth() {
     .resolve_nats()
     .expect("explicit unauthenticated override allowed");
     assert_eq!(allowed.nats_addr, "127.0.0.1:4222");
+}
+
+#[test]
+fn runner_rejects_unknown_output_during_graph_build() {
+    let config = parse_config(json!({
+        "group":"missing", "signals":[{"id":"Now:n","type":"Now"}],
+        "outputs":[{"name":"missing","signal_id":"Midpoint:missing"}],
+        "sink":{"type":"stdout"}
+    }));
+    let error = SignalRunner::new(&config, &SignalRegistry::with_builtins())
+        .err().expect("an unknown output cannot be published");
+    assert!(format!("{error:#}").contains("unknown signal Midpoint:missing"), "{error:#}");
 }
 
 #[test]
@@ -786,69 +796,32 @@ fn time_clock_and_impulse_signals_emit_at_eop_and_clock_boundaries() {
 
 #[test]
 fn custom_signal_with_integer_and_text_values_serializes_cleanly() {
-    struct LabelSignal {
-        id: SignalId,
-        deps: Vec<SignalId>,
-        books: Vec<InstrumentId>,
-        value: SignalValue,
-        is_valid: bool,
+    use monte_signals::prelude::{FeedBookUpdate, Io, Output, Params, signal};
+
+    #[derive(Params)]
+    struct CustomLabel {
+        instrument: InstrumentId,
     }
 
-    impl Signal for LabelSignal {
-        fn value_type(&self, _ctx: &SignalContext) -> monte_signals::ValueType {
-            monte_signals::ValueType::Text
-        }
-        fn id(&self) -> &SignalId {
-            &self.id
-        }
-        fn dependencies(&self) -> &[SignalId] {
-            &self.deps
-        }
-        fn book_update_subscriptions(&self) -> &[InstrumentId] {
-            &self.books
-        }
-        fn on_book_update(
-            &mut self,
-            _ctx: &SignalContext,
-            event: &monte_feed::FeedBookUpdate,
-        ) -> SignalUpdate {
-            let label = match event.feed.best_bid() {
-                Some(bid) if bid.price >= 100.0 => Some(SignalValue::Text("high".to_owned())),
-                Some(_) => Some(SignalValue::Text("low".to_owned())),
-                None => None,
-            };
-            self.set_value_and_validity(label)
-        }
-        fn value(&self) -> SignalValue {
-            self.value.clone()
-        }
-        fn is_valid(&self) -> bool {
-            self.is_valid
-        }
+    #[derive(Io)]
+    struct LabelIo<'a> {
+        label: Output<'a, String>,
     }
 
-    impl MutableSignalState for LabelSignal {
-        fn value_mut(&mut self) -> &mut SignalValue {
-            &mut self.value
+    #[signal(name = "CustomLabel", params = Self)]
+    impl CustomLabel {
+        #[on(book(instrument))]
+        fn update(&mut self, io: LabelIo<'_>, event: &FeedBookUpdate<'_>) {
+            match event.feed.best_bid() {
+                Some(bid) if bid.price >= 100.0 => io.label.write("high".into()),
+                Some(_) => io.label.write("low".into()),
+                None => io.label.invalidate(),
+            }
         }
-        fn valid_mut(&mut self) -> &mut bool {
-            &mut self.is_valid
-        }
-    }
-
-    fn build_label(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
-        Ok(Box::new(LabelSignal {
-            id: monte_signals::required_id(config)?,
-            deps: Vec::new(),
-            books: vec![monte_signals::required_string_param(config, "instrument")?.into()],
-            value: SignalValue::Text(String::new()),
-            is_valid: false,
-        }))
     }
 
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("CustomLabel", build_label);
-    let validation = registry.validation_registry();
+    registry.register_signal::<CustomLabel>();
 
     let raw = json!({
         "group": "ext",
@@ -868,7 +841,7 @@ fn custom_signal_with_integer_and_text_values_serializes_cleanly() {
         "sink": {"type": "stdout"}
     })
     .to_string();
-    let config = SignalRunnerConfig::from_json_with_registry(&raw, &validation).unwrap();
+    let config = SignalRunnerConfig::from_json(&raw).unwrap();
     let mut runner = SignalRunner::new(&config, &registry).unwrap();
     let mut sink = RecordingSink::default();
 

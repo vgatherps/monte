@@ -1,5 +1,5 @@
 //! Only construction knows about signal IDs. A handler sees its own typed node and the dispatch frame.
-use crate::author::{Address, PortType, Spec, Subscriptions};
+use crate::author::{Address, Io, PortType, Ports, Spec, Subscriptions, input};
 use crate::context::SignalContext;
 use crate::data::{Arena, OutputBits};
 use crate::*;
@@ -49,6 +49,11 @@ pub enum Event<'a> {
     Candle(&'a Candle),
 }
 
+pub struct Node<C: Calculation> {
+    pub signal: C,
+    pub ports: C::Layout,
+}
+
 pub struct Frame<'a> {
     pub(crate) data: *mut u8,
     pub(crate) bits: *const Cell<OutputBits>,
@@ -89,6 +94,12 @@ impl Frame<'_> {
         let slot = address.slot as usize;
         // SAFETY: port layouts hold output slots resolved for this graph.
         (unsafe { &*self.bits.add(slot / 64) }, data::bit(slot))
+    }
+
+    #[inline(always)]
+    pub(crate) fn valid(&self, address: Address) -> bool {
+        let (word, mask) = self.output_bits(address);
+        word.get().valid & mask != 0
     }
 }
 
@@ -142,6 +153,7 @@ pub struct Wiring<'a> {
     pub(crate) subs: &'a Subscriptions,
     pub(crate) context: &'a mut SignalContext,
     pub(crate) offsets: &'a [u32],
+    pub(crate) inputs: &'a [(&'static Spec, Vec<SignalId>)],
     pub(crate) outputs: &'a [&'static Spec],
     pub(crate) first: usize,
     pub(crate) readers: &'a [Vec<Edge>],
@@ -180,13 +192,32 @@ pub(crate) struct Definition {
     pub outputs: Vec<&'static Spec>,
     pub inputs: Vec<(&'static Spec, Vec<SignalId>)>,
     pub subs: Subscriptions,
-    pub ty: Option<bool>,
+    pub pure: bool,
     /// The input that must be on for a change to reach this signal.
     pub gate: Option<SignalId>,
     pub install: Box<dyn FnOnce(&mut Wiring<'_>, &mut Arena) -> u32>,
 }
 
 impl Definition {
+    pub fn new<C: Calculation>(
+        signal: C,
+        inputs: Vec<(&'static Spec, Vec<SignalId>)>,
+        subs: Subscriptions,
+    ) -> Self {
+        let gate = C::GATE.and_then(|key| input(&inputs, key).first().cloned());
+        Self {
+            outputs: Ports::<C>::outputs().collect(),
+            inputs,
+            subs,
+            pure: C::PURE,
+            gate,
+            install: Box::new(move |wiring, arena| {
+                let ports = Ports::<C>::layout(wiring);
+                arena.push(Node { signal, ports })
+            }),
+        }
+    }
+
     pub fn visit_inputs(&self, visit: &mut impl FnMut(&'static str, &SignalId, PortType)) {
         for (spec, ids) in &self.inputs {
             for id in ids {
@@ -222,7 +253,7 @@ pub(crate) unsafe fn clock_gate(node: *mut u8, frame: &Frame<'_>) -> u64 {
 }
 
 /// For a bit without a handler, and for a signal that ignores cleanup.
-pub(crate) unsafe fn idle(_: *mut u8, _: &Frame<'_>) -> u64 {
+unsafe fn idle(_: *mut u8, _: &Frame<'_>) -> u64 {
     0
 }
 

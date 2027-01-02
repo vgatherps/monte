@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -22,7 +23,7 @@ from monte.signal_sampling.sampling import _sampling_command
 from monte.signals import (
     Midpoint,
     SIGNAL_MODULES_ENV,
-    Signal,
+    Number,
     deserialize_signal,
     register_signal_type,
     registered_signal_types,
@@ -50,7 +51,9 @@ class CustomSignalRegistrationTests(unittest.TestCase):
     def test_register_and_deserialize_custom_signal(self) -> None:
         @register_signal_type
         @dataclass(frozen=True)
-        class TestSpreadBps(Signal):
+        class TestSpreadBps(Number):
+            _inputs = ()
+
             def __init__(self, instrument: str, scale: float = 1.0) -> None:
                 super().__init__(
                     name="TestSpreadBps",
@@ -67,10 +70,50 @@ class CustomSignalRegistrationTests(unittest.TestCase):
         self.assertEqual(rebuilt, composed)
         self.assertIn("TestSpreadBps", registered_signal_types())
 
+    def test_custom_signal_keeps_its_input_and_feed_after_loading(self) -> None:
+        from monte.fitting import load_signal, save_signal
+
+        @register_signal_type
+        class CustomPrice(Number):
+            _inputs = ("source",)
+
+            def __init__(self, source: Number) -> None:
+                super().__init__("CustomPrice", {"source": source})
+
+        self.addCleanup(unregister_signal_type, "CustomPrice")
+        price = Midpoint("EX.A")
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "price.json"
+            save_signal(path, CustomPrice(price))
+            loaded = load_signal(path)
+        self.assertEqual(loaded.dependencies(), [price])
+        self.assertEqual(loaded.required_instruments, {"EX.A"})
+
+    def test_registration_requires_an_input_declaration(self) -> None:
+        class Undeclared(Number):
+            pass
+
+        self.addCleanup(unregister_signal_type, "Undeclared")
+        with self.assertRaisesRegex(TypeError, "_inputs"):
+            register_signal_type(Undeclared)
+
+    def test_registration_requires_a_tuple_of_input_names(self) -> None:
+        class InvalidInputs(Number):
+            pass
+
+        self.addCleanup(unregister_signal_type, "InvalidInputs")
+        for inputs in ("source", ["source"], ("source", 1)):
+            with self.subTest(inputs=inputs):
+                InvalidInputs._inputs = inputs
+                with self.assertRaisesRegex(TypeError, "_inputs.*tuple of strings"):
+                    register_signal_type(InvalidInputs)
+
     def test_register_with_explicit_type_name_and_conflict_checks(self) -> None:
         @register_signal_type(type_name="RenamedCustomSignal")
         @dataclass(frozen=True)
-        class InternalName(Signal):
+        class InternalName(Number):
+            _inputs = ()
+
             def __init__(self, instrument: str) -> None:
                 super().__init__(
                     name="RenamedCustomSignal",
@@ -83,7 +126,9 @@ class CustomSignalRegistrationTests(unittest.TestCase):
         )
 
         @dataclass(frozen=True)
-        class Conflicting(Signal):
+        class Conflicting(Number):
+            _inputs = ()
+
             def __init__(self, instrument: str) -> None:
                 super().__init__(
                     name="RenamedCustomSignal",

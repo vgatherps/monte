@@ -3,12 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 
-from .signal import Signal
+from .signal import Number
 
 
-@dataclass(frozen=True)
-class TradeAttrImpulse(Signal):
+@dataclass(frozen=True, eq=False)
+class TradeAttrImpulse(Number):
     """Impulse signal that emits one selected attribute for each trade."""
+    _inputs = ()
 
     def __init__(self, instrument: str, attr: str) -> None:
         if attr not in {"side", "price", "quantity", "signed_quantity"}:
@@ -49,13 +50,14 @@ TRADE_PACKET_ACCUMULATOR_ATTRS = (
 )
 
 
-@dataclass(frozen=True)
-class TradePacketAccumulatorImpulse(Signal):
+@dataclass(frozen=True, eq=False)
+class TradePacketAccumulatorImpulse(Number):
     """Impulse signal that emits a packet-level aggregate over trades.
 
     ``min_price`` and ``max_price`` are invalid in a packet without a trade;
     every other attr is ``0.0`` there.
     """
+    _inputs = ()
 
     def __init__(self, instrument: str, attr: str) -> None:
         if attr not in TRADE_PACKET_ACCUMULATOR_ATTRS:
@@ -98,8 +100,8 @@ AGGRESSOR_TRADE_ATTRS = (
 )
 
 
-@dataclass(frozen=True)
-class AggressorTradeImpulse(Signal):
+@dataclass(frozen=True, eq=False)
+class AggressorTradeImpulse(Number):
     """Running-mode impulse signal that combines multi-print aggressor trades.
 
     Subscribes directly to venue-specific ``MarketDataUpdate``s and
@@ -109,6 +111,7 @@ class AggressorTradeImpulse(Signal):
     Use ``attr="aggressor_key"`` alongside numeric attributes to tie multiple
     running rows from the same aggressor together.
     """
+    _inputs = ()
 
     def __init__(self, instrument: str, attr: str) -> None:
         if attr not in AGGRESSOR_TRADE_ATTRS:
@@ -136,9 +139,10 @@ class AggressorTradeImpulse(Signal):
         return {self.instrument}
 
 
-@dataclass(frozen=True)
-class TradeImpactImpulse(Signal):
+@dataclass(frozen=True, eq=False)
+class TradeImpactImpulse(Number):
     """Packet-level non-linear trade impact impulse (concave/sweep-weighted or impact_bps)."""
+    _inputs = ()
 
     def __init__(
         self,

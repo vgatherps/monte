@@ -348,8 +348,8 @@ const config = withMermaid({
                 link: "/signals/price-for-resting-quantity",
               },
               { text: "BookField", link: "/signals/book-field" },
+              { text: "Order Flow Imbalance", link: "/signals/ofi" },
               { text: "BookActivityImpulse", link: "/signals/book-activity-impulse" },
-              { text: "PassiveOFIImpulse", link: "/signals/passive-ofi-impulse" },
             ],
           },
           {
@@ -421,7 +421,7 @@ const config = withMermaid({
         items: [
           { text: "All Recipes", link: "/recipes/" },
           {
-            text: "Developing a New Signal: PassiveOFIImpulse",
+            text: "Developing a New Signal: Order Flow Imbalance",
             link: "/recipes/developing-a-new-signal",
           },
         ],

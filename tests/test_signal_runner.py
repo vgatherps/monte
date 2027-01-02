@@ -118,6 +118,14 @@ class SignalRunnerConfigTests(unittest.TestCase):
                     },
                 )
 
+    def test_integer_output_keeps_its_id_with_or_without_a_delta(self) -> None:
+        from monte.signals import Now
+
+        now = Now()
+        for delta in (None, 1000):
+            output = SignalOutput("timestamp", now, min_delta=delta)
+            self.assertEqual(output.to_json()["signal_id"], now.id)
+
     def test_python_validation_rejects_invalid_inputs(self) -> None:
         mid = Midpoint("BINANCE.BTCUSDT")
 
@@ -235,7 +243,8 @@ class SignalRunnerConfigTests(unittest.TestCase):
             bad_path.write_text(json.dumps(bad_payload), encoding="utf-8")
             completed = run_signal_runner_binary(bad_path, ["--validate-only"])
         self.assertNotEqual(completed.returncode, 0)
-        self.assertIn("unknown output signal", completed.stderr)
+        self.assertIn("signal_id", completed.stderr)
+        self.assertIn(f"unknown signal {bad_payload['outputs'][0]['signal_id']}", completed.stderr)
 
     def test_python_validation_matches_rust_and_rejects_coercion(self) -> None:
         btc_mid = Midpoint(instrument="BINANCE.BTCUSDT")

@@ -611,8 +611,9 @@ impl MarketDataEngine {
         signal_registry: &SignalRegistry,
     ) -> Result<Self, SignalGraphBuildError> {
         let graph = SignalGraph::from_configs(configs, signal_registry)?;
-        graph.validate_tick_inputs()?;
-        Ok(Self::new(graph, feed_instruments))
+        let engine = Self::new(graph, feed_instruments);
+        engine.signal_graph.validate_tick_inputs(|id| engine.feeds.contains_key(id))?;
+        Ok(engine)
     }
 
     fn insert_empty_feed(&mut self, instrument: InstrumentId) {
@@ -1996,8 +1997,8 @@ mod aggregate_books_for_tests {
              "metric":"gross_add", "levels":1, "unit":"base"},
             {"id":"normalized", "type":"BookActivityImpulse", "instrument":instrument,
              "levels":1, "unit":"normalized"},
-            {"id":"ofi", "type":"PassiveOFIImpulse", "instrument":instrument,
-             "levels":1, "unit":"base"}
+            {"id":"diff", "type":"BookDiff", "instrument":instrument, "levels":1, "unit":"base"},
+            {"id":"ofi", "type":"OFINet", "diff":"diff"}
         ]))
         .unwrap();
         let feeds: Vec<FeedConfig> =

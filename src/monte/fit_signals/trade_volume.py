@@ -7,7 +7,6 @@ from monte.fit_signals.base import FitSignal
 from monte.fit_signals.book import name_number
 from monte.signals import (
     Accumulator,
-    Constant,
     TradeAttrImpulse,
     TradePacketAccumulatorImpulse,
     VolumeClockedEMA,
@@ -58,6 +57,6 @@ class TradeFlowImbalanceFitSignal(FitSignal):
         return VolumeClockedEMA(
             input=TradeAttrImpulse(self.instrument, "side"),
             weight=TradeAttrImpulse(self.instrument, "quantity"),
-            half_life=Constant(self.half_life),
+            half_life=self.half_life,
             bias_corrected=True,
         )

@@ -32,7 +32,6 @@ use crate::{
     build_strategy_engine_with_prod_strategy_id, kuru2_account_id, open_post_trade_sink,
     process_kuru_market_data_order_fills,
 };
-use monte_config::ValidationRegistry;
 use monte_signals::SignalRegistry;
 use monte_strategy::{
     StrategyEngine, StrategyEngineCycle, StrategyEngineOrderEventCycle, StrategyMetrics,
@@ -117,10 +116,6 @@ fn shutdown_requested() -> bool {
 }
 
 /// Run the `monte_bot` CLI using the provided [`SignalRegistry`].
-///
-/// The runtime and strategy configs are validated against
-/// `registry.validation_registry()`, so any custom signal types registered on
-/// `registry` are accepted alongside the built-in signals.
 pub fn run_cli(args: impl IntoIterator<Item = String>, registry: &SignalRegistry) -> ExitCode {
     print_cli_result(run_with_registry(args, registry, None))
 }
@@ -162,8 +157,7 @@ fn run_with_registry(
     if let Some(path) = &args.secrets_env_path {
         load_secrets_env(path)?;
     }
-    let validation = registry.validation_registry();
-    let config = read_config(&args.config_path, &args.strategy_path, &validation)?;
+    let config = read_config(&args.config_path, &args.strategy_path)?;
     if config.strategy.names_removed_starting_position() {
         eprintln!(
             "warning: the strategy config still names starting_position or starting_positions; \
@@ -171,25 +165,16 @@ fn run_with_registry(
              starting_positions in its spec"
         );
     }
-    for warning in crate::own_order_valuation::warnings(&config.strategy) {
-        eprintln!("warning: {warning}");
-    }
-
+    // Reject a broken strategy before a live start claims a wallet or cancels orders.
+    let engine =
+        build_strategy_engine_with_prod_strategy_id(&config, registry, args.prod_strategy_id)?;
+    crate::own_order_valuation::warn(&config.strategy, &engine.market_data.signal_graph);
+    drop(engine);
     match args.mode {
-        CliMode::ValidateOnly => Ok(format!(
-            "valid runtime config: {}",
-            args.config_path.to_string_lossy()
-        )),
-        // A dry run only assembles the strategy, so it writes no files.
-        CliMode::DryRun => {
-            // Assembling a venue means startup checks against it, which a dry
-            // run must not need: build the strategy engine, and check what
-            // each KURU2 venue's market and limits say without reading chain.
-            let _engine = build_strategy_engine_with_prod_strategy_id(
-                &config,
-                registry,
-                args.prod_strategy_id,
-            )?;
+        CliMode::ValidateOnly | CliMode::DryRun => {
+            if matches!(args.mode, CliMode::ValidateOnly) {
+                return Ok(format!("valid runtime config: {}", args.config_path.to_string_lossy()));
+            }
             for venue in &config.venues {
                 if matches!(venue, VenueConfig::Kuru2(_)) {
                     build_kuru_market(venue)?;
@@ -264,14 +249,10 @@ fn load_secrets_env(path: &Path) -> Result<(), CliError> {
 fn read_config(
     path: &PathBuf,
     strategy_path: &PathBuf,
-    validation_registry: &ValidationRegistry,
 ) -> Result<RuntimeConfig, CliError> {
     let input = fs::read_to_string(path)?;
     let input = inject_runtime_strategy(&input, strategy_path)?;
-    Ok(RuntimeConfig::from_json_with_registry(
-        &input,
-        validation_registry,
-    )?)
+    Ok(RuntimeConfig::from_json(&input)?)
 }
 
 fn inject_runtime_strategy(input: &str, strategy_path: &PathBuf) -> Result<String, CliError> {
@@ -928,7 +909,7 @@ impl ShadowRuntime {
             prod_strategy_id,
         )?;
         let event_loop = VenueEventLoop::live(
-            EventLoopClockConfig::from_signal_configs(&config.strategy.signals)?.with_timer_clock(
+            EventLoopClockConfig::from_graph(&engine.market_data.signal_graph).with_timer_clock(
                 strategy_control::MARKOUT_TIMER_TOKEN,
                 strategy_control::MARKOUT_TIMER_INTERVAL_NS,
                 None,
@@ -2103,10 +2084,110 @@ mod tests {
         std::fs::write(&runtime_path, runtime_config_without_strategy_json()).unwrap();
 
         let config =
-            read_config(&runtime_path, &strategy_path, &ValidationRegistry::default()).unwrap();
+            read_config(&runtime_path, &strategy_path).unwrap();
 
         assert_eq!(config.strategy.actors.len(), 1);
         assert_eq!(config.strategy.signals.len(), 1);
+    }
+
+    #[test]
+    fn live_strategy_build_rejects_unknown_dependencies_and_cycles() {
+        for (signals, expected) in [
+            (
+                vec![serde_json::json!({
+                    "type":"LinearCombination", "id":"LinearCombination:bad",
+                    "signals":["Midpoint:fair", "Midpoint:missing"], "weights":[1, 1]
+                })],
+                "Midpoint:missing",
+            ),
+            (
+                vec![
+                    serde_json::json!({"type":"PreviousPacket", "id":"PreviousPacket:a", "input_signal":"PreviousPacket:b"}),
+                    serde_json::json!({"type":"PreviousPacket", "id":"PreviousPacket:b", "input_signal":"PreviousPacket:a"}),
+                ],
+                "signal dependency cycle",
+            ),
+        ] {
+            let mut raw: Value = serde_json::from_str(runtime_config_json()).unwrap();
+            raw["strategy"]["signals"].as_array_mut().unwrap().extend(signals);
+            let config = RuntimeConfig::from_json(&raw.to_string()).unwrap();
+            let error = build_strategy_engine_with_prod_strategy_id(
+                &config, &SignalRegistry::with_builtins(), 0,
+            )
+            .err()
+            .expect("strategy must not start with unresolved inputs");
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn invalid_strategy_is_rejected_before_a_live_start() {
+        let dir = test_dir("bot-validate-strategy");
+        let config = dir.join("runtime.json");
+        let strategy = dir.join("strategy.json");
+        fs::write(&config, crystal_runtime_config_json()).unwrap();
+        let with_signal = |signal: &str| {
+            crystal_strategy_json().replace("\"signals\": [", &format!("\"signals\": [{signal},"))
+        };
+        let mut without_traded_feed: Value = serde_json::from_str(&crystal_strategy_json()).unwrap();
+        without_traded_feed["signals"][0]["instrument"] = "OKX.XAUUSDTP".into();
+        without_traded_feed["feeds"].as_array_mut().unwrap().remove(0);
+        without_traded_feed.as_object_mut().unwrap().remove("pnl_mark_signal");
+        for (json, expected) in [
+            (
+                crystal_strategy_json().replace("\"quantity\":", "\"level_spacing\": 0.0000015, \"quantity\":"),
+                "must be a multiple of the tick size",
+            ),
+            (with_signal(r#"{"id":"CandleField:c","type":"CandleField","field":"close","instrument":"CRYSTAL.MONUSDC"}"#), "historical candle replay"),
+            (with_signal(r#"{"id":"Midpoint:m","type":"Midpoint","instrument":"EX.MISSING"}"#), "missing feed for EX.MISSING"),
+            (with_signal(r#"{"id":"Missing:x","type":"Missing"}"#), "unknown signal type"),
+            (with_signal(r#"{"id":"PreviousPacket:p","type":"PreviousPacket","input_signal":"Midpoint:gone"}"#), "Midpoint:gone"),
+            (without_traded_feed.to_string(), "CRYSTAL.MONUSDC is marked to its own Microprice, but its book is not in feeds"),
+        ] {
+            fs::write(&strategy, json).unwrap();
+            let output = dir.join("output");
+            for mode in [&["--validate-only"][..], &["--live", "--allow-unauthenticated-nats"]] {
+                let mut args = vec![
+                    "--config".to_owned(), config.to_string_lossy().into_owned(),
+                    "--strategy".to_owned(), strategy.to_string_lossy().into_owned(),
+                    "--output-dir".to_owned(), output.to_string_lossy().into_owned(),
+                ];
+                args.extend(mode.iter().map(|arg| (*arg).to_owned()));
+                let error = run(args).unwrap_err();
+                assert!(error.to_string().contains(expected), "{mode:?}: {error}");
+                assert!(!output.exists(), "{mode:?} started the run");
+            }
+        }
+    }
+
+    #[test]
+    fn validate_only_checks_book_reach_with_live_feed_settings() {
+        let dir = test_dir("bot-validate-book-reach");
+        let config = dir.join("runtime.json");
+        let strategy = dir.join("strategy.json");
+        let mut raw: Value = serde_json::from_str(&crystal_strategy_json()).unwrap();
+        raw["signals"].as_array_mut().unwrap().push(serde_json::json!({
+            "type": "PriceForNotional", "id": "PriceForNotional:bid",
+            "instrument": "BINANCE.XAUTUSDTP", "metric": "bid",
+            "target_notional": 1000, "max_depth_bps": 150
+        }));
+        raw["feed_settings"] = serde_json::json!({
+            "BINANCE.XAUTUSDTP": {"max_book_depth_bps": 100}
+        });
+        fs::write(&strategy, raw.to_string()).unwrap();
+        let validate = |overrides: Value| {
+            let mut runtime: Value = serde_json::from_str(&crystal_runtime_config_json()).unwrap();
+            runtime["feed_overrides"] = overrides;
+            fs::write(&config, runtime.to_string()).unwrap();
+            run([
+                "--config".to_owned(), config.to_string_lossy().into_owned(),
+                "--strategy".to_owned(), strategy.to_string_lossy().into_owned(),
+                "--validate-only".to_owned(),
+            ])
+        };
+        let error = validate(serde_json::json!({})).unwrap_err().to_string();
+        assert!(error.contains("feed keeps only 100 bps"), "{error}");
+        validate(serde_json::json!({"BINANCE.XAUTUSDTP": {"caps_book_depth": false}})).unwrap();
     }
 
     #[test]
@@ -2122,7 +2203,7 @@ mod tests {
                 1,
             );
             std::fs::write(&strategy_path, strategy).unwrap();
-            read_config(&runtime_path, &strategy_path, &ValidationRegistry::default())
+            read_config(&runtime_path, &strategy_path)
         };
         for (entries, instrument) in [
             (
@@ -2153,7 +2234,7 @@ mod tests {
         std::fs::write(&runtime_path, runtime_config_json()).unwrap();
         std::fs::write(&strategy_path, strategy_json()).unwrap();
 
-        let error = read_config(&runtime_path, &strategy_path, &ValidationRegistry::default())
+        let error = read_config(&runtime_path, &strategy_path)
             .unwrap_err();
 
         assert!(error.to_string().contains("must not embed strategy"));

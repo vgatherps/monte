@@ -21,13 +21,9 @@
 //! - Recomputes during after-packet cleanup when any dependency changes during
 //!   that phase.
 
-use monte_config::SignalConfig;
+use crate::prelude::*;
+#[cfg(test)]
 use monte_core::SignalId;
-
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    required_id, required_signal_id_array_param, required_string_param,
-};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BinaryOp {
@@ -121,97 +117,36 @@ enum Token {
     Comma,
 }
 
-#[derive(Clone, Debug)]
-struct ExpressionSignal {
-    id: SignalId,
+#[derive(Params)]
+struct ExpressionParams {
+    expression: String,
+}
+
+pub(crate) struct ExpressionSignal {
     expression: Expr,
-    inputs: Vec<Dependency>,
-    dependencies: Vec<SignalId>,
-    value: SignalValue,
-    is_valid: bool,
 }
 
-impl Signal for ExpressionSignal {
-    fn packet_formula(&mut self) -> Option<&mut dyn crate::PacketFormula> {
-        Some(self)
-    }
-
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        for input in &mut self.inputs {
-            input.resolve(ctx);
-        }
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.recompute(ctx)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
-impl ExpressionSignal {
-    fn recompute(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.set_number_and_validity(crate::PacketFormula::evaluate(self, ctx))
-    }
-}
-
-impl crate::PacketFormula for ExpressionSignal {
-    fn evaluate(&self, ctx: &SignalContext) -> Option<f64> {
-        self.expression.eval(ctx, &self.inputs)
-    }
-}
-
-impl MutableSignalState for ExpressionSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
-    }
+#[derive(Io)]
+pub(crate) struct ExpressionIo<'a> {
+    signals: Inputs<'a, f64>,
+    result: Output<'a, f64>,
 }
 
 impl Expr {
-    fn eval(&self, ctx: &SignalContext, dependencies: &[Dependency]) -> Option<f64> {
-        self.eval_raw(ctx, dependencies)
-            .filter(|value| value.is_finite())
+    fn eval(&self, signals: &Inputs<f64>) -> Option<f64> {
+        self.eval_raw(signals).filter(|value| value.is_finite())
     }
 
-    fn eval_raw(&self, ctx: &SignalContext, dependencies: &[Dependency]) -> Option<f64> {
+    #[inline(always)]
+    fn eval_raw(&self, signals: &Inputs<f64>) -> Option<f64> {
         match self {
             Self::Number(value) => Some(*value),
-            Self::Var(index) => ctx.valid_finite_number(dependencies.get(*index)?),
-            Self::Neg(expr) => Some(-expr.eval(ctx, dependencies)?),
-            Self::Not(expr) => Some(if expr.eval(ctx, dependencies)? == 0.0 {
-                1.0
-            } else {
-                0.0
-            }),
+            Self::Var(index) => signals.get(*index),
+            Self::Neg(expr) => Some(-expr.eval(signals)?),
+            Self::Not(expr) => Some(if expr.eval(signals)? == 0.0 { 1.0 } else { 0.0 }),
             Self::Binary { op, left, right } => {
-                let left = left.eval(ctx, dependencies)?;
-                let right = right.eval(ctx, dependencies)?;
+                let left = left.eval(signals)?;
+                let right = right.eval(signals)?;
                 Some(match op {
                     BinaryOp::Add => left + right,
                     BinaryOp::Sub => left - right,
@@ -220,8 +155,8 @@ impl Expr {
                 })
             }
             Self::Compare { op, left, right } => {
-                let left = left.eval(ctx, dependencies)?;
-                let right = right.eval(ctx, dependencies)?;
+                let left = left.eval(signals)?;
+                let right = right.eval(signals)?;
                 let result = match op {
                     CompareOp::Gt => left > right,
                     CompareOp::Gte => left >= right,
@@ -235,56 +170,56 @@ impl Expr {
             Self::Function { function, args } => match function {
                 Function::Min => args
                     .iter()
-                    .map(|arg| arg.eval(ctx, dependencies))
+                    .map(|arg| arg.eval(signals))
                     .try_fold(f64::INFINITY, |best, value| Some(best.min(value?))),
                 Function::Max => args
                     .iter()
-                    .map(|arg| arg.eval(ctx, dependencies))
+                    .map(|arg| arg.eval(signals))
                     .try_fold(f64::NEG_INFINITY, |best, value| Some(best.max(value?))),
-                Function::Exp => Some(libm::exp(args.first()?.eval(ctx, dependencies)?)),
-                Function::Expm1 => Some(libm::expm1(args.first()?.eval(ctx, dependencies)?)),
-                Function::Asinh => Some(libm::asinh(args.first()?.eval(ctx, dependencies)?)),
-                Function::Erf => Some(libm::erf(args.first()?.eval(ctx, dependencies)?)),
-                Function::Erfc => Some(libm::erfc(args.first()?.eval(ctx, dependencies)?)),
-                Function::Sin => Some(libm::sin(args.first()?.eval(ctx, dependencies)?)),
-                Function::Cos => Some(libm::cos(args.first()?.eval(ctx, dependencies)?)),
-                Function::Atan => Some(libm::atan(args.first()?.eval(ctx, dependencies)?)),
-                Function::Ceil => Some(libm::ceil(args.first()?.eval(ctx, dependencies)?)),
-                Function::Round => Some(libm::round(args.first()?.eval(ctx, dependencies)?)),
-                Function::Log2 => Some(libm::log2(args.first()?.eval(ctx, dependencies)?)),
-                Function::Sigmoid => Some(sigmoid(args.first()?.eval(ctx, dependencies)?)),
-                Function::Softplus => Some(softplus(args.first()?.eval(ctx, dependencies)?)),
+                Function::Exp => Some(libm::exp(args.first()?.eval(signals)?)),
+                Function::Expm1 => Some(libm::expm1(args.first()?.eval(signals)?)),
+                Function::Asinh => Some(libm::asinh(args.first()?.eval(signals)?)),
+                Function::Erf => Some(libm::erf(args.first()?.eval(signals)?)),
+                Function::Erfc => Some(libm::erfc(args.first()?.eval(signals)?)),
+                Function::Sin => Some(libm::sin(args.first()?.eval(signals)?)),
+                Function::Cos => Some(libm::cos(args.first()?.eval(signals)?)),
+                Function::Atan => Some(libm::atan(args.first()?.eval(signals)?)),
+                Function::Ceil => Some(libm::ceil(args.first()?.eval(signals)?)),
+                Function::Round => Some(libm::round(args.first()?.eval(signals)?)),
+                Function::Log2 => Some(libm::log2(args.first()?.eval(signals)?)),
+                Function::Sigmoid => Some(sigmoid(args.first()?.eval(signals)?)),
+                Function::Softplus => Some(softplus(args.first()?.eval(signals)?)),
                 Function::Hypot => Some(libm::hypot(
-                    args.first()?.eval(ctx, dependencies)?,
-                    args.get(1)?.eval(ctx, dependencies)?,
+                    args.first()?.eval(signals)?,
+                    args.get(1)?.eval(signals)?,
                 )),
-                Function::Abs => Some(args.first()?.eval(ctx, dependencies)?.abs()),
+                Function::Abs => Some(args.first()?.eval(signals)?.abs()),
                 Function::Clamp => Some(clamp_value(
-                    args.first()?.eval(ctx, dependencies)?,
-                    args.get(1)?.eval(ctx, dependencies)?,
-                    args.get(2)?.eval(ctx, dependencies)?,
+                    args.first()?.eval(signals)?,
+                    args.get(1)?.eval(signals)?,
+                    args.get(2)?.eval(signals)?,
                 )),
-                Function::Ln => Some(libm::log(args.first()?.eval(ctx, dependencies)?)),
-                Function::Log1p => Some(libm::log1p(args.first()?.eval(ctx, dependencies)?)),
-                Function::Tanh => Some(libm::tanh(args.first()?.eval(ctx, dependencies)?)),
-                Function::Sqrt => Some(args.first()?.eval(ctx, dependencies)?.sqrt()),
+                Function::Ln => Some(libm::log(args.first()?.eval(signals)?)),
+                Function::Log1p => Some(libm::log1p(args.first()?.eval(signals)?)),
+                Function::Tanh => Some(libm::tanh(args.first()?.eval(signals)?)),
+                Function::Sqrt => Some(args.first()?.eval(signals)?.sqrt()),
                 Function::Pow => Some(libm::pow(
-                    args.first()?.eval(ctx, dependencies)?,
-                    args.get(1)?.eval(ctx, dependencies)?,
+                    args.first()?.eval(signals)?,
+                    args.get(1)?.eval(signals)?,
                 )),
-                Function::Sign => Some(sign_value(args.first()?.eval(ctx, dependencies)?)),
+                Function::Sign => Some(sign_value(args.first()?.eval(signals)?)),
                 Function::If => {
-                    let condition = args.first()?.eval(ctx, dependencies)?;
+                    let condition = args.first()?.eval(signals)?;
                     if condition != 0.0 {
-                        args.get(1)?.eval(ctx, dependencies)
+                        args.get(1)?.eval(signals)
                     } else {
-                        args.get(2)?.eval(ctx, dependencies)
+                        args.get(2)?.eval(signals)
                     }
                 }
-                Function::Floor => Some(args.first()?.eval(ctx, dependencies)?.floor()),
+                Function::Floor => Some(args.first()?.eval(signals)?.floor()),
                 Function::Mod => {
-                    let a = args.first()?.eval(ctx, dependencies)?;
-                    let b = args.get(1)?.eval(ctx, dependencies)?;
+                    let a = args.first()?.eval(signals)?;
+                    let b = args.get(1)?.eval(signals)?;
                     if b == 0.0 {
                         None
                     } else {
@@ -349,37 +284,29 @@ fn sign_value(value: f64) -> f64 {
     }
 }
 
-pub(crate) fn build_expression_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let expression = required_string_param(config, "expression")?;
-    let dependencies = required_signal_id_array_param(config, "signals")?;
-    let parsed = parse_expression(&expression).map_err(|message| BuildError::InvalidField {
-        signal: config.id.clone(),
-        field: "expression".to_owned(),
-        message,
-    })?;
-    if let Some(index) = parsed.max_var_index()
-        && index >= dependencies.len()
-    {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "expression".to_owned(),
-            message: format!(
-                "references s{index}, but only {} input signals were provided",
-                dependencies.len()
-            ),
-        });
+/// Evaluate an expression over positional inputs.
+#[signal(name = "Expression", pure)]
+impl ExpressionSignal {
+    #[init]
+    fn parse(params: ExpressionParams, setup: &Setup) -> Result<Self, BuildError> {
+        let count = setup.count("signals");
+        let invalid = |message| setup.invalid("expression", message);
+        let expression = parse_expression(&params.expression).map_err(invalid)?;
+        if let Some(index) = expression.max_var_index()
+            && index >= count
+        {
+            return Err(invalid(format!(
+                "references s{index}, but only {count} input signals were provided"
+            )));
+        }
+        Ok(Self { expression })
     }
 
-    Ok(Box::new(ExpressionSignal {
-        id: required_id(config)?,
-        expression: parsed,
-        inputs: dependencies.iter().cloned().map(Dependency::new).collect(),
-        dependencies,
-        value: SignalValue::default(),
-        is_valid: false,
-    }))
+    #[on(startup, change, cleanup)]
+    fn evaluate(&mut self, io: ExpressionIo<'_>) {
+        io.result
+            .write_or_invalidate(self.expression.eval_raw(&io.signals));
+    }
 }
 
 fn parse_expression(input: &str) -> Result<Expr, String> {

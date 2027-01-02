@@ -10,29 +10,11 @@ from .book import (
     PriceForRestingQuantity,
     PriceForSize,
 )
-from .component import (
-    Accumulator,
-    Aggregate,
-    BollingerBand,
-    RollingRank,
-    Cond,
-    Constant,
-    EMA,
-    EWCovariance,
-    Expression,
-    Hold,
-    Invalid,
-    LinearCombination,
-    Now,
-    PreviousPacket,
-    TimeClock,
-    TimeLag,
-    TreeEnsemble,
-    VolumeClockedEMA,
-    WeightedEMA,
-)
-from .market_update import BlockchainAttr, CandleField, ExternalScalar, MarketDataCounter
-from .rates import ImpliedApy, RealizedApy, TimeToExpiry
+from .generated import *  # noqa: F403
+from .generated import __all__ as _generated_names
+from .component import Aggregate, BollingerBand, EWCovariance, LinearCombination as LinearCombination, RollingRank, TreeEnsemble as TreeEnsemble
+from .market_update import BlockchainAttr, CandleField, MarketDataCounter
+from .rates import ImpliedApy, RealizedApy
 from .serde import (
     SIGNAL_MODULES_ENV,
     deserialize_signal,
@@ -41,7 +23,7 @@ from .serde import (
     registered_signal_types,
     unregister_signal_type,
 )
-from .signal import JsonObject, Signal
+from .signal import Column, Integer, JsonObject, Number, NumberInput, Numeric, Signal, Text
 from .trade import (
     AggressorTradeImpulse,
     TradeAttrImpulse,
@@ -50,47 +32,37 @@ from .trade import (
 )
 
 __all__ = [
-    "Accumulator",
+    *_generated_names,
     "Aggregate",
+    "AggressorTradeImpulse",
     "BlockchainAttr",
     "BollingerBand",
-    "RollingRank",
     "BookActivityImpulse",
     "BookField",
     "CandleField",
-    "Cond",
-    "Constant",
-    "EMA",
+    "Column",
     "EWCovariance",
-    "Expression",
-    "ExternalScalar",
-    "Hold",
     "ImpliedApy",
-    "RealizedApy",
-    "Invalid",
+    "Integer",
     "JsonObject",
-    "LinearCombination",
     "MarketDataCounter",
     "Microprice",
     "Midpoint",
-    "Now",
+    "Number",
+    "NumberInput",
+    "Numeric",
     "PassiveOFIImpulse",
     "PriceForNotional",
     "PriceForRestingQuantity",
     "PriceForSize",
-    "PreviousPacket",
+    "RealizedApy",
+    "RollingRank",
     "SIGNAL_MODULES_ENV",
     "Signal",
-    "TimeClock",
-    "TimeLag",
-    "TimeToExpiry",
-    "AggressorTradeImpulse",
+    "Text",
     "TradeAttrImpulse",
     "TradeImpactImpulse",
     "TradePacketAccumulatorImpulse",
-    "TreeEnsemble",
-    "VolumeClockedEMA",
-    "WeightedEMA",
     "deserialize_signal",
     "deserialize_signal_closure",
     "register_signal_type",

@@ -12,7 +12,7 @@
 //! to `on_before_end_of_packet`, which runs after packet feed callbacks and
 //! before `on_after_packet`.
 
-use monte_config::{SignalConfig, ValidationRegistry};
+use monte_config::SignalConfig;
 use monte_core::{Candle, InstrumentId, SignalId};
 use monte_feed::{
     Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate,
@@ -26,7 +26,228 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 mod adapter;
-mod author;
+extern crate self as monte_signals;
+#[doc(hidden)]
+pub mod author;
+#[doc(hidden)]
+pub mod params;
+
+/// Types and attributes for defining a Signal.
+///
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { input: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(chagne, cleanup)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write_or_invalidate(io.input.get()); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { input: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(change)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write_or_invalidate(io.input.get()); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct Ports<'a> { input: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(startup, now)]
+///     fn start(&mut self, io: Ports<'_>) { io.out.write(0.); }
+///     #[on(change, ignore_cleanup)]
+///     fn update(&mut self, io: Ports<'_>) { io.out.write_or_invalidate(io.input.get()); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Io)] struct BadIo<'a> { input: f64, out: Output<'a, f64> }
+/// ```
+/// ```
+/// use monte_signals::prelude::*;
+/// mod counter {
+///     use super::*;
+///     /// Counts updates.
+///     #[derive(Default)]
+///     pub struct Counter {
+///         #[cfg(any())]
+///         disabled: DisabledType,
+///         /// Current count.
+///         pub count: usize,
+///     }
+///     #[derive(Io)]
+///     pub struct CounterIo<'a> {
+///         #[cfg(any())]
+///         unused: Output<'a, DisabledType>,
+///         pub out: Output<'a, f64>,
+///     }
+///     #[signal(name = "Counter")]
+///     impl Counter {
+///         #[on(now)]
+///         fn publish(&mut self, io: CounterIo<'_>) { self.count += 1; super::publish(self, io); }
+///     }
+/// }
+/// fn publish(c: &counter::Counter, io: counter::CounterIo<'_>) { io.out.write(c.count as f64); }
+/// # fn main() {}
+/// ```
+/// ```compile_fail
+/// use monte_signals::author::ValueKind;
+/// ```
+/// ```compile_fail,E0382
+/// use monte_signals::prelude::*;
+/// fn reset(out: Output<'_, f64>) {
+///     out.write(0.0);
+///     out.invalidate();
+/// }
+/// ```
+/// ```compile_fail,E0521
+/// use monte_signals::prelude::*;
+/// use std::cell::Cell;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { input: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(change, ignore_cleanup)]
+///     fn swap(&mut self, io: BadIo<'_>) {
+///         thread_local! { static PORT: Cell<Option<Input<'static, f64>>> = Cell::new(None); }
+///         let mut local = Some(io.input);
+///         PORT.with(|port| port.swap(Cell::from_mut(&mut local)));
+///     }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Pulse;
+/// #[derive(Io)] struct Ports<'a> { input: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Pulse")]
+/// impl Pulse {
+///     #[on(change, ignore_cleanup)]
+///     fn update(&mut self, io: Ports<'_>) { io.out.write_or_invalidate(io.input.get()); }
+///     #[on(after_packet)]
+///     fn reset(&mut self, io: Ports<'_>) { io.out.write(0.); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Params)] struct Pulse { interval: u64 }
+/// #[derive(Io)] struct Ports<'a> { out: Output<'a, f64> }
+/// #[signal(name = "Pulse", params = Self)]
+/// impl Pulse {
+///     #[on(clock(interval))]
+///     fn update(&mut self, io: Ports<'_>) { io.out.write(1.); }
+///     #[on(clock_reset)]
+///     fn reset(&mut self, io: Ports<'_>) { io.out.write(0.); }
+/// }
+/// ```
+/// ```
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Gated;
+/// #[derive(Io)] struct GatedIo<'a> { clock: Option<Input<'a, f64>>, out: Output<'a, f64> }
+/// #[signal(name = "Gated")]
+/// impl Gated {
+///     #[on(startup, change, cleanup, gate = clock)]
+///     fn read(&mut self, io: GatedIo<'_>) { io.out.write(1.0); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { clock: Input<'a, String>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(change, cleanup, gate = clock)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write(1.0); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { clock: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(change, cleanup, gate = clokc)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write(1.0); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { clock: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(change, cleanup, now, gate = clock)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write(1.0); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { clock: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(now, gate = clock)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write(1.0); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { clock: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad", pure)]
+/// impl Bad {
+///     #[on(change, cleanup, gate = clock)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write(1.0); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct BadIo<'a> { clock: Input<'a, f64>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(change, gate = clock)]
+///     fn read(&mut self, io: BadIo<'_>) { io.out.write(1.0); }
+///     #[on(cleanup)]
+///     fn reset(&mut self, io: BadIo<'_>) { io.out.write(0.0); }
+/// }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Io)] struct Ports<'a, const N: usize> { out: Output<'a, f64> }
+/// ```
+/// ```compile_fail
+/// use monte_signals::prelude::*;
+/// #[derive(Default)] struct Bad;
+/// #[derive(Io)] struct Ports<'a> { reset: ClockReset<'a>, out: Output<'a, f64> }
+/// #[signal(name = "Bad")]
+/// impl Bad {
+///     #[on(now)]
+///     fn sample(&mut self, io: Ports<'_>) { io.reset.schedule(); io.out.write(1.); }
+/// }
+/// ```
+pub mod prelude {
+    pub use crate::author::{
+        AfterPacket, BookPricing, ClockReset, Input, Inputs, Now, Output, OwnOrders, PortValue,
+        Setup, SignalConfig, Value,
+    };
+    pub use crate::{
+        BookReach, BuildError, MarketDataUpdateFilter, OwnOrdersUpdate, SignalRegistry, SignalValue,
+    };
+    pub use monte_core::{Candle, InstrumentId};
+    pub use monte_feed::{
+        FeedBookUpdate, FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate,
+        MarketDataUpdate,
+    };
+    pub use monte_signals_macros::{Choice, Io, Params, signal};
+}
+
 mod book_pricing;
 mod candles;
 mod context;
@@ -43,18 +264,17 @@ use nodes::{Definition, Edge, Event, Route, add_bit};
 use run::Engine;
 
 pub use adapter::{Dependency, SignalContext};
-use author::PortType;
+use author::{Io, PortType, Ports};
 use context::SignalIndices;
 use context::SignalSnapshot;
 pub use context::{SignalUpdate, SignalValue, ValueRef, ValueType};
-pub use packet::PacketFormula;
 impl Default for BookReach {
     fn default() -> Self {
         Self::BEST
     }
 }
 
-pub use own_orders::{OwnLevel, OwnOrdersUpdate, OwnRestingOrders};
+pub use own_orders::{AdjustedLevel, OwnLevel, OwnOrdersUpdate, OwnRestingOrders};
 #[cfg(feature = "profiling")]
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
@@ -64,21 +284,20 @@ pub use profile::{
     format_profile_duration, format_profile_ns, profile_start, record_profile_counter,
     write_indented_profile_counter_line, write_profile_counter_line,
 };
+pub use signals::PropagationGate;
 use signals::{
-    AggressorTradeFactory, BollingerBandFactory, PassiveOfiFactory, TradePacketFactory,
-    build_accumulator_signal, build_aggregate_signal, build_blockchain_attr_signal,
-    build_book_field_signal, build_candle_field_signal, build_cond_signal, build_constant_signal,
-    build_ema_signal, build_expression_signal, build_external_scalar_signal, build_hold_signal,
-    build_implied_apy_signal, build_invalid_signal, build_linear_combination_signal,
+    AccumulatorSignal, AggressorTradeFactory, BlockchainSignal, BollingerBandFactory,
+    BookDiffSignal, CondSignal, ConstantSignal, EmaSignal, ExpressionSignal, ExternalScalarSignal,
+    InvalidSignal, LinearCombinationSignal, NowSignal, OfiAddSignal, OfiCancelSignal, OfiNetSignal,
+    TimeClockSignal, TimeLagSignal, TimeToExpirySignal, ToNumberSignal, TradePacketFactory,
+    TreeEnsembleSignal, VolumeClockedEmaSignal, WeightedEmaSignal, build_aggregate_signal,
+    build_book_field_signal, build_candle_field_signal, build_implied_apy_signal,
     build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
-    build_now_signal, build_previous_packet_signal, build_price_for_notional_signal,
-    build_price_for_resting_quantity_signal, build_price_for_size_signal,
-    build_realized_apy_signal, build_time_clock_signal, build_time_lag_signal,
-    build_time_to_expiry_signal, build_trade_attr_impulse_signal,
-    build_trade_impact_impulse_signal, build_tree_ensemble_signal, build_volume_clocked_ema_signal,
-    build_weighted_ema_signal,
+    build_price_for_notional_signal, build_price_for_resting_quantity_signal,
+    build_price_for_size_signal, build_realized_apy_signal, build_trade_attr_impulse_signal,
+    build_trade_impact_impulse_signal,
 };
-pub use signals::{PropagationGate, time_clock_interval_ns};
+pub use signals::{Hold, PreviousPacket};
 
 /// Bitmask of [`monte_feed::MarketDataUpdatePayload`] kinds a signal wants
 /// delivered via [`Signal::on_market_data_update`].
@@ -151,6 +370,18 @@ impl BookReach {
         }
     }
 
+    pub fn adjusted(levels: usize, exclude_own: bool) -> Self {
+        let raw = if exclude_own {
+            own_orders::raw_depth(levels)
+        } else {
+            levels
+        };
+        Self {
+            own_levels: raw - levels,
+            ..Self::levels(raw)
+        }
+    }
+
     /// `None` is no limit.
     pub fn bps(limit: Option<f64>) -> Self {
         Self {
@@ -160,12 +391,25 @@ impl BookReach {
     }
 }
 
-pub trait Signal {
-    /// Opt in only when the full PacketFormula contract holds.
-    fn packet_formula(&mut self) -> Option<&mut dyn PacketFormula> {
-        None
-    }
+/// # Safety
+/// The macro pairs each handler with its exact node type and port layout.
+#[doc(hidden)]
+pub unsafe trait Calculation: Sized + 'static {
+    type Layout: 'static;
+    type Io<'a>: Io<'a, Layout = Self::Layout>;
+    const NAME: &'static str;
+    const VARIANT: Option<PortType> = None;
+    /// The outputs depend only on the current inputs, so extra runs can be skipped.
+    const PURE: bool = false;
+    /// The input that must be on for a change to reach the signal.
+    const GATE: Option<&'static str> = None;
+    const CALLBACKS: &'static [nodes::Callback];
+    fn build(setup: &author::Setup<'_>) -> Result<Self, BuildError>;
+    fn schema() -> author::SignalSchema;
+    fn subscriptions(&self) -> author::Subscriptions;
+}
 
+pub trait Signal {
     fn id(&self) -> &SignalId;
     fn dependencies(&self) -> &[SignalId];
 
@@ -423,6 +667,10 @@ pub trait SignalFactory {
 
 #[derive(Clone)]
 enum Constructor {
+    Typed {
+        build: fn(&SignalConfig) -> Result<Definition, BuildError>,
+        schema: author::SignalSchema,
+    },
     Single(SignalConstructor),
     Factory(fn() -> Box<dyn SignalFactory>),
 }
@@ -430,6 +678,7 @@ enum Constructor {
 #[derive(Clone, Default)]
 pub struct SignalRegistry {
     constructors: BTreeMap<String, Constructor>,
+    custom_types: BTreeMap<&'static str, std::any::TypeId>,
 }
 
 impl SignalRegistry {
@@ -439,6 +688,35 @@ impl SignalRegistry {
 
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
+        registry.register_signal::<LinearCombinationSignal>();
+        registry.register_signal::<ConstantSignal>();
+        registry.register_signal::<InvalidSignal>();
+        registry.register_signal::<CondSignal<f64>>();
+        registry.register_signal::<CondSignal<i128>>();
+        registry.register_signal::<CondSignal<String>>();
+        registry.register_signal::<TimeClockSignal>();
+        registry.register_signal::<EmaSignal>();
+        registry.register_signal::<WeightedEmaSignal>();
+        registry.register_signal::<VolumeClockedEmaSignal>();
+        registry.register_signal::<ExpressionSignal>();
+        registry.register_signal::<AccumulatorSignal>();
+        registry.register_signal::<Hold<f64>>();
+        registry.register_signal::<Hold<i128>>();
+        registry.register_signal::<Hold<String>>();
+        registry.register_signal::<PreviousPacket<f64>>();
+        registry.register_signal::<PreviousPacket<i128>>();
+        registry.register_signal::<PreviousPacket<String>>();
+        registry.register_signal::<BookDiffSignal>();
+        registry.register_signal::<OfiAddSignal>();
+        registry.register_signal::<OfiCancelSignal>();
+        registry.register_signal::<OfiNetSignal>();
+        registry.register_signal::<BlockchainSignal>();
+        registry.register_signal::<ExternalScalarSignal>();
+        registry.register_signal::<NowSignal>();
+        registry.register_signal::<ToNumberSignal>();
+        registry.register_signal::<TimeToExpirySignal>();
+        registry.register_signal::<TreeEnsembleSignal>();
+        registry.register_signal::<TimeLagSignal>();
         registry.register("Midpoint", build_midpoint_signal);
         registry.register("Microprice", build_microprice_signal);
         registry.register("PriceForSize", build_price_for_size_signal);
@@ -447,38 +725,19 @@ impl SignalRegistry {
             "PriceForRestingQuantity",
             build_price_for_resting_quantity_signal,
         );
-        registry.register("LinearCombination", build_linear_combination_signal);
-        registry.register("Constant", build_constant_signal);
-        registry.register("Invalid", build_invalid_signal);
-        registry.register("Cond", build_cond_signal);
-        registry.register("TimeClock", build_time_clock_signal);
-        registry.register("EMA", build_ema_signal);
-        registry.register("WeightedEMA", build_weighted_ema_signal);
         registry.register_factory::<signals::EwCovarianceFactory>("EWCovariance");
         registry.register_factory::<BollingerBandFactory>("BollingerBand");
         registry.register_factory::<signals::RollingRankFactory>("RollingRank");
-        registry.register("VolumeClockedEMA", build_volume_clocked_ema_signal);
-        registry.register("Expression", build_expression_signal);
-        registry.register("Accumulator", build_accumulator_signal);
         registry.register("Aggregate", build_aggregate_signal);
-        registry.register("Hold", build_hold_signal);
-        registry.register("PreviousPacket", build_previous_packet_signal);
         registry.register("BookField", build_book_field_signal);
         registry.register("CandleField", build_candle_field_signal);
         registry.register_factory::<signals::BookActivityFactory>("BookActivityImpulse");
-        registry.register_factory::<PassiveOfiFactory>("PassiveOFIImpulse");
-        registry.register("BlockchainAttr", build_blockchain_attr_signal);
-        registry.register("ExternalScalar", build_external_scalar_signal);
         registry.register("TradeAttrImpulse", build_trade_attr_impulse_signal);
         registry.register_factory::<TradePacketFactory>("TradePacketAccumulatorImpulse");
         registry.register_factory::<AggressorTradeFactory>("AggressorTradeImpulse");
         registry.register("MarketDataCounter", build_market_data_counter_signal);
-        registry.register("Now", build_now_signal);
-        registry.register("TimeToExpiry", build_time_to_expiry_signal);
         registry.register("ImpliedApy", build_implied_apy_signal);
         registry.register("RealizedApy", build_realized_apy_signal);
-        registry.register("TreeEnsemble", build_tree_ensemble_signal);
-        registry.register("TimeLag", build_time_lag_signal);
         registry.register("TradeImpactImpulse", build_trade_impact_impulse_signal);
         registry
     }
@@ -498,31 +757,86 @@ impl SignalRegistry {
         );
     }
 
-    pub fn signal_types(&self) -> impl Iterator<Item = &str> {
-        self.constructors.keys().map(String::as_str)
+    pub fn register_signal<C: Calculation>(&mut self) {
+        let schema = C::schema();
+        for port in Ports::<C>::PORTS {
+            let PortType::Named(ty) = port.value else {
+                continue;
+            };
+            assert!(!ty.name.trim().is_empty(), "empty value type");
+            assert!(
+                !matches!(
+                    ty.name,
+                    "number"
+                        | "integer"
+                        | "text"
+                        | "Number"
+                        | "Integer"
+                        | "Text"
+                        | "Signal"
+                        | "Param"
+                        | "Output"
+                ),
+                "reserved value type {:?}",
+                ty.name
+            );
+            assert_eq!(
+                *self.custom_types.entry(ty.name).or_insert(ty.id),
+                ty.id,
+                "different custom types share the name {:?}",
+                ty.name
+            );
+        }
+        self.constructors.insert(
+            schema.name.to_string(),
+            Constructor::Typed {
+                build: author::build::<C>,
+                schema,
+            },
+        );
     }
 
-    /// Build a [`ValidationRegistry`] that accepts exactly the signal types
-    /// registered in `self` alongside the built-in sampler types.
-    pub fn validation_registry(&self) -> ValidationRegistry {
-        ValidationRegistry::with_default_samplers(self.signal_types())
+    /// Constructor arguments and port types for generated Python Signals.
+    pub fn describe_signals(&self) -> impl serde::Serialize + '_ {
+        #[derive(serde::Serialize)]
+        struct Dump<'a> {
+            signals: Vec<&'a author::SignalSchema>,
+            custom_types: Vec<&'static str>,
+        }
+        let signals = self
+            .constructors
+            .values()
+            .filter_map(|c| match c {
+                Constructor::Typed { schema, .. } => Some(schema),
+                _ => None,
+            })
+            .collect();
+        Dump {
+            signals,
+            custom_types: self.custom_types.keys().copied().collect(),
+        }
     }
 
     fn build<'a>(
         &self,
         config: &'a SignalConfig,
         factories: &mut BTreeMap<&'a str, Box<dyn SignalFactory>>,
-    ) -> Result<Box<dyn Signal>, BuildError> {
+    ) -> Result<adapter::Source, BuildError> {
         let signal_type = required_signal_type(config)?;
         let Some(constructor) = self.constructors.get(signal_type) else {
             return Err(BuildError::UnknownSignalType(signal_type.to_owned()));
         };
         match constructor {
-            Constructor::Single(build) => build(config),
+            Constructor::Typed { build, schema } => {
+                schema.check_keys(config)?;
+                build(config).map(adapter::Source::Typed)
+            }
+            Constructor::Single(build) => build(config).map(adapter::Source::signal),
             Constructor::Factory(create) => factories
                 .entry(signal_type)
                 .or_insert_with(create)
-                .build(config),
+                .build(config)
+                .map(adapter::Source::signal),
         }
     }
 }
@@ -556,7 +870,7 @@ pub struct SignalGraph {
     id: u64,
     producers: Vec<usize>,
     subscriptions: Vec<author::Subscriptions>,
-    formulas: Vec<Option<bool>>,
+    pure: Vec<bool>,
     dependencies: Vec<Vec<usize>>,
     before: Vec<Edge>,
     clocks: BTreeMap<u64, Vec<Edge>>,
@@ -566,6 +880,35 @@ pub struct SignalGraph {
     feed_slots: BTreeMap<InstrumentId, usize>,
     feed_masks: Vec<FeedMasks>,
     market_data_update_mask: u8,
+}
+
+fn unknown_reference<'a>(
+    reference: &SignalId,
+    nodes: impl Iterator<Item = &'a SignalId>,
+    outputs: impl Iterator<Item = &'a SignalId>,
+) -> String {
+    // Lookup has already failed. Only use a known node's prefix for diagnostics.
+    let Some(node) = nodes
+        .filter(|id| {
+            *id == reference
+                || reference
+                    .as_str()
+                    .strip_prefix(id.as_str())
+                    .is_some_and(|s| s.starts_with('.'))
+        })
+        .max_by_key(|id| id.as_str().len())
+    else {
+        return format!("unknown signal {reference}");
+    };
+    let prefix = format!("{node}.");
+    let choices = outputs
+        .filter(|id| *id == node || id.as_str().starts_with(&prefix))
+        .map(SignalId::as_str)
+        .collect::<Vec<_>>();
+    format!(
+        "unknown signal {reference}; valid outputs: {}",
+        choices.join(", ")
+    )
 }
 
 impl fmt::Debug for SignalGraph {
@@ -584,31 +927,60 @@ impl SignalGraph {
     ) -> Result<Self, BuildError> {
         let graph_id = NEXT_GRAPH_ID.fetch_add(1, Ordering::Relaxed);
         let mut factories = BTreeMap::new();
-        let mut signals = BTreeMap::new();
+        let mut definitions = BTreeMap::new();
         for config in configs {
-            let signal = registry.build(config, &mut factories)?;
-            let id = signal.id().clone();
-            let subs = adapter::subscriptions(signal.as_ref());
-            let source = adapter::Source { signal, subs };
-            if signals.insert(id.clone(), source).is_some() {
-                return Err(BuildError::DuplicateSignal(id));
+            let id = config
+                .id
+                .as_ref()
+                .ok_or_else(|| BuildError::missing(config, "id"))?;
+            if id.as_str().trim().is_empty() {
+                return Err(BuildError::invalid(config, "id", "must not be blank"));
+            }
+            let definition = registry.build(config, &mut factories)?;
+            if definitions.insert(id.clone(), definition).is_some() {
+                return Err(BuildError::DuplicateSignal(id.clone()));
             }
         }
-        let references = signals
-            .keys()
-            .cloned()
-            .enumerate()
-            .map(|(i, id)| (id, i))
-            .collect();
-        let order = order_signals(&signals, &references)?;
-        let outputs = order.clone();
-        let producers = (0..order.len()).collect();
+
+        let mut references = BTreeMap::new();
+        let mut ports = BTreeMap::new();
+        for (done, (id, definition)) in definitions.iter().enumerate() {
+            let mut outputs = Vec::new();
+            if let adapter::Source::Typed(definition) = definition
+                && definition.outputs.len() > 1
+            {
+                for port in &definition.outputs {
+                    outputs.push(SignalId::from(format!("{id}.{}", port.key)));
+                }
+            } else {
+                outputs.push(id.clone());
+            }
+            for reference in &outputs {
+                if references.insert(reference.clone(), done).is_some() {
+                    return Err(BuildError::DuplicateSignal(reference.clone()));
+                }
+            }
+            ports.insert(id.clone(), outputs);
+        }
+        let order = order_signals(&definitions, &references)?;
+        let outputs = order
+            .iter()
+            .flat_map(|id| ports.remove(id).unwrap())
+            .collect::<Vec<_>>();
         let mut context = context::SignalContext::new(Self::build_signal_indices(&outputs));
+        let mut sources = definitions;
         let mut definitions = BTreeMap::new();
-        let mut value_types = Vec::with_capacity(order.len());
-        for id in &order {
-            let definition = adapter::define(signals.remove(id).unwrap(), &context, &value_types);
-            value_types.push(definition.outputs[0].value);
+        let mut value_types = Vec::with_capacity(outputs.len());
+        let mut producers = Vec::with_capacity(outputs.len());
+        for (index, id) in order.iter().enumerate() {
+            let definition = sources
+                .remove(id)
+                .unwrap()
+                .resolve(id, &context, &value_types)?;
+            for port in &definition.outputs {
+                value_types.push(port.value);
+                producers.push(index);
+            }
             definitions.insert(id.clone(), definition);
         }
         let mut is_clock = vec![false; outputs.len()];
@@ -679,7 +1051,7 @@ impl SignalGraph {
         let mut nodes = nodes::Nodes::new(count);
         let mut arena = data::Arena::default();
         let mut subscriptions = Vec::with_capacity(order.len());
-        let mut formulas = Vec::with_capacity(order.len());
+        let mut pure = Vec::with_capacity(order.len());
         for id in &order {
             let definition = definitions.remove(id).unwrap();
             let subs = definition.subs;
@@ -689,6 +1061,7 @@ impl SignalGraph {
                 subs: &subs,
                 context: &mut context,
                 offsets: &data.offsets,
+                inputs: &definition.inputs,
                 outputs: &definition.outputs,
                 first,
                 readers: &dependents[first..next_slot],
@@ -780,7 +1153,7 @@ impl SignalGraph {
                 }
             }
             subscriptions.push(subs);
-            formulas.push(definition.ty);
+            pure.push(definition.pure);
         }
         for (slot, (i, readers)) in gates {
             assert!(matches!(data.types[slot], PortType::Number));
@@ -805,7 +1178,7 @@ impl SignalGraph {
             event_scopes: None,
             engine,
             subscriptions,
-            formulas,
+            pure,
             dependencies,
             before,
             clocks,
@@ -836,14 +1209,64 @@ impl SignalGraph {
         self.engine.profile.set_enabled(enabled);
     }
 
+    /// The node and, for a multiple-output node, the name of the selected output.
+    pub fn output_source(&self, slot: usize) -> (&SignalId, Option<&str>) {
+        let node = &self.engine.order[self.producers[slot]];
+        let name = self.engine.outputs[slot].as_str()[node.as_str().len()..].strip_prefix('.');
+        (node, name)
+    }
+
+    pub fn require_signal(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
+        self.signal_index(id)
+            .ok_or_else(|| BuildError::InvalidField {
+                signal: None,
+                field: field.into(),
+                message: unknown_reference(
+                    id,
+                    self.engine.order.iter(),
+                    self.engine.outputs.iter(),
+                ),
+            })
+    }
+
+    pub fn require_column(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
+        let index = self.require_signal(id, field)?;
+        if let PortType::Named(ty) = self.engine.data.types[index] {
+            return Err(BuildError::InvalidField {
+                signal: None,
+                field: field.into(),
+                message: format!(
+                    "{id} outputs {}, which has no column representation",
+                    ty.name
+                ),
+            });
+        }
+        Ok(index)
+    }
+
+    pub fn require_number(&self, id: &SignalId, field: &str) -> Result<usize, BuildError> {
+        let index = self.require_column(id, field)?;
+        let ty = self.engine.data.types[index];
+        if !matches!(ty, PortType::Number | PortType::Integer) {
+            return Err(BuildError::InvalidField {
+                signal: None,
+                field: field.into(),
+                message: format!("needs number, but {id} outputs {}", ty.name()),
+            });
+        }
+        Ok(index)
+    }
+
     pub fn signal_value_type_by_index(&self, index: usize) -> Option<ValueType> {
         match self.engine.data.types.get(index)? {
             PortType::Number => Some(ValueType::Number),
             PortType::Integer => Some(ValueType::Integer),
             PortType::Text => Some(ValueType::Text),
+            PortType::Named(_) => None,
         }
     }
-    /// Returns `None` for an invalid column or an unknown ID.
+
+    /// Returns `None` for an invalid value, an unknown ID, or a custom type, which has no column.
     pub fn signal(&self, id: &SignalId) -> Option<ValueRef<'_>> {
         self.signal_by_index(self.signal_index(id)?)
     }
@@ -852,7 +1275,7 @@ impl SignalGraph {
         self.engine.context.signal_index(id)
     }
 
-    /// Returns `None` while the column is invalid.
+    /// Reads a column resolved with [`Self::require_column`], or `None` while invalid.
     ///
     /// # Panics
     ///
@@ -1276,9 +1699,8 @@ impl SignalGraph {
         self.clocks.keys().copied()
     }
 
-    /// A time-clock tick at `now_ns` on which the clocks with
-    /// `intervals_ns` fire. Only the subscribers to one of those intervals
-    /// get `on_time_clock`; the rest are not called.
+    /// Advance time to `now_ns` and run `#[on(clock(...))]` handlers
+    /// subscribed to the intervals in `intervals_ns`.
     pub fn on_time_clock(&mut self, now_ns: u64, intervals_ns: &[u64]) -> Vec<SignalNotification> {
         let mut notifications = Vec::new();
         #[cfg(feature = "profiling")]
@@ -1312,10 +1734,6 @@ pub enum BuildError {
     },
     UnknownSignalType(String),
     DuplicateSignal(SignalId),
-    UnknownDependency {
-        signal: SignalId,
-        dependency: SignalId,
-    },
     DependencyCycle(Vec<SignalId>),
 }
 
@@ -1330,19 +1748,16 @@ impl fmt::Display for BuildError {
                 field,
                 message,
             } => {
-                write!(
-                    f,
-                    "{} invalid field {field}: {message}",
-                    display_signal(signal)
-                )
+                // Without a signal, the field belongs to whoever holds the graph.
+                if let Some(id) = signal {
+                    write!(f, "signal {id} ")?;
+                }
+                write!(f, "invalid field {field}: {message}")
             }
             Self::UnknownSignalType(signal_type) => {
                 write!(f, "unknown signal type {signal_type}")
             }
             Self::DuplicateSignal(id) => write!(f, "duplicate signal {id}"),
-            Self::UnknownDependency { signal, dependency } => {
-                write!(f, "signal {signal} depends on unknown signal {dependency}")
-            }
             Self::DependencyCycle(cycle) => {
                 let cycle = cycle
                     .iter()
@@ -1615,16 +2030,22 @@ fn order_signals(
     let ids: Vec<_> = definitions.keys().cloned().collect();
     let mut parents = vec![Vec::new(); ids.len()];
     for (index, (id, definition)) in definitions.iter().enumerate() {
-        for dep in definition.signal.dependencies() {
-            let Some(&source) = references.get(dep) else {
-                return Err(BuildError::UnknownDependency {
-                    signal: id.clone(),
-                    dependency: dep.clone(),
+        let mut error = None;
+        definition.visit_inputs(&mut |field, dep| {
+            if let Some(&source) = references.get(dep) {
+                parents[index].push(source);
+            } else if error.is_none() {
+                error = Some(BuildError::InvalidField {
+                    signal: Some(id.clone()),
+                    field: field.into(),
+                    message: unknown_reference(dep, ids.iter(), references.keys()),
                 });
-            };
-            parents[index].push(source);
+            }
+        });
+        if let Some(error) = error {
+            return Err(error);
         }
-        let subs = &definition.subs;
+        let subs = definition.subscriptions();
         if subs.clock == Some(0) {
             return Err(BuildError::InvalidField {
                 signal: Some(id.clone()),

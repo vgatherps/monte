@@ -63,8 +63,7 @@ impl HistoricalSignalSamplingRun {
         market_data.check_book_reach()?;
         #[cfg(feature = "profiling")]
         market_data.set_profiling_enabled(profiling_enabled);
-        let mut signal_sampling = SignalSamplingProcess::new(&config, start_ns, end_ns)?;
-        signal_sampling.resolve_signal_indices(&market_data)?;
+        let signal_sampling = SignalSamplingProcess::new(&config, &market_data, start_ns, end_ns)?;
         // The graph builds a notification for every changed signal it emits, so
         // emit only the ones a sampler or lookahead reads.
         let mut filter = Some(
@@ -75,7 +74,7 @@ impl HistoricalSignalSamplingRun {
         market_data
             .signal_graph
             .swap_notification_filter(&mut filter);
-        let clock_config = sampling_event_loop_clock_config(&config, start_ns)?;
+        let clock_config = sampling_event_loop_clock_config(&market_data.signal_graph, &config, start_ns)?;
         #[cfg(feature = "profiling")]
         let signal_sampling = {
             let mut signal_sampling = signal_sampling;

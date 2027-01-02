@@ -139,7 +139,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
             with self.subTest(expression=expression):
                 self.assertIsInstance(signal, Expression)
                 self.assertEqual(signal.expression, expression)
-                self.assertEqual(signal.signals, inputs)
+                self.assertEqual(signal.signals, tuple(inputs))
 
     def test_signal_readable_str_expands_dependencies(self) -> None:
         expression = Midpoint("COINBASE.MONUSD") + Constant(1.0)
@@ -151,18 +151,18 @@ class SignalSamplingSpecTests(unittest.TestCase):
 
         self.assertEqual(
             signal.readable_str(),
-            "EMA(input=Expression, length=10, clock=TimeClock(1.0s))",
+            "EMA(input=Expression, clock=TimeClock, length=10)",
         )
         self.assertEqual(
             signal.readable_str(expand=True),
             "\n".join(
                 [
-                    "EMA(input=Expression, length=10, clock=TimeClock(1.0s))",
+                    "EMA(input=Expression, clock=TimeClock, length=10)",
                     "  input: Expression(s0+s1)",
-                    "    s0: Midpoint(COINBASE.MONUSD)",
-                    "    s1: Constant(1.0)",
-                    "  clock: TimeClock(1.0s)",
-                    "  length: Constant(10)",
+                    "    s0: Midpoint(instrument=COINBASE.MONUSD)",
+                    "    s1: Constant(value=1)",
+                    "  clock: TimeClock(interval_seconds=1)",
+                    "  length: Constant(value=10)",
                 ]
             ),
         )
@@ -173,7 +173,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
 
         self.assertEqual(
             signal.readable_str(expand=True),
-            "Expression(s0 != 0, s0=TradeAttrImpulse(KURU1.MONUSDC, quantity))",
+            "Expression(s0 != 0, s0=TradeAttrImpulse(instrument=KURU1.MONUSDC, attr=quantity))",
         )
 
     def test_single_input_expression_readable_str_keeps_nested_child_expanded(
@@ -190,8 +190,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
             "\n".join(
                 [
                     "Expression(s0 != 0)",
-                    "  s0: PreviousPacket(input=TradeAttrImpulse)",
-                    "    input: TradeAttrImpulse(KURU1.MONUSDC, quantity)",
+                    "  s0: PreviousPacket(input_signal=TradeAttrImpulse)",
+                    "    input: TradeAttrImpulse(instrument=KURU1.MONUSDC, attr=quantity)",
                 ]
             ),
         )
@@ -246,49 +246,49 @@ class SignalSamplingSpecTests(unittest.TestCase):
             "\n".join(
                 [
                     "Expression(",
-                    "  Midpoint(COINBASE.MONUSD)",
+                    "  Midpoint(instrument=COINBASE.MONUSD)",
                     "  + LinearCombination(",
                     (
                         "      +0.263568 * WeightedEMA("
                         "input=TradeAttrImpulse, "
                         "weight=TradeAttrImpulse, "
-                        "length=5, "
-                        "clock=Expression)"
+                        "clock=Expression, "
+                        "length=5)"
                     ),
-                    "          input: TradeAttrImpulse(BINANCE.MONUSDTP, price)",
-                    "          weight: TradeAttrImpulse(BINANCE.MONUSDTP, quantity)",
+                    "          input: TradeAttrImpulse(instrument=BINANCE.MONUSDTP, attr=price)",
+                    "          weight: TradeAttrImpulse(instrument=BINANCE.MONUSDTP, attr=quantity)",
                     (
                         "          clock: Expression(s0 != 0, "
-                        "s0=TradeAttrImpulse(BINANCE.MONUSDTP, quantity))"
+                        "s0=TradeAttrImpulse(instrument=BINANCE.MONUSDTP, attr=quantity))"
                     ),
-                    "          length: Constant(5)",
-                    "      +0.143167 * Midpoint(BYBIT.MONUSDT)",
-                    "      +0.057591 * Midpoint(BYBIT.MONUSDTP)",
+                    "          length: Constant(value=5)",
+                    "      +0.143167 * Midpoint(instrument=BYBIT.MONUSDT)",
+                    "      +0.057591 * Midpoint(instrument=BYBIT.MONUSDTP)",
                     (
                         "      +0.065553 * "
-                        "PriceForNotional(COINBASE.MONUSD, notional=10000, "
+                        "PriceForNotional(instrument=COINBASE.MONUSD, target_notional=10000, "
                         "metric=mean, invalid_if_out_of_size=False)"
                     ),
                     (
                         "      +0.007078 * "
-                        "PriceForNotional(COINBASE.MONUSD, notional=250000, "
+                        "PriceForNotional(instrument=COINBASE.MONUSD, target_notional=250000, "
                         "metric=mean, invalid_if_out_of_size=False)"
                     ),
                     (
                         "      +0.042247 * WeightedEMA("
                         "input=TradeAttrImpulse, "
                         "weight=TradeAttrImpulse, "
-                        "length=5, "
-                        "clock=Expression)"
+                        "clock=Expression, "
+                        "length=5)"
                     ),
-                    "          input: TradeAttrImpulse(COINBASE.MONUSD, price)",
-                    "          weight: TradeAttrImpulse(COINBASE.MONUSD, quantity)",
+                    "          input: TradeAttrImpulse(instrument=COINBASE.MONUSD, attr=price)",
+                    "          weight: TradeAttrImpulse(instrument=COINBASE.MONUSD, attr=quantity)",
                     (
                         "          clock: Expression(s0 != 0, "
-                        "s0=TradeAttrImpulse(COINBASE.MONUSD, quantity))"
+                        "s0=TradeAttrImpulse(instrument=COINBASE.MONUSD, attr=quantity))"
                     ),
-                    "          length: Constant(5)",
-                    "      -0.579204 * Midpoint(COINBASE.MONUSD)",
+                    "          length: Constant(value=5)",
+                    "      -0.579204 * Midpoint(instrument=COINBASE.MONUSD)",
                     "    )",
                     ")",
                 ]
@@ -319,21 +319,21 @@ class SignalSamplingSpecTests(unittest.TestCase):
                     "LinearCombination(",
                     "  +0.5 * Expression(s0 + s1 * (s2 - s3))",
                     (
-                        "      s0: PriceForNotional(COINBASE.ETHUSD, "
-                        "notional=10000, metric=mean, "
-                        "invalid_if_out_of_size=False)"
+                        "      s0: PriceForNotional(instrument=COINBASE.ETHUSD, "
+                        "target_notional=10000, "
+                        "metric=mean, invalid_if_out_of_size=False)"
                     ),
-                    "      s1: Constant(2)",
+                    "      s1: Constant(value=2)",
                     (
-                        "      s2: PriceForNotional(BINANCE.ETHUSDTP, "
-                        "notional=10000, metric=mean, "
-                        "invalid_if_out_of_size=False)"
+                        "      s2: PriceForNotional(instrument=BINANCE.ETHUSDTP, "
+                        "target_notional=10000, "
+                        "metric=mean, invalid_if_out_of_size=False)"
                     ),
-                    "      s3: PreviousPacket(input=PriceForNotional)",
+                    "      s3: PreviousPacket(input_signal=PriceForNotional)",
                     (
-                        "        input: PriceForNotional(BINANCE.ETHUSDTP, "
-                        "notional=10000, metric=mean, "
-                        "invalid_if_out_of_size=False)"
+                        "        input: PriceForNotional(instrument=BINANCE.ETHUSDTP, "
+                        "target_notional=10000, "
+                        "metric=mean, invalid_if_out_of_size=False)"
                     ),
                     ")",
                 ]
@@ -459,7 +459,6 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 {
                     "input_signal": signed_qty.id,
                     "snap_signal": signed_qty.id,
-                    "reset_signal": None,
                 },
                 [signed_qty],
                 {"KURU1.MONUSDC"},
@@ -500,6 +499,13 @@ class SignalSamplingSpecTests(unittest.TestCase):
                     self.assertEqual(payload[key], value)
                 self.assertEqual(signal.dependencies(), dependencies)
                 self.assertEqual(signal.required_instruments, instruments)
+
+    def test_samplers_and_lookaheads_reject_text_thresholds(self) -> None:
+        text = BlockchainAttr("KURU1.MONUSDC", "TransactionHash")
+        with self.assertRaisesRegex(TypeError, "threshold.*Text"):
+            EOPSignalSampler(Now(), text, "absolute")
+        with self.assertRaisesRegex(TypeError, "threshold_signal.*Text"):
+            SignalLookahead(Now(), Now(), text)
 
     def test_signals_accept_and_default_optional_params(self) -> None:
         cb, kuru = "COINBASE.MONUSD", "KURU1.MONUSDC"
@@ -571,24 +577,18 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     construct()
 
-    def test_accumulator_invalid_as_zero_defaults_to_existing_id(self) -> None:
+    def test_accumulator_invalid_as_zero_setting(self) -> None:
         clock = TimeClock(1)
         default = Accumulator(clock, clock)
+        self.assertEqual(default.params, {"input_signal": clock, "snap_signal": clock})
+        self.assertIsNone(default.reset_signal)
         self.assertTrue(default.invalid_as_zero)
-        self.assertNotIn("invalid_as_zero", default.params)
         self.assertEqual(default.id, Accumulator(clock, clock, invalid_as_zero=True).id)
         strict = Accumulator(clock, clock, invalid_as_zero=False)
         self.assertFalse(strict.invalid_as_zero)
         self.assertNotEqual(default.id, strict.id)
-        with self.assertRaisesRegex(TypeError, "invalid_as_zero"):
+        with self.assertRaisesRegex(ValueError, "invalid_as_zero"):
             Accumulator(clock, clock, invalid_as_zero="false")
-
-    def test_bollinger_band_id_depends_on_output(self) -> None:
-        inputs = (Midpoint("COINBASE.MONUSD"), TimeClock(1), Constant(20.0), Constant(2.0))
-
-        self.assertNotEqual(
-            BollingerBand(*inputs, "percent_b").id, BollingerBand(*inputs, "upper").id
-        )
 
     def test_bollinger_band_min_std_is_optional(self) -> None:
         inputs = (Midpoint("COINBASE.MONUSD"), TimeClock(1), Constant(20.0), Constant(2.0))
@@ -683,6 +683,13 @@ class SignalSamplingSpecTests(unittest.TestCase):
         )
 
         self.assertEqual(sampler.threshold, threshold)
+        lookahead = SignalLookahead(input_signal, input_signal, 0.01)
+        by_id = EOPSignalSampler(input_signal, input_signal.id, "absolute")
+        self.assertEqual(by_id.params["threshold"], input_signal.id)
+        self.assertEqual(SignalLookahead(input_signal, input_signal, input_signal.id).params["threshold_signal"], input_signal.id)
+        self.assertEqual(lookahead.threshold_signal, threshold)
+        with self.assertRaises(TypeError):
+            SignalLookahead(0.01, input_signal, 1)
 
         spec = SignalSamplingSpec(
             signals=[],
@@ -711,6 +718,32 @@ class SignalSamplingSpecTests(unittest.TestCase):
         )
         self.assertEqual(payload["output_signals"], [input_signal.id])
         self.assertEqual(payload["feeds"], [{"instrument": "COINBASE.MONUSD"}])
+
+    def test_sampling_infers_feeds_with_output_ids(self) -> None:
+        price = Midpoint("EX.A")
+        other = Midpoint("EX.B")
+        spec = SignalSamplingSpec(
+            signals=[price, other], samplers=[],
+            output_signals=[price.id, other.id],
+        ).to_dict()
+        self.assertEqual(spec["output_signals"], [price.id, other.id])
+        self.assertEqual(spec["feeds"], [{"instrument": "EX.A"}, {"instrument": "EX.B"}])
+
+    def test_signal_references_require_an_id(self) -> None:
+        for ref in ("", "garbage", ":a", "Test:", "A:b:c", "Test:bad id", "T:a.", "T:a.1", "T:a.b.c",
+                    "Midpoint:x.price", {}, {"id": "bad"}, {"type": "Midpoint"}, {"type": "Midpoint", "id": ""}):
+            with self.subTest(ref=ref), self.assertRaisesRegex(ValueError, "input_signal"):
+                ImpulseSampler(ref)
+        for ref in ("My_Type:example-1.price", "Extension:a.नाम", "TradeAttrImpulse:price"):
+            with self.subTest(ref=ref):
+                self.assertEqual(ImpulseSampler(ref).to_json()["input_signal"], ref)
+
+    def test_numeric_copy_references_by_id_and_mapping(self) -> None:
+        for signal in (Hold(Constant(2), TimeClock(1)), PreviousPacket(Constant(1))):
+            for ref in (signal.id, signal.to_json()):
+                with self.subTest(ref=ref):
+                    self.assertEqual(TimeLookahead(ref, 2).to_json()["signal"], ref)
+                    self.assertEqual(ImpulseSampler(ref).to_json()["input_signal"], ref)
 
     def test_impulse_sampler_serializes_signal_ref_and_dependencies(self) -> None:
         input_signal = TradeAttrImpulse("COINBASE.MONUSD", "signed_quantity")
@@ -1143,6 +1176,60 @@ class SignalSamplingSpecTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "does not hold one sampling run"):
                 load_npy_samples(npy_path)
 
+    def test_samplers_and_lookaheads_read_integer_columns_directly(self) -> None:
+        now = Now()
+        sampler = EOPSignalSampler(now, now, "absolute").to_json()
+        lookahead = SignalLookahead(now, now, now).to_json()
+        self.assertEqual((sampler["input_signal"], sampler["threshold"]), (now.id, now.id))
+        for key in ("observation_signal", "clock_signal", "threshold_signal"):
+            self.assertEqual(lookahead[key], now.id)
+
+    def test_timestamp_trigger_keeps_the_held_value_numeric(self) -> None:
+        from monte.signals import Number, deserialize_signal
+
+        number = Hold(Constant(2), Now())
+        specs = [node.to_json() for node in number.closure()]
+        self.assertIsInstance(deserialize_signal(number.id, specs), Number)
+
+    def test_copying_a_column_preserves_its_type(self) -> None:
+        from monte.signals import Integer, Number, Text, deserialize_signal
+
+        text = BlockchainAttr("KURU1.MONUSDC", "TransactionHash")
+        for source, expected, suffix in ((text, Text, "Text"), (Now(), Integer, "Integer"), (1.25, Number, "")):
+            held = Hold(source, 1)
+            for result, base in ((held, Hold), (PreviousPacket(source), PreviousPacket),
+                                 (PreviousPacket(held), PreviousPacket)):
+                self.assertIsInstance(result, base)
+                self.assertIsInstance(result, expected)
+                self.assertEqual(result.name, base.__name__ + suffix)
+                self.assertIsInstance(deserialize_signal(result.id, [node.to_json() for node in result.closure()]), expected)
+                if expected is Text:
+                    with self.assertRaises(TypeError):
+                        Expression("s0", [result])
+                else:
+                    self.assertIsInstance(Expression("s0", [result]), Number)
+
+    def test_cond_selects_a_common_type_for_both_branches(self) -> None:
+        from monte.signals import Integer, Number, Text, ToNumber, deserialize_signal
+
+        now = Now()
+        tx = BlockchainAttr("KURU1.MONUSDC", "TransactionHash")
+        for source, expected in ((now, Integer), (tx, Text)):
+            selected = Cond(1, source, signal_if_false=PreviousPacket(source))
+            self.assertIsInstance(selected, expected)
+            specs = [node.to_json() for node in selected.closure()]
+            self.assertEqual(deserialize_signal(selected.id, specs), selected)
+        for other in (0, 2.5, Constant(1)):
+            for left, right in ((now, other), (other, now)):
+                selected = Cond(1, left, right)
+                self.assertIsInstance(selected, Number)
+                self.assertEqual(selected.name, "Cond")
+                self.assertEqual(selected.signal_if_true if left is now else selected.signal_if_false, ToNumber(now))
+        for other in ("x", 0, now, Constant(1)):
+            for left, right in ((tx, other), (other, tx)):
+                with self.assertRaisesRegex(TypeError, "signal_if_true.*signal_if_false"):
+                    Cond(1, left, right)
+
     def test_npy_output_holds_integer_and_text_columns_exactly(self) -> None:
         instrument = "KURU1.MONUSDC"
         clock = Now()
@@ -1163,7 +1250,8 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 **kwargs,
             )
 
-        outputs = [clock, tx, price, block]
+        previous = PreviousPacket(Hold(clock, 1))
+        outputs = [clock, previous, tx, price, block]
         with TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             env = {
@@ -1176,7 +1264,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
             samples = load_npy_samples(npy_path)
             kinds = [kind for _, kind in samples.schema]
             self.assertEqual(
-                kinds, ["number", "number", "integer", "text", "number", "integer", "integer"]
+                kinds, ["number", "number", "integer", "integer", "text", "number", "integer", "integer"]
             )
             with csv_path.open(encoding="utf-8", newline="") as file:
                 header, *rows = csv.reader(file)

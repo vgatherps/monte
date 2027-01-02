@@ -7,9 +7,7 @@ import math
 from typing import Any
 
 from .component import _compact_readable_ref, _readable_ref
-from .signal import Signal, _require_signal
-
-_VALID_EXPIRY_UNITS = frozenset({"years", "seconds"})
+from .signal import Number, Signal, _require_signal
 
 
 def _validated_expiry_s(expiry_s: int) -> int:
@@ -29,35 +27,11 @@ def _validated_duration_s(name: str, value: float) -> float:
     return value
 
 
-@dataclass(frozen=True)
-class TimeToExpiry(Signal):
-    """Remaining time until a fixed UNIX expiry timestamp (`years` or `seconds`)."""
-
-    def __init__(self, expiry_s: int, unit: str = "years") -> None:
-        expiry_s = _validated_expiry_s(expiry_s)
-        if unit not in _VALID_EXPIRY_UNITS:
-            raise ValueError("unit must be 'years' or 'seconds'")
-        params: dict[str, Any] = {"expiry_s": expiry_s}
-        if unit != "years":
-            params["unit"] = unit
-        super().__init__(name="TimeToExpiry", params=params)
-
-    @property
-    def expiry_s(self) -> int:
-        return int(self.params["expiry_s"])
-
-    @property
-    def unit(self) -> str:
-        return str(self.params.get("unit", "years"))
-
-    def _readable_str(self) -> str:
-        suffix = f", unit={self.unit}" if self.unit != "years" else ""
-        return f"TimeToExpiry(expiry_s={self.expiry_s}{suffix})"
-
-
-@dataclass(frozen=True)
-class ImpliedApy(Signal):
+@dataclass(frozen=True, eq=False)
+class ImpliedApy(Number):
     """Annualized implied APY from a zero-coupon PT (or YT) price Signal and expiry."""
+
+    _inputs = ('input',)
 
     def __init__(
         self,
@@ -101,9 +75,11 @@ class ImpliedApy(Signal):
         )
 
 
-@dataclass(frozen=True)
-class RealizedApy(Signal):
+@dataclass(frozen=True, eq=False)
+class RealizedApy(Number):
     """Annualized growth of an index Signal, such as Pendle's `pyIndex`, over `window_s`."""
+
+    _inputs = ('input',)
 
     def __init__(
         self,
@@ -143,10 +119,3 @@ class RealizedApy(Signal):
     def _windows_str(self) -> str:
         suffix = f", min_window_s={self.min_window_s:g}" if "min_window_s" in self.params else ""
         return f"window_s={self.window_s:g}{suffix}"
-
-
-__all__ = [
-    "ImpliedApy",
-    "RealizedApy",
-    "TimeToExpiry",
-]

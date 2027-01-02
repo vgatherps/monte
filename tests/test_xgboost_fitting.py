@@ -117,12 +117,12 @@ class XgboostFittingTests(unittest.TestCase):
         self.assertEqual(sig.required_instruments, {"KURU2.MONUSDC", "COINBASE.MONUSD"})
 
     def test_rejects_serialized_clock(self) -> None:
-        with self.assertRaisesRegex(TypeError, "clock must be a Signal or None"):
+        with self.assertRaisesRegex(TypeError, "clock must be a Number"):
             TreeEnsemble(signals=[], trees=[], clock=TimeClock(0.1).to_json())
 
     def test_tree_ensemble_rejects_serialized_feature(self) -> None:
         feature = Midpoint("KURU2.MONUSDC")
-        with self.assertRaisesRegex(TypeError, r"signals\[1\] must be a Signal"):
+        with self.assertRaisesRegex(TypeError, r"signals\[1\] must be a Number"):
             TreeEnsemble(signals=[feature, feature.to_json()], trees=[])
 
     def test_tree_ensemble_rejects_feature_mapping(self) -> None:
@@ -142,15 +142,15 @@ class XgboostFittingTests(unittest.TestCase):
         )
         self.assertIsInstance(sig, TreeEnsemble)
         # Unused feature s_unused (BINANCE) was pruned!
-        self.assertEqual(sig.signals, [s_a, s_c])
+        self.assertEqual(sig.signals, (s_a, s_c))
         self.assertEqual(sig.required_instruments, {"KURU2.MONUSDC", "COINBASE.MONUSD"})
         self.assertAlmostEqual(sig.base_margin, 0.5)
         self.assertEqual(sig.link, "identity")
         self.assertFalse(sig.allow_missing)
         # Original feature index 2 remapped to 1.
-        self.assertEqual(sig.trees[0]["split_indices"], [0, 0, 1, 0, 0])
-        self.assertEqual(sig.trees[0]["default_left"], [False, False, True, False, False])
-        self.assertEqual(sig.trees[1]["split_indices"], [1, 0, 0])
+        self.assertEqual(sig.trees[0]["split_indices"], (0, 0, 1, 0, 0))
+        self.assertEqual(sig.trees[0]["default_left"], (False, False, True, False, False))
+        self.assertEqual(sig.trees[1]["split_indices"], (1, 0, 0))
 
     def test_keep_unused_features_and_positional_mapping(self) -> None:
         s0, s1, s2 = Constant(1.0), Constant(2.0), Constant(3.0)
@@ -160,16 +160,16 @@ class XgboostFittingTests(unittest.TestCase):
             prune_unused_features=False,
             allow_missing=True,
         )
-        self.assertEqual(sig.signals, [s0, s1, s2])
+        self.assertEqual(sig.signals, (s0, s1, s2))
         self.assertTrue(sig.allow_missing)
-        self.assertEqual(sig.trees[0]["split_indices"], [0, 0, 2, 0, 0])
+        self.assertEqual(sig.trees[0]["split_indices"], (0, 0, 2, 0, 0))
 
         # Unnamed dict mapping uses f0, f1, f2.
         sig_named = xgboost_to_signal(
             _sample_xgb_json(feature_names=[]),
             {"f0": s0, "f2": s2},
         )
-        self.assertEqual(sig_named.signals, [s0, s2])
+        self.assertEqual(sig_named.signals, (s0, s2))
 
     def test_accepts_path_json_str_and_bytes(self) -> None:
         payload = _sample_xgb_json(base_score="2.5E-1")
@@ -225,9 +225,9 @@ class XgboostFittingTests(unittest.TestCase):
             features,
         )
         # Tree 0 leaves scaled by 0.5; internal thresholds unchanged.
-        self.assertEqual(dart.trees[0]["split_conditions"], [0.1, -0.125, 1.5, 0.25, 0.625])
+        self.assertEqual(dart.trees[0]["split_conditions"], (0.1, -0.125, 1.5, 0.25, 0.625))
         # Tree 1 leaves scaled by 2.0.
-        self.assertEqual(dart.trees[1]["split_conditions"], [0.0, -0.2, 0.4])
+        self.assertEqual(dart.trees[1]["split_conditions"], (0.0, -0.2, 0.4))
 
     def test_dropout_weights_scale_leaves_in_gbtree_models(self) -> None:
         features = {"f_a": Constant(1.0), "f_unused": Constant(2.0), "f_c": Constant(3.0)}
@@ -240,7 +240,7 @@ class XgboostFittingTests(unittest.TestCase):
                 sig = xgboost_to_signal(payload, features)
                 self.assertEqual(
                     [tree["split_conditions"] for tree in sig.trees],
-                    [[0.1, -0.125, 1.5, 0.25, 0.625], [0.0, -0.2, 0.4]],
+                    [(0.1, -0.125, 1.5, 0.25, 0.625), (0.0, -0.2, 0.4)],
                 )
 
     def test_early_stopping_best_iteration_and_iteration_range(self) -> None:
@@ -252,7 +252,7 @@ class XgboostFittingTests(unittest.TestCase):
         )
         sig = xgboost_to_signal(payload, features)
         self.assertEqual(len(sig.trees), 1)
-        self.assertEqual(sig.trees[0]["split_conditions"], [0.1, -0.25, 1.5, 0.5, 1.25])
+        self.assertEqual(sig.trees[0]["split_conditions"], (0.1, -0.25, 1.5, 0.5, 1.25))
 
         # Explicit iteration_range overrides best_iteration.
         sig_all = xgboost_to_signal(payload, features, iteration_range=(0, 2))
@@ -275,7 +275,7 @@ class XgboostFittingTests(unittest.TestCase):
         )
         rf_sig = xgboost_to_signal(rf_payload, features)
         self.assertEqual(len(rf_sig.trees), 2)
-        self.assertEqual(rf_sig.signals, [])
+        self.assertEqual(rf_sig.signals, ())
         self.assertEqual(rf_sig.required_instruments, set())
         self.assertEqual([t["split_conditions"][0] for t in rf_sig.trees], [0.5, 0.25])
 
@@ -368,6 +368,16 @@ class XgboostFittingTests(unittest.TestCase):
                 ],
             )
 
+        for malformed, error in [
+            ({key: [] for key in t_pos}, "at least one node"),
+            ({"default_left": [True]}, "equal lengths"),
+            ({"left_children": [3, -1, -1]}, "child indices"),
+            ({"right_children": [-1, -1, -1]}, "child indices"),
+            ({"split_indices": [1, 0, 0]}, "split_index"),
+        ]:
+            with self.subTest(malformed=malformed), self.assertRaisesRegex(ValueError, error):
+                TreeEnsemble([s0], [t_pos | malformed])
+
         with self.assertRaisesRegex(ValueError, "f32"):
             TreeEnsemble(
                 [s0],
@@ -391,7 +401,7 @@ class XgboostFittingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be a sequence"):
             TreeEnsemble([s0], [{**t_pos, "split_indices": "000"}])
 
-        with self.assertRaisesRegex(ValueError, "unsupported link"):
+        with self.assertRaisesRegex(ValueError, "link must be one of identity, logistic, exp"):
             TreeEnsemble([], [], link="softmax")
 
         with self.assertRaisesRegex(ValueError, "base_margin"):

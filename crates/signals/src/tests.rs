@@ -1,7 +1,9 @@
 use super::test_support::{apply_book, apply_book_from_levels, assert_notification, signal_config};
 use super::*;
+use crate::prelude::{Output, signal};
 use monte_core::Side;
 use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
+use monte_signals_macros::Io;
 use std::collections::BTreeSet;
 
 #[test]
@@ -503,11 +505,8 @@ fn rejects_unknown_signal_dependency() {
     .unwrap_err();
 
     assert_eq!(
-        error,
-        BuildError::UnknownDependency {
-            signal: SignalId::from("LinearCombination:fair"),
-            dependency: SignalId::from("Midpoint:missing")
-        }
+        error.to_string(),
+        "signal LinearCombination:fair invalid field signals: unknown signal Midpoint:missing"
     );
 }
 
@@ -701,62 +700,29 @@ fn notification_summary(notifications: &[SignalNotification]) -> Vec<&str> {
 }
 
 #[test]
-fn every_built_in_signal_type_passes_config_validation() {
-    // Configs are validated against `ValidationRegistry::default()` before the
-    // graph is built, so a type registered only here fails to load as
-    // `unknown signal type`, and one listed only there fails to build.
-    let registry = SignalRegistry::with_builtins();
-    let built: BTreeSet<&str> = registry.constructors.keys().map(String::as_str).collect();
-    let validation = monte_config::ValidationRegistry::default();
-    let validated: BTreeSet<&str> = validation.signal_types().collect();
-
-    assert_eq!(
-        built, validated,
-        "SignalRegistry::with_builtins() and ValidationRegistry::default() \
-         (crates/config/src/validation.rs) must list the same signal types"
-    );
-}
-
-#[test]
-fn validation_registry_includes_custom_signal_types() {
-    struct CustomSignal {
-        id: SignalId,
+fn custom_signal_types_build_from_config() {
+    #[derive(Default)]
+    struct CustomSignal;
+    #[derive(Io)]
+    struct CustomIo<'a> {
+        value: Output<'a, f64>,
     }
-    impl Signal for CustomSignal {
-        fn id(&self) -> &SignalId {
-            &self.id
-        }
-        fn dependencies(&self) -> &[SignalId] {
-            &[]
-        }
-        fn value(&self) -> SignalValue {
-            SignalValue::Number(42.0)
-        }
-        fn is_valid(&self) -> bool {
-            true
+    #[signal(name = "PrivateAlpha")]
+    impl CustomSignal {
+        #[on(startup)]
+        fn start(&mut self, io: CustomIo<'_>) {
+            io.value.write(42.0);
         }
     }
-
     let mut registry = SignalRegistry::with_builtins();
-    registry.register("PrivateAlpha", |config| {
-        Ok(Box::new(CustomSignal {
-            id: required_id(config)?,
-        }))
-    });
-
-    let validation = registry.validation_registry();
-    assert!(validation.contains_signal_type("PrivateAlpha"));
-    assert!(validation.contains_signal_type("Midpoint"));
-    assert!(validation.contains_sampler_type("BookSampler"));
+    registry.register_signal::<CustomSignal>();
 
     let json = r#"{
         "samplers": [],
         "signals": [{"id": "PrivateAlpha:0123456789abcdef", "type": "PrivateAlpha"}],
         "output_signals": ["PrivateAlpha:0123456789abcdef"]
     }"#;
-    assert!(monte_config::SignalSamplingConfig::from_json(json).is_err());
-    let parsed =
-        monte_config::SignalSamplingConfig::from_json_with_registry(json, &validation).unwrap();
+    let parsed = monte_config::SignalSamplingConfig::from_json(json).unwrap();
     let graph = SignalGraph::from_configs(&parsed.signals, &registry).unwrap();
     assert_eq!(
         graph.signal_value(&SignalId::from("PrivateAlpha:0123456789abcdef")),
@@ -1248,10 +1214,10 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
             vec![("instrument", string("EX.A")), ("attr", string(attr))],
         )
     };
-    let copy = |id: &str, input: &str| {
-        signal_config(id, "PreviousPacket", vec![("input_signal", string(input))])
+    let copy = |id: &str, kind: &str, input: &str| {
+        signal_config(id, kind, vec![("input_signal", string(input))])
     };
-    let graph = SignalGraph::from_configs(
+    let mut graph = SignalGraph::from_configs(
         &[
             signal_config(
                 "Constant:one",
@@ -1259,8 +1225,7 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
                 vec![("value", Value::from(1.0))],
             ),
             signal_config("Now:n", "Now", vec![]),
-            attr("BlockchainAttr:block", "BlockchainAttr", "BlockNumber"),
-            attr("BlockchainAttr:hash", "BlockchainAttr", "TransactionHash"),
+            signal_config("chain", "Blockchain", vec![("instrument", string("EX.A"))]),
             attr(
                 "AggressorTradeImpulse:count",
                 "AggressorTradeImpulse",
@@ -1271,17 +1236,17 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
                 "AggressorTradeImpulse",
                 "aggressor_key",
             ),
-            copy("PreviousPacket:number", "Constant:one"),
-            copy("PreviousPacket:a", "Hold:hash"),
+            copy("PreviousPacket:number", "PreviousPacket", "Constant:one"),
+            copy("PreviousPacket:a", "PreviousPacketText", "Hold:hash"),
             signal_config(
                 "Hold:hash",
-                "Hold",
+                "HoldText",
                 vec![
-                    ("input_signal", string("BlockchainAttr:hash")),
+                    ("input_signal", string("chain.transaction_hash")),
                     ("update_signal", string("Constant:one")),
                 ],
             ),
-            copy("PreviousPacket:now", "Now:n"),
+            copy("PreviousPacket:now", "PreviousPacketInteger", "Now:n"),
         ],
         &SignalRegistry::with_builtins(),
     )
@@ -1289,8 +1254,8 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
     for (id, expected) in [
         ("Constant:one", ValueType::Number),
         ("Now:n", ValueType::Integer),
-        ("BlockchainAttr:block", ValueType::Integer),
-        ("BlockchainAttr:hash", ValueType::Text),
+        ("chain.block_number", ValueType::Integer),
+        ("chain.transaction_hash", ValueType::Text),
         ("AggressorTradeImpulse:count", ValueType::Number),
         ("AggressorTradeImpulse:key", ValueType::Text),
         ("PreviousPacket:number", ValueType::Number),
@@ -1305,4 +1270,66 @@ fn signals_declare_the_type_they_publish_and_pass_through_inputs_types() {
             "{id}"
         );
     }
+
+    let mut feed = Feed::new("EX.A");
+    graph.apply_feed_subscriptions(&mut feed);
+    let held = SignalId::from("Hold:hash");
+    let previous = SignalId::from("PreviousPacket:a");
+    for (i, hash) in ["0xabc", "0xdef"].into_iter().enumerate() {
+        let update = BookUpdate::new(i as u64 + 1, Side::Buy, 9.0, i as f64, i as f64 + 1.0)
+            .with_blockchain_attrs(
+                monte_feed::BlockchainAttrs::new(10, 1, 1).with_transaction_hash(hash),
+            );
+        feed.apply_book_update(&update);
+        graph.on_book_update(&FeedBookUpdate::new(&feed, update));
+        assert_eq!(
+            graph.signal_value(&held),
+            Some(SignalValue::Text(hash.into()))
+        );
+        graph.on_before_end_of_packet();
+        if i == 0 {
+            assert!(!graph.is_valid(&previous));
+        } else {
+            assert_eq!(
+                graph.signal_value(&previous),
+                Some(SignalValue::Text("0xabc".into()))
+            );
+        }
+        graph.on_after_packet();
+        assert_eq!(
+            graph.signal_value(&previous),
+            Some(SignalValue::Text(hash.into()))
+        );
+    }
+}
+
+#[test]
+fn blank_ids_are_rejected_before_initialization() {
+    for id in ["", "  ", "\t"] {
+        let config = signal_config(id, "Constant", vec![]);
+        let err =
+            SignalGraph::from_configs(&[config], &SignalRegistry::with_builtins()).unwrap_err();
+        assert!(matches!(err, BuildError::InvalidField { field, .. } if field == "id"));
+    }
+}
+
+#[test]
+fn numeric_readers_reject_held_text() {
+    let mut configs: Vec<SignalConfig> = serde_json::from_value(serde_json::json!([
+        {"id":"chain", "type":"Blockchain", "instrument":"EX.A"},
+        {"id":"one", "type":"Constant", "value":1},
+        {"id":"held", "type":"Hold", "input_signal":"chain.transaction_hash", "update_signal":"one"},
+        {"id":"value", "type":"Expression", "expression":"s0", "signals":["held"]}
+    ])).unwrap();
+    let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "signal held invalid field input_signal: needs number, but chain.transaction_hash outputs text"
+    );
+    configs[2].signal_type = Some("HoldText".into());
+    let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "signal value invalid field signals: needs number, but held outputs text"
+    );
 }

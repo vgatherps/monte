@@ -1,125 +1,43 @@
-//! `PreviousPacket` signal.
-//!
-//! Parameters:
-//! - `input_signal`: signal id whose packet-final value should be exposed one
-//!   packet later.
-//!
-//! Behavior:
-//! - Depends on `input_signal`.
-//! - Starts invalid because no packet has completed yet.
-//! - Captures the input value during every pre-reset end-of-packet phase
-//!   without changing its exposed value.
-//! - Also captures dependency changes during pre-reset end-of-packet
-//!   propagation so downstream computed values are sampled after recompute.
-//! - During after-packet cleanup, publishes the last captured pre-cleanup value.
-//! - Ignores after-packet dependency changes so impulse resets do not replace
-//!   the captured packet-final value.
+use crate::prelude::*;
 
-use monte_config::SignalConfig;
-use monte_core::SignalId;
-
-use crate::{
-    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, ValueType,
-    required_id, required_signal_id_param,
-};
-
-#[derive(Clone, Debug)]
-struct PreviousPacketSignal {
-    id: SignalId,
-    input_signal: Dependency,
-    dependencies: Vec<SignalId>,
-    value: SignalValue,
-    is_valid: bool,
-    pending_value: SignalValue,
-    pending_is_valid: bool,
+pub struct PreviousPacket<T> {
+    // No capture leaves the last output alone. A captured invalid input clears it.
+    pending: Option<Option<T>>,
 }
 
-impl Signal for PreviousPacketSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn after_packet_subscribed(&self) -> bool {
-        true
-    }
-
-    fn before_end_of_packet_subscribed(&self) -> bool {
-        true
-    }
-
-    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
-        self.input_signal.resolve(ctx);
-    }
-
-    fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.capture_pending(ctx)
-    }
-
-    fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.capture_pending(ctx)
-    }
-
-    fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.capture_pending(ctx)
-    }
-
-    fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
-        let next = self.pending_is_valid.then(|| self.pending_value.clone());
-        self.set_value_and_validity(next)
-    }
-
-    fn value_type(&self, ctx: &SignalContext) -> ValueType {
-        ctx.dependency_value_type(&self.input_signal)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
+impl<T> Default for PreviousPacket<T> {
+    fn default() -> Self {
+        Self { pending: None }
     }
 }
 
-impl PreviousPacketSignal {
-    fn capture_pending(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let snapshot = ctx.dependency_snapshot(&self.input_signal);
-        self.pending_value = snapshot.value.clone();
-        self.pending_is_valid = snapshot.is_valid;
-        SignalUpdate::none()
-    }
+#[derive(Io)]
+pub struct PreviousPacketIo<'a, T: PortValue> {
+    input_signal: Input<'a, T>,
+    after: AfterPacket<'a>,
+    previous: Output<'a, T>,
 }
 
-impl MutableSignalState for PreviousPacketSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
+/// Read the input's packet-final value one packet later.
+#[signal(name = "PreviousPacket")]
+impl<T: PortValue + PartialEq> PreviousPacket<T> {
+    #[on(change, ignore_cleanup, before_end_of_packet)]
+    fn capture(&mut self, io: PreviousPacketIo<'_, T>) {
+        if io.previous.matches(io.input_signal) {
+            self.pending = None;
+        } else {
+            self.pending = Some(io.input_signal.cloned());
+            io.after.schedule();
+        }
     }
 
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
+    #[on(after_packet)]
+    fn publish(&mut self, io: PreviousPacketIo<'_, T>) {
+        if let Some(value) = self.pending.take() {
+            io.previous.write_or_invalidate(value);
+        }
     }
 }
-
-pub(crate) fn build_previous_packet_signal(
-    config: &SignalConfig,
-) -> Result<Box<dyn Signal>, BuildError> {
-    let input_signal = required_signal_id_param(config, "input_signal")?;
-
-    Ok(Box::new(PreviousPacketSignal {
-        id: required_id(config)?,
-        dependencies: vec![input_signal.clone()],
-        input_signal: Dependency::new(input_signal),
-        value: SignalValue::default(),
-        is_valid: false,
-        pending_value: SignalValue::default(),
-        pending_is_valid: false,
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,7 +45,7 @@ mod tests {
         SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},
     };
-    use monte_core::Side;
+    use monte_core::{Side, SignalId};
     use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
     use serde_json::Value;
 
@@ -182,6 +100,25 @@ mod tests {
 
         runtime.on_after_packet();
         assert_signal_number_close(&runtime, "PreviousPacket:accumulated_quantity", 5.0);
+    }
+
+    #[test]
+    fn a_later_capture_can_cancel_an_earlier_change() {
+        let mut runtime = trade_packet_runtime();
+        apply_trade(&mut runtime, 1, 5.0);
+        runtime.on_after_packet();
+        apply_trade(&mut runtime, 2, 2.0);
+        apply_trade(&mut runtime, 3, 3.0);
+        runtime.on_before_end_of_packet();
+        let updates = runtime.on_after_packet();
+        assert!(
+            updates
+                .iter()
+                .all(|n| n.id.as_str() != "PreviousPacket:quantity")
+        );
+        assert_signal_number_close(&runtime, "PreviousPacket:quantity", 5.0);
+        assert!(runtime.on_after_packet().is_empty());
+        assert_signal_number_close(&runtime, "PreviousPacket:quantity", 5.0);
     }
 
     #[test]

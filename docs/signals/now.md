@@ -1,8 +1,8 @@
 # Now
 
-Emits the graph's `now_ns`—the timestamp in integer nanoseconds of the packet,
-time-clock event, or signal sampling `ClockSampler` tick currently being
-applied.
+Reads the timestamp of the current packet, time-clock event or signal sampling
+`ClockSampler` tick in integer nanoseconds. Rust handlers can read the same
+value directly with `io.now.ns()` on a `Now` field.
 
 - **Feed subscription:** none (updated by the runtime before each event)
 - **Impulse:** no
@@ -17,9 +17,10 @@ None.
 - Updates before each event is applied and holds through the event's tail, so
   every callback for a single packet reads the same value.
 - Live, a packet's `now_ns` is the time the strategy process received it.
-- **Float precision note:** arithmetic in [`Expression`](expression.md) converts
-  `Now` to a 64-bit float (`f64`), which rounds a current epoch nanosecond
-  timestamp to a multiple of 256 ns.
+- Sample `Now()` directly to keep every nanosecond. In arithmetic, Python
+  inserts `ToNumber`, which rounds current epoch timestamps to the nearest
+  multiple of 256 ns. Its readers run for every new timestamp, even when two
+  round to the same number.
 
 ## Python Usage
 

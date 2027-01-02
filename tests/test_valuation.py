@@ -13,6 +13,7 @@ from monte.fitting import (
 )
 from monte.signals import (
     Accumulator,
+    Blockchain,
     BlockchainAttr,
     BookField,
     Cond,
@@ -42,6 +43,12 @@ from monte.strategy import Quoter, Strategy
 
 
 class SignalSerializationTests(unittest.TestCase):
+    def test_integer_valuation_round_trips_without_a_conversion(self) -> None:
+        from monte.signals import Now
+
+        now = Now()
+        self.assertEqual(signal_from_dict(signal_to_dict(now)), now)
+
     def test_save_and_load_signal_closure(self) -> None:
         valuation = LinearCombination(
             weights=[0.8, 0.2],
@@ -161,6 +168,45 @@ class SignalSerializationTests(unittest.TestCase):
                     deserialize_signal(signal.id, payload["signals"]),
                     signal,
                 )
+
+    def test_formulas_share_integer_conversions(self):
+        from monte.signals import Now, ToNumber
+
+        now, one = Now(), Constant(1)
+        held = Hold(now, one)
+        previous = PreviousPacket(held)
+        updates = MarketDataCounter("COINBASE.MONUSD", "updates")
+        chain = Blockchain("KURU2.MONUSDC")
+        values = [now, one, held, previous, updates, chain.transaction_index]
+        total = LinearCombination([1] * len(values), values)
+        formula = total + now
+        self.assertEqual(held.name, "HoldInteger")
+        self.assertEqual(held.input_signal, now)
+        self.assertEqual(total.signals[2], ToNumber(held))
+        self.assertEqual(formula.signals[1], ToNumber(now))
+        self.assertEqual([n for n in formula.closure() if n == ToNumber(now)], [ToNumber(now)])
+
+        specs = [node.to_json() for node in reversed(formula.closure())]
+        self.assertEqual(deserialize_signal(formula.id, specs), formula)
+
+    def test_only_inputs_resolve_signal_references(self) -> None:
+        chain = Blockchain("EX.A")
+        for key in (chain.block_number.id, Constant(1).id):
+            scalar = ExternalScalar("EX.B", key)
+            self.assertEqual(deserialize_signal(scalar.id, [scalar.to_json(), chain.to_json()]), scalar)
+        for ref in (chain.id, f"{chain.id}.bogus"):
+            with self.assertRaisesRegex(ValueError, "block_number.*log_index"):
+                deserialize_signal(ref, [chain.to_json()])
+
+    def test_saved_inputs_must_be_signal_ids(self) -> None:
+        from monte.signals import Signal
+
+        for signal in (
+            Signal("PreviousPacket", {"input_signal": 2}),
+            Signal("Expression", {"expression": "s0", "signals": [2]}),
+        ):
+            with self.subTest(signal=signal.name), self.assertRaisesRegex(ValueError, "signal id"):
+                deserialize_signal_closure([signal.to_json()])
 
     def test_deserialize_rejects_id_mismatch(self) -> None:
         midpoint = Midpoint("COINBASE.MONUSD")

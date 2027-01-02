@@ -9,7 +9,7 @@ use monte_actors::{
 };
 use monte_config::{FeedSettings, SignalConfig, StrategyConfig};
 use monte_core::{
-    ActorId, BookEvent, BookLevel, InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId,
+    ActorId, BookEvent, BookLevel, InternalOrderId, OrderType, Side, SignalId, TimeInForce, VenueOrderId,
 };
 use monte_execution::{
     BatchSendError, CancelOrderIdentifier, CancelOrderRequest, ExecutionError, ExecutionVenue,
@@ -5238,8 +5238,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
 
 #[test]
 fn engine_uses_strategy_pnl_mark_signal() {
-    let config = StrategyConfig::from_json(
-        r#"
+    let json = r#"
         {
           "actors": [
             {
@@ -5287,10 +5286,8 @@ fn engine_uses_strategy_pnl_mark_signal() {
             "pnl_mark_resume_delay_seconds": 0
           }
         }
-        "#,
-    )
-    .unwrap();
-
+        "#;
+    let config = StrategyConfig::from_json(json).unwrap();
     let strategy_pnl_engine = StrategyEngine::from_config(
         &config,
         &RuntimeBuildOptions::new(0.01),
@@ -5305,6 +5302,51 @@ fn engine_uses_strategy_pnl_mark_signal() {
             .values()
             .all(|signal| signal == &SignalId::from("Midpoint:pnl"))
     );
+}
+
+#[test]
+fn a_strategy_cannot_name_an_unknown_signal_or_output() {
+    let base = serde_json::json!({
+        "actors": [{
+            "id": "Quoter:q", "type": "Quoter", "valuation": "Midpoint:m",
+            "instrument": "KURU2.MONUSDC", "quantity": 1000,
+            "iterations_widen": 4, "iterations_max": 8, "baseline_edge_bps": 2,
+            "prop_skew_entry": 0.3, "prop_skew_exit": 0.15, "prop_maintain": 0.1
+        }],
+        "signals": [{"id": "Midpoint:m", "type": "Midpoint", "instrument": "KURU2.MONUSDC"}],
+        "feeds": [{"instrument": "KURU2.MONUSDC"}],
+        "pnl_monitor_params": {"drawdown_reduce": 500, "drawdown_shutdown": 1000}
+    });
+    let build = |raw: &Value| {
+        StrategyEngine::from_config(
+            &StrategyConfig::from_json(&raw.to_string()).unwrap(),
+            &RuntimeBuildOptions::new(0.01),
+            &SignalRegistry::with_builtins(),
+        )
+        .map(drop)
+        .map_err(|error| error.to_string())
+    };
+    build(&base).unwrap();
+    for name in ["Midpoint:missing", "Midpoint:m.price"] {
+        for field in [
+            "valuation", "bid_valuation", "ask_valuation", "baseline_edge_bps",
+            "pnl_mark_signal", "order_reference_price",
+        ] {
+            let mut raw = base.clone();
+            let owner = if matches!(field, "pnl_mark_signal" | "order_reference_price") {
+                &mut raw
+            } else {
+                &mut raw["actors"][0]
+            };
+            owner[field] = name.into();
+            let error = build(&raw).unwrap_err();
+            assert!(error.contains(field) && error.contains(name), "{field}: {error}");
+        }
+        let mut raw = base.clone();
+        raw["order_reference_price"] = serde_json::json!({"KURU2.MONUSDC": name});
+        let error = build(&raw).unwrap_err();
+        assert!(error.contains("order_reference_price") && error.contains(name), "{error}");
+    }
 }
 
 /// With no `pnl_mark_signal`, a Quoter priced off a reference still marks its
@@ -5469,6 +5511,42 @@ fn engine_accepts_instrument_pnl_mark_signal_map() {
             ),
         ])
     );
+}
+
+#[test]
+fn ofi_valuation_prices_the_strategy_on_book_updates() {
+    let config = StrategyConfig::from_json(r#"{
+        "actors": [{
+            "id": "Quoter:engine", "type": "Quoter", "instrument": "KURU1.MONUSDC",
+            "valuation": "LinearCombination:fair", "quantity": 1000,
+            "iterations_widen": 50, "iterations_max": 100, "baseline_edge_bps": 2,
+            "prop_skew_entry": 0.5, "prop_skew_exit": 0.25, "prop_maintain": 0.3
+        }],
+        "signals": [
+            {"id":"Midpoint:mid","type":"Midpoint","instrument":"KURU1.MONUSDC"},
+            {"id":"BookDiff:book","type":"BookDiff",
+             "instrument":"KURU1.MONUSDC","unit":"base","band_bps":0},
+            {"id":"OFINet:ofi","type":"OFINet","diff":"BookDiff:book"},
+            {"id":"LinearCombination:fair","type":"LinearCombination",
+             "signals":["Midpoint:mid","OFINet:ofi"],"weights":[1,0.1]}
+        ],
+        "pnl_mark_signal":"LinearCombination:fair",
+        "feeds": [{"instrument":"KURU1.MONUSDC"}],
+        "pnl_monitor_params": {"drawdown_reduce":500,"drawdown_shutdown":1500}
+    }"#).unwrap();
+    let mut engine = StrategyEngine::from_config(
+        &config, &RuntimeBuildOptions::new(0.01), &SignalRegistry::with_builtins(),
+    ).unwrap();
+    let instrument = InstrumentId::from("KURU1.MONUSDC");
+    engine.on_market_data_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
+        1, instrument.clone(), vec![FeedBookLevel::aggregate(99., 10.)],
+        vec![FeedBookLevel::aggregate(101., 10.)],
+    ))).unwrap();
+    let cycle = engine.on_book_update(
+        instrument.clone(), BookUpdate::new(2, Side::Buy, 99., 10., 15.),
+    ).unwrap();
+    // A five-unit addition to the bid raises the valuation by 0.5.
+    assert_eq!(cycle.pnl_mark_values.unwrap()[&instrument], 100.5);
 }
 
 fn quoter_config(actor_id: &str) -> StrategyConfig {
