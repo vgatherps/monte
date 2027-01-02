@@ -12,7 +12,7 @@ use monte_engine::{
     MarketDataPacket, MarketDataUpdate, SourceExchange, VenueEventLoop,
 };
 use monte_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
-use monte_signals::{SignalNotification, SignalRegistry, SignalSnapshot, SignalValue};
+use monte_signals::{SignalNotification, SignalRegistry, ValueRef};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::{Value as JsonValue, json};
@@ -65,8 +65,8 @@ struct TraceFrame {
     update: Option<TraceUpdate>,
     book: TraceBook,
     books: Vec<TraceBook>,
-    signals: BTreeMap<String, TraceSignalSnapshot>,
-    notifications: Vec<TraceNotification>,
+    signals: BTreeMap<String, TraceSignalRecord>,
+    notifications: Vec<SignalNotification>,
 }
 
 #[derive(Serialize)]
@@ -138,17 +138,10 @@ struct TraceBookLevel {
 }
 
 #[derive(Serialize)]
-struct TraceSignalSnapshot {
+struct TraceSignalRecord {
     is_valid: bool,
     formatted: String,
     value: JsonValue,
-}
-
-#[derive(Serialize)]
-struct TraceNotification {
-    id: String,
-    value_dirty: bool,
-    validity_changed: bool,
 }
 
 impl HistoricalSignalTraceRun {
@@ -299,8 +292,8 @@ impl HistoricalSignalTraceRun {
             let update_in_range = timestamp_ns >= self.start_ns && timestamp_ns < self.end_ns;
             let trace_update = trace_update(&update, &self.market_data);
             self.market_data.on_update_into(update, &mut cycles);
-            let notifications = trace_cycle_notifications(&cycles);
             if update_in_range {
+                let notifications = cycles.drain(..).flat_map(MarketDataEngineCycle::into_signal_notifications).collect();
                 frames.push(self.trace_frame(
                     *frame_index,
                     "market_update",
@@ -317,7 +310,7 @@ impl HistoricalSignalTraceRun {
             }
         }
 
-        let notifications = trace_notifications(&self.market_data.on_before_end_of_packet());
+        let notifications = self.market_data.on_before_end_of_packet();
         if packet_in_range {
             frames.push(self.trace_frame(
                 *frame_index,
@@ -349,14 +342,8 @@ impl HistoricalSignalTraceRun {
         book_depths: &BTreeMap<InstrumentId, usize>,
     ) {
         let timestamp_ns = tick.timestamp_ns;
-        let mut notifications = trace_notifications(
-            &self
-                .market_data
-                .on_time_clock(timestamp_ns, &tick.time_clock_intervals_ns),
-        );
-        notifications.extend(trace_notifications(
-            &self.market_data.on_before_end_of_packet(),
-        ));
+        let mut notifications = self.market_data.on_time_clock(timestamp_ns, &tick.time_clock_intervals_ns);
+        self.market_data.on_before_end_of_packet_into(&mut notifications);
         if timestamp_ns >= self.start_ns && timestamp_ns < self.end_ns {
             frames.push(self.trace_frame(
                 *frame_index,
@@ -373,9 +360,7 @@ impl HistoricalSignalTraceRun {
             *frame_index += 1;
         }
 
-        let mut cleanup_notifications = self.market_data.on_time_clock_cleanup();
-        cleanup_notifications.extend(self.market_data.on_after_packet());
-        drop(cleanup_notifications);
+        self.market_data.on_after_packet();
     }
 
     fn trace_frame(
@@ -387,7 +372,7 @@ impl HistoricalSignalTraceRun {
         packet_update_count: usize,
         timestamp_ns: Timestamp,
         update: Option<TraceUpdate>,
-        notifications: Vec<TraceNotification>,
+        notifications: Vec<SignalNotification>,
         book_depth: usize,
         book_depths: &BTreeMap<InstrumentId, usize>,
     ) -> TraceFrame {
@@ -715,26 +700,26 @@ fn trace_book_level(level: &BookLevel) -> TraceBookLevel {
 fn trace_signal_snapshots(
     engine: &MarketDataEngine,
     signal_ids: &[SignalId],
-) -> BTreeMap<String, TraceSignalSnapshot> {
+) -> BTreeMap<String, TraceSignalRecord> {
     signal_ids
         .iter()
         .map(|id| {
             (
                 id.to_string(),
-                trace_signal_snapshot(engine.signal_snapshot(id)),
+                trace_signal_snapshot(engine.signal(id)),
             )
         })
         .collect()
 }
 
-fn trace_signal_snapshot(snapshot: Option<SignalSnapshot>) -> TraceSignalSnapshot {
+fn trace_signal_snapshot(snapshot: Option<ValueRef<'_>>) -> TraceSignalRecord {
     match snapshot {
-        Some(snapshot) if snapshot.is_valid => TraceSignalSnapshot {
+        Some(snapshot) => TraceSignalRecord {
             is_valid: true,
-            formatted: format_signal_value(&snapshot.value),
-            value: signal_value_json(&snapshot.value),
+            formatted: format_signal_value(snapshot),
+            value: signal_value_json(snapshot),
         },
-        Some(_) | None => TraceSignalSnapshot {
+        None => TraceSignalRecord {
             is_valid: false,
             formatted: String::new(),
             value: JsonValue::Null,
@@ -742,30 +727,10 @@ fn trace_signal_snapshot(snapshot: Option<SignalSnapshot>) -> TraceSignalSnapsho
     }
 }
 
-fn signal_value_json(value: &SignalValue) -> JsonValue {
+fn signal_value_json(value: ValueRef<'_>) -> JsonValue {
     match value {
-        SignalValue::Number(value) => json!(value),
-        SignalValue::Integer(value) => json!(value.to_string()),
-        SignalValue::Text(value) => json!(value),
-    }
-}
-
-fn trace_cycle_notifications(cycles: &[MarketDataEngineCycle]) -> Vec<TraceNotification> {
-    cycles
-        .iter()
-        .flat_map(MarketDataEngineCycle::signal_notifications)
-        .map(trace_notification)
-        .collect()
-}
-
-fn trace_notifications(notifications: &[SignalNotification]) -> Vec<TraceNotification> {
-    notifications.iter().map(trace_notification).collect()
-}
-
-fn trace_notification(notification: &SignalNotification) -> TraceNotification {
-    TraceNotification {
-        id: notification.id.to_string(),
-        value_dirty: notification.update.value_dirty,
-        validity_changed: notification.update.validity_changed,
+        ValueRef::Number(value) => json!(value),
+        ValueRef::Integer(value) => json!(value.to_string()),
+        ValueRef::Text(value) => json!(value),
     }
 }

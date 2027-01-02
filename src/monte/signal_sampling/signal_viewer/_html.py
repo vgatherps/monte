@@ -1825,10 +1825,14 @@ function actionOrderStyle(action) {{
   return action?.order_type ? String(action.order_type).toUpperCase() : "";
 }}
 
+function fairValueText(record) {{
+  return record.fair_value_is_valid === false ? "invalid" : formatActionNumber(record.fair_value);
+}}
+
 function actionMetaText(action) {{
   const pieces = [];
   const internalOrderId = internalOrderText(action);
-  const fairValue = formatActionNumber(action.fair_value);
+  const fairValue = fairValueText(action);
   if (internalOrderId) pieces.push(internalOrderId);
   if (fairValue) pieces.push(`fv ${{fairValue}}`);
   return pieces.join(" | ");
@@ -1853,7 +1857,7 @@ function responseMetaText(response) {{
   const pieces = [];
   const internalOrderId = internalOrderText(response);
   const remaining = formatActionNumber(response.remaining_quantity);
-  const fairValue = formatActionNumber(response.fair_value);
+  const fairValue = fairValueText(response);
   if (internalOrderId) pieces.push(internalOrderId);
   if (remaining) pieces.push(`rem ${{remaining}}`);
   if (fairValue) pieces.push(`fv ${{fairValue}}`);

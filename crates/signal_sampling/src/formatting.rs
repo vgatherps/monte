@@ -1,6 +1,6 @@
 use monte_config::{SignalConfig, SignalSamplingConfig};
 use monte_core::{SignalId, Timestamp};
-use monte_signals::{SignalSnapshot, SignalValue};
+use monte_signals::ValueRef;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value as JsonValue;
 use std::collections::BTreeMap;
@@ -154,31 +154,31 @@ pub(crate) fn timestamp_iso(timestamp_ns: Timestamp) -> String {
 /// as many as an `f64` reliably holds, so it keeps the value while dropping
 /// last-bit arithmetic noise: an average of trades at 1582.26 is written as
 /// `1582.26`, not `1582.2599999999998`.
-pub(crate) fn format_signal_value(value: &SignalValue) -> String {
+pub(crate) fn format_signal_value(value: ValueRef<'_>) -> String {
     let mut out = String::new();
     write_signal_value(&mut out, value);
     out
 }
 
 /// Appends [`format_signal_value`]'s text for `value` to `out`.
-pub(crate) fn write_signal_value(out: &mut String, value: &SignalValue) {
+pub(crate) fn write_signal_value(out: &mut String, value: ValueRef<'_>) {
     match value {
-        SignalValue::Number(value) => write_number(out, *value),
-        SignalValue::Integer(value) => {
+        ValueRef::Number(value) => write_number(out, value),
+        ValueRef::Integer(value) => {
             write!(out, "{value}").expect("write to String");
         }
-        SignalValue::Text(value) => out.push_str(value),
+        ValueRef::Text(value) => out.push_str(value),
     }
 }
 
 /// Appends the RFC 4180 CSV cell text for `value` to `out`.
-pub(crate) fn write_csv_signal_value(out: &mut String, value: &SignalValue) {
+pub(crate) fn write_csv_signal_value(out: &mut String, value: ValueRef<'_>) {
     match value {
-        SignalValue::Number(value) => write_number(out, *value),
-        SignalValue::Integer(value) => {
+        ValueRef::Number(value) => write_number(out, value),
+        ValueRef::Integer(value) => {
             write!(out, "{value}").expect("write to String");
         }
-        SignalValue::Text(value) => {
+        ValueRef::Text(value) => {
             let mut buf = Vec::with_capacity(value.len());
             monte_post_trade::write_csv_field(&mut buf, value).expect("write to Vec");
             out.push_str(std::str::from_utf8(&buf).expect("CSV field is valid UTF-8"));
@@ -437,29 +437,23 @@ pub(crate) struct CellCache {
 
 impl CellCache {
     // Only numeric cells populate this cache. Other kinds require rendering.
-    pub(crate) fn matches_number(&self, snapshot: Option<&SignalSnapshot>) -> bool {
-        matches!(snapshot, Some(SignalSnapshot {
-            value: SignalValue::Number(value),
-            is_valid: true,
-        }) if self.bits == Some(value.to_bits()))
+    pub(crate) fn matches_number(&self, snapshot: Option<ValueRef<'_>>) -> bool {
+        matches!(snapshot, Some(ValueRef::Number(value)) if self.bits == Some(value.to_bits()))
     }
 
     /// Appends [`write_signal_snapshot`]'s text for `snapshot` to `out`.
-    pub(crate) fn write(&mut self, out: &mut String, snapshot: Option<&SignalSnapshot>) {
-        match snapshot.filter(|snapshot| snapshot.is_valid) {
-            Some(SignalSnapshot {
-                value: SignalValue::Number(value),
-                ..
-            }) => {
+    pub(crate) fn write(&mut self, out: &mut String, snapshot: Option<ValueRef<'_>>) {
+        match snapshot {
+            Some(ValueRef::Number(value)) => {
                 let bits = value.to_bits();
                 if self.bits != Some(bits) {
                     self.text.clear();
-                    write_number(&mut self.text, *value);
+                    write_number(&mut self.text, value);
                     self.bits = Some(bits);
                 }
                 out.push_str(&self.text);
             }
-            Some(snapshot) => write_csv_signal_value(out, &snapshot.value),
+            Some(snapshot) => write_csv_signal_value(out, snapshot),
             None => {}
         }
     }
@@ -469,9 +463,9 @@ impl CellCache {
 /// when it is missing or invalid. [`CellCache::write`] does this for every
 /// cell; this uncached form is what it is tested against.
 #[cfg(test)]
-fn write_signal_snapshot(out: &mut String, snapshot: Option<&SignalSnapshot>) {
-    if let Some(snapshot) = snapshot.filter(|snapshot| snapshot.is_valid) {
-        write_csv_signal_value(out, &snapshot.value);
+fn write_signal_snapshot(out: &mut String, snapshot: Option<ValueRef<'_>>) {
+    if let Some(snapshot) = snapshot {
+        write_csv_signal_value(out, snapshot);
     }
 }
 
@@ -480,55 +474,39 @@ mod tests {
     use super::{
         CellCache, write_number, write_number_exact, write_number_reparsed, write_signal_snapshot,
     };
-    use monte_signals::{SignalSnapshot, SignalValue};
+    use monte_signals::ValueRef;
 
     #[test]
     fn section_reuse_requires_valid_numeric_cells_with_identical_bits() {
-        let number = |value, is_valid| SignalSnapshot {
-            value: SignalValue::Number(value),
-            is_valid,
-        };
         let mut cache = CellCache::default();
-        let zero = number(0.0, true);
-        assert!(!cache.matches_number(Some(&zero)));
-        cache.write(&mut String::new(), Some(&zero));
-        assert!(cache.matches_number(Some(&zero)));
-        assert!(!cache.matches_number(Some(&number(-0.0, true))));
-        assert!(!cache.matches_number(Some(&number(0.0, false))));
+        let zero = ValueRef::Number(0.0);
+        assert!(!cache.matches_number(Some(zero)));
+        cache.write(&mut String::new(), Some(zero));
+        assert!(cache.matches_number(Some(zero)));
+        assert!(!cache.matches_number(Some(ValueRef::Number(-0.0))));
         assert!(!cache.matches_number(None));
-        assert!(!cache.matches_number(Some(&SignalSnapshot {
-            value: SignalValue::Integer(0),
-            is_valid: true,
-        })));
+        assert!(!cache.matches_number(Some(ValueRef::Integer(0))));
     }
 
     #[test]
     fn a_cached_cell_writes_what_formatting_the_snapshot_writes() {
-        let number = |value: f64, is_valid: bool| SignalSnapshot {
-            value: SignalValue::Number(value),
-            is_valid,
-        };
         let snapshots = [
-            Some(number(1582.2599999999998, true)),
-            Some(number(1582.2599999999998, true)),
-            Some(number(1582.2599999999998, false)),
+            Some(ValueRef::Number(1582.2599999999998)),
+            Some(ValueRef::Number(1582.2599999999998)),
             None,
-            Some(number(1582.2599999999998, true)),
-            Some(number(0.0, true)),
-            Some(number(-0.0, true)),
-            Some(SignalSnapshot {
-                value: SignalValue::Integer(7),
-                is_valid: true,
-            }),
-            Some(number(-0.0, true)),
-            Some(number(0.1 + 0.2, true)),
+            Some(ValueRef::Number(1582.2599999999998)),
+            Some(ValueRef::Number(0.0)),
+            Some(ValueRef::Number(-0.0)),
+            Some(ValueRef::Integer(7)),
+            Some(ValueRef::Number(-0.0)),
+            Some(ValueRef::Number(0.1 + 0.2)),
         ];
         let mut cache = CellCache::default();
-        for snapshot in &snapshots {
+        for snapshot in snapshots {
             let mut cached = String::from("prefix");
-            cache.write(&mut cached, snapshot.as_ref());
+            cache.write(&mut cached, snapshot);
             let mut direct = String::from("prefix");
-            write_signal_snapshot(&mut direct, snapshot.as_ref());
+            write_signal_snapshot(&mut direct, snapshot);
             assert_eq!(cached, direct, "{snapshot:?}");
         }
     }
@@ -544,14 +522,11 @@ mod tests {
             ("line1\r\nline2", "\"line1\r\nline2\""),
         ];
         for (raw, expected) in cases {
-            let snapshot = SignalSnapshot {
-                value: SignalValue::Text(raw.to_owned()),
-                is_valid: true,
-            };
+            let snapshot = ValueRef::Text(raw);
             let mut cell = String::new();
-            cache.write(&mut cell, Some(&snapshot));
+            cache.write(&mut cell, Some(snapshot));
             assert_eq!(cell, expected, "raw={raw:?}");
-            assert_eq!(super::format_signal_value(&snapshot.value), raw);
+            assert_eq!(super::format_signal_value(snapshot), raw);
         }
     }
 

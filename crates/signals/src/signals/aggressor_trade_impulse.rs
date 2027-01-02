@@ -548,9 +548,10 @@ mod tests {
             inst,
             PublicTradeUpdate::TradeUpdate(TradeUpdate::new(1, Side::Buy, 10.0, 3.0)),
         );
-        first.register_feed_index(0, &InstrumentId::from(inst));
+        let mut feed = monte_feed::Feed::new(inst);
+        first.apply_feed_subscriptions(&mut feed);
         first.on_market_data_update(&event);
-        first.on_market_data_update_for_feed_into(0, &event, &mut Vec::new());
+        first.on_market_data_update_for_feed_into(Some(&feed), &event, &mut Vec::new());
         second.on_market_data_update(&event);
         for (graph, count) in [(&first, 2.0), (&second, 1.0)] {
             assert_eq!(

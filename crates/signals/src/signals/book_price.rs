@@ -384,7 +384,7 @@ mod tests {
             let instrument = InstrumentId::from(INSTRUMENT);
             let own = OwnRestingOrders::from_orders(ours);
             let notifications = graph.set_own_resting_orders(&instrument, own, Some(&feed));
-            assert_notification(&notifications, &excluding, true, false);
+            assert_notification(&notifications, &excluding);
             assert_eq!(notifications.len(), 1, "{name}: {notifications:?}");
             assert_eq!(value(&graph, &excluding), before, "{name}");
         }
@@ -468,6 +468,12 @@ mod tests {
     /// The graph copies no levels for a depth price: it walks the feed.
     #[test]
     fn depth_prices_keep_no_copy_of_the_book() {
-        assert!(graph(&depth_prices()).context.adjusted_books.is_empty());
+        assert!(
+            graph(&depth_prices())
+                .engine
+                .context
+                .adjusted_books
+                .is_empty()
+        );
     }
 }

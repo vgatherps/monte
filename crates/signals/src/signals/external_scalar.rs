@@ -156,7 +156,7 @@ mod tests {
 
         // First finite value transitions invalid -> valid.
         let notes = apply_scalar(&mut runtime, &mut feed, 2, "alpha", Some(1.5));
-        assert_notification(&notes, "ExternalScalar:alpha", true, true);
+        assert_notification(&notes, "ExternalScalar:alpha");
         assert!(runtime.is_valid(&id));
         assert_signal_number_close(&runtime, "ExternalScalar:alpha", 1.5);
 
@@ -172,7 +172,7 @@ mod tests {
 
         // Explicit None invalidates while retaining previous value slot.
         let notes = apply_scalar(&mut runtime, &mut feed, 5, "alpha", None);
-        assert_notification(&notes, "ExternalScalar:alpha", false, true);
+        assert_notification(&notes, "ExternalScalar:alpha");
         assert!(!runtime.is_valid(&id));
 
         // Non-finite (NaN / Inf) stays invalid.
@@ -185,7 +185,7 @@ mod tests {
 
         // Recovery with a new value marks both value and validity changed.
         let notes = apply_scalar(&mut runtime, &mut feed, 8, "alpha", Some(2.25));
-        assert_notification(&notes, "ExternalScalar:alpha", true, true);
+        assert_notification(&notes, "ExternalScalar:alpha");
         assert!(runtime.is_valid(&id));
         assert_signal_number_close(&runtime, "ExternalScalar:alpha", 2.25);
     }
@@ -250,32 +250,32 @@ mod tests {
 
         // First update seeds ExternalScalar, Expression, EMA (alpha=0.5, first sample = 10.0), LinearCombination.
         let notes = apply_scalar(&mut runtime, &mut feed, 1, "fair", Some(10.0));
-        assert_notification(&notes, "ExternalScalar:s", true, true);
-        assert_notification(&notes, "Expression:doubled", true, true);
-        assert_notification(&notes, "EMA:smoothed", true, true);
-        assert_notification(&notes, "LinearCombination:blend", true, true);
+        assert_notification(&notes, "ExternalScalar:s");
+        assert_notification(&notes, "Expression:doubled");
+        assert_notification(&notes, "EMA:smoothed");
+        assert_notification(&notes, "LinearCombination:blend");
         assert_signal_number_close(&runtime, "Expression:doubled", 20.0);
         assert_signal_number_close(&runtime, "EMA:smoothed", 10.0);
         assert_signal_number_close(&runtime, "LinearCombination:blend", 15.0);
 
         // Second update: doubled=24.0, EMA=0.5*12 + 0.5*10 = 11.0, blend=17.5.
         let notes = apply_scalar(&mut runtime, &mut feed, 2, "fair", Some(12.0));
-        assert_notification(&notes, "ExternalScalar:s", true, false);
+        assert_notification(&notes, "ExternalScalar:s");
         assert_signal_number_close(&runtime, "Expression:doubled", 24.0);
         assert_signal_number_close(&runtime, "EMA:smoothed", 11.0);
         assert_signal_number_close(&runtime, "LinearCombination:blend", 17.5);
 
         // Invalidation propagates to Expression and LinearCombination.
         let notes = apply_scalar(&mut runtime, &mut feed, 3, "fair", None);
-        assert_notification(&notes, "ExternalScalar:s", false, true);
-        assert_notification(&notes, "Expression:doubled", false, true);
-        assert_notification(&notes, "LinearCombination:blend", false, true);
+        assert_notification(&notes, "ExternalScalar:s");
+        assert_notification(&notes, "Expression:doubled");
+        assert_notification(&notes, "LinearCombination:blend");
         assert!(!runtime.is_valid(&SignalId::from("Expression:doubled")));
         assert!(!runtime.is_valid(&SignalId::from("LinearCombination:blend")));
 
         // Recovery makes everything valid again.
         let notes = apply_scalar(&mut runtime, &mut feed, 4, "fair", Some(14.0));
-        assert_notification(&notes, "ExternalScalar:s", true, true);
+        assert_notification(&notes, "ExternalScalar:s");
         assert!(runtime.is_valid(&SignalId::from("Expression:doubled")));
         assert!(runtime.is_valid(&SignalId::from("LinearCombination:blend")));
         assert_signal_number_close(&runtime, "Expression:doubled", 28.0);

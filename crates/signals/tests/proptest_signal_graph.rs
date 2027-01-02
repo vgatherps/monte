@@ -1,12 +1,12 @@
 //! Property tests for multi-hop `SignalGraph` DAGs under extreme/degenerate
 //! market updates (tiny/huge prices, zero/equal spreads causing division by
 //! zero in `Expression`, crossed books, and clock ticks):
-//! - No valid `SignalSnapshot` in the graph may ever hold a non-finite `f64`.
+//! - Every number read from the graph must be finite.
 
 use monte_config::SignalConfig;
 use monte_core::{Side, SignalId};
 use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
-use monte_signals::{SignalGraph, SignalRegistry, SignalValue};
+use monte_signals::{SignalGraph, SignalRegistry, ValueRef};
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 
@@ -89,21 +89,13 @@ proptest! {
             graph.on_before_end_of_packet();
             graph.on_after_packet();
             graph.on_time_clock(ts, &[1_000_000_000]);
-            graph.on_time_clock_cleanup();
+            graph.on_after_packet();
 
             // Universal invariant: every valid numeric snapshot must be finite.
             for config in &configs {
                 let id = config.id.as_ref().unwrap();
-                if let Some(snap) = graph.signal_snapshot(id) {
-                    if snap.is_valid {
-                        if let SignalValue::Number(v) = snap.value {
-                            prop_assert!(
-                                v.is_finite(),
-                                "signal {:?} produced valid non-finite value {v}",
-                                id
-                            );
-                        }
-                    }
+                if let Some(ValueRef::Number(v)) = graph.signal(id) {
+                    prop_assert!(v.is_finite(), "signal {:?} produced non-finite value {v}", id);
                 }
             }
         }

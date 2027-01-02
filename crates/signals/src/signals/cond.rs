@@ -181,7 +181,7 @@ mod tests {
             TradeUpdate::new(1, Side::Buy, 10.25, 7.5),
         ));
 
-        assert_notification(&updates, "Cond:is_trade", true, false);
+        assert_notification(&updates, "Cond:is_trade");
         assert_eq!(
             runtime.signal_value(&SignalId::from("Cond:is_trade")),
             Some(SignalValue::Number(1.0))
@@ -189,7 +189,7 @@ mod tests {
 
         let updates = runtime.on_after_packet();
 
-        assert_notification(&updates, "Cond:is_trade", true, false);
+        assert_notification(&updates, "Cond:is_trade");
         assert_eq!(
             runtime.signal_value(&SignalId::from("Cond:is_trade")),
             Some(SignalValue::Number(0.0))
@@ -243,7 +243,7 @@ mod tests {
             TradeUpdate::new(1, Side::Buy, 10.25, 7.5),
         ));
 
-        assert_notification(&updates, "Cond:maybe_selected", true, true);
+        assert_notification(&updates, "Cond:maybe_selected");
         assert!(runtime.is_valid(&SignalId::from("Cond:maybe_selected")));
         assert_eq!(
             runtime.signal_value(&SignalId::from("Cond:maybe_selected")),
@@ -252,11 +252,10 @@ mod tests {
 
         let updates = runtime.on_after_packet();
 
-        assert_notification(&updates, "Cond:maybe_selected", false, true);
-        assert!(!runtime.is_valid(&SignalId::from("Cond:maybe_selected")));
+        assert_notification(&updates, "Cond:maybe_selected");
         assert_eq!(
             runtime.signal_value(&SignalId::from("Cond:maybe_selected")),
-            Some(SignalValue::Number(7.0))
+            None
         );
     }
 }

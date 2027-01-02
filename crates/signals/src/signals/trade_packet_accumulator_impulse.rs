@@ -357,7 +357,7 @@ mod tests {
         );
 
         let updates = runtime.on_after_packet();
-        assert_notification(&updates, "TradePacketAccumulatorImpulse:count", true, false);
+        assert_notification(&updates, "TradePacketAccumulatorImpulse:count");
         assert_zero_and_valid(&runtime, "TradePacketAccumulatorImpulse:count");
         assert_zero_and_valid(&runtime, "TradePacketAccumulatorImpulse:quantity");
         assert_zero_and_valid(&runtime, "TradePacketAccumulatorImpulse:signed_quantity");
@@ -436,7 +436,7 @@ mod tests {
         assert_signal_number_close(&runtime, &id("max_price"), 20.0);
 
         let updates = runtime.on_after_packet();
-        assert_notification(&updates, &id("min_price"), false, true);
+        assert_notification(&updates, &id("min_price"));
         assert_zero_and_valid(&runtime, &id("buy_notional"));
         assert!(!runtime.is_valid(&SignalId::from(id("min_price").as_str())));
         assert!(!runtime.is_valid(&SignalId::from(id("max_price").as_str())));

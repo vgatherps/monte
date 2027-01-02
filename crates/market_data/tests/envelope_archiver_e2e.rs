@@ -429,16 +429,14 @@ fn envelope_archiver_writes_segments_spool_events_and_replays_with_exact_parity(
     assert!(engine.feed_is_valid(&instrument));
     assert_eq!(
         engine
-            .signal_snapshot(&monte_core::SignalId::from("ExternalScalar:fv"))
-            .unwrap()
-            .value,
+            .signal_value(&monte_core::SignalId::from("ExternalScalar:fv"))
+            .unwrap(),
         SignalValue::Number(0.02521)
     );
     assert_eq!(
         engine
-            .signal_snapshot(&monte_core::SignalId::from("ExternalScalar:conf"))
-            .unwrap()
-            .value,
+            .signal_value(&monte_core::SignalId::from("ExternalScalar:conf"))
+            .unwrap(),
         SignalValue::Number(0.95)
     );
     assert_eq!(engine.feeds[&instrument].best_bid().unwrap().price, 0.0251);

@@ -28,7 +28,7 @@
 //!   shared price.
 
 use super::book_signal::{self, BookReader};
-use crate::own_orders::{AdjustedBook, KeptLevel};
+use crate::own_orders::{AdjustedBook, AdjustedLevel};
 use crate::{BuildError, Signal, optional_bool_param};
 use monte_config::SignalConfig;
 use monte_feed::Feed;
@@ -37,8 +37,8 @@ struct Microprice;
 
 impl BookReader for Microprice {
     fn read(&self, feed: &Feed) -> Option<f64> {
-        let bid = feed.buy_book().best().map(KeptLevel::from);
-        let ask = feed.sell_book().best().map(KeptLevel::from);
+        let bid = feed.buy_book().best().map(AdjustedLevel::from);
+        let ask = feed.sell_book().best().map(AdjustedLevel::from);
         microprice(bid, ask)
     }
 
@@ -48,7 +48,7 @@ impl BookReader for Microprice {
     }
 }
 
-fn microprice(bid: Option<KeptLevel>, ask: Option<KeptLevel>) -> Option<f64> {
+fn microprice(bid: Option<AdjustedLevel>, ask: Option<AdjustedLevel>) -> Option<f64> {
     let (bid, ask) = (bid?, ask?);
     let usable = bid.price > 0.0
         && ask.price > 0.0
@@ -195,7 +195,7 @@ mod tests {
             own(&[(Side::Buy, 100.0, 4.0), (Side::Sell, 102.0, 2.0)]),
             None,
         );
-        assert_notification(&notifications, EXCLUDING, true, false);
+        assert_notification(&notifications, EXCLUDING);
         assert!(
             notifications
                 .iter()
@@ -215,7 +215,7 @@ mod tests {
 
         // Once they are gone, the book is priced whole again.
         let notifications = graph.set_own_resting_orders(&instrument, own(&[]), None);
-        assert_notification(&notifications, EXCLUDING, true, false);
+        assert_notification(&notifications, EXCLUDING);
         assert_close(value(&graph, EXCLUDING), 608.0 / 6.0);
     }
 

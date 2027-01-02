@@ -56,10 +56,6 @@ mod tests {
         )
         .unwrap();
 
-        assert!(!runtime.is_valid(&SignalId::from("Invalid:none")));
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("Invalid:none")),
-            Some(SignalValue::Number(0.0))
-        );
+        assert_eq!(runtime.signal_value(&SignalId::from("Invalid:none")), None);
     }
 }

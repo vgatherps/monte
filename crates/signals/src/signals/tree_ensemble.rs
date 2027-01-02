@@ -636,7 +636,7 @@ mod tests {
         runtime.on_time_clock(100_000_000, &[100_000_000]);
         assert!(runtime.is_valid(&id));
         assert_signal_number_close(&runtime, "TreeEnsemble:gated", 1.0);
-        runtime.on_time_clock_cleanup();
+        runtime.on_after_packet();
 
         // Subsequent book update holds previous output until next clock tick.
         apply_book(&mut runtime, "EX.A", 14.0, 16.0); // mid = 15.0
@@ -681,13 +681,13 @@ mod tests {
 
         // Both valid: f0 = 9.5 (< 10.0 -> 1.5, < 12.0 -> -0.5), base = 0.5 => 1.5
         let updates = apply_book(&mut runtime, "EX.B", 24.0, 26.0); // midpoint = 25.0
-        assert_notification(&updates, "TreeEnsemble:m", true, true);
+        assert_notification(&updates, "TreeEnsemble:m");
         assert_signal_number_close(&runtime, "TreeEnsemble:m", 1.5);
 
         // Exact boundary f0 = 10.0: strict `<` routes RIGHT (not < 10.0), f1 = 25.0 (>= 20.0 -> 3.5);
         // tree 1: 10.0 < 12.0 -> -0.5; base = 0.5 => 3.5
         let updates = apply_book(&mut runtime, "EX.A", 9.5, 10.5);
-        assert_notification(&updates, "TreeEnsemble:m", true, false);
+        assert_notification(&updates, "TreeEnsemble:m");
         assert_signal_number_close(&runtime, "TreeEnsemble:m", 3.5);
 
         // f0 = 12.0: tree 0 right->right (3.5), tree 1 right (0.25), base = 0.5 => 4.25
@@ -747,17 +747,17 @@ mod tests {
 
         apply_book(&mut runtime, "EX.A", 11.5, 12.5); // f0 = 12.0
         let updates = apply_book(&mut runtime, "EX.B", 24.0, 26.0); // f1 = 25.0 (< 30 -> valid)
-        assert_notification(&updates, "TreeEnsemble:strict", true, true);
+        assert_notification(&updates, "TreeEnsemble:strict");
         assert_signal_number_close(&runtime, "TreeEnsemble:strict", 4.25);
 
         // Gate trips (f1 = 35.0 >= 30 -> Cond becomes invalid) -> strict ensemble invalidates
         let updates = apply_book(&mut runtime, "EX.B", 34.0, 36.0);
-        assert_notification(&updates, "TreeEnsemble:strict", false, true);
+        assert_notification(&updates, "TreeEnsemble:strict");
         assert!(!runtime.is_valid(&SignalId::from("TreeEnsemble:strict")));
 
         // Gate recovers (f1 = 19.0 < 30 -> Cond valid again) -> strict ensemble recovers
         let updates = apply_book(&mut runtime, "EX.B", 18.0, 20.0);
-        assert_notification(&updates, "TreeEnsemble:strict", true, true);
+        assert_notification(&updates, "TreeEnsemble:strict");
         assert_signal_number_close(&runtime, "TreeEnsemble:strict", 3.25);
     }
 
@@ -802,12 +802,12 @@ mod tests {
         // Tree 1: f0=15.0 -> right (leaf 0.25)
         // Total: 0.5 + 2.5 + 0.25 = 3.25
         let updates = apply_book(&mut runtime, "EX.A", 14.0, 16.0);
-        assert_notification(&updates, "TreeEnsemble:m", true, false);
+        assert_notification(&updates, "TreeEnsemble:m");
         assert_signal_number_close(&runtime, "TreeEnsemble:m", 3.25);
 
         // Now EX.B becomes valid (25.0 >= 20.0 -> leaf 3.5) -> 0.5 + 3.5 + 0.25 = 4.25
         let updates = apply_book(&mut runtime, "EX.B", 24.0, 26.0);
-        assert_notification(&updates, "TreeEnsemble:m", true, false);
+        assert_notification(&updates, "TreeEnsemble:m");
         assert_signal_number_close(&runtime, "TreeEnsemble:m", 4.25);
     }
 
@@ -1011,7 +1011,7 @@ mod tests {
 
         // After-packet resets TradeAttrImpulse to 0.0 -> TreeEnsemble should reset to 0.0
         let cleanup = runtime.on_after_packet();
-        assert_notification(&cleanup, "TreeEnsemble:imp", true, false);
+        assert_notification(&cleanup, "TreeEnsemble:imp");
         assert_signal_number_close(&runtime, "TreeEnsemble:imp", 0.0);
     }
 

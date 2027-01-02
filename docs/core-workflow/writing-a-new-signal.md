@@ -25,8 +25,8 @@ Key rules:
   idea; write a stateless or stateful Rust Signal whenever custom logic, state,
   or callback timing is cleaner.
 - **Implement `id()`, `dependencies()`, `resolve_dependencies()`, `value()`,
-  and `is_valid()`.** Every other method defaults to no subscriptions and a
-  no-op callback; override only what the behavior needs.
+  and `is_valid()`.** The default `snapshot()` reads `value()` and
+  `is_valid()`. Override only the subscriptions and callbacks you need.
 - **Read only Signals listed in `dependencies()`, and resolve every
   `Dependency`.** An unresolved one panics the first time a callback reads it.
   A dependency is not a feed subscription, and a feed subscription is not a
@@ -162,7 +162,10 @@ A Signal implements the `Signal` trait in
   that reads other Signals.
 - `value()` and `is_valid()`: the current output slots.
 
-Every other method has a default: no subscriptions, and callbacks that return
+The graph calls `snapshot()` to cache the output. If you override it, return
+the same value and validity as `(self.value(), self.is_valid())`.
+
+Subscriptions and callbacks have defaults: no subscriptions, and callbacks that return
 `SignalUpdate::none()` (except `on_multi_level_book_update`, which forwards to
 `on_book_update`). Override only what the behavior needs (see
 [Choosing The Right Callback](../concepts/signal-callbacks.md#choosing-the-right-callback)).
@@ -423,14 +426,13 @@ fn gating_clock(&self) -> Option<&SignalId> {
 The graph then skips the Signal until the trigger is on. This matters when many
 averages share one slow clock: with a one-second `TimeClock`, every book change
 between ticks would otherwise call each of them for nothing. Keep the check in
-the callbacks too, because the trigger can turn off after the graph has
-scheduled the Signal.
+the callbacks too, so that tests can compare results with and without skipping.
 
 Leave `gating_clock()` out if the Signal reacts to anything while the trigger is
 off. `BollingerBand` republishes when `num_std` changes between ticks, and
 `Aggregate` must see its `sample_signal` turn off to know when it next turns on.
 If you do return a trigger, add the Signal to the configurations in
-[`dependents/tests.rs`](../../crates/signals/src/dependents/tests.rs), which
+[`gate_tests.rs`](../../crates/signals/src/gate_tests.rs), which
 compare the graph's results with and without skipping.
 
 ### Packet-Final Signal

@@ -125,10 +125,6 @@ impl Actor for Aggressor {
             })
             .collect()
     }
-
-    fn on_signal_valid_update(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
-        Vec::new()
-    }
 }
 
 /// Whether an IOC at `limit` on `side` crosses a level the most aggressive

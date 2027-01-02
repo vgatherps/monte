@@ -65,10 +65,10 @@ The lifecycle is split by who may observe which state:
 Every phase below that says "in topological order" uses one order, fixed at
 startup by `topological_order` in `crates/signals/src/lib.rs`.
 
-- **Only Signals are ordered.** The graph holds the Signals built from the
-  config's `signals` list, and its edges are their `dependencies()`. Actors,
-  samplers, and global position projectors are outside it; they read the
-  graph after it settles and never feed back into it.
+- **Only Signals are ordered.** Each entry in the config's `signals` list is
+  a node. Each input connects an output of another node to that Signal.
+  Actors, samplers, and global position projectors read the graph after it
+  settles and never feed back into it.
 - **Dependencies come first.** A depth-first walk puts every Signal after
   everything it depends on, visiting a Signal's own dependencies in the order
   it declares them. A cycle or a missing dependency is a startup error.
@@ -76,14 +76,14 @@ startup by `topological_order` in `crates/signals/src/lib.rs`.
   Signal in ID order. IDs have the form `Type:hash` (`Expression:2e96...`,
   `Midpoint:28a5...`), so unrelated Signals run alphabetically by type, then
   by hash.
-- **Every callback list uses it.** Book, trade, before-end-of-packet,
-  after-packet, and clock subscribers, and the dependency walk, are all built
-  by walking this order. Replay and live share it.
+- **Callbacks follow this order.** For one Signal, startup runs first,
+  then `change`, then any separate callback for the current update. A method
+  subscribed to both `change` and the update runs once in that pass.
 
 What this means in practice:
 
-- Two Signals subscribed to the same feed get its callback in ID order: an
-  `Expression` before a `Midpoint`.
+- Two Signals subscribed to the same feed get its callback in ID order: a
+  `BookField` before a `Midpoint`.
 - Within one type, the order is stable but arbitrary. A parameter change
   changes the hash, which can move a Signal relative to its siblings.
 - A Signal that must see another's new value in the same callback has to
@@ -169,10 +169,12 @@ Each packet has three regions:
    impulse-style signals and recomputes their dependents. Actors do not run
    here, and signal sampling writes no sampler rows here.
 
-`TimeClock` events have no market-update region, but handlers that feed them
-into the Engine still run regions 2 and 3. So packet-scoped signals such as
-`Accumulator` react to fixed-time clock pulses in the same phase they use for
-real packets.
+`TimeClock` events have no market-update region. The clock rises to `1.0`,
+then region 2 runs as it does for a real packet. After consumers read the
+pulse, the clock falls to `0.0`. The graph propagates that change normally
+before region 3. For example, `PreviousPacket(TimeClock(...))` captures the
+zero before it publishes. A candle close is different: the clock resets in
+region 3 with the rest of the bar, so `PreviousPacket` captures the pulse.
 
 ## Market Update Processing
 
@@ -180,47 +182,37 @@ For each update, `MarketDataEngine`:
 
 1. Looks up the startup-constructed `Feed` for the update's instrument. A
    packet for an undeclared feed is an error.
-2. Applies book state to the `Feed`:
+2. Advances `now_ns` and runs time subscribers, then delivers the raw update
+   to matching market-data subscribers before changing the `Feed`.
+3. Applies the update to the `Feed`:
+   - scalar updates replace the current scalar value;
    - venue snapshots replace the book;
    - single-level book updates adjust one aggregate level;
    - multi-level book updates adjust all touched aggregate levels before any
      signal callback;
    - order-book updates add, change, or cancel order-granularity entries.
-3. For trade updates on venues where public trades lead book updates, applies
+4. For trade updates on venues where public trades lead book updates, applies
    trade impact to the local book before the trade callback. If that changes
    the book, it emits a synthetic book cycle after the trade cycle so
    book-derived signals refresh. Synthetic book cycles are marked on
    `FeedBookUpdate`. See
    [Adjusting Books for Trades](../concepts/market-data.md#adjusting-books-for-trades).
-4. Builds a `FeedBookUpdate`, `FeedMultiLevelBookUpdate`, or `FeedTradeUpdate`
-   holding the update payload and the engine's `Feed` as this step leaves it,
-   borrowed: signals read the feed in place, and nothing copies it.
-5. Dispatches to `SignalGraph`:
-   - `on_book_update` for single-level or order-level book cycles;
-   - `on_multi_level_book_update` for venue snapshots and multi-level book
-     cycles;
-   - `on_trade_update` for trade cycles.
+5. Calls the book, multi-level book, trade or scalar handlers for that
+   instrument. They see the updated `Feed`.
 
-Inside `SignalGraph`, each feed callback has two phases:
+The graph starts a pass with the callbacks subscribed to the update.
+Each published output schedules the `change` callbacks of its readers later
+in that same pass. For example, a trade callback that reads twice the latest
+trade size sees the current print, even when a separate Signal does the
+multiplication. Each callback runs at most once per pass.
 
-1. **Feed callback phase**: subscribed signals receive the feed callback in
-   topological order. Before each callback the runtime builds a fresh
-   read-only `SignalContext` from current signal values and validities.
-2. **Signal dependency phase**: the runtime walks every signal in topological
-   order exactly once. If a dependency value is dirty, the signal receives
-   `on_signal_update`; if a dependency validity changed, it then receives
-   `on_signal_valid_update`.
-
-Dirty tracking:
-
-- Value and validity are separate dirty paths: changing a value makes a signal
-  value-dirty; changing `is_valid` makes it validity-dirty.
-- Dirty bits update immediately, so signals later in the same walk react to
-  changes made earlier in it.
+Each write that changes a value or its validity wakes readers in the same
+pass. An impulse wakes them even if the value repeats. The graph reports
+each written output once per pass, by ID.
 
 Output: one or more `MarketDataEngineCycle`s, each carrying the update it
-applied (`BookCycleUpdate`, `MultiLevelBookCycleUpdate`, or
-`TradeCycleUpdate`: the instrument and payload, without the feed) and the
+applied (`BookCycleUpdate`, `MultiLevelBookCycleUpdate`,
+`TradeCycleUpdate`, or a scalar update: the instrument and payload, without the feed) and the
 ordered `SignalNotification`s emitted while processing it. A multi-level book
 message is one cycle even when it touches many price levels.
 
@@ -241,11 +233,10 @@ when all consumers need only the final valuation.
 A stateful dependent or a PnL mark keeps its inputs eager.
 Shadow live, shared replay and Signal sampling still process every update.
 
-If a deferred result is invalid, its stored number can come from an earlier
-update in the packet. The graph replays the deferred formulas on the saved
-inputs to recover that number and preserve Actor callbacks. It also takes
-this path for zero results to preserve the sign of zero. End-of-packet
-callbacks and cleanup remain separate.
+The graph runs deferred formulas once on the packet's final inputs. A
+valuation that moves away and back does not wake an Actor. If the valuation
+becomes invalid, the graph returns `None` when the Actor reads it.
+End-of-packet callbacks and cleanup remain separate.
 
 Most consumers read only a few Signals' notifications, so they install a
 filter on the graph. Live trading and simulation keep only Actor valuations
@@ -259,12 +250,14 @@ After the packet's main updates the Strategy takes these steps.
 1. Snapshot signal values.
 2. Mark strategy PnL with the configured PnL mark signal.
 3. Sync actor resting-order views from `OrderManager`.
-4. Build dirty sets from the packet's `SignalNotification`s.
-5. Visit actors in configured order.
-6. If an actor's valuation is value-dirty, call `on_signal_update`.
-7. If its validity changed, call `on_signal_valid_update`.
-8. Gate returned `OrderIntent`s through strategy mode and risk constraints.
-9. Apply accepted intents to `OrderManager`, producing venue-facing
+4. For Actor decisions, omit valuations that ended the batch where they
+   started. Two invalid snapshots count as equal. Keep all notifications
+   for PnL marks and cycle reporting.
+5. Visit Actors in configured order. Call `on_signal_update` once if any
+   input changed or the Actor's book woke it. An invalid fair value makes
+   a Quoter cancel instead of submitting orders.
+6. Gate returned `OrderIntent`s through strategy mode and risk constraints.
+7. Apply accepted intents to `OrderManager`, producing venue-facing
    `OrderRequest`s and post-trade action records.
 
 For `TimeClock` events, `StrategyEngine::on_time_clock` updates the signal
@@ -317,9 +310,10 @@ packet at that timestamp. When the clock event also fires one of the spec's
 3. EOP samplers run and append a row if any fired. A `ClockSampler` and an
    EOP sampler firing at the same timestamp share one row, with both sampler
    columns set.
-4. `MarketDataEngine::on_time_clock_cleanup` resets the `TimeClock`s to `0.0`.
-5. `MarketDataEngine::on_after_packet` runs normal cleanup, and signal
-   sampling clears its per-packet dirty signal set.
+4. `on_after_packet` first resets the fired clocks to `0.0` and runs their
+   readers' ordinary `change` handlers. It then cleans up the other impulses.
+   Sampling uses both sets of notifications for lookaheads, then clears the
+   packet's dirty set. Neither step writes another row.
 
 A `ClockSampler` event that fires no `TimeClock` interval skips that shape:
 
@@ -345,11 +339,9 @@ The caller invokes `MarketDataEngine::on_before_end_of_packet` after a
 packet's updates are processed, or, for a synthetic time-clock packet, after
 `on_time_clock` and before sampling the clock row. Inside `SignalGraph`:
 
-1. Walk signals in topological order.
-2. Call `on_before_end_of_packet` on each signal with
-   `before_end_of_packet_subscribed() == true`.
-3. Record value and validity changes.
-4. Propagate them through `on_signal_update` and `on_signal_valid_update`.
+1. Visit `on_before_end_of_packet` handlers in graph order.
+2. Settle each subscriber's inputs before calling it.
+3. Propagate its output changes to readers before consumers sample the graph.
 
 This lets signals see packet-final impulse values before cleanup.
 `Accumulator` is the main example: it adds an impulse into a rolling total or
@@ -375,20 +367,20 @@ Consumers:
 
 ## After-Packet
 
-After EOP consumers have read packet-final values, the caller invokes
-`MarketDataEngine::on_after_packet` (for a synthetic time-clock packet, after
-`on_time_clock_cleanup`). Inside `SignalGraph`:
+After EOP consumers read the packet and any clock fall has propagated,
+`on_after_packet` resets the other impulses and advances `PreviousPacket`.
+The graph handles these cleanup changes together:
 
 1. Walk signals in topological order.
-2. Call `on_after_packet` on each signal with
-   `after_packet_subscribed() == true`.
+2. Run the scheduled `on_after_packet` callbacks. A callback in an
+   inactive event scope waits for that scope’s next packet, as does a clock reset.
 3. Record value and validity changes.
-4. Recompute dependents of changed cleanup signals with
-   `on_after_packet_signal_changed`.
+4. Recompute dependents of changed cleanup signals. The graph calls
+   `on_after_packet_signal_changed` so readers can refresh without resampling.
 
-- Impulse signals reset here: `TradeAttrImpulse` and
-  `TradePacketAccumulatorImpulse` return to `0.0` after consumers have seen the
-  packet's trade values.
+- After consumers have seen the packet's trades, `TradeAttrImpulse` resets to
+  `0.0`. `TradePacketAccumulatorImpulse` invalidates `min_price` and `max_price`
+  and resets the other outputs to `0.0`.
 - Strategy actors are not called.
 - Signal sampling records after-packet notifications for lookahead
   bookkeeping, then clears its per-packet dirty set. It writes no rows.

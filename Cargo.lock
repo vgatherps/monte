@@ -1848,6 +1848,7 @@ dependencies = [
  "monte-feed",
  "proptest",
  "rustc-hash",
+ "serde",
  "serde_json",
 ]
 

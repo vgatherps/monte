@@ -177,7 +177,7 @@ mod tests {
             vec![(10.0, 7.0), (11.0, 3.0)],
         );
 
-        assert_notification(&updates, "BookField:bid_price", true, true);
+        assert_notification(&updates, "BookField:bid_price");
         assert_eq!(
             runtime.signal_value(&SignalId::from("BookField:bid_price")),
             Some(SignalValue::Number(8.0))

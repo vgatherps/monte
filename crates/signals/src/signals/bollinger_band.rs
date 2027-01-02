@@ -758,32 +758,27 @@ mod tests {
             for k in 1..=5_u64 {
                 runtime.on_time_clock(k * interval, &[interval]);
                 runtime.on_before_end_of_packet();
-                runtime.on_time_clock_cleanup();
                 runtime.on_after_packet();
             }
             let upper = runtime
-                .signal_snapshot(&SignalId::from(band_id("upper")))
+                .signal(&SignalId::from(band_id("upper")))
                 .unwrap()
-                .value
                 .as_f64()
                 .unwrap();
             let lower = runtime
-                .signal_snapshot(&SignalId::from(band_id("lower")))
+                .signal(&SignalId::from(band_id("lower")))
                 .unwrap()
-                .value
                 .as_f64()
                 .unwrap();
-            let percent_b = runtime
-                .signal_snapshot(&SignalId::from(band_id("percent_b")))
-                .unwrap();
+            let percent_b = runtime.signal(&SignalId::from(band_id("percent_b")));
             assert_eq!(
                 upper, lower,
                 "num_std={num_std}: flat series has zero width"
             );
             assert!(
-                !percent_b.is_valid,
+                percent_b.is_none(),
                 "num_std={num_std}: percent_b must stay invalid on constant price, got {:?}",
-                percent_b.value
+                percent_b
             );
         }
 
@@ -821,18 +816,15 @@ mod tests {
         apply_book(&mut runtime, "EX.A", 195.5, 196.0);
         runtime.on_time_clock(interval, &[interval]);
         runtime.on_before_end_of_packet();
-        runtime.on_time_clock_cleanup();
         runtime.on_after_packet();
         apply_book(&mut runtime, "EX.A", 196.5, 197.0);
         runtime.on_time_clock(2 * interval, &[interval]);
         runtime.on_before_end_of_packet();
-        runtime.on_time_clock_cleanup();
         runtime.on_after_packet();
         apply_book(&mut runtime, "EX.A", 195.5, 196.0);
         for k in 3..=400_u64 {
             runtime.on_time_clock(k * interval, &[interval]);
             runtime.on_before_end_of_packet();
-            runtime.on_time_clock_cleanup();
             runtime.on_after_packet();
         }
         assert!(
@@ -1000,7 +992,6 @@ mod tests {
             apply_book(&mut runtime, "EX.A", mid - 0.5, mid + 0.5);
             runtime.on_time_clock(k * interval, &[interval]);
             runtime.on_before_end_of_packet();
-            runtime.on_time_clock_cleanup();
             runtime.on_after_packet();
         }
         // No EX.B book yet, then min_std = -1, then 1 / 0.

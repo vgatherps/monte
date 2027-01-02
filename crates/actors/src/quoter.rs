@@ -202,14 +202,6 @@ impl Actor for Quoter {
         intents
     }
 
-    fn on_signal_valid_update(&self, ctx: &ActorContext) -> Vec<OrderIntent> {
-        if ctx.fair_value.is_valid {
-            Vec::new()
-        } else {
-            self.cancel_all()
-        }
-    }
-
     /// In `SubmitThenCancel`, an acknowledged order cancels the others on
     /// its side. Of several acknowledged together on one side, only the
     /// newest does: each would otherwise cancel the rest, newest included.

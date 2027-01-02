@@ -5,7 +5,7 @@ use monte_core::{InstrumentId, SignalId, Timestamp};
 use monte_market_data::funding;
 use monte_market_data::pendle::yields::{token_and_maturity, yt_interest};
 use monte_post_trade::ActionTriggerType;
-use monte_signals::SignalSnapshot;
+use monte_signals::SignalValue;
 use monte_venues::pendle::definition::PendleTokenKind;
 use std::{collections::BTreeMap, path::Path};
 
@@ -118,7 +118,7 @@ pub(super) fn settle(
     engine: &mut monte_strategy::StrategyEngine,
     venue: &monte_simulator::MultiInstrumentOrderBookExchangeSimulator,
     rows: &[(InstrumentId, Settlement)],
-    marks: &BTreeMap<SignalId, SignalSnapshot>,
+    marks: &BTreeMap<SignalId, Option<SignalValue>>,
 ) -> Result<()> {
     let mut funding_quote = 0.0;
     let mut yield_quote = 0.0;
@@ -132,8 +132,7 @@ pub(super) fn settle(
                 let price = row
                     .reference_price
                     .or_else(|| {
-                        let mark = marks.get(engine.pnl_mark_signals.get(id)?)?;
-                        mark.is_valid.then(|| mark.value.as_f64()).flatten()
+                        marks.get(engine.pnl_mark_signals.get(id)?)?.as_ref()?.as_f64()
                     })
                     .filter(|p| p.is_finite() && *p > 0.0)
                     .ok_or_else(|| {

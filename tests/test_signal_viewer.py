@@ -1183,7 +1183,7 @@ class SignalViewerTests(unittest.TestCase):
                     val: { is_valid: true, formatted: "0.008105", value: 0.008105 },
                     flat: { is_valid: true, formatted: "1.0", value: 1.0 },
                   },
-                  notifications: [{ id: "val", value_dirty: true, validity_changed: false }],
+                  notifications: [{ id: "val" }],
                 },
                 {
                   index: 2,
@@ -1375,6 +1375,20 @@ class SignalViewerTests(unittest.TestCase):
             responses.unlink()
             self.assertEqual(paths(None, None, actions), (None, fills))
             self.assertEqual(paths(None, None, None), (None, None))
+
+    def test_an_invalid_fair_value_is_not_shown_as_a_price(self) -> None:
+        shown = _run_viewer_js(
+            """
+            const records = [
+              { fair_value: 0, fair_value_is_valid: false },
+              { fair_value: 0, fair_value_is_valid: true },
+              { fair_value: 2 },
+              { fair_value: null, fair_value_is_valid: null },
+            ];
+            this.__result = [actionMetaText, responseMetaText].map(text => records.map(text));
+            """
+        )
+        self.assertEqual(shown, [["fv invalid", "fv 0", "fv 2", ""]] * 2)
 
     def test_ended_orders_leave_the_book_and_a_refused_cancel_does_not(self) -> None:
         run = self.FIXTURES / "simulations/univ4_monusdc_500_2026-11-29_074510_080000"
@@ -2360,7 +2374,7 @@ trace = {
                 for signal_id in signal_ids
             },
             "notifications": [
-                {"id": signal_id, "value_dirty": True, "validity_changed": False}
+                {"id": signal_id}
                 for signal_id in signal_ids
             ],
         },

@@ -224,7 +224,7 @@ fn expression_updates_with_trade_attr_impulse_and_resets_after_packet() {
         TradeUpdate::new(1, Side::Buy, 10.25, 7.5),
     ));
 
-    assert_notification(&updates, "Expression:is_trade", true, false);
+    assert_notification(&updates, "Expression:is_trade");
     assert_eq!(
         runtime.signal_value(&SignalId::from("Expression:is_trade")),
         Some(SignalValue::Number(1.0))
@@ -232,7 +232,7 @@ fn expression_updates_with_trade_attr_impulse_and_resets_after_packet() {
 
     let updates = runtime.on_after_packet();
 
-    assert_notification(&updates, "Expression:is_trade", true, false);
+    assert_notification(&updates, "Expression:is_trade");
     assert_eq!(
         runtime.signal_value(&SignalId::from("Expression:is_trade")),
         Some(SignalValue::Number(0.0))
@@ -262,7 +262,7 @@ fn transforms_recover_on_validity_only_updates() {
             &feed,
             TradeUpdate::new(ts, Side::Buy, 100.0, 1.0),
         ));
-        assert_notification(&updates, "Expression:bounded", ts == 1, true);
+        assert_notification(&updates, "Expression:bounded");
         // tanh(ln(2)) = (4 - 1) / (4 + 1).
         crate::test_support::assert_signal_number_close(&runtime, "Expression:bounded", 0.6);
         runtime.on_after_packet();
@@ -466,7 +466,8 @@ fn nan_and_inf_invalidate_comparisons_not_sign_and_clamp() {
 
 #[test]
 fn math_functions_handle_extremes_and_invalid_intermediates() {
-    let ctx = SignalContext::new(Default::default(), vec![]);
+    let services = crate::context::SignalContext::new(Default::default());
+    let ctx = SignalContext::empty(&services);
     let eval = |formula| parse_expression(formula).unwrap().eval(&ctx, &[]);
 
     assert_eq!(eval("expm1(1e-20)"), Some(1e-20));

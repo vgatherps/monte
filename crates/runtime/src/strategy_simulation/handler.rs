@@ -12,7 +12,7 @@ use monte_core::{BookEvent, InstrumentId, SignalId, Timestamp};
 use monte_engine::{ClockTick, EventLoopHandler, MarketDataEngine, MarketDataPacket};
 use monte_execution::{ExecutionVenue, OrderEvent, OrderRequest};
 use monte_post_trade::ActionTriggerType;
-use monte_signals::{SignalNotification, SignalSnapshot};
+use monte_signals::{SignalNotification, SignalValue};
 use monte_simulator::{MultiInstrumentOrderBookExchangeSimulator, SimulatorTimeline};
 use monte_strategy::{
     ReplayTrigger, SharedFeeds, StrategyEngineCycle, StrategyEngineOrderEventCycle,
@@ -560,8 +560,8 @@ impl SimulationStrategyCase {
     fn seen<'a>(
         &self,
         deferred: &'a BTreeMap<Timestamp, DeferredNotifications>,
-        current: &'a BTreeMap<SignalId, SignalSnapshot>,
-    ) -> &'a BTreeMap<SignalId, SignalSnapshot> {
+        current: &'a BTreeMap<SignalId, Option<SignalValue>>,
+    ) -> &'a BTreeMap<SignalId, Option<SignalValue>> {
         self.pending_since
             .map_or(current, |start| &deferred[&start].fair_values)
     }
@@ -594,7 +594,7 @@ impl SimulationStrategyCase {
         &mut self,
         timestamp: Timestamp,
         cycle: &mut StrategyEngineCycle,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         shared_marks: Option<&BTreeMap<InstrumentId, f64>>,
     ) {
         record_latest_metrics_and_state(
@@ -625,7 +625,7 @@ impl SimulationStrategyCase {
         &mut self,
         context: &str,
         fallback_timestamp: Timestamp,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<()> {
         let cycles = self.poll_venue_with_context(context, fair_values, books)?;
@@ -638,7 +638,7 @@ impl SimulationStrategyCase {
     fn poll_venue_with_context(
         &mut self,
         context: &str,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>> {
         self.runner
@@ -655,7 +655,7 @@ impl SimulationStrategyCase {
         &mut self,
         context: &str,
         events: Vec<OrderEvent>,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>> {
         self.runner
@@ -672,7 +672,7 @@ impl SimulationStrategyCase {
         &mut self,
         cycle: &StrategyEngineOrderEventCycle,
         fallback_timestamp: Timestamp,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<()> {
         count_order_requests(
@@ -715,7 +715,7 @@ impl SimulationStrategyCase {
         Ok(())
     }
 
-    fn record_latest_pnl_marks_from(&mut self, fair_values: &BTreeMap<SignalId, SignalSnapshot>) {
+    fn record_latest_pnl_marks_from(&mut self, fair_values: &BTreeMap<SignalId, Option<SignalValue>>) {
         if let Some(valuations) = self.runner.engine.pnl_mark_values_from(fair_values) {
             self.last_pnl_marks = Some(valuations);
         }
@@ -740,7 +740,7 @@ struct DeferredNotifications {
     before: ValuationBatch,
     /// The signals before that deadline, which these cases still read: alone,
     /// their clock would not have moved.
-    fair_values: BTreeMap<SignalId, SignalSnapshot>,
+    fair_values: BTreeMap<SignalId, Option<SignalValue>>,
     notifications: Vec<SignalNotification>,
     waiting: usize,
 }
@@ -792,7 +792,7 @@ impl DeadlineWakeup {
 #[derive(Default)]
 struct DueCases {
     due: Vec<bool>,
-    before: Option<BTreeMap<SignalId, SignalSnapshot>>,
+    before: Option<BTreeMap<SignalId, Option<SignalValue>>>,
 }
 
 /// The cases of a batch that take the same events: the packets of the same
@@ -949,13 +949,13 @@ impl CaseGroup {
     pub(super) fn fair_value_snapshots(
         &self,
         shared: &SharedReplay,
-    ) -> BTreeMap<SignalId, SignalSnapshot> {
+    ) -> BTreeMap<SignalId, Option<SignalValue>> {
         shared
             .market_data
             .signal_snapshots_for(&self.fair_value_signal_ids)
     }
 
-    fn snapshots(&self, shared: &mut SharedReplay) -> BTreeMap<SignalId, SignalSnapshot> {
+    fn snapshots(&self, shared: &mut SharedReplay) -> BTreeMap<SignalId, Option<SignalValue>> {
         #[cfg(feature = "profiling")]
         let start = profile_start(shared.profile.enabled());
         let snapshots = self.fair_value_snapshots(shared);
@@ -1302,7 +1302,7 @@ impl CaseGroup {
         shared: &mut SharedReplay,
         timestamp: Timestamp,
         cycles: &mut [Option<StrategyEngineCycle>],
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         shared_marks: Option<&BTreeMap<InstrumentId, f64>>,
     ) {
         #[cfg(not(feature = "profiling"))]
@@ -1350,14 +1350,14 @@ impl CaseGroup {
         packet_trigger: Option<&ReplayTrigger>,
         mut cycles: Vec<Option<StrategyEngineCycle>>,
         shared_marks: Option<&BTreeMap<InstrumentId, f64>>,
-        fair_values: BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: BTreeMap<SignalId, Option<SignalValue>>,
     ) -> Result<()> {
         self.valuation_batch.capture(&shared.market_data);
         let tail_notifications = shared.end_packet_for(self.scope);
         let tail_notifications = self
             .valuation_batch
             .actor_notifications(&shared.market_data, tail_notifications);
-        if !tail_notifications.iter().any(|n| n.update.has_changes()) {
+        if tail_notifications.is_empty() {
             #[cfg(feature = "profiling")]
             {
                 shared.profile.empty_signal_tails += 1;
@@ -1423,16 +1423,15 @@ impl CaseGroup {
         };
         let mark = self
             .shared_mark_index
-            .and_then(|index| shared.market_data.signal_snapshot_by_index(index))
-            .filter(|snapshot| snapshot.is_valid)
-            .and_then(|snapshot| snapshot.value.as_f64());
+            .and_then(|index| shared.market_data.signal_by_index(index))
+            .and_then(monte_signals::ValueRef::as_f64);
         mark.map(f64::to_bits) == Some(bits)
             && SharedFeeds::for_batch(&shared.market_data).all_valid()
     }
 
     fn shared_marks(
         &self,
-        snapshots: &BTreeMap<SignalId, SignalSnapshot>,
+        snapshots: &BTreeMap<SignalId, Option<SignalValue>>,
     ) -> Option<BTreeMap<InstrumentId, f64>> {
         if !self.share_pnl_marks {
             return None;
@@ -1766,8 +1765,8 @@ impl CaseGroup {
     /// Each case with the signals it would last have read alone.
     pub(super) fn cases_with_final_signals<'a>(
         &'a mut self,
-        final_fair_values: &'a BTreeMap<SignalId, SignalSnapshot>,
-    ) -> impl Iterator<Item = (&'a mut SimulationStrategyCase, &'a BTreeMap<SignalId, SignalSnapshot>)>
+        final_fair_values: &'a BTreeMap<SignalId, Option<SignalValue>>,
+    ) -> impl Iterator<Item = (&'a mut SimulationStrategyCase, &'a BTreeMap<SignalId, Option<SignalValue>>)>
     {
         let deferred = &self.deferred;
         self.cases.iter_mut().map(move |case| {

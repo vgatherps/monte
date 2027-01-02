@@ -22,7 +22,7 @@ use monte_post_trade::{
 };
 use monte_signals::{
     BuildError as SignalGraphBuildError, OwnRestingOrders, SignalNotification, SignalRegistry,
-    SignalSnapshot,
+    SignalValue,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -181,7 +181,7 @@ pub(crate) struct ActionSnapshot {
     actor: Option<usize>,
     mode: StrategyMode,
     position: f64,
-    fair: SignalSnapshot,
+    fair: Option<SignalValue>,
     bbo: BboRecord,
     trigger: ActionTriggerType,
 }
@@ -228,7 +228,7 @@ pub struct StrategyEngine {
     /// nothing. Read only through `with_fair_values`, and by
     /// `take_order_minimum_notices`, which wants the last market data cycle's
     /// values and runs only after one (they are as old as that cycle).
-    pub(crate) fair_values_scratch: BTreeMap<SignalId, SignalSnapshot>,
+    pub(crate) fair_values_scratch: BTreeMap<SignalId, Option<SignalValue>>,
     /// Working copy for filters. The cycle retains the original intents.
     pub(crate) intent_scratch: Vec<OrderIntent>,
     /// The instruments a signal reads our own resting orders on, handed to
@@ -385,7 +385,7 @@ impl StrategyEngine {
             return Err(StrategyEngineBuildError::MissingPnlMarkSignal);
         }
         for signal_id in pnl_mark_signals.values() {
-            if market_data.signal_snapshot(signal_id).is_none() {
+            if market_data.signal_index(signal_id).is_none() {
                 return Err(StrategyEngineBuildError::UnknownPnlMarkSignal(
                     signal_id.clone(),
                 ));
@@ -644,7 +644,6 @@ impl StrategyEngine {
     ) -> StrategyEngineCycle {
         let signal_notifications = self.market_data.on_time_clock(timestamp, intervals_ns);
         let end_of_packet_signal_notifications = self.market_data.on_before_end_of_packet();
-        self.market_data.on_time_clock_cleanup();
         self.market_data.on_after_packet();
         StrategyEngineCycle {
             signal_notifications,
@@ -707,7 +706,7 @@ impl StrategyEngine {
         timestamp: Timestamp,
         start_ns: Timestamp,
         signal_notifications: &[SignalNotification],
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         shared_market_data: impl Into<SharedFeeds<'a>>,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
@@ -738,7 +737,7 @@ impl StrategyEngine {
         timestamp: Timestamp,
         start_ns: Timestamp,
         signal_notifications: &[SignalNotification],
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         shared_market_data: impl Into<SharedFeeds<'a>>,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
@@ -769,7 +768,7 @@ impl StrategyEngine {
         timestamp: Timestamp,
         signal_notifications: &[SignalNotification],
         trigger_type: ActionTriggerType,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         feeds: SharedFeeds<'_>,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
@@ -800,7 +799,7 @@ impl StrategyEngine {
         cycle: &mut StrategyEngineCycle,
         signal_notifications: &[SignalNotification],
         trigger_type: ActionTriggerType,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         shared_market_data: &MarketDataEngine,
     ) -> Result<(), OrderManagerError> {
@@ -884,7 +883,7 @@ impl StrategyEngine {
         &mut self,
         timestamp: Timestamp,
         trigger: ActionTriggerType,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         self.feed_invalid_since_seen_valid = self.feeds_seen_valid;
@@ -907,7 +906,7 @@ impl StrategyEngine {
         &mut self,
         timestamp: Timestamp,
         trigger_type: ActionTriggerType,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         let pnl_mark_values = self.pnl_mark_values_from(fair_values);
@@ -934,7 +933,7 @@ impl StrategyEngine {
         &mut self,
         timestamp: Timestamp,
         trigger_type: ActionTriggerType,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<CycleActions, OrderManagerError> {
         self.sync_resting_orders_if_dirty();
@@ -961,7 +960,7 @@ impl StrategyEngine {
         &mut self,
         timestamp: Timestamp,
         trigger_type: ActionTriggerType,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &CycleBooks<'_>,
     ) -> Result<CycleActions, OrderManagerError> {
         let order_intents = self.cancel_all_intents();
@@ -1047,7 +1046,7 @@ impl StrategyEngine {
     pub fn on_order_event_with_context(
         &mut self,
         event: OrderEvent,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<StrategyEngineOrderEventCycle, OrderManagerError> {
         let mut cycles = self.on_order_events_with_context(vec![event], fair_values, books)?;
@@ -1074,7 +1073,7 @@ impl StrategyEngine {
     pub fn on_order_events_with_context(
         &mut self,
         events: Vec<OrderEvent>,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, OrderManagerError> {
         self.process_order_group(events, Some((fair_values, books)), true)
@@ -1085,7 +1084,7 @@ impl StrategyEngine {
         &mut self,
         events: Vec<OrderEvent>,
         context: Option<(
-            &BTreeMap<SignalId, SignalSnapshot>,
+            &BTreeMap<SignalId, Option<SignalValue>>,
             &BTreeMap<InstrumentId, BookEvent>,
         )>,
         run_actors: bool,
@@ -1221,7 +1220,7 @@ impl StrategyEngine {
     fn apply_order_event(
         &mut self,
         event: OrderEvent,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<(StrategyEngineOrderEventCycle, Option<ActorOrderEvent>), OrderManagerError> {
         let timestamp = event.timestamp();
@@ -1390,7 +1389,7 @@ impl StrategyEngine {
         timestamp: Timestamp,
         force_actor_evaluation: bool,
         trigger_type: ActionTriggerType,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: CycleBooks<'_>,
         feeds_valid: bool,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
@@ -1479,19 +1478,12 @@ impl StrategyEngine {
         self.feed_indices
             .instrument_wakeups
             .append(&mut self.strategy.reference_wakeups);
-        let mut single_update = None;
         if self.strategy.is_held()
             || !feeds_valid
             || (!force_all
                 && self.feed_indices.instrument_wakeups.is_empty()
                 && !actor_valuation_changed.unwrap_or_else(|| {
-                    single_update = self.strategy.single_valuation_update(notifications);
-                    match single_update {
-                        Some(update) => update.has_changes(),
-                        None => self
-                            .strategy
-                            .actor_valuation_notifications_changed(notifications),
-                    }
+                    self.strategy.actor_valuation_notifications_changed(notifications)
                 }))
         {
             // Retry refused cancels until recovery. Pending cancels are excluded
@@ -1582,7 +1574,6 @@ impl StrategyEngine {
                 notifications,
                 force_all,
                 &self.feed_indices.instrument_wakeups,
-                single_update,
             );
             #[cfg(feature = "profiling")]
             record_profile_counter(&mut self.profile.actor_intents, actor_start);
@@ -1688,7 +1679,6 @@ impl StrategyEngine {
             ActionTriggerType::TimeClock,
         )?;
         self.valuation_batch.capture_edges(&self.market_data);
-        self.market_data.on_time_clock_cleanup();
         self.finish_packet_cleanup();
         Ok(())
     }
@@ -1748,7 +1738,7 @@ impl StrategyEngine {
         cycle: &mut StrategyEngineCycle,
         signal_notifications: CycleNotifications<'_>,
         trigger_type: ActionTriggerType,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         feeds_valid: bool,
     ) -> Result<(), OrderManagerError> {
@@ -1785,7 +1775,7 @@ impl StrategyEngine {
         cycle: &mut StrategyEngineCycle,
         notifications: &[SignalNotification],
         trigger_type: ActionTriggerType,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<(), OrderManagerError> {
         if notifications.is_empty() {
@@ -1824,7 +1814,7 @@ impl StrategyEngine {
 
     fn mark_to_fair_value_from(
         &mut self,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         timestamp: Timestamp,
     ) -> Option<StrategyMetrics> {
         let pnl_mark_values = self.pnl_mark_values_from(fair_values);
@@ -1911,7 +1901,7 @@ impl StrategyEngine {
 
     pub fn pnl_mark_values_from(
         &self,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
     ) -> Option<BTreeMap<InstrumentId, f64>> {
         let mut valuations = BTreeMap::new();
         for (instrument, signal_id) in &self.pnl_mark_signals {
@@ -1919,11 +1909,7 @@ impl StrategyEngine {
                 valuations.insert(instrument.clone(), *price);
                 continue;
             }
-            let snapshot = fair_values.get(signal_id)?;
-            if !snapshot.is_valid {
-                return None;
-            }
-            let value = snapshot.value.as_f64()?;
+            let value = fair_values.get(signal_id)?.as_ref()?.as_f64()?;
             if !value.is_finite() {
                 return None;
             }
@@ -1932,7 +1918,7 @@ impl StrategyEngine {
         Some(valuations)
     }
 
-    fn signal_snapshots(&mut self) -> BTreeMap<SignalId, SignalSnapshot> {
+    fn signal_snapshots(&mut self) -> BTreeMap<SignalId, Option<SignalValue>> {
         #[cfg(feature = "profiling")]
         let start = profile_start(self.profile.enabled());
         let snapshots = self
@@ -1949,7 +1935,7 @@ impl StrategyEngine {
     /// largest allocators on that path.
     fn with_fair_values<R>(
         &mut self,
-        f: impl FnOnce(&mut Self, &BTreeMap<SignalId, SignalSnapshot>) -> R,
+        f: impl FnOnce(&mut Self, &BTreeMap<SignalId, Option<SignalValue>>) -> R,
     ) -> R {
         #[cfg(feature = "profiling")]
         let start = profile_start(self.profile.enabled());
@@ -1968,11 +1954,7 @@ impl StrategyEngine {
         signal_notifications: &[SignalNotification],
     ) -> bool {
         signal_notifications.iter().any(|notification| {
-            notification.update.has_changes()
-                && self
-                    .pnl_mark_signals
-                    .values()
-                    .any(|signal_id| signal_id == &notification.id)
+            self.pnl_mark_signals.values().any(|id| id == &notification.id)
         })
     }
 
@@ -2169,12 +2151,12 @@ impl StrategyEngine {
                     snapshot.mode,
                     snapshot.position,
                     slot.valuation.clone(),
-                    &snapshot.fair,
+                    snapshot.fair.as_ref(),
                     None,
                 )
                 .with_top_level_signals(vec![SignalRecord::from_snapshot(
                     slot.valuation.clone(),
-                    &snapshot.fair,
+                    snapshot.fair.as_ref(),
                 )]);
                 context.bbo = snapshot.bbo;
                 Some(
@@ -2201,7 +2183,7 @@ impl StrategyEngine {
     fn action_records_for_requests_from(
         &mut self,
         requests: &[OrderRequest],
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         trigger_type: ActionTriggerType,
     ) -> Vec<ActionRecord> {
@@ -2223,11 +2205,8 @@ impl StrategyEngine {
                 // no valuation. Keep its record and mark the value invalid.
                 let fair = actor
                     .and_then(|index| fair_values.get(&self.strategy.actors()[index].valuation))
-                    .cloned()
-                    .unwrap_or(SignalSnapshot {
-                        value: monte_signals::SignalValue::Number(0.0),
-                        is_valid: false,
-                    });
+                    .and_then(Option::as_ref)
+                    .cloned();
                 snapshots.push(ActionSnapshot {
                     actor,
                     mode: self.strategy.effective_mode(),
@@ -2272,7 +2251,7 @@ impl StrategyEngine {
         &mut self,
         event: &OrderEvent,
         order: &LiveOrder,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Option<FillRecord> {
         #[cfg(feature = "profiling")]
@@ -2287,7 +2266,7 @@ impl StrategyEngine {
     fn decision_context_for_request(
         &self,
         request: &OrderRequest,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Option<DecisionContextRecord> {
         self.decision_context_for_actor(
@@ -2301,7 +2280,7 @@ impl StrategyEngine {
     fn decision_context_for_order(
         &self,
         order: &LiveOrder,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Option<DecisionContextRecord> {
         self.decision_context_for_actor(&order.actor_id, &order.instrument, fair_values, books)
@@ -2311,11 +2290,11 @@ impl StrategyEngine {
         &self,
         actor_id: &ActorId,
         instrument: &InstrumentId,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Option<DecisionContextRecord> {
         let slot = self.strategy.actor_slot(actor_id, instrument)?;
-        let fair_value = fair_values.get(&slot.valuation)?;
+        let fair_value = fair_values.get(&slot.valuation)?.as_ref();
         let book = books.get(instrument);
         Some(
             DecisionContextRecord::new(

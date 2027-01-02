@@ -2,7 +2,7 @@ use crate::{StrategyEngine, StrategyRuntime};
 use monte_actors::{ActorOrderStatus, OrderIntent};
 use monte_core::{BookEvent, BookLevel, InstrumentId, Side, SignalId, Timestamp};
 use monte_execution::{OrderManager, OrderManagerError, OrderRequest};
-use monte_signals::{OwnRestingOrders, SignalSnapshot};
+use monte_signals::{OwnRestingOrders, SignalValue};
 use std::collections::BTreeMap;
 
 fn own_orders_for(manager: &OrderManager, instrument: &InstrumentId) -> OwnRestingOrders {
@@ -105,8 +105,8 @@ impl StrategyRuntime {
     }
 }
 
-pub(crate) fn valid_reference(snapshot: Option<&SignalSnapshot>) -> Option<f64> {
-    let price = snapshot.filter(|s| s.is_valid)?.value.as_f64()?;
+pub(crate) fn valid_reference(snapshot: Option<monte_signals::ValueRef<'_>>) -> Option<f64> {
+    let price = snapshot?.as_f64()?;
     (price.is_finite() && price > 0.0).then_some(price)
 }
 
@@ -116,7 +116,7 @@ impl StrategyEngine {
         order_intents: &[OrderIntent],
         timestamp: Timestamp,
         books: &BTreeMap<InstrumentId, BookEvent>,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
     ) -> Result<monte_execution::OrderRequests, OrderManagerError> {
         let mut intents = std::mem::take(&mut self.intent_scratch);
         intents.extend_from_slice(order_intents);
@@ -178,7 +178,7 @@ pub(crate) fn annotate_reference_prices(
     strategy: &StrategyRuntime,
     requests: &mut [OrderRequest],
     books: &BTreeMap<InstrumentId, BookEvent>,
-    fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+    fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
 ) {
     for request in requests {
         let submit = match request {
@@ -190,7 +190,7 @@ pub(crate) fn annotate_reference_prices(
             .actor_slot(&submit.actor_id, &submit.instrument)
             .and_then(|slot| slot.order_reference_price.as_ref())
         {
-            Some(id) => valid_reference(fair_values.get(id)),
+            Some(id) => valid_reference(fair_values.get(id).and_then(Option::as_ref).map(SignalValue::as_ref)),
             None => books
                 .get(&submit.instrument)
                 .and_then(|book| strategy.reference_price_for_book(&submit.instrument, book)),

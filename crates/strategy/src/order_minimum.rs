@@ -11,7 +11,7 @@
 use crate::ActorSlot;
 use monte_actors::OrderSizeRules;
 use monte_core::{ActorId, InstrumentId, SignalId};
-use monte_signals::{SignalSnapshot, SignalValue};
+use monte_signals::SignalValue;
 use std::collections::BTreeMap;
 
 /// An Actor's configured order crossed its venue's minimum order value.
@@ -75,12 +75,9 @@ fn below_minimum(
     })
 }
 
-fn valid_number(fair_values: &BTreeMap<SignalId, SignalSnapshot>, id: &SignalId) -> Option<f64> {
-    match fair_values.get(id) {
-        Some(SignalSnapshot {
-            value: SignalValue::Number(value),
-            is_valid: true,
-        }) => Some(*value),
+fn valid_number(fair_values: &BTreeMap<SignalId, Option<SignalValue>>, id: &SignalId) -> Option<f64> {
+    match fair_values.get(id)?.as_ref()? {
+        SignalValue::Number(value) => Some(*value),
         _ => None,
     }
 }
@@ -91,7 +88,7 @@ fn valid_number(fair_values: &BTreeMap<SignalId, SignalSnapshot>, id: &SignalId)
 /// Without a valid price the Actor keeps its last state.
 pub(crate) fn order_minimum_notices(
     actors: &mut [ActorSlot],
-    fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+    fair_values: &BTreeMap<SignalId, Option<SignalValue>>,
 ) -> Vec<OrderMinimumNotice> {
     let mut notices = Vec::new();
     for slot in actors {
@@ -168,12 +165,6 @@ mod tests {
         ) -> Vec<monte_actors::OrderIntent> {
             Vec::new()
         }
-        fn on_signal_valid_update(
-            &self,
-            _ctx: &monte_actors::ActorContext,
-        ) -> Vec<monte_actors::OrderIntent> {
-            Vec::new()
-        }
     }
 
     #[test]
@@ -191,42 +182,33 @@ mod tests {
             .with_order_rules(MIN_10)
             .with_order_quantity(1_000.0)
         };
-        let at = |price: f64, is_valid: bool| {
-            BTreeMap::from([(
-                fair_value.clone(),
-                SignalSnapshot {
-                    value: SignalValue::Number(price),
-                    is_valid,
-                },
-            )])
+        let at = |price: Option<f64>| {
+            BTreeMap::from([(fair_value.clone(), price.map(SignalValue::Number))])
         };
         let mut actors = vec![slot("Quoter:q1")];
 
-        assert!(order_minimum_notices(&mut actors, &at(0.0110, true)).is_empty());
+        assert!(order_minimum_notices(&mut actors, &at(Some(0.0110))).is_empty());
         // Worth 10.1 at fair value, but a bid 1% under it is worth 9.999:
         // reported, since the Actor drops that bid.
-        let notices = order_minimum_notices(&mut actors, &at(0.0101, true));
+        let notices = order_minimum_notices(&mut actors, &at(Some(0.0101)));
         assert_eq!(notices.len(), 1);
         assert!(notices[0].below);
-        assert!(order_minimum_notices(&mut actors, &at(0.0100, true)).is_empty());
+        assert!(order_minimum_notices(&mut actors, &at(Some(0.0100))).is_empty());
         // An invalid fair value says nothing either way.
-        assert!(order_minimum_notices(&mut actors, &at(0.0200, false)).is_empty());
+        assert!(order_minimum_notices(&mut actors, &at(None)).is_empty());
         // Hysteresis: 10.098 at the bid is over the minimum but not by 1%.
-        assert!(order_minimum_notices(&mut actors, &at(0.0102, true)).is_empty());
-        let notices = order_minimum_notices(&mut actors, &at(0.0103, true));
+        assert!(order_minimum_notices(&mut actors, &at(Some(0.0102))).is_empty());
+        let notices = order_minimum_notices(&mut actors, &at(Some(0.0103)));
         assert_eq!(notices.len(), 1);
         assert!(!notices[0].below);
 
         // A lower bid-side fair value is where the bid rests.
         let mut sided =
             vec![slot("Quoter:q2").with_side_valuations(Some(bid_fair_value.clone()), None)];
-        let mut values = at(0.0110, true);
+        let mut values = at(Some(0.0110));
         values.insert(
             bid_fair_value.clone(),
-            SignalSnapshot {
-                value: SignalValue::Number(0.0095),
-                is_valid: true,
-            },
+            Some(SignalValue::Number(0.0095)),
         );
         assert!(order_minimum_notices(&mut sided, &values)[0].below);
 
@@ -240,7 +222,7 @@ mod tests {
             )
             .with_order_rules(MIN_10),
         ];
-        assert!(order_minimum_notices(&mut no_quantity, &at(0.0001, true)).is_empty());
+        assert!(order_minimum_notices(&mut no_quantity, &at(Some(0.0001))).is_empty());
     }
 
     #[test]

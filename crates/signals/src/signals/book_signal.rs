@@ -56,7 +56,7 @@ impl<R: BookReader, const EXCLUDE_OWN: bool> BookSignal<R, EXCLUDE_OWN> {
     fn update(&mut self, ctx: &SignalContext, feed: &Feed) -> SignalUpdate {
         let next = if EXCLUDE_OWN {
             self.reader
-                .read_adjusted(&ctx.adjusted_books[&self.instrument])
+                .read_adjusted(&ctx.adjusted_books[ctx.adjusted_slots[&self.instrument] as usize])
         } else {
             self.reader.read(feed)
         };
@@ -132,7 +132,10 @@ impl<R: BookReader, const EXCLUDE_OWN: bool> Signal for BookSignal<R, EXCLUDE_OW
         ctx: &SignalContext,
         instrument: &InstrumentId,
     ) -> SignalUpdate {
-        self.set_number(self.reader.read_adjusted(&ctx.adjusted_books[instrument]))
+        self.set_number(
+            self.reader
+                .read_adjusted(&ctx.adjusted_books[ctx.adjusted_slots[instrument] as usize]),
+        )
     }
 
     fn value(&self) -> SignalValue {
@@ -147,12 +150,12 @@ impl<R: BookReader, const EXCLUDE_OWN: bool> Signal for BookSignal<R, EXCLUDE_OW
 #[cfg(test)]
 mod tests {
     use crate::test_support::{apply_book_from_levels, assert_notification, signal_config};
-    use crate::{SignalGraph, SignalRegistry, SignalValue};
+    use crate::{SignalGraph, SignalRegistry};
     use monte_core::SignalId;
     use serde_json::json;
 
     #[test]
-    fn direct_readers_skip_adjusted_books_and_retain_values_while_invalid() {
+    fn direct_readers_skip_adjusted_books_and_return_none_while_invalid() {
         let instrument = ("instrument", json!("EX.A"));
         let mut graph = SignalGraph::from_configs(
             &[
@@ -173,7 +176,7 @@ mod tests {
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
-        assert!(graph.context.adjusted_books.is_empty());
+        assert!(graph.engine.context.adjusted_books.is_empty());
         let update = |graph: &mut SignalGraph, bids| {
             apply_book_from_levels(graph, "EX.A", bids, vec![(102., 1.)])
         };
@@ -181,20 +184,13 @@ mod tests {
         update(&mut graph, bids());
         let invalidated = update(&mut graph, vec![]);
         assert!(update(&mut graph, vec![]).is_empty());
-        for (id, value) in [
-            ("Midpoint:m", 101.),
-            ("Microprice:m", 101.),
-            ("BookField:b", 100.),
-        ] {
-            assert_notification(&invalidated, id, false, true);
-            assert_eq!(
-                graph.signal_value(&SignalId::from(id)),
-                Some(SignalValue::Number(value))
-            );
+        for id in ["Midpoint:m", "Microprice:m", "BookField:b"] {
+            assert_notification(&invalidated, id);
+            assert_eq!(graph.signal(&SignalId::from(id)), None);
         }
         let restored = update(&mut graph, bids());
         for id in ["Midpoint:m", "Microprice:m", "BookField:b"] {
-            assert_notification(&restored, id, false, true);
+            assert_notification(&restored, id);
         }
         assert!(update(&mut graph, bids()).is_empty());
     }
